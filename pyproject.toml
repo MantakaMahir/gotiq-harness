@@ -39,8 +39,10 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/MantakaMahir/gotiq-harness"
+Homepage = "https://gotiq.co"
+Documentation = "https://gotiq.co/docs/"
 Source = "https://github.com/MantakaMahir/gotiq-harness"
+Issues = "https://github.com/MantakaMahir/gotiq-harness/issues"
 
 [project.scripts]
 gotiq = "gotiq.cli:main"
