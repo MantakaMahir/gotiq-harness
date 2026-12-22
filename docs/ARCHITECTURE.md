@@ -1,39 +1,48 @@
 # Architecture
 
 Gotiq has one job: keep a security case honest while any agent works on it. The
-case, the method and the rules live in one place. Host agents, the CLI and
-Gotiq's own loop all go through the same service.
+case, the method and the rules live in one place. Host agents, the CLI, the
+autonomous scan command and Gotiq's own loop all go through the same service.
 
 ```
-Claude Code / OpenCode / Codex ──MCP──┐
-gotiq CLI ────────────────────────────┼──> gotiq.service.Harness
-gotiq run (own loop + provider) ──tools┘         |
-                                                 ├── playbook.json (8 stages)
-                                                 ├── gates.py (pass or block)
-                                                 └── store.py (.gotiq/)
+Claude Code / OpenCode / Codex / Cursor ──MCP──┐
+Gemini CLI / Copilot / other MCP clients ──────┤
+gotiq CLI ─────────────────────────────────────┼──> gotiq.service.Harness
+gotiq scan ──> scan.py (fresh case + scope) ───┤          |
+gotiq run ──> loop.py ──tools──┐               │          ├── playbook.json (8 stages)
+                 │             ├─sandbox.py ────┤          ├── gates.py (pass or block)
+                 │             ├─browser.py ────┤          └── store.py (.gotiq/)
+                 │             └─agents.py ─────┘
+                 └── providers.py (Anthropic, OpenAI-compatible, OpenRouter, Ollama)
 ```
 
 ## Modules
 
 | Module | Job |
 |---|---|
-| `store.py` | Reads and writes `.gotiq/`: config, cases, HTTP traffic log, runs. Atomic private writes, edit lock, symlink checks, corrupt-case skipping and reserved fields. |
+| `store.py` | Reads and writes `.gotiq/`: config, cases, HTTP traffic log, runs, child logs, run artifacts. Atomic private writes, edit lock, symlink checks, corrupt-case skipping and reserved fields. |
 | `playbook.py` + `data/playbook.json` | The 8 stages, checklists, coaching and gate ids. Data, not code. |
 | `gates.py` | One pure checker function per gate id. Decides pass, blocker or warning from the case alone. |
-| `coach.py` | Plain-text status, next-step checklist and stage explanations for guided and pro modes. |
-| `report.py` | Renders the case as a Markdown report. Draft banner and redaction withholding before the report gate passes. |
+| `coach.py` | Plain-text status, next-step checklist, stage explanations and the shared `case_brief` used by the loop and subagents. |
+| `report.py` | Renders the Markdown report, findings JSON, CSV and SARIF 2.1.0. Draft banner and redaction withholding before the report gate passes. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
-| `cli.py` | The `gotiq` command line. |
-| `mcp_server.py` | MCP server for Claude Code, OpenCode, Codex and other MCP clients. |
-| `install.py` | Writes the skill file and project-scoped MCP config for each host. |
-| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, harness edits. |
-| `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib. |
-| `loop.py` | Gotiq's own agent loop, run recorder and transcript layout. |
+| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `sandbox`, `skills`, `install`, `export`, `mcp`. |
+| `mcp_server.py` | MCP server with 19 tools for host agents. |
+| `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
+| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history and replay, harness edits, sandbox, browser, skills, subagents. |
+| `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries and `fork()`. |
+| `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle and transcript layout. |
+| `sandbox.py` | Docker sandbox: image build, container lifecycle, shell and Python execution. |
+| `browser.py` | Lazy Playwright Chromium session with per-request scope route blocking. |
+| `skills.py` | Loads the built-in security knowledge packs and builds the skill index. |
+| `agents.py` | Read-only subagent pool with threads, timeouts, limits and per-child transcripts. |
+| `scan.py` | Autonomous scan planning, target normalization, fresh case setup, task text and finding thresholds. |
 | `bounding.py` | Head-and-tail bounding for oversized tool output. |
 
 The core package uses only the Python standard library. The `mcp` extra adds the
-MCP server dependency.
+MCP server dependency and the `browser` extra adds Playwright. Both are optional;
+neither is imported at package import time.
 
 ## Store layout
 
@@ -43,11 +52,14 @@ Everything for a project sits under `.gotiq/`:
 .gotiq/
   config.json                 active case, last track and mode
   cases/<case-id>.json        one complete case record
-  evidence/http.jsonl         requests made by the own-loop HTTP tool
+  evidence/http.jsonl         requests made by the own-loop HTTP tools, with REQ-n ids
   runs/<run-id>/
     events.jsonl              append-only turn, tool-call and tool-result log
-    run.json                  final summary and usage
+    run.json                  final summary, usage, agents and status
     tool-output/*.txt         full text for truncated tool results
+    agents/agent-<n>.jsonl    subagent turns, tool results and finish state
+    browser/shot-<nnn>.png    browser screenshots
+    artifacts/*               scan report.md, findings.json and findings.sarif
 ```
 
 Case files and exported reports are written atomically with a unique temp name,
@@ -68,8 +80,8 @@ files that are not valid JSON objects are skipped and listed with
 are only changed through `add_hypothesis`, `prove_hypothesis` and `resolve`.
 Evidence is added with `add_evidence`; the only field-level edit is
 `evidence.<id>.redacted` with a strict true or false. Approvals can only be
-added through `Harness.approve`, which requires `approved_by` and records a
-fingerprint of the hypothesis fields it covers.
+added through `Harness.approve`, which requires `approved_by`. Per-hypothesis
+approvals record a fingerprint of the hypothesis fields they cover.
 
 The JSON store is not a trust boundary for a hostile `.gotiq/` folder cloned
 from somewhere else. A case can contain arbitrary text that reaches a model
@@ -87,7 +99,8 @@ same rules, but the rules do not depend on the model following them:
 
 - **Own loop:** `tools.py` removes `scope` and `approvals` from the agent's
   reach and has no approve tool. `Harness` also blocks reserved fields, so even
-  a generic `gotiq_set` cannot write them.
+  a generic `gotiq_set` cannot write them. Subagents get an even smaller
+  read-only tool belt.
 - **MCP:** tools wrap the same `Harness` calls. A `HarnessError` becomes an MCP
   `ToolError`, so the model sees `is_error=True` with the exact blockers or
   hint. It never sees a generic crash.
@@ -100,6 +113,14 @@ An approval for `H-1` stores a SHA-256 fingerprint of `id`, `title`,
 fields change, the approval no longer counts and must be asked again. `fix`
 and `http-write` approvals have no hypothesis to bind.
 
+`gotiq scan` can record two scope-wide grants from the command line:
+`active-tests` for `--allow-active` and `write-tests` plus `http-write` for
+`--allow-write`. `is_approved` accepts `active-tests` or `write-tests` for an
+`active` hypothesis and only `write-tests` for a `write` hypothesis. These
+grants have no hypothesis fingerprint because the person who authorised the
+scan granted the risk class for the whole case. The model cannot add them; only
+the scan CLI does, from its flags.
+
 `advance` re-checks every earlier stage gate before moving on, so a later edit
 cannot leave a case past a failed gate. The report gates scan text and cited
 evidence for secret patterns and require cited evidence to belong to the
@@ -110,20 +131,33 @@ reason); otherwise close it honestly with a reason.
 
 Reports rendered before the report gate passes carry a DRAFT banner, withhold
 unredacted evidence summaries and references, list only the reported
-hypothesis and leave out retro notes.
+hypothesis and leave out retro notes. `report.findings` reads proven hypotheses
+directly; severity comes from the report when it covers that hypothesis and is
+`info` otherwise. Evidence summaries and references are withheld in structured
+exports until that evidence item is marked redacted.
 
 ## Own loop
 
 `run_loop` starts from the active case, pins that case id for the whole run
-(even if another tool switches the active case), builds the tool belt and asks
-the provider for a turn. The first user message includes the scope, rules,
-budget and open or proven hypotheses, so the model sees the rules from turn one.
-A turn with no tool calls ends the run. A turn with tool calls executes them in
-order, appends tool results and asks for the next turn.
+(even if another tool switches the active case), creates lazy sandbox and
+browser managers, creates the subagent pool when agents are allowed, builds the
+tool belt and asks the provider for a turn. The first user message includes the
+scope, rules, budget, open or proven hypotheses, the skill index and the sandbox
+mode, so the model sees the rules from turn one. A turn with no tool calls ends
+the run. A turn with tool calls executes them in order, appends tool results and
+asks for the next turn. In `finally`, the pool, browser manager and sandbox
+manager are closed, removing the container.
+
+Root run options:
+
+- `max_turns` (default 20 for `gotiq run`; set by scan mode for `gotiq scan`)
+- `sandbox_enabled` (`--no-sandbox` turns it off)
+- `workspace_write` (`--workspace-write` mounts the project read-write)
+- `browser_enabled` (default true; lazy, only starts on first browser action)
+- `allow_agents`, `max_agents`, `agent_max_turns`
 
 Fixed bounds:
 
-- `max_turns` (default 20) limits model turns.
 - `MAX_TOOLS_PER_TURN` (default 8) executes only the first calls queued in one
   response. Extra calls get an error result and the model reconsiders.
 - If a response stops because of the output limit (`max_tokens` or `length`),
@@ -150,7 +184,102 @@ Reliability details:
   exception) become `ERROR: ...` tool results with `is_error=True`. They do not
   crash the run.
 - **Provider failure or interrupt** still records `run.json` with status
-  `error` or `interrupted` before the exception is re-raised.
+  `error` or `interrupted` before the exception is re-raised. Run cleanup still
+  runs.
+
+## Subagents
+
+`AgentPool` holds at most 8 children per run. `spawn_agent` starts a daemon
+thread and returns the public record without output; `wait_agent` joins with a
+timeout up to 600 seconds and returns status and output; `list_agents` returns a
+snapshot. A child runs its own provider from `provider.fork()` against the same
+pinned case, sandbox manager and browser manager. Its tool options set
+`readonly=True`, `agents=None` and `include_agent_tools=False`, leaving a
+13-tool belt: harness read tools, file tools, HTTP tools (including history and
+replay), sandbox, browser and `load_skill`. It cannot edit the case, approve,
+advance, close or spawn another child.
+
+Child limits: 12 turns by default, 4 tool calls per turn, output bounded to 150
+lines and 16 KB, up to 5 skill packs loaded into its first message. Child
+events (`agent_started`, `agent_turn`, `agent_tool_result`, `agent_finished`)
+append to `.gotiq/runs/<run-id>/agents/agent-<n>.jsonl`. Child errors are
+captured as status `error` with the exception text; hitting the turn cap is
+status `max_turns`. The run summary stores a snapshot of the children under
+`agents` when any exist. `Provider.fork()` copies adapter settings and starts
+with empty messages; the base `Provider` raises `ProviderError` so custom
+providers fail cleanly inside the child thread.
+
+## Sandbox
+
+`SandboxManager` starts at most one `DockerSandbox` per run, lazily on first
+use, and closes it at the end. `ensure_ready()` checks Docker and the image
+without starting a container; `gotiq scan` calls it before creating the case or
+resolving the model. The default image is `gotiq-sandbox:latest`, built from
+`data/sandbox/Dockerfile` when missing. `GOTIQ_SANDBOX_IMAGE` overrides the
+image name; a missing custom image is not built automatically.
+
+`docker run` args: detached, `--rm`, unique name, `--init`, `--memory 2g`,
+`--cpus 2`, `--pids-limit 512`, `--security-opt no-new-privileges`, bind mount
+`<project>:/workspace:ro` (or `:rw` with `--workspace-write`), workdir
+`/workspace`, image command `sleep infinity`. No host environment variables are
+passed. The image runs as the non-root `pentester` user and includes curl, git,
+jq, ripgrep, python3, nmap, sqlmap, ffuf, nuclei, subfinder, naabu, whatweb and
+wafw00f.
+
+Commands run with `docker exec -i <container> timeout -s KILL <seconds> sh -c
+<script>`. The script keeps a per-session working directory file
+`/tmp/gotiq-cwd-<session>`, changes into it when present, runs the command,
+saves `pwd` and exits with the command status. `python_exec` runs `python3 -`
+with the script on stdin. Timeouts are 1 to 600 seconds. Exit codes 124 and 137
+are reported as timed out. Output is capped in the middle at 200,000 chars.
+Workdir must be relative to `/workspace`; absolute paths, drive letters and
+`..` are rejected. Session names are limited to letters, digits, `_` and `-`.
+
+## Browser
+
+`BrowserManager` lazily starts one `BrowserSession` per run. `_ensure()` imports
+`playwright.sync_api` through `importlib` only when the first action needs it;
+if the extra or browser binary is missing it raises an install hint as a tool
+error. Chromium launches headless. A context is created with a fixed viewport
+and `context.route("**/*", handler)` before the first page. The route handler
+continues `about:`, `data:` and `blob:` URLs and asks the case scope check about
+everything else; any out-of-scope URL, check error or missing target aborts with
+`blockedbyclient`. `goto` also checks scope before launching the browser.
+
+Actions: `goto`, `snapshot`, `click`, `fill`, `press`, `wait`, `evaluate`,
+`screenshot`, `back`, `forward`, `reload`, `scroll`. Page text and
+interactive-element summaries are capped and labelled untrusted data.
+Evaluation results are capped at 8,000 chars. Screenshots are written under
+`.gotiq/runs/<run-id>/browser/shot-NNN.png`. Browser timeouts are 100 to 60,000
+ms (wait up to 30,000 ms).
+
+## Skill packs
+
+Each pack is `data/skills/<slug>/SKILL.md` with YAML-style frontmatter (`name`,
+`description`). `skills.py` lists valid directories, parses the description,
+validates names against `^[a-z0-9][a-z0-9-]{0,63}$`, and returns the raw markdown
+through `load_skill`. `skill_index()` is included in the first message of the
+root loop. Twelve packs ship in the wheel: access-control-idor, api-security,
+authentication-jwt, business-logic-race, command-injection-rce, csrf,
+file-upload-path-traversal, information-disclosure, sql-injection, ssrf, xss and
+xxe.
+
+## Scan
+
+`scan.py` builds a `ScanPlan` from CLI options: normalized targets (URLs kept,
+bare local hosts get `http`, other bare hosts get `https` unless on a known
+HTTP port), in-scope entries, deny entries, default and custom rules, budgets
+from mode or overrides, title, authorization text and the task text. Target
+lists accept one entry per line and `#` comments; up to 50 targets.
+
+`create_scan_case` creates a fresh bounty/pro case (or initialises the store if
+needed), writes `scope.authorization`, `scope.allow`, `scope.deny` (when
+non-empty), `scope.budget` and `scope.rules` through `Harness`, and records the
+requested scope-wide approvals with the authorising person's name. The CLI then
+runs the own loop with the plan's turn cap and flags. After the loop it writes
+`report.md`, `findings.json` and `findings.sarif` as run artifacts under
+`.gotiq/runs/<run-id>/artifacts/` and returns exit code 2 when a proven finding
+reaches `--fail-on`.
 
 ## Tool boundaries
 
@@ -198,24 +327,38 @@ patterns, and stops at 60 matches.
   before the call;
 - redirects are not followed; the `Location` header is reported as text;
 - a simple `User-Agent` is added, and request and response (including failed or
-  timed-out attempts) are appended to `.gotiq/evidence/http.jsonl`. If the log
-  write fails, the tool says so instead of claiming it was logged.
+  timed-out attempts) are appended to `.gotiq/evidence/http.jsonl` with an id
+  `REQ-<n>`. If the log write fails, the tool says so instead of claiming it
+  was logged.
 
-Every HTTP response is labelled untrusted data in the tool result and prompt.
+`http_history` reads the traffic log (skipping corrupt lines), filters by text
+and method, shows newest entries last and caps at 200. `http_replay` looks up a
+request by id (case-insensitive), merges optional header, body, method and URL
+changes and calls `http_request`, so every scope, budget, approval and logging
+rule applies again.
+
+Every HTTP response, sandbox output and browser page text is labelled untrusted
+data in the tool result and prompt.
 
 ## Host install
 
-`install.py` supports Claude Code, OpenCode and Codex. For each host it writes
-the skill file from package data and merges a `gotiq` entry into the host's
-project config:
+`install.py` supports Claude Code, OpenCode, Codex, Cursor, Gemini CLI, GitHub
+Copilot, Windsurf and a universal `.agents/skills` target. For each host it
+writes the skill file from package data and merges a `gotiq` entry into the
+host's project config where a format is known:
 
 - Claude Code: `.mcp.json` `mcpServers.gotiq`
 - OpenCode: `opencode.json` `mcp.servers.gotiq` (`type: "local"`, command array)
 - Codex: `.codex/config.toml` `[mcp_servers.gotiq]` (project scope, trusted
   projects only)
+- Cursor: `.cursor/mcp.json` `mcpServers.gotiq`
+- Gemini CLI: `.gemini/settings.json` `mcpServers.gotiq`
+- GitHub Copilot: `.mcp.json` `mcpServers.gotiq` with `type: "stdio"`
+- Windsurf and universal: skill only, with a note to add the server in the
+  client; Windsurf project MCP config paths vary.
 
-Existing entries are kept. For Claude Code and OpenCode, extra keys already on
-the `gotiq` entry (for example `env`) are kept while `command` and `args` are
+Existing entries are kept. For JSON-host configs, extra keys already on the
+`gotiq` entry (for example `env`) are kept while `command` and `args` are
 updated. Invalid JSON or TOML is refused and left untouched. An existing Codex
 `gotiq` table is replaced so a moved project updates its path, and the new TOML
 is parsed with `tomllib` before writing. Files are written with a temp file and
@@ -229,6 +372,10 @@ the host config tied to the same install, avoids picking up a stale `gotiq`
 binary from `PATH`, and stops a hostile project folder from shadowing the
 `gotiq` or `mcp` modules.
 
+The repo also keeps a copy of the skill at `skills/gotiq/SKILL.md` for the
+skills CLI (`npx skills add MantakaMahir/gotiq-harness`). A test checks it stays
+identical to `data/skill/SKILL.md`.
+
 ## Influences
 
 Gotiq is original code, built with lessons from public agent projects:
@@ -236,7 +383,9 @@ Gotiq is original code, built with lessons from public agent projects:
 - **Strix** (`usestrix/strix`): bounding oversized tool results with head and
   tail plus a saved path, marking and repairing malformed OpenAI tool-call
   arguments, limiting tool calls per model turn, run folders with summaries,
-  private file permissions.
+  private file permissions, skill packs, read-only helper agents, sandboxed
+  terminal and Python, a scope-checked browser, traffic history and replay,
+  structured findings, and multi-host skill installs.
 - **SWE-agent** (`SWE-agent/SWE-agent`): the agent-computer interface idea,
   trajectory records for every run, hooks/events around the loop, bounded
   requery after format errors.
@@ -248,16 +397,26 @@ patterns, then rewritten for a stdlib-only harness with a much smaller surface.
 
 ## Known limits
 
-- No sandbox. The own loop has no shell, but `http_request` sends real traffic
-  to targets the user put in scope.
+- The Docker sandbox is a container, not a virtual machine. It limits the own
+  loop's shell and Python tools, but does not isolate the model provider or a
+  host agent's own tools. With `--no-sandbox` the own loop has no shell.
+- The browser tool needs the optional `[browser]` extra and a Chromium install.
+  Route blocking is enforced in the Playwright context; page scripts cannot
+  bypass it through normal browser requests, but a vulnerable browser or kernel
+  is outside its control.
+- Subagents can make read-only HTTP requests through the shared scope and can
+  use the same sandbox, subject to the sandbox mount mode and the case rules.
+  They cannot edit the case or approve tests.
 - No automatic context compaction in the own loop yet. Tool output is bounded
-  per call and turns are capped.
+  per call, subagent output is bounded, and turns are capped.
 - Runs are recorded but cannot be resumed mid-run.
-- MCP `gotiq_approve` cannot verify that a person really approved; it relies on
-  the host agent asking the user, and records the name given. An MCP agent can
-  call the tool itself.
+- MCP `gotiq_approve` and `gotiq scan --authorized-by` cannot verify that a
+  person really approved; they record the name given. The scan CLI is typed by
+  the person at the terminal. An MCP agent can call `gotiq_approve` itself.
 - A cloned `.gotiq/` case is untrusted input. Symlink checks and corrupt-file
   skipping limit accidents, not a crafted case file.
 - `scope.deny` free-text entries that are not a URL, path, host or wildcard host
-  are recorded for people and not enforced by `http_request`.
-- No hosted service, telemetry or scanner engines.
+  are recorded for people and not enforced by `http_request` or browser routes.
+- Sandbox command output and browser page text can contain instructions. The
+  prompt labels them untrusted data, but prompt injection remains a model risk.
+- No hosted service, telemetry or bundled scanner engines.

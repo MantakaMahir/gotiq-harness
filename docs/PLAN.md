@@ -1,7 +1,8 @@
 # Product plan
 
-Status: v0.1.0 alpha. The harness core, CLI, MCP bridge, host installers, own
-agent loop, docs and tests are in this repo.
+Status: v0.2.0 alpha. The harness core, CLI, MCP bridge, host installers, own
+agent loop, autonomous scan, Docker sandbox, optional browser, built-in skill
+packs, read-only subagents, reports and tests are in this repo.
 
 ## Problem
 
@@ -12,8 +13,8 @@ get little coaching from a bare chat box. Professionals repeat the same case
 bookkeeping in every session and lose it when they switch tools.
 
 Gotiq addresses the method, not the model: one private case, eight gated stages,
-safe tools, and a bridge that lets Claude Code, OpenCode, Codex or Gotiq's own
-loop drive the same record.
+safe tools, and a bridge that lets Claude Code, OpenCode, Codex, Cursor, Gemini
+CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 
 ## Who it is for
 
@@ -23,6 +24,9 @@ loop drive the same record.
   fix and a property-based retest.
 - **Bug bounty testers and lab users:** bounty track ends with a private report
   and a reusable lesson; fix and retest are optional.
+- **Autonomous runs:** `gotiq scan` sets up a fresh authorised case and lets the
+  own loop work it with a Docker sandbox, optional browser, skill packs and
+  read-only helpers.
 - **Host agents:** the skill and MCP server give any MCP-capable host the method
   without embedding the gate rules in a prompt.
 
@@ -33,18 +37,19 @@ loop drive the same record.
 2. **Proof or no report.** A report points to a proven hypothesis with linked,
    redacted evidence. Honest negative results are first-class.
 3. **Read-only by default.** Active, write and state-changing tests need a
-   recorded approval that names the approver and is tied to the current
-   hypothesis fields.
+   recorded approval that names the approver. Per-hypothesis approvals are tied
+   to the current hypothesis fields. Scope-wide scan grants are recorded only
+   from the command line by the authorising person.
 4. **Verify the property, not the payload.** `not_reproduced` requires the old
    proof of concept to fail and the security property to pass.
 5. **One case, many hosts.** The case file is the source of truth. Switching
    assistants loses nothing.
 6. **Rules in code.** Gates, reservation of fields and tool policies are
    enforced by the harness, not only asked for in a prompt.
-7. **Small trusted core.** Standard library by default, one optional dependency
-   for MCP, private files, no telemetry.
+7. **Small trusted core.** Standard library by default, optional extras for MCP
+   and Playwright, private files, no telemetry.
 
-## What v0.1 ships
+## What v0.1 shipped
 
 - Pure-stdlib Python package `gotiq` with a `gotiq` CLI.
 - 8-stage playbook with 26 gate checks in code, two tracks, two modes.
@@ -53,62 +58,93 @@ loop drive the same record.
   case skipping and reserved harness fields.
 - MCP server with 19 tools including `gotiq_case`; harness errors returned as
   `ToolError` with exact blockers; case listing, creation and switching.
-- Host installers for Claude Code, OpenCode and Codex: skill file plus
-  project-scoped MCP config, atomic merge that keeps extra keys, refusal on
-  invalid config or symlinks and junctions.
+- Host installers for Claude Code, OpenCode and Codex.
 - Own agent loop with Anthropic Messages and OpenAI Chat Completions adapters:
   pinned case, case brief with scope and open leads, retries, malformed
   tool-call recovery and history repair, per-turn call limit, truncated-response
   tool refusal, head/tail output bounding with spill-to-disk, run transcripts
   and summaries.
-- Scoped own-loop tools: paged `read_file` with secret-name and secret-pattern
-  blocking, secret-blocking `search_files`, and `http_request` with normalized
-  URL scope checks, `scope.authorization` and `scope.rules` gates, path and
-  host deny rules, strict headers, hypothesis-id approval checks, budget/time
-  enforcement, write approval, no redirects and traffic logging for failures
-  too.
-- Docs, 70 tests (harness, gates, CLI, install, tools, providers with a local
-  mock server, loop, MCP client), ruff, mypy and CI.
+- Scoped own-loop tools: paged `read_file` with secret block checks,
+  `search_files`, and `http_request` with URL scope, deny rules, headers,
+  approvals, budget and traffic logging.
+- 70 tests, ruff, mypy and CI.
 
-## What v0.1 is not
+## What v0.2 adds
 
-- Not a scanner or a fleet of autonomous scanners. It does not bundle SAST,
-  dependency or network scanning engines.
-- Not a sandbox. It does not isolate the target or the model. The own loop has
-  no shell; host agents may have their own tools.
+- **Autonomous scan:** `gotiq scan` creates a fresh bounty/pro case from
+  targets, `--authorized-by`, budgets, deny rules and rules of engagement, then
+  runs the own loop. Modes `quick`, `standard` and `deep` set turns, request
+  and time budgets. Exit codes: 0 clean, 1 error, 2 finding at or above
+  `--fail-on`. Scan folders get `report.md`, `findings.json` and
+  `findings.sarif` artifacts.
+- **Docker sandbox:** `terminal` and `python_exec` run in a Kali image built
+  from the bundled Dockerfile. Read-only project mount by default, writable
+  only with `--workspace-write`, no host environment, memory/CPU/PID limits,
+  `no-new-privileges`, persistent shell working directory per session, removed
+  at the end of the run. `gotiq sandbox status|build` checks or builds the
+  image. `--no-sandbox` skips Docker.
+- **Optional browser:** Playwright Chromium behind the `[browser]` extra. Each
+  request is checked against the recorded scope and aborted when out of scope.
+  Snapshots, clicks, forms, keys, waits, evaluate, screenshots, history and
+  scroll. Screenshots stay under the run folder.
+- **Skill packs:** 12 original knowledge packs under `src/gotiq/data/skills/`
+  loaded by the own-loop `load_skill` tool; listed with `gotiq skills`.
+- **Read-only subagents:** `spawn_agent`, `wait_agent` and `list_agents`. Up to
+  8 children per run, 12 turns each, 4 tool calls per child turn, up to 5 skill
+  packs each. Children share the case, sandbox and browser, cannot edit the
+  case or spawn, and leave a JSONL transcript under the run folder.
+- **Traffic history and replay:** own-loop HTTP entries get request IDs
+  (`REQ-1`, `REQ-2`, ...). `http_history` filters traffic; `http_replay` repeats
+  a request with changes under the same scope, budget, approval and logging
+  checks.
+- **Scope-wide scan grants:** `active-tests` and `write-tests` approvals recorded
+  only by `gotiq scan --allow-active` / `--allow-write`; `write-tests` covers
+  active and write risks and also records `http-write`.
+- **Exports:** Markdown report, findings JSON, CSV and SARIF 2.1.0 through
+  `gotiq export`, the `Harness.export` API and scan artifacts.
+- **More providers:** `openai-compatible`, `openrouter` and `ollama` aliases,
+  provider-prefixed model ids, shared `GOTIQ_API_KEY` fallback and `fork()` for
+  subagents.
+- **More hosts:** installers for Cursor, Gemini CLI, GitHub Copilot, Windsurf
+  and the universal `.agents/skills` folder, plus a repo-level
+  `skills/gotiq/SKILL.md` for `npx skills add MantakaMahir/gotiq-harness`.
+- 114 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
+
+## What Gotiq is not
+
+- Not a scanner engine bundle. It does not ship SAST, dependency or network
+  scanning engines; the model uses recon and testing tools inside the sandbox.
 - Not a hosted service, dashboard, billing product or telemetry pipeline.
 - Not a claim that any tested system is safe. Coverage limits are reported, not
   hidden behind a "secure" label.
+- Not a virtual-machine isolation boundary. The Docker sandbox protects the own
+  loop's terminal and Python tools; host agents bring their own tools.
 - No accuracy, speed or benchmark claims until they are measured and published
   with the method.
 
 ## Roadmap
 
-### 0.2 Knowledge packs and loop endurance
+### 0.3 Context, resume and local range
 
-- Add short reference packs (OWASP categories, common frameworks, retest
-  patterns) loaded on demand by the own loop, in the spirit of Strix skills.
 - Context management for long own-loop runs: trim or summarize old tool results
-  while keeping the first task and recent turns.
+  while keeping the first task and recent turns. Subagent summaries are already
+  bounded, but the root transcript grows.
 - Resume or continue a recorded run from its transcript.
 - `gotiq init` reminder when `.gotiq/` is not ignored by the project's
   `.gitignore`.
-
-### 0.3 Local range and proof demo
-
 - Ship a small intentionally vulnerable local range (IDOR, auth bypass, SSRF,
   business logic) with an exploit and a sealed check for each hole.
-- End-to-end test: own loop starts from an authorised scope, proves a finding,
-  writes the report, applies or records a fix, and passes a property retest.
-- Export findings as JSON and SARIF 2.1.0 in addition to Markdown.
+- End-to-end test: `gotiq scan` starts from an authorised scope, proves a
+  finding, writes the report and passes a property retest.
 - Record real test evidence from this range in the repo.
 
 ### 0.4 Extensible tools and evaluation
 
 - Plugin API for host-provided tools with the same scope, approval and logging
   rules as `http_request`.
-- Optional sandboxed execution adapter (for example a container) so commands can
-  run with the same budget and approval checks.
+- Stream and step-limit control for subagents, plus optional child write access
+  granted by the root agent only inside a recorded approval.
+- Request/response diffing and search in the captured traffic log.
 - Evaluation harness: local lab plus public vulnerable apps or CTF-style
   targets, scoring proof rate, false-report rate, retest correctness and time to
   close. Publish the task set, model settings and raw runs.
@@ -123,6 +159,8 @@ loop drive the same record.
   details?
 - How often do host agents skip calling `gotiq_approve` unless the MCP tool
   error makes the requirement explicit?
+- How much does a read-only helper pool improve scan coverage per model turn
+  compared with a single loop?
 
 ## Success measures
 

@@ -161,6 +161,12 @@ harness cannot verify that a person approved, and an MCP agent can call
 | `H-1`, `H-2`, ... | An active or write test for that hypothesis. The approval stores a fingerprint of the hypothesis fields; editing any of them voids the approval. |
 | `fix` | Applying a fix (`fix.applied: true`). |
 | `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (`X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`), or a read-only request with a non-empty body through the own-loop `http_request` tool. |
+| `active-tests` | Scope-wide grant for any `active` hypothesis in this case. Recorded by `gotiq scan --allow-active`, or with `gotiq approve active-tests --reason "..." --by "Name"`. It does not cover `write` tests or `http-write`. |
+| `write-tests` | Scope-wide grant for any `active` or `write` hypothesis in this case. Recorded by `gotiq scan --allow-write`, which also records `http-write`. Only the authorising person should request it. |
+
+Per-hypothesis approvals are tied to the hypothesis fields. Scope-wide grants
+have no hypothesis fingerprint because the person who authorised the scan
+granted the risk class for the whole case. The own loop cannot add any approval.
 
 ## Worked example (CLI)
 
@@ -218,14 +224,16 @@ gotiq advance
 gotiq set retro '{"learned":"Ownership checks belong at the data fetch.","pattern":"IDOR on account-scoped endpoints"}'
 gotiq advance
 gotiq export --out gotiq-report.md
+gotiq export --out findings.sarif
 ```
 
 Add `--path <project>` to any command to work in another folder. Use
-`gotiq mode pro` to hide coaching text.
+`gotiq mode pro` to hide coaching text. `gotiq export` infers JSON, CSV or SARIF
+from the file extension or takes `--format md|json|csv|sarif`.
 
 ## Own-loop checks
 
-The own loop calls the same operations as tools. Two differences matter:
+The own loop calls the same operations as tools. These differences matter:
 
 - `gotiq_set` and `gotiq_add` refuse `scope` and `approvals`. The loop cannot
   record approvals or widen scope. The user fills scope with the CLI or the host
@@ -236,9 +244,47 @@ The own loop calls the same operations as tools. Two differences matter:
   rules on a normalized URL, enforces `max_requests` and `max_minutes`, requires
   an `http-write` approval for write-like calls (including method-override
   headers and bodies on read-only methods), checks `hypothesis_id` approval for
-  active or write hypotheses, does not follow redirects, and logs traffic to
-  `.gotiq/evidence/http.jsonl` including failures. The run pins its case id and
-  puts scope, rules, budget and open leads in the first message.
+  active or write hypotheses (honouring scope-wide `active-tests` and
+  `write-tests` grants), does not follow redirects, and logs traffic to
+  `.gotiq/evidence/http.jsonl` including failures. Each entry gets an id like
+  `REQ-1`; `http_history` lists traffic and `http_replay` repeats a request with
+  changes under the same checks. The run pins its case id and puts scope, rules,
+  budget, open leads, the skill index and the sandbox mode in the first message.
+- `terminal` and `python_exec` use the Docker sandbox. The project mounts at
+  `/workspace` read-only unless `--workspace-write` is passed. `--no-sandbox`
+  disables them.
+- `browser` uses the optional Playwright extra and blocks every request outside
+  the recorded scope.
+- `load_skill` loads one of the 12 built-in security packs. `gotiq skills list`
+  shows them.
+- `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers. They
+  share the case, sandbox and browser, cannot edit the case, and return a
+  summary for the root agent to record.
+
+## Autonomous scans
+
+`gotiq scan` builds a fresh bounty/pro case from the command line and runs the
+own loop on it:
+
+```bash
+gotiq scan --target https://staging.example.test --authorized-by "Your Name"
+gotiq scan --target-list scope.txt --authorized-by "Your Name" --mode quick --fail-on high
+gotiq scan --target https://staging.example.test --authorized-by "Your Name" --allow-active --deny https://staging.example.test/admin
+```
+
+- `--authorized-by` is required and is written to `scope.authorization` and
+  scope-wide approvals.
+- Modes: `quick` = 40 turns / 100 requests / 15 minutes; `standard` = 120 / 300
+  / 60 (default); `deep` = 300 / 800 / 240. Override with `--max-turns`,
+  `--max-requests`, `--max-minutes`.
+- `--allow-active` records `active-tests`. `--allow-write` records `write-tests`
+  and `http-write`.
+- `--instruction` adds operator guidance. `--rules` adds rules of engagement.
+- `--no-sandbox`, `--workspace-write` and `--no-agents` control the run.
+- Exit codes: 0 clean or below `--fail-on`, 1 error, 2 proven finding at or
+  above `--fail-on` (default `info`; `--fail-on none` disables).
+- Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`: `report.md`,
+  `findings.json`, `findings.sarif`.
 
 Example tasks:
 
@@ -246,4 +292,5 @@ Example tasks:
 gotiq run "Review the scope I filled and stop if anything is missing"
 gotiq run "Prove or resolve the open lead with read-only requests"
 gotiq run "Fill the report for the proven hypothesis and advance"
+gotiq run "Map the API and prove the strongest lead" --no-sandbox
 ```
