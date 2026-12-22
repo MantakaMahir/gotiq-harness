@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync --extra mcp --python ${{ matrix.python-version }}
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run mypy
+      - run: uv run pytest
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - run: uv build
+      - name: Install wheel and smoke test the CLI
+        run: |
+          uv venv /tmp/smoke --python 3.12
+          uv pip install --python /tmp/smoke/bin/python dist/gotiq-*.whl
+          /tmp/smoke/bin/gotiq --version
+          mkdir -p /tmp/smoke-project
+          /tmp/smoke/bin/gotiq init --path /tmp/smoke-project --name "Smoke"
+          /tmp/smoke/bin/gotiq next --path /tmp/smoke-project > /dev/null

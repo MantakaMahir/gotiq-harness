@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+dist/
+build/
+*.egg-info/
+
+# Local harness state inside a scanned project. Do not commit customer findings.
+.gotiq/
+
+# Local model credentials
+.env
+.env.*
+!.env.example
