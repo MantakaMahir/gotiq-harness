@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/MantakaMahir/gotiq-harness/security/advisories/new
+    about: Please report vulnerabilities privately. See SECURITY.md. Do not open a public issue.
+  - name: Question or idea
+    url: https://github.com/MantakaMahir/gotiq-harness/discussions
+    about: Ask a question or float an idea before filing an issue.
