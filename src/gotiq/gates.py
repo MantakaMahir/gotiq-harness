@@ -1,0 +1,651 @@
+"""Quality gates: the rules that make a case trustworthy.
+
+Each gate is a pure function of the case. The playbook names the gates for each
+stage; this module decides whether they pass.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from gotiq.errors import HarnessError
+from gotiq.playbook import stage_by_id
+from gotiq.secretscan import find_secret_patterns
+
+SEVERITIES = ("critical", "high", "medium", "low", "info")
+RISKS = ("read_only", "active", "write")
+HYPOTHESIS_STATUSES = ("open", "proven", "not_reproduced", "inconclusive", "dropped")
+TERMINAL_HYPOTHESIS_STATUSES = ("proven", "not_reproduced", "inconclusive", "dropped")
+RETEST_OUTCOMES = ("reproduced", "partially_reproduced", "not_reproduced", "inconclusive")
+
+
+@dataclass
+class CheckResult:
+    id: str
+    ok: bool
+    message: str
+    level: str = "blocker"  # "blocker" or "warn"
+
+
+@dataclass
+class GateResult:
+    stage: str
+    checks: list[CheckResult] = field(default_factory=list)
+
+    @property
+    def blockers(self) -> list[CheckResult]:
+        return [c for c in self.checks if not c.ok and c.level == "blocker"]
+
+    @property
+    def warnings(self) -> list[CheckResult]:
+        return [c for c in self.checks if not c.ok and c.level == "warn"]
+
+    @property
+    def passed(self) -> bool:
+        return not self.blockers
+
+    def check(self, gate_id: str) -> CheckResult | None:
+        for item in self.checks:
+            if item.id == gate_id:
+                return item
+        return None
+
+
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _has_text(value: Any) -> bool:
+    return bool(_text(value))
+
+
+def _nonempty_list(value: Any) -> bool:
+    return isinstance(value, list) and len(value) > 0
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _hypotheses(case: dict[str, Any]) -> list[dict[str, Any]]:
+    return [h for h in _list(case.get("hypotheses")) if isinstance(h, dict)]
+
+
+def _evidence_by_id(case: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(e.get("id")): e
+        for e in _list(case.get("evidence"))
+        if isinstance(e, dict) and e.get("id")
+    }
+
+
+def hypothesis_fingerprint(hyp: dict[str, Any]) -> str:
+    """Hash the fields a human approves. Any edit voids the approval."""
+    fields = ("id", "title", "bug_class", "target", "why", "impact", "test_plan", "risk")
+    payload = {key: hyp.get(key) for key in fields}
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def is_approved(case: dict[str, Any], scope: str) -> bool:
+    """True only when an approval matches the scope and the current hypothesis."""
+    hyps = {str(h.get("id")): h for h in _hypotheses(case)}
+    for approval in _list(case.get("approvals")):
+        if not isinstance(approval, dict):
+            continue
+        if (
+            str(approval.get("scope", "")) != scope
+            or str(approval.get("decision", "")).lower() != "approved"
+        ):
+            continue
+        if scope in ("fix", "http-write"):
+            return True
+        hyp = hyps.get(scope)
+        if hyp is not None and approval.get("hypothesis_fingerprint") == hypothesis_fingerprint(
+            hyp
+        ):
+            return True
+    return False
+
+
+_approved = is_approved
+
+
+# ---- scope ---------------------------------------------------------------
+
+
+def scope_authorization(case: dict[str, Any]) -> CheckResult:
+    scope = _dict(case.get("scope"))
+    ok = _has_text(scope.get("authorization"))
+    return CheckResult(
+        "scope.authorization",
+        ok,
+        "Authorisation is recorded."
+        if ok
+        else "Record who authorised the work, or state that this is your own lab or test range.",
+    )
+
+
+def scope_allow(case: dict[str, Any]) -> CheckResult:
+    allow = _dict(case.get("scope")).get("allow")
+    ok = isinstance(allow, list) and any(_has_text(item) for item in allow)
+    return CheckResult(
+        "scope.allow",
+        ok,
+        "In-scope targets are listed."
+        if ok
+        else "List at least one in-scope host, URL, path or repository in scope.allow.",
+    )
+
+
+def _positive_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def scope_budget(case: dict[str, Any]) -> CheckResult:
+    budget = _dict(_dict(case.get("scope")).get("budget"))
+    positive = any(
+        _positive_number(budget.get(key)) for key in ("max_requests", "max_minutes", "max_usd")
+    )
+    return CheckResult(
+        "scope.budget",
+        positive,
+        "A budget is set."
+        if positive
+        else "Set scope.budget with a positive max_requests, max_minutes or max_usd.",
+    )
+
+
+def scope_rules(case: dict[str, Any]) -> CheckResult:
+    rules = _dict(case.get("scope")).get("rules")
+    ok = isinstance(rules, list) and bool(rules) and all(_has_text(rule) for rule in rules)
+    return CheckResult(
+        "scope.rules",
+        ok,
+        "Rules of engagement are written."
+        if ok
+        else "Write at least one rule of engagement in scope.rules, such as read-only payloads only.",
+    )
+
+
+# ---- map -----------------------------------------------------------------
+
+
+def map_assets(case: dict[str, Any]) -> CheckResult:
+    ok = _nonempty_list(_dict(case.get("map")).get("assets"))
+    return CheckResult(
+        "map.assets",
+        ok,
+        "Assets are listed." if ok else "List the assets you will test in map.assets.",
+    )
+
+
+def map_entrypoints(case: dict[str, Any]) -> CheckResult:
+    ok = _nonempty_list(_dict(case.get("map")).get("entrypoints"))
+    return CheckResult(
+        "map.entrypoints",
+        ok,
+        "Entry points are listed." if ok else "List reachable entry points in map.entrypoints.",
+    )
+
+
+def map_trust_boundaries(case: dict[str, Any]) -> CheckResult:
+    ok = _nonempty_list(_dict(case.get("map")).get("trust_boundaries"))
+    return CheckResult(
+        "map.trust_boundaries",
+        ok,
+        "Trust boundaries are marked."
+        if ok
+        else "Mark at least one trust boundary in map.trust_boundaries.",
+    )
+
+
+# ---- pick ----------------------------------------------------------------
+
+
+def pick_hypotheses(case: dict[str, Any]) -> CheckResult:
+    ok = len(_hypotheses(case)) > 0
+    return CheckResult(
+        "pick.hypotheses",
+        ok,
+        f"{len(_hypotheses(case))} hypothesis item(s) recorded."
+        if ok
+        else "Add at least one hypothesis.",
+    )
+
+
+def pick_complete(case: dict[str, Any]) -> CheckResult:
+    hyps = _hypotheses(case)
+    if not hyps:
+        return CheckResult("pick.complete", False, "Add a hypothesis first.")
+    required = ("title", "bug_class", "target", "why", "impact", "test_plan", "risk")
+    problems: list[str] = []
+    for i, hyp in enumerate(hyps, 1):
+        label = str(hyp.get("id") or f"hypothesis {i}")
+        missing = [key for key in required if not _has_text(hyp.get(key))]
+        if missing:
+            problems.append(f"{label} missing {', '.join(missing)}")
+        risk = _text(hyp.get("risk"))
+        if risk and risk not in RISKS:
+            problems.append(f"{label} risk must be one of {', '.join(RISKS)}")
+        status = _text(hyp.get("status")) or "open"
+        if status not in HYPOTHESIS_STATUSES:
+            problems.append(f"{label} status must be one of {', '.join(HYPOTHESIS_STATUSES)}")
+    if problems:
+        return CheckResult("pick.complete", False, "; ".join(problems))
+    return CheckResult("pick.complete", True, "All hypotheses are complete.")
+
+
+def pick_approval(case: dict[str, Any]) -> CheckResult:
+    missing: list[str] = []
+    for hyp in _hypotheses(case):
+        # A lead that was dropped was never run, so it needs no approval.
+        if _text(hyp.get("risk")) in ("active", "write") and _text(hyp.get("status")) != "dropped":
+            hid = str(hyp.get("id", "?"))
+            if not _approved(case, hid):
+                missing.append(hid)
+    if missing:
+        return CheckResult(
+            "pick.approval",
+            False,
+            "Active or write tests need recorded approval in approvals with scope = hypothesis id and "
+            f"decision = 'approved': {', '.join(missing)}",
+        )
+    return CheckResult(
+        "pick.approval", True, "Active and write tests are approved or none are planned."
+    )
+
+
+# ---- prove ---------------------------------------------------------------
+
+
+def prove_proven(case: dict[str, Any]) -> CheckResult:
+    hyps = _hypotheses(case)
+    proven = [h for h in hyps if _text(h.get("status")) == "proven"]
+    if proven:
+        return CheckResult("prove.proven", True, f"{len(proven)} hypothesis proven.")
+    if hyps and all(_text(h.get("status")) in TERMINAL_HYPOTHESIS_STATUSES for h in hyps):
+        return CheckResult(
+            "prove.proven",
+            False,
+            "No hypothesis is proven. Record the honest result and run `gotiq close --reason ...`.",
+        )
+    return CheckResult(
+        "prove.proven",
+        False,
+        "No hypothesis is proven yet. Prove one, or close the case if every lead is ruled out.",
+    )
+
+
+def prove_evidence(case: dict[str, Any]) -> CheckResult:
+    by_id = _evidence_by_id(case)
+    problems: list[str] = []
+    for hyp in _hypotheses(case):
+        if _text(hyp.get("status")) != "proven":
+            continue
+        hid = str(hyp.get("id", "?"))
+        if not _has_text(hyp.get("proof")):
+            problems.append(f"{hid} has no proof sentence")
+        ids = hyp.get("evidence_ids")
+        if not isinstance(ids, list) or not ids:
+            problems.append(f"{hid} has no evidence_ids")
+            continue
+        for eid in ids:
+            if str(eid) not in by_id:
+                problems.append(f"{hid} points to missing evidence {eid}")
+    if problems:
+        return CheckResult("prove.evidence", False, "; ".join(problems))
+    return CheckResult(
+        "prove.evidence", True, "Every proven hypothesis has a proof and linked evidence."
+    )
+
+
+def prove_evidence_summary(case: dict[str, Any]) -> CheckResult:
+    by_id = _evidence_by_id(case)
+    missing: set[str] = set()
+    for hyp in _hypotheses(case):
+        if _text(hyp.get("status")) != "proven":
+            continue
+        for eid in _list(hyp.get("evidence_ids")):
+            item = by_id.get(str(eid))
+            if item is not None and not _has_text(item.get("summary")):
+                missing.add(str(eid))
+    if missing:
+        return CheckResult(
+            "prove.evidence_summary",
+            False,
+            f"Evidence needs a short summary: {', '.join(sorted(missing))}",
+        )
+    return CheckResult("prove.evidence_summary", True, "Linked evidence has summaries.")
+
+
+def prove_approval(case: dict[str, Any]) -> CheckResult:
+    missing: list[str] = []
+    for hyp in _hypotheses(case):
+        if _text(hyp.get("status")) == "proven" and _text(hyp.get("risk")) in ("active", "write"):
+            hid = str(hyp.get("id", "?"))
+            if not _approved(case, hid):
+                missing.append(hid)
+    if missing:
+        return CheckResult(
+            "prove.approval",
+            False,
+            f"Proven active or write tests need recorded approval: {', '.join(missing)}",
+        )
+    return CheckResult(
+        "prove.approval", True, "Proven active and write tests are approved or none exist."
+    )
+
+
+def prove_open_leads(case: dict[str, Any]) -> CheckResult:
+    open_ids = [
+        str(h.get("id", "?")) for h in _hypotheses(case) if _text(h.get("status")) in ("open", "")
+    ]
+    if open_ids:
+        return CheckResult(
+            "prove.open_leads",
+            False,
+            f"Open hypotheses remain: {', '.join(open_ids)}. Mark them proven, not_reproduced, inconclusive or dropped.",
+            level="warn",
+        )
+    return CheckResult("prove.open_leads", True, "No hypotheses are left open.")
+
+
+# ---- report --------------------------------------------------------------
+
+
+def report_fields(case: dict[str, Any]) -> CheckResult:
+    report = _dict(case.get("report"))
+    problems: list[str] = []
+    if not _has_text(report.get("title")):
+        problems.append("title")
+    severity = _text(report.get("severity"))
+    if severity not in SEVERITIES:
+        problems.append(f"severity (one of {', '.join(SEVERITIES)})")
+    for key in ("summary", "impact", "fix", "verification"):
+        if not _has_text(report.get(key)):
+            problems.append(key)
+    steps = report.get("steps")
+    if not (isinstance(steps, list) and steps and all(_has_text(step) for step in steps)):
+        problems.append("steps (a non-empty list)")
+    if problems:
+        return CheckResult("report.fields", False, "Report is missing: " + ", ".join(problems))
+    texts = [
+        str(report.get(key) or "") for key in ("title", "summary", "impact", "fix", "verification")
+    ]
+    if isinstance(steps, list):
+        texts += [str(step) for step in steps]
+    root_cause = report.get("root_cause")
+    if root_cause:
+        texts.append(str(root_cause))
+    found = sorted({name for text in texts for name in find_secret_patterns(text)})
+    if found:
+        return CheckResult(
+            "report.fields",
+            False,
+            "Report text looks like it contains a secret ("
+            + ", ".join(found)
+            + "). Remove it first.",
+        )
+    return CheckResult("report.fields", True, "Report fields are complete.")
+
+
+def report_hypothesis(case: dict[str, Any]) -> CheckResult:
+    report = _dict(case.get("report"))
+    hid = _text(report.get("hypothesis_id"))
+    if not hid:
+        return CheckResult(
+            "report.hypothesis", False, "Set report.hypothesis_id to the proven hypothesis id."
+        )
+    for hyp in _hypotheses(case):
+        if str(hyp.get("id")) == hid:
+            if _text(hyp.get("status")) != "proven":
+                return CheckResult("report.hypothesis", False, f"{hid} is not marked proven.")
+            return CheckResult(
+                "report.hypothesis", True, f"Report points to proven hypothesis {hid}."
+            )
+    return CheckResult("report.hypothesis", False, f"report.hypothesis_id {hid!r} does not exist.")
+
+
+def report_evidence(case: dict[str, Any]) -> CheckResult:
+    report = _dict(case.get("report"))
+    by_id = _evidence_by_id(case)
+    ids = report.get("evidence_ids")
+    if not isinstance(ids, list) or not ids:
+        return CheckResult(
+            "report.evidence",
+            False,
+            "Set report.evidence_ids to the evidence that proves the finding.",
+        )
+    problems: list[str] = []
+    report_ids = [str(eid) for eid in ids]
+    for eid in report_ids:
+        item = by_id.get(eid)
+        if item is None:
+            problems.append(f"{eid} does not exist")
+        else:
+            if item.get("redacted") is not True:
+                problems.append(f"{eid} is not marked redacted")
+            found = find_secret_patterns(
+                f"{item.get('summary') or ''}\n{item.get('reference') or ''}"
+            )
+            if found:
+                problems.append(f"{eid} still looks like it contains a secret ({', '.join(found)})")
+    hid = _text(report.get("hypothesis_id"))
+    hyp = next((h for h in _hypotheses(case) if str(h.get("id")) == hid), None)
+    if hyp is not None:
+        hyp_ids = [str(eid) for eid in _list(hyp.get("evidence_ids"))]
+        extra = [eid for eid in report_ids if eid not in hyp_ids]
+        missing = [eid for eid in hyp_ids if eid not in report_ids]
+        if extra:
+            problems.append(f"{', '.join(extra)} not linked to {hid}")
+        if missing:
+            problems.append(f"{', '.join(missing)} on {hid} missing from the report")
+    if problems:
+        return CheckResult(
+            "report.evidence",
+            False,
+            "Report evidence problem: "
+            + "; ".join(problems)
+            + ". Link redacted evidence to the reported hypothesis and cite it.",
+        )
+    return CheckResult("report.evidence", True, "Report evidence is linked and marked redacted.")
+
+
+def report_private(case: dict[str, Any]) -> CheckResult:
+    report = _dict(case.get("report"))
+    ok = report.get("private") is True
+    return CheckResult(
+        "report.private",
+        ok,
+        "Report is private."
+        if ok
+        else "Keep report.private true until the owner approves disclosure.",
+    )
+
+
+# ---- fix -----------------------------------------------------------------
+
+
+def fix_proposal(case: dict[str, Any]) -> CheckResult:
+    fix = _dict(case.get("fix"))
+    missing = [key for key in ("proposal", "owner") if not _has_text(fix.get(key))]
+    if missing:
+        return CheckResult(
+            "fix.proposal", False, "Set fix.proposal and fix.owner: missing " + ", ".join(missing)
+        )
+    return CheckResult("fix.proposal", True, "Fix proposal and owner are recorded.")
+
+
+def fix_approval(case: dict[str, Any]) -> CheckResult:
+    fix = _dict(case.get("fix"))
+    applied = fix.get("applied", False)
+    if not isinstance(applied, bool):
+        return CheckResult("fix.approval", False, "fix.applied must be true or false.")
+    if applied is True and not _approved(case, "fix"):
+        return CheckResult(
+            "fix.approval",
+            False,
+            "A fix is marked applied. Record approval in approvals with scope = 'fix' and decision = 'approved'.",
+        )
+    return CheckResult(
+        "fix.approval", True, "Check fix.applied is true only with recorded approval."
+    )
+
+
+# ---- retest --------------------------------------------------------------
+
+
+def _retest_bool(retest: dict[str, Any], key: str) -> bool | None:
+    value = retest.get(key)
+    return value if isinstance(value, bool) else None
+
+
+def retest_fields(case: dict[str, Any]) -> CheckResult:
+    retest = _dict(case.get("retest"))
+    by_id = _evidence_by_id(case)
+    problems: list[str] = []
+    if not _has_text(retest.get("security_property")):
+        problems.append("security_property")
+    if not _has_text(retest.get("revision")):
+        problems.append("revision")
+    outcome = _text(retest.get("outcome"))
+    if outcome not in RETEST_OUTCOMES:
+        problems.append(f"outcome (one of {', '.join(RETEST_OUTCOMES)})")
+    if _retest_bool(retest, "poc_passed") is None:
+        problems.append("poc_passed (true or false)")
+    if _retest_bool(retest, "property_passed") is None:
+        problems.append("property_passed (true or false)")
+    ids = retest.get("evidence_ids")
+    if not isinstance(ids, list) or not ids:
+        problems.append("evidence_ids")
+    else:
+        for eid in ids:
+            if str(eid) not in by_id:
+                problems.append(f"missing evidence {eid}")
+        report = _dict(case.get("report"))
+        report_ids = {str(eid) for eid in _list(report.get("evidence_ids"))}
+        if report_ids and all(str(eid) in report_ids for eid in ids):
+            problems.append(
+                "evidence_ids needs fresh evidence recorded for the retest, not only the original report evidence"
+            )
+    if problems:
+        return CheckResult("retest.fields", False, "Retest is missing: " + ", ".join(problems))
+    return CheckResult("retest.fields", True, "Retest fields are complete.")
+
+
+def retest_consistency(case: dict[str, Any]) -> CheckResult:
+    retest = _dict(case.get("retest"))
+    outcome = _text(retest.get("outcome"))
+    poc = _retest_bool(retest, "poc_passed")
+    prop = _retest_bool(retest, "property_passed")
+    if not outcome or poc is None or prop is None:
+        return CheckResult(
+            "retest.consistency", False, "Fill the retest outcome and both boolean results first."
+        )
+    if outcome == "not_reproduced" and not (poc is False and prop is True):
+        return CheckResult(
+            "retest.consistency",
+            False,
+            "not_reproduced counts only when the old proof of concept fails (poc_passed false) and the security "
+            "property passes (property_passed true). A broken payload is not proof of a fix.",
+        )
+    if outcome == "partially_reproduced" and not (poc is False and prop is False):
+        return CheckResult(
+            "retest.consistency",
+            False,
+            "partially_reproduced means the old proof of concept failed but the security property still fails.",
+        )
+    if outcome == "reproduced" and poc is not True:
+        return CheckResult("retest.consistency", False, "reproduced requires poc_passed true.")
+    return CheckResult(
+        "retest.consistency", True, f"Outcome {outcome} matches the recorded results."
+    )
+
+
+def retest_weak_property(case: dict[str, Any]) -> CheckResult:
+    retest = _dict(case.get("retest"))
+    poc = _retest_bool(retest, "poc_passed")
+    prop = _retest_bool(retest, "property_passed")
+    if poc is True and prop is True:
+        return CheckResult(
+            "retest.weak_property",
+            False,
+            "The old proof of concept still works while property_passed is true. Recheck the property definition.",
+            level="warn",
+        )
+    return CheckResult(
+        "retest.weak_property", True, "The property check does not contradict the PoC result."
+    )
+
+
+# ---- retro ---------------------------------------------------------------
+
+
+def retro_learned(case: dict[str, Any]) -> CheckResult:
+    ok = _has_text(_dict(case.get("retro")).get("learned"))
+    return CheckResult(
+        "retro.learned",
+        ok,
+        "Learning note recorded." if ok else "Write what you learned in retro.learned.",
+    )
+
+
+def retro_pattern(case: dict[str, Any]) -> CheckResult:
+    ok = _has_text(_dict(case.get("retro")).get("pattern"))
+    return CheckResult(
+        "retro.pattern",
+        ok,
+        "Reusable pattern recorded." if ok else "Add a reusable pattern in retro.pattern.",
+        level="warn",
+    )
+
+
+CHECKERS: dict[str, Callable[[dict[str, Any]], CheckResult]] = {
+    "scope.authorization": scope_authorization,
+    "scope.allow": scope_allow,
+    "scope.budget": scope_budget,
+    "scope.rules": scope_rules,
+    "map.assets": map_assets,
+    "map.entrypoints": map_entrypoints,
+    "map.trust_boundaries": map_trust_boundaries,
+    "pick.hypotheses": pick_hypotheses,
+    "pick.complete": pick_complete,
+    "pick.approval": pick_approval,
+    "prove.proven": prove_proven,
+    "prove.evidence": prove_evidence,
+    "prove.evidence_summary": prove_evidence_summary,
+    "prove.approval": prove_approval,
+    "prove.open_leads": prove_open_leads,
+    "report.fields": report_fields,
+    "report.hypothesis": report_hypothesis,
+    "report.evidence": report_evidence,
+    "report.private": report_private,
+    "fix.proposal": fix_proposal,
+    "fix.approval": fix_approval,
+    "retest.fields": retest_fields,
+    "retest.consistency": retest_consistency,
+    "retest.weak_property": retest_weak_property,
+    "retro.learned": retro_learned,
+    "retro.pattern": retro_pattern,
+}
+
+
+def evaluate_stage(case: dict[str, Any]) -> GateResult:
+    stage = stage_by_id(str(case.get("stage", "scope")))
+    result = GateResult(stage=stage["id"])
+    for gate in stage.get("gates", []):
+        gate_id = gate["id"]
+        checker = CHECKERS.get(gate_id)
+        if checker is None:
+            raise HarnessError(f"playbook names gate {gate_id!r} but no checker exists")
+        result.checks.append(checker(case))
+    return result

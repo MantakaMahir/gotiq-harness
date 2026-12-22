@@ -1,0 +1,465 @@
+"""Command line for Gotiq."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+from gotiq import __version__
+from gotiq.coach import render_case_list
+from gotiq.errors import HarnessError
+from gotiq.install import HOSTS, install
+from gotiq.loop import run_loop
+from gotiq.playbook import VALID_MODES, VALID_TRACKS, stage_ids
+from gotiq.providers import resolve_provider
+from gotiq.service import Harness
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_USAGE = 2
+
+
+def _add_path(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--path", "-p", default=".", help="project folder (default: current folder)"
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="gotiq",
+        description="Gotiq: the open security harness for any AI agent.",
+    )
+    parser.add_argument("--version", action="version", version=f"gotiq {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="set up Gotiq and create the first case")
+    _add_path(p)
+    p.add_argument("--name", help="case title (default: project folder name)")
+    p.add_argument("--track", choices=VALID_TRACKS, default="engineer")
+    p.add_argument("--mode", choices=VALID_MODES, default="guided")
+
+    p = sub.add_parser("new", help="create another case and make it active")
+    _add_path(p)
+    p.add_argument("--title", help="case title")
+    p.add_argument("--track", choices=VALID_TRACKS, default=None)
+    p.add_argument("--mode", choices=VALID_MODES, default=None)
+
+    p = sub.add_parser("cases", help="list cases in this project")
+    _add_path(p)
+
+    p = sub.add_parser("use", help="make one case active")
+    _add_path(p)
+    p.add_argument("case_id")
+
+    p = sub.add_parser("status", help="show case, stage, gate and blockers")
+    _add_path(p)
+
+    p = sub.add_parser("case", help="print the active case as JSON (scope, rules, hypotheses)")
+    _add_path(p)
+
+    p = sub.add_parser("next", help="show the checklist and coaching for the current stage")
+    _add_path(p)
+
+    p = sub.add_parser("explain", help="explain any stage")
+    _add_path(p)
+    p.add_argument("stage", choices=stage_ids())
+
+    p = sub.add_parser("check", help="check the current gate (exit 1 when blocked)")
+    _add_path(p)
+
+    p = sub.add_parser("set", help="set a case field (value is JSON or text)")
+    _add_path(p)
+    p.add_argument("field")
+    p.add_argument("value")
+
+    p = sub.add_parser("add", help="append an item to a case list (item is JSON or text)")
+    _add_path(p)
+    p.add_argument("list_field")
+    p.add_argument("item")
+
+    hyp = sub.add_parser("hypothesis", help="manage hypotheses")
+    hyp_sub = hyp.add_subparsers(dest="hyp_command", required=True)
+    p = hyp_sub.add_parser("add", help="add a hypothesis")
+    _add_path(p)
+    p.add_argument("--title", required=True)
+    p.add_argument("--bug-class", required=True)
+    p.add_argument("--target", required=True)
+    p.add_argument("--why", required=True)
+    p.add_argument("--impact", required=True)
+    p.add_argument("--test-plan", required=True)
+    p.add_argument("--risk", choices=["read_only", "active", "write"], default="read_only")
+
+    ev = sub.add_parser("evidence", help="manage evidence")
+    ev_sub = ev.add_subparsers(dest="ev_command", required=True)
+    p = ev_sub.add_parser("add", help="add evidence")
+    _add_path(p)
+    p.add_argument("--kind", required=True, help="request, response, code, log or other")
+    p.add_argument("--summary", required=True)
+    p.add_argument("--reference", default="", help="file:line, URL or path")
+    p.add_argument("--hypothesis", default="", help="hypothesis id to link, for example H-1")
+    p.add_argument("--redacted", action="store_true", help="set only after secrets are removed")
+
+    p = sub.add_parser("prove", help="mark a hypothesis proven with proof and evidence ids")
+    _add_path(p)
+    p.add_argument("hypothesis_id")
+    p.add_argument("--proof", required=True)
+    p.add_argument(
+        "--evidence", required=True, help="comma-separated evidence ids, for example E-1,E-2"
+    )
+
+    p = sub.add_parser("resolve", help="resolve a lead without proof")
+    _add_path(p)
+    p.add_argument("hypothesis_id")
+    p.add_argument("--status", choices=["not_reproduced", "inconclusive", "dropped"], required=True)
+    p.add_argument("--note", default="")
+
+    p = sub.add_parser(
+        "approve", help="record a person's approval for a hypothesis, fix or http-write"
+    )
+    _add_path(p)
+    p.add_argument("scope")
+    p.add_argument("--reason", required=True)
+    p.add_argument("--by", required=True, help="who approved it (a person's name)")
+
+    p = sub.add_parser("mode", help="switch between guided and pro mode")
+    _add_path(p)
+    p.add_argument("mode", choices=VALID_MODES)
+
+    p = sub.add_parser("advance", help="move to the next stage when the gate passes")
+    _add_path(p)
+    p.add_argument(
+        "--skip", default="", help="reason to skip the current stage (optional stages only)"
+    )
+
+    p = sub.add_parser("close", help="close the case with an honest reason")
+    _add_path(p)
+    p.add_argument("--reason", required=True)
+
+    p = sub.add_parser("report", help="print the Markdown report")
+    _add_path(p)
+
+    p = sub.add_parser("export", help="write the Markdown report to a file")
+    _add_path(p)
+    p.add_argument("--out", default="gotiq-report.md")
+
+    p = sub.add_parser("run", help="run Gotiq's own agent loop on the active case")
+    _add_path(p)
+    p.add_argument(
+        "task", nargs="?", default="", help="task for the agent (default: continue the active case)"
+    )
+    p.add_argument("--provider", choices=["anthropic", "openai"], default=None)
+    p.add_argument("--model", default=None, help="model name (or set GOTIQ_MODEL)")
+    p.add_argument("--max-turns", type=int, default=20, help="maximum model turns (default: 20)")
+    p.add_argument("--quiet", action="store_true", help="do not print the tool trace to stderr")
+
+    p = sub.add_parser("runs", help="list agent-loop runs recorded in this project")
+    _add_path(p)
+
+    p = sub.add_parser("install", help="connect Gotiq to Claude Code, OpenCode and/or Codex")
+    _add_path(p)
+    p.add_argument("hosts", nargs="+", choices=[*HOSTS, "all"])
+
+    p = sub.add_parser("mcp", help="run the MCP server (used by coding agents)")
+    p.add_argument("path", nargs="?", default=".", help="project folder (default: current folder)")
+
+    sub.add_parser("version", help="print the version")
+    return parser
+
+
+def _harness(args: argparse.Namespace) -> Harness:
+    return Harness(getattr(args, "path", "."))
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    case = harness.init(name=args.name, track=args.track, mode=args.mode)
+    print(f"Created {case['id']} ({args.track}, {args.mode}) in {harness.store.state_dir}")
+    print("Next: gotiq next")
+    return EXIT_OK
+
+
+def _cmd_new(args: argparse.Namespace) -> int:
+    case = _harness(args).new_case(title=args.title, track=args.track, mode=args.mode)
+    print(f"Created and activated {case['id']} ({case['track']}, {case['mode']})")
+    print("Next: gotiq next")
+    return EXIT_OK
+
+
+def _cmd_cases(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    try:
+        active = harness.store.active_case_id()
+    except HarnessError:
+        active = None
+    print(render_case_list(harness.list_cases(), active))
+    broken = harness.store.broken_case_files()
+    if broken:
+        print("Broken case files (skipped): " + ", ".join(broken), file=sys.stderr)
+    return EXIT_OK
+
+
+def _cmd_use(args: argparse.Namespace) -> int:
+    _harness(args).use_case(args.case_id)
+    print(f"Active case: {args.case_id}")
+    return EXIT_OK
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    print(_harness(args).status_text())
+    return EXIT_OK
+
+
+def _cmd_case(args: argparse.Namespace) -> int:
+    print(json.dumps(_harness(args).case(), indent=2, ensure_ascii=False))
+    return EXIT_OK
+
+
+def _cmd_next(args: argparse.Namespace) -> int:
+    print(_harness(args).next_text())
+    return EXIT_OK
+
+
+def _cmd_explain(args: argparse.Namespace) -> int:
+    print(_harness(args).explain(args.stage))
+    return EXIT_OK
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    gate = harness.gate()
+    print(harness.status_text())
+    return EXIT_OK if gate.passed else EXIT_ERROR
+
+
+def _cmd_set(args: argparse.Namespace) -> int:
+    print(_harness(args).set_field(args.field, args.value))
+    return EXIT_OK
+
+
+def _cmd_add(args: argparse.Namespace) -> int:
+    print(_harness(args).add_item(args.list_field, args.item))
+    return EXIT_OK
+
+
+def _cmd_hypothesis_add(args: argparse.Namespace) -> int:
+    print(
+        _harness(args).add_hypothesis(
+            title=args.title,
+            bug_class=args.bug_class,
+            target=args.target,
+            why=args.why,
+            impact=args.impact,
+            test_plan=args.test_plan,
+            risk=args.risk,
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_evidence_add(args: argparse.Namespace) -> int:
+    print(
+        _harness(args).add_evidence(
+            kind=args.kind,
+            summary=args.summary,
+            reference=args.reference,
+            hypothesis_id=args.hypothesis,
+            redacted=args.redacted,
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_prove(args: argparse.Namespace) -> int:
+    print(_harness(args).prove_hypothesis(args.hypothesis_id, args.proof, args.evidence))
+    return EXIT_OK
+
+
+def _cmd_resolve(args: argparse.Namespace) -> int:
+    print(_harness(args).resolve_hypothesis(args.hypothesis_id, args.status, args.note))
+    return EXIT_OK
+
+
+def _cmd_approve(args: argparse.Namespace) -> int:
+    print(_harness(args).approve(args.scope, args.reason, args.by))
+    return EXIT_OK
+
+
+def _cmd_mode(args: argparse.Namespace) -> int:
+    print(_harness(args).set_mode(args.mode))
+    return EXIT_OK
+
+
+def _cmd_advance(args: argparse.Namespace) -> int:
+    print(_harness(args).advance(skip=args.skip))
+    return EXIT_OK
+
+
+def _cmd_close(args: argparse.Namespace) -> int:
+    print(_harness(args).close(args.reason))
+    return EXIT_OK
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    print(_harness(args).report_markdown())
+    return EXIT_OK
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    target = _harness(args).export(args.out)
+    print(f"Wrote {target}")
+    return EXIT_OK
+
+
+def _brief_event(value: object, limit: int = 100) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    if not harness.is_initialized():
+        raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
+    provider = resolve_provider(provider=args.provider, model=args.model)
+
+    def on_event(kind: str, *payload: object) -> None:
+        if args.quiet or kind != "tool":
+            return
+        name, arguments, output, is_error = payload
+        mark = "ERROR" if is_error else "ok"
+        print(
+            f"  -> {name}({_brief_event(arguments, 80)}) [{mark}] {_brief_event(output, 120)}",
+            file=sys.stderr,
+        )
+
+    result = run_loop(harness, provider, args.task, max_turns=args.max_turns, on_event=on_event)
+    if result.final_text:
+        print(result.final_text)
+    print(
+        f"[Gotiq loop] run={result.run_id} stage={result.stage} status={result.status} "
+        f"turns={result.turns} tool_calls={result.tool_calls}",
+        file=sys.stderr,
+    )
+    if result.transcript_path:
+        print(f"[Gotiq loop] transcript: {result.transcript_path}", file=sys.stderr)
+    if result.stop_reason in ("max_tokens", "length"):
+        print(
+            "[Gotiq loop] the model response hit its output limit and may be cut off. Rerun to continue.",
+            file=sys.stderr,
+        )
+    if result.skipped_calls:
+        print(
+            f"[Gotiq loop] {result.skipped_calls} extra tool call(s) were skipped by the limit.",
+            file=sys.stderr,
+        )
+    return EXIT_OK
+
+
+def _cmd_runs(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    runs = harness.store.list_run_summaries()
+    if not runs:
+        print('No agent-loop runs yet. Run `gotiq run "..."`.')
+        return EXIT_OK
+    for run in runs:
+        print(
+            f"{run.get('id', '?')}  [{run.get('status', '?')}]  stage {run.get('stage', '?')}  "
+            f"model={run.get('model', '?')}  turns={run.get('turns', '?')}  "
+            f"{run.get('task', '')[:80]}"
+        )
+    return EXIT_OK
+
+
+def _cmd_install(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    if not harness.is_initialized():
+        case = harness.init()
+        print(
+            f"Initialised {case['id']} (engineer, guided). Change track with `gotiq new` if needed."
+        )
+    hosts = list(HOSTS) if "all" in args.hosts else list(dict.fromkeys(args.hosts))
+    for line in install(harness.store.root, hosts):
+        print(line)
+    print("Restart the assistant. Project-scoped MCP servers may need approval the first time.")
+    return EXIT_OK
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    try:
+        from gotiq.mcp_server import build_server
+    except ImportError as exc:
+        raise HarnessError(
+            'the MCP server needs one more package: install the mcp extra, for example `uv tool install ".[mcp]"` in the Gotiq repo'
+        ) from exc
+    try:
+        server = build_server(Path(args.path))
+    except ImportError as exc:
+        raise HarnessError(
+            'the MCP server needs one more package: install the mcp extra, for example `uv tool install ".[mcp]"` in the Gotiq repo'
+        ) from exc
+    server.run()
+    return EXIT_OK
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(encoding="utf-8", errors="replace")
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    handler: Callable[[argparse.Namespace], int] | None
+    handlers = {
+        "init": _cmd_init,
+        "new": _cmd_new,
+        "cases": _cmd_cases,
+        "use": _cmd_use,
+        "status": _cmd_status,
+        "case": _cmd_case,
+        "next": _cmd_next,
+        "explain": _cmd_explain,
+        "check": _cmd_check,
+        "set": _cmd_set,
+        "add": _cmd_add,
+        "prove": _cmd_prove,
+        "resolve": _cmd_resolve,
+        "approve": _cmd_approve,
+        "mode": _cmd_mode,
+        "advance": _cmd_advance,
+        "close": _cmd_close,
+        "report": _cmd_report,
+        "export": _cmd_export,
+        "run": _cmd_run,
+        "runs": _cmd_runs,
+        "install": _cmd_install,
+        "mcp": _cmd_mcp,
+    }
+    if args.command == "hypothesis":
+        handler = _cmd_hypothesis_add
+    elif args.command == "evidence":
+        handler = _cmd_evidence_add
+    elif args.command == "version":
+        print(f"gotiq {__version__}")
+        return EXIT_OK
+    else:
+        handler = handlers.get(args.command)
+    if handler is None:
+        parser.print_help()
+        return EXIT_USAGE
+    try:
+        return handler(args)
+    except (HarnessError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

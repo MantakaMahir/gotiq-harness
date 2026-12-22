@@ -1,0 +1,252 @@
+{
+  "version": "0.1.0",
+  "title": "The Gotiq harness playbook",
+  "summary": "The method a careful security engineer follows, written as stages with gates. A stage is done only when its gate passes.",
+  "tracks": {
+    "engineer": "Test and fix your own software. The full case ends with a verified fix.",
+    "bounty": "Test a target in a bug bounty program or a lab. The case ends with a private report and a lesson."
+  },
+  "modes": {
+    "guided": "Shows why each step matters, common mistakes and what a top engineer would do.",
+    "pro": "Shows only the checklist and the gate. Less reading, same standard."
+  },
+  "stages": [
+    {
+      "id": "scope",
+      "number": 1,
+      "title": "Scope and rules",
+      "purpose": "Know who authorised the work, what is in scope, and when to stop.",
+      "required_for": ["engineer", "bounty"],
+      "optional_for": [],
+      "checklist": [
+        "Record the written permission, or mark this as your own lab or test range.",
+        "List the hosts, URLs, paths or repositories that are in scope.",
+        "List what is out of scope.",
+        "Set a request, time or token budget.",
+        "Write the rules you will follow, such as read-only payloads."
+      ],
+      "gates": [
+        {"id": "scope.authorization", "label": "Written permission or self-owned lab is recorded"},
+        {"id": "scope.allow", "label": "In-scope targets are listed"},
+        {"id": "scope.budget", "label": "A request, time or cost budget is set"},
+        {"id": "scope.rules", "label": "Rules of engagement are written"}
+      ],
+      "coach": {
+        "why": "Every top engineer starts here. Permission and scope protect the target, the user and the tester. A great test outside scope is still a breach.",
+        "habit": "Write the stop rule before you touch the target. If a test needs a write, a delete or a host outside scope, stop and ask.",
+        "mistakes": [
+          "Starting on the target before writing scope.",
+          "Leaving 'where do I stop' to memory.",
+          "Assuming a friend's permission covers a shared host."
+        ]
+      },
+      "pro": "Confirm authorisation, scope, budget and rules. Then move."
+    },
+    {
+      "id": "map",
+      "number": 2,
+      "title": "Map the system",
+      "purpose": "Build a map of the system before you test it.",
+      "required_for": ["engineer", "bounty"],
+      "optional_for": [],
+      "checklist": [
+        "List the main assets: apps, APIs, repos, agents, data stores.",
+        "List entry points a user or an attacker can reach.",
+        "Mark trust boundaries: where data or control crosses a trust level.",
+        "Write a short summary of how the system works."
+      ],
+      "gates": [
+        {"id": "map.assets", "label": "At least one asset is listed"},
+        {"id": "map.entrypoints", "label": "At least one entry point is listed"},
+        {"id": "map.trust_boundaries", "label": "At least one trust boundary is marked"}
+      ],
+      "coach": {
+        "why": "Top engineers test systems, not checkboxes. A map shows where valuable data lives and where trust breaks.",
+        "habit": "Follow the data. Ask where user input enters, what code touches it, and what it can reach.",
+        "mistakes": [
+          "Testing random endpoints with no model of the system.",
+          "Ignoring login, admin and recovery flows.",
+          "Missing third-party services and agent tools."
+        ]
+      },
+      "pro": "Assets, entry points, trust boundaries, one-flow summary."
+    },
+    {
+      "id": "pick",
+      "number": 3,
+      "title": "Pick the leads",
+      "purpose": "Choose one to three leads with real impact and a clear reason to believe.",
+      "required_for": ["engineer", "bounty"],
+      "optional_for": [],
+      "checklist": [
+        "Write at least one hypothesis.",
+        "For each: target, bug class, why it is plausible, impact, test plan and risk level.",
+        "Pick read-only tests first. Active or write tests need recorded approval."
+      ],
+      "gates": [
+        {"id": "pick.hypotheses", "label": "At least one hypothesis is written"},
+        {"id": "pick.complete", "label": "Every hypothesis has the required fields"},
+        {"id": "pick.approval", "label": "Every active or write test has recorded approval"}
+      ],
+      "coach": {
+        "why": "Beginners try everything. Top engineers choose. A hypothesis is a bet on where the system is weakest.",
+        "habit": "Write the test plan before touching the target. If you cannot say what a pass looks like, the test is not ready.",
+        "mistakes": [
+          "Trying to test every bug class at once.",
+          "Chasing a bug because it is clever, not because it matters.",
+          "Skipping approval for an active test."
+        ]
+      },
+      "pro": "One to three hypotheses. Target, class, why, impact, plan, risk."
+    },
+    {
+      "id": "prove",
+      "number": 4,
+      "title": "Prove the lead",
+      "purpose": "Turn a lead into proof with the smallest safe test that shows the risk is real.",
+      "required_for": ["engineer", "bounty"],
+      "optional_for": [],
+      "checklist": [
+        "Capture a normal baseline first.",
+        "Capture the probe that would only succeed if the issue is real.",
+        "Link the evidence to the hypothesis and write the proof in one sentence.",
+        "Redact secrets before you share anything.",
+        "If you found nothing, record why and close the case."
+      ],
+      "gates": [
+        {"id": "prove.proven", "label": "At least one hypothesis is marked proven"},
+        {"id": "prove.evidence", "label": "Every proven hypothesis has a proof sentence and linked evidence"},
+        {"id": "prove.evidence_summary", "label": "Every linked evidence item has a summary"},
+        {"id": "prove.approval", "label": "Every proven active or write test has recorded approval"},
+        {"id": "prove.open_leads", "label": "No unresolved leads are left open when the case moves on"}
+      ],
+      "coach": {
+        "why": "No proof, no report. A scanner guesses. A top engineer shows the exact request and response that proves the claim.",
+        "habit": "Use the smallest test that proves the point. Stop when you have proof. Stop sooner if the test needs to change the target.",
+        "mistakes": [
+          "Reporting a theory as a finding.",
+          "Dumping raw traffic with secrets in it.",
+          "Repeating the same probe after it fails. Change approach after three misses."
+        ]
+      },
+      "pro": "Baseline, minimal probe, evidence, one-sentence proof. No proof, no report."
+    },
+    {
+      "id": "report",
+      "number": 5,
+      "title": "Write the report",
+      "purpose": "Write a report a busy engineer can read, trust and act on.",
+      "required_for": ["engineer", "bounty"],
+      "optional_for": [],
+      "checklist": [
+        "Write a clear title and severity.",
+        "State the summary, affected asset and steps to reproduce.",
+        "Show the evidence and the realistic impact.",
+        "Give a concrete fix and how to verify it.",
+        "Keep the report private until disclosure is approved.",
+        "Confirm the linked evidence is redacted."
+      ],
+      "gates": [
+        {"id": "report.fields", "label": "Title, severity, summary, steps, impact, fix and verification are filled"},
+        {"id": "report.hypothesis", "label": "The report points to a proven hypothesis"},
+        {"id": "report.evidence", "label": "The report links evidence and every item is marked redacted"},
+        {"id": "report.private", "label": "The report is private"}
+      ],
+      "coach": {
+        "why": "A report is a product. A fix only happens when the reader can reproduce the issue and see why it matters.",
+        "habit": "Write for the engineer who will fix it at 4 pm on a Friday. Short, specific, with evidence.",
+        "mistakes": [
+          "Inflated severity.",
+          "Steps that skip the setup.",
+          "No verification step.",
+          "Publishing before the owner has a fix window."
+        ]
+      },
+      "pro": "Title, severity, summary, steps, evidence, impact, fix, verification. Private."
+    },
+    {
+      "id": "fix",
+      "number": 6,
+      "title": "Close the issue",
+      "purpose": "Help the owner close the issue with a concrete, approved change.",
+      "required_for": ["engineer"],
+      "optional_for": ["bounty"],
+      "checklist": [
+        "Write a specific fix proposal.",
+        "Name the owner.",
+        "Record approval before a fix is applied or shipped.",
+        "Link the change or pull request."
+      ],
+      "gates": [
+        {"id": "fix.proposal", "label": "A fix proposal and an owner are recorded"},
+        {"id": "fix.approval", "label": "An applied fix has recorded approval"}
+      ],
+      "coach": {
+        "why": "Top engineers help close the loop. A finding is more useful with a repair path.",
+        "habit": "Propose the smallest fix that removes the root cause, not just the symptom.",
+        "mistakes": [
+          "Applying changes without the owner's approval.",
+          "Fixing the test payload only.",
+          "Leaving the fix unlinked to the case."
+        ]
+      },
+      "pro": "Proposal, owner, approval if applied, link."
+    },
+    {
+      "id": "retest",
+      "number": 7,
+      "title": "Verify the fix",
+      "purpose": "Prove the fix holds against the security property, not only the old proof of concept.",
+      "required_for": ["engineer"],
+      "optional_for": ["bounty"],
+      "checklist": [
+        "Write the security property that must be true after the fix.",
+        "Record the revision or environment you retested.",
+        "Run the original proof of concept and the property check.",
+        "Pick one outcome: reproduced, partially_reproduced, not_reproduced or inconclusive.",
+        "Link the retest evidence."
+      ],
+      "gates": [
+        {"id": "retest.fields", "label": "Outcome, security property, revision, both results and evidence are recorded"},
+        {"id": "retest.consistency", "label": "The outcome matches the proof-of-concept and property results"},
+        {"id": "retest.weak_property", "label": "The property result does not contradict the old proof of concept"}
+      ],
+      "coach": {
+        "why": "A broken exploit is not proof of a fix. Some patches block the exact payload and leave the hole open. A top engineer tests what must be true.",
+        "habit": "Run the old proof of concept and the property check. Not reproduced counts only when the old proof fails and the property passes.",
+        "mistakes": [
+          "Calling it fixed because one payload failed.",
+          "Testing a different revision by accident.",
+          "Not saving the retest evidence."
+        ]
+      },
+      "pro": "Property, revision, PoC result, property result, outcome, evidence."
+    },
+    {
+      "id": "retro",
+      "number": 8,
+      "title": "Close and learn",
+      "purpose": "Turn the case into skill so the next one is faster.",
+      "required_for": ["engineer", "bounty"],
+      "optional_for": [],
+      "checklist": [
+        "Write what you learned or what you would do differently.",
+        "Write one reusable pattern (optional but useful).",
+        "Close the case."
+      ],
+      "gates": [
+        {"id": "retro.learned", "label": "A learning note is written"},
+        {"id": "retro.pattern", "label": "A reusable pattern is written"}
+      ],
+      "coach": {
+        "why": "Top engineers compound. Every case should make the next one faster.",
+        "habit": "One reusable pattern per case beats ten memory dumps.",
+        "mistakes": [
+          "Closing with no note.",
+          "Writing 'nothing learned'."
+        ]
+      },
+      "pro": "One learning, one pattern, close."
+    }
+  ]
+}

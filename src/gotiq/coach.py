@@ -1,0 +1,158 @@
+"""Turn the playbook and gate state into plain text for people and agents."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from gotiq.gates import GateResult
+from gotiq.playbook import gate_labels, index_of, stage_by_id, stages
+from gotiq.store import Store
+
+
+def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
+    stage = stage_by_id(str(case.get("stage", "scope")))
+    order = stages()
+    heading = (
+        f"Track: {case.get('track', '?')} | Mode: {case.get('mode', '?')} | "
+        f"Stage {index_of(stage['id']) + 1}/{len(order)}: {stage['title']} | Status: {case.get('status', '?')}"
+    )
+    lines = [
+        f"Case {case.get('id', '?')}: {case.get('title', '')}",
+        heading,
+        f"Case file: {store.case_file(str(case.get('id', '')))}",
+    ]
+    if case.get("status") == "closed":
+        reason = case.get("close_reason", "")
+        lines.append(f"Gate: CLOSED ({reason})" if reason else "Gate: CLOSED")
+        return "\n".join(lines)
+    blockers = len(gate.blockers)
+    warnings = len(gate.warnings)
+    if gate.passed:
+        state = "PASS"
+        if warnings:
+            state += f" ({warnings} warning(s))"
+    else:
+        state = f"BLOCKED ({blockers} blocker(s)"
+        state += f", {warnings} warning(s))" if warnings else ")"
+    lines.append(f"Gate: {state}")
+    for item in gate.blockers:
+        lines.append(f"  - {item.message}")
+    for item in gate.warnings:
+        lines.append(f"  ! {item.message}")
+    if gate.passed:
+        lines.append("Next: run `gotiq advance` to move to the next stage.")
+    else:
+        lines.append("Next: run `gotiq next` for the checklist, fill the case, then `gotiq check`.")
+    return "\n".join(lines)
+
+
+def _gate_lines(case: dict[str, Any], gate: GateResult) -> list[str]:
+    labels = gate_labels(str(case.get("stage", "scope")))
+    lines: list[str] = []
+    for check in gate.checks:
+        label = labels.get(check.id, check.id)
+        if check.ok:
+            mark = "[x]"
+        elif check.level == "warn":
+            mark = "[!]"
+        else:
+            mark = "[ ]"
+        lines.append(f"  {mark} {label}")
+    return lines
+
+
+def render_next(
+    case: dict[str, Any], gate: GateResult, store: Store, *, force_guided: bool = False
+) -> str:
+    stage = stage_by_id(str(case.get("stage", "scope")))
+    order = stages()
+    guided = force_guided or case.get("mode", "guided") == "guided"
+    heading = (
+        f"Track: {case.get('track', '?')} | Mode: {case.get('mode', 'guided')} | "
+        f"Stage {index_of(stage['id']) + 1}/{len(order)}: {stage['title']} | Status: {case.get('status', 'open')}"
+    )
+    lines = [
+        f"Case {case.get('id', '?')}: {case.get('title', '')}",
+        heading,
+        "",
+        f"Purpose: {stage.get('purpose', '')}",
+    ]
+    if guided:
+        coach = stage.get("coach", {})
+        lines += [
+            "",
+            f"Why it matters: {coach.get('why', '')}",
+            f"A top engineer's habit: {coach.get('habit', '')}",
+        ]
+        checklist = stage.get("checklist", [])
+        if checklist:
+            lines += ["", "Checklist:"]
+            lines += [f"  - {item}" for item in checklist]
+        mistakes = coach.get("mistakes", [])
+        if mistakes:
+            lines += ["", "Common mistakes:"]
+            lines += [f"  - {item}" for item in mistakes]
+    else:
+        checklist = stage.get("checklist", [])
+        if checklist:
+            lines += ["", "Checklist:"]
+            lines += [f"  - {item}" for item in checklist]
+        if stage.get("pro"):
+            lines += ["", f"Pro note: {stage['pro']}"]
+    lines += ["", "Gate:"]
+    lines += _gate_lines(case, gate)
+    if case.get("status") != "closed":
+        if gate.passed:
+            lines += ["", "The gate passes. Run `gotiq advance` to continue."]
+        else:
+            lines += ["", "What is missing:"]
+            lines += [f"  - {item.message}" for item in gate.blockers]
+            if gate.warnings:
+                lines += [f"  ! {item.message}" for item in gate.warnings]
+    lines += [
+        "",
+        f"Case file: {store.case_file(str(case.get('id', '')))}",
+        "Commands: gotiq check  |  gotiq advance  |  gotiq report  |  gotiq status",
+    ]
+    return "\n".join(lines)
+
+
+def render_explain(stage_id: str) -> str:
+    stage = stage_by_id(stage_id)
+    coach = stage.get("coach", {})
+    lines = [
+        f"Stage {index_of(stage_id) + 1}: {stage['title']}",
+        f"Purpose: {stage.get('purpose', '')}",
+        "",
+        f"Why it matters: {coach.get('why', '')}",
+        f"A top engineer's habit: {coach.get('habit', '')}",
+        "",
+        "Checklist:",
+    ]
+    lines += [f"  - {item}" for item in stage.get("checklist", [])]
+    if coach.get("mistakes"):
+        lines += ["", "Common mistakes:"]
+        lines += [f"  - {item}" for item in coach.get("mistakes", [])]
+    if stage.get("gates"):
+        labels = gate_labels(stage_id)
+        lines += ["", "Gate:"]
+        lines += [f"  [ ] {labels.get(gate['id'], gate['id'])}" for gate in stage["gates"]]
+    if stage.get("pro"):
+        lines += ["", f"Pro note: {stage['pro']}"]
+    lines += ["", "Tracks: " + ", ".join(stage.get("required_for", []))]
+    if stage.get("optional_for"):
+        lines.append("Optional for: " + ", ".join(stage.get("optional_for", [])))
+    return "\n".join(lines)
+
+
+def render_case_list(cases: list[dict[str, Any]], active_id: str | None) -> str:
+    if not cases:
+        return "No cases yet. Run `gotiq init`."
+    lines: list[str] = []
+    for case in cases:
+        marker = "*" if case.get("id") == active_id else " "
+        lines.append(
+            f"{marker} {case.get('id')}  [{case.get('status', '?')}]  stage {case.get('stage', '?')}  "
+            f"{case.get('track', '?')}/{case.get('mode', '?')}  {case.get('title', '')}"
+        )
+    return "\n".join(lines)

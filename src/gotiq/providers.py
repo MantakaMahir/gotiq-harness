@@ -1,0 +1,474 @@
+"""Small model provider adapters for Gotiq's own loop.
+
+No third-party SDKs. Anthropic Messages and OpenAI Chat Completions use their
+standard HTTPS JSON APIs over urllib. Each provider keeps its own native message
+history, including tool calls and tool results.
+
+Two details matter for reliability:
+
+- A tool call whose arguments are not a JSON object is marked, never silently
+  treated as {}. The loop reports the parse error to the model, and the OpenAI
+  history is repaired so strict compatible servers accept the next request.
+- Transient failures (HTTP 408, 409, 425, 429, 500, 502, 503, 504, 529 and
+  connection errors) are retried a few times with backoff. Auth and bad-request
+  errors are not retried.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from gotiq.errors import ProviderError
+
+RETRY_ATTEMPTS = 3
+RETRY_BASE_DELAY_SECONDS = 1.0
+RETRY_AFTER_CAP_SECONDS = 5.0
+RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+MALFORMED_ARGUMENTS_KEY = "malformed_arguments"
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    parse_error: str = ""
+    raw_arguments: str = ""
+
+
+@dataclass
+class ToolResult:
+    call: ToolCall
+    output: str
+    is_error: bool = False
+
+
+@dataclass
+class ModelTurn:
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    stop_reason: str = ""
+    usage: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def wants_tools(self) -> bool:
+        return bool(self.tool_calls)
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"non-standard JSON constant {name}")
+
+
+def _loads_strict(text: str) -> Any:
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except RecursionError as exc:
+        raise ValueError("arguments are nested too deeply to parse") from exc
+
+
+def parse_tool_arguments(raw: Any) -> tuple[dict[str, Any], str, str]:
+    """Return (arguments, parse_error, raw_string) for one tool call."""
+    if isinstance(raw, dict):
+        return raw, "", ""
+    if raw is None:
+        return {}, "", ""
+    if not isinstance(raw, str):
+        return {}, f"expected a JSON object, got {type(raw).__name__}", str(raw)
+    if not raw.strip():
+        return {}, "", ""
+    try:
+        parsed = _loads_strict(raw)
+    except ValueError as exc:
+        return {}, f"arguments were not valid JSON ({exc})", raw
+    if not isinstance(parsed, dict):
+        return {}, f"expected a JSON object, got {type(parsed).__name__}", raw
+    return parsed, "", ""
+
+
+def describe_malformed_arguments(tool_name: str, parse_error: str) -> str:
+    return (
+        f"{tool_name}: the tool call was not executed because its arguments were truncated or not "
+        f"valid JSON ({parse_error}). The model response was likely cut off mid-call. Re-issue the "
+        "call with complete, valid JSON arguments."
+    )
+
+
+def _safe_message(data: dict[str, Any]) -> str | None:
+    error = data.get("error")
+    if isinstance(error, dict):
+        message = error.get("message") or error.get("type") or str(error)
+        return str(message)
+    if isinstance(error, str) and error.strip():
+        return error
+    return None
+
+
+def _error_detail(exc: urllib.error.HTTPError) -> str:
+    try:
+        raw = exc.read().decode("utf-8", errors="replace")
+    except Exception:  # best-effort error body
+        raw = ""
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            message = _safe_message(parsed)
+            if message:
+                return message[:1000]
+        return raw[:1000]
+    return str(exc.reason or exc)
+
+
+def _retry_delay(exc: Exception | None, attempt: int) -> float:
+    if isinstance(exc, urllib.error.HTTPError):
+        header = exc.headers.get("Retry-After") if exc.headers else None
+        if header:
+            try:
+                return max(0.0, min(float(header), RETRY_AFTER_CAP_SECONDS))
+            except ValueError:
+                pass
+    return RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+
+
+def _post_json(
+    url: str, headers: dict[str, str], body: dict[str, Any], timeout: int = 180
+) -> dict[str, Any]:
+    data = json.dumps(body).encode("utf-8")
+    last_error: Exception | None = None
+    for attempt in range(1, RETRY_ATTEMPTS + 1):
+        request = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+            break
+        except urllib.error.HTTPError as exc:
+            detail = _error_detail(exc)
+            last_error = exc
+            if exc.code not in RETRYABLE_STATUS or attempt >= RETRY_ATTEMPTS:
+                suffix = f" after {attempt} attempt(s)" if exc.code in RETRYABLE_STATUS else ""
+                raise ProviderError(
+                    f"model API returned HTTP {exc.code}{suffix}: {detail}",
+                    status=exc.code,
+                    retryable=exc.code in RETRYABLE_STATUS,
+                ) from None
+            time.sleep(_retry_delay(exc, attempt))
+            continue
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+            last_error = exc
+            if attempt >= RETRY_ATTEMPTS:
+                reason = getattr(exc, "reason", exc)
+                raise ProviderError(
+                    f"could not reach model API after {attempt} attempt(s): {reason}",
+                    retryable=True,
+                ) from None
+            time.sleep(_retry_delay(exc, attempt))
+            continue
+    else:
+        raise ProviderError(f"could not reach model API: {last_error}")
+
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ProviderError(f"model API returned invalid JSON: {exc}") from None
+    if not isinstance(parsed, dict):
+        raise ProviderError("model API returned a non-object JSON response")
+    message = _safe_message(parsed)
+    if message is not None:
+        raise ProviderError(f"model API error: {message}")
+    return parsed
+
+
+def parse_anthropic_response(data: dict[str, Any]) -> ModelTurn:
+    content = data.get("content")
+    if not isinstance(content, list):
+        raise ProviderError("model API response has no content list")
+    texts: list[str] = []
+    calls: list[ToolCall] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            texts.append(block["text"])
+        elif block.get("type") == "tool_use":
+            arguments, parse_error, raw = parse_tool_arguments(block.get("input"))
+            calls.append(
+                ToolCall(
+                    id=str(block.get("id", "")),
+                    name=str(block.get("name", "")),
+                    arguments=arguments,
+                    parse_error=parse_error,
+                    raw_arguments=raw,
+                )
+            )
+    usage = _as_dict(data.get("usage"))
+    return ModelTurn(
+        text="\n".join(t.strip() for t in texts if t.strip()).strip(),
+        tool_calls=calls,
+        stop_reason=str(data.get("stop_reason") or ""),
+        usage=usage,
+    )
+
+
+def _repair_openai_tool_calls(raw_calls: Any) -> tuple[list[dict[str, Any]], list[ToolCall]]:
+    """Return a valid history copy of the tool calls plus parsed ToolCall objects."""
+    repaired_messages: list[dict[str, Any]] = []
+    parsed_calls: list[ToolCall] = []
+    if not isinstance(raw_calls, list):
+        return repaired_messages, parsed_calls
+    for item in raw_calls:
+        if not isinstance(item, dict):
+            continue
+        fn = _as_dict(item.get("function"))
+        name = str(fn.get("name", ""))
+        raw_args = fn.get("arguments")
+        arguments, parse_error, raw = parse_tool_arguments(raw_args)
+        call_id = item.get("id")
+        if not isinstance(call_id, str) or not call_id.strip():
+            call_id = f"call_{uuid.uuid4().hex[:12]}"
+        if parse_error:
+            # Strict OpenAI-compatible servers reject non-JSON arguments in replay history.
+            history_arguments = json.dumps({MALFORMED_ARGUMENTS_KEY: raw}, ensure_ascii=False)
+        elif isinstance(raw_args, dict):
+            history_arguments = json.dumps(raw_args, ensure_ascii=False)
+        elif isinstance(raw_args, str) and raw_args.strip():
+            history_arguments = raw_args
+        else:
+            history_arguments = "{}"
+        repaired_messages.append(
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": history_arguments},
+            }
+        )
+        parsed_calls.append(
+            ToolCall(
+                id=call_id,
+                name=name,
+                arguments=arguments,
+                parse_error=parse_error,
+                raw_arguments=raw if parse_error else "",
+            )
+        )
+    return repaired_messages, parsed_calls
+
+
+def _openai_first_choice(data: dict[str, Any]) -> dict[str, Any]:
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ProviderError("model API response has no choices")
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise ProviderError("model API response has an invalid first choice")
+    return choice
+
+
+def parse_openai_response(data: dict[str, Any]) -> ModelTurn:
+    choice = _openai_first_choice(data)
+    message = _as_dict(choice.get("message"))
+    content = message.get("content")
+    text = content.strip() if isinstance(content, str) else ""
+    _, calls = _repair_openai_tool_calls(message.get("tool_calls"))
+    usage = _as_dict(data.get("usage"))
+    return ModelTurn(
+        text=text,
+        tool_calls=calls,
+        stop_reason=str(choice.get("finish_reason") or ""),
+        usage=usage,
+    )
+
+
+class Provider:
+    """Base class: a provider owns its native message history."""
+
+    def __init__(self, model: str) -> None:
+        if not model or not isinstance(model, str):
+            raise ProviderError("a model name is required")
+        self.model = model
+        self.total_usage: list[dict[str, Any]] = []
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        raise NotImplementedError
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict[str, Any]]) -> ModelTurn:
+        raise NotImplementedError
+
+
+class AnthropicProvider(Provider):
+    """Anthropic Messages API: POST /v1/messages."""
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        max_tokens: int = 4096,
+    ):
+        super().__init__(model)
+        key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise ProviderError("ANTHROPIC_API_KEY is not set")
+        self.api_key: str = key
+        base = (
+            base_url or os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+        ).rstrip("/")
+        self.endpoint = base + ("/messages" if base.endswith("/v1") else "/v1/messages")
+        self.max_tokens = max_tokens
+        self.system = ""
+        self.messages: list[dict[str, Any]] = []
+
+    def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "system": self.system,
+            "messages": self.messages,
+        }
+        if tools:
+            body["tools"] = [
+                {
+                    "name": tool["name"],
+                    "description": tool["description"],
+                    "input_schema": tool["parameters"],
+                }
+                for tool in tools
+            ]
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        data = _post_json(self.endpoint, headers, body)
+        turn = parse_anthropic_response(data)
+        self.messages.append({"role": "assistant", "content": data.get("content", [])})
+        if turn.usage:
+            self.total_usage.append(dict(turn.usage))
+        return turn
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        self.system = system
+        self.messages = [{"role": "user", "content": user}]
+        return self._complete(tools)
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict[str, Any]]) -> ModelTurn:
+        blocks: list[dict[str, Any]] = []
+        for result in results:
+            block: dict[str, Any] = {
+                "type": "tool_result",
+                "tool_use_id": result.call.id,
+                "content": result.output,
+            }
+            if result.is_error:
+                block["is_error"] = True
+            blocks.append(block)
+        self.messages.append({"role": "user", "content": blocks})
+        return self._complete(tools)
+
+
+class OpenAIProvider(Provider):
+    """OpenAI-compatible Chat Completions API: POST /chat/completions."""
+
+    def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None):
+        super().__init__(model)
+        key = api_key or os.environ.get("OPENAI_API_KEY")
+        if not key:
+            raise ProviderError("OPENAI_API_KEY is not set")
+        self.api_key: str = key
+        base = (
+            base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1"
+        ).rstrip("/")
+        self.endpoint = base + "/chat/completions"
+        self.messages: list[dict[str, Any]] = []
+
+    def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": self.messages,
+        }
+        if tools:
+            body["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool["name"],
+                        "description": tool["description"],
+                        "parameters": tool["parameters"],
+                    },
+                }
+                for tool in tools
+            ]
+            body["tool_choice"] = "auto"
+        headers = {
+            "authorization": f"Bearer {self.api_key}",
+            "content-type": "application/json",
+        }
+        data = _post_json(self.endpoint, headers, body)
+        choice = _openai_first_choice(data)
+        message = _as_dict(choice.get("message"))
+        assistant: dict[str, Any] = {"role": "assistant", "content": message.get("content") or ""}
+        repaired_calls, parsed_calls = _repair_openai_tool_calls(message.get("tool_calls"))
+        if repaired_calls:
+            assistant["tool_calls"] = repaired_calls
+        self.messages.append(assistant)
+        turn = ModelTurn(
+            text=assistant["content"].strip() if isinstance(assistant["content"], str) else "",
+            tool_calls=parsed_calls,
+            stop_reason=str(choice.get("finish_reason") or ""),
+            usage=_as_dict(data.get("usage")),
+        )
+        if turn.usage:
+            self.total_usage.append(dict(turn.usage))
+        return turn
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        self.messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        return self._complete(tools)
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict[str, Any]]) -> ModelTurn:
+        for result in results:
+            self.messages.append(
+                {"role": "tool", "tool_call_id": result.call.id, "content": result.output}
+            )
+        return self._complete(tools)
+
+
+def resolve_provider(
+    provider: str | None = None, model: str | None = None, api_key: str | None = None
+) -> Provider:
+    """Pick a provider from arguments, environment or the model name."""
+    model = (model or os.environ.get("GOTIQ_MODEL") or "").strip()
+    if not model:
+        raise ProviderError("set --model or GOTIQ_MODEL, for example claude-sonnet-4-5 or gpt-5")
+    name = (provider or os.environ.get("GOTIQ_PROVIDER") or "").strip().lower()
+    if not name:
+        lower = model.lower()
+        if lower.startswith("claude"):
+            name = "anthropic"
+        elif lower.startswith(("gpt", "o1", "o3", "o4", "o5")):
+            name = "openai"
+        else:
+            raise ProviderError(
+                "cannot infer provider from model name. Pass --provider anthropic or --provider openai"
+            )
+    if name == "anthropic":
+        return AnthropicProvider(model, api_key=api_key)
+    if name in ("openai", "openai-compatible"):
+        return OpenAIProvider(model, api_key=api_key)
+    raise ProviderError(f"unknown provider {name!r}. Use anthropic or openai")
