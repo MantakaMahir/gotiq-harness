@@ -633,3 +633,31 @@ def test_terminal_python_and_browser_tool_handlers(tmp_path):
         disabled["python_exec"].handler("print(1)")
     with pytest.raises(HarnessError, match="browser tool is disabled"):
         disabled["browser"].handler(action="snapshot")
+
+
+def test_http_request_redacts_secret_headers_in_the_traffic_log(tmp_path, http_server):
+    from gotiq.tools import _redact_log_headers
+
+    h = _harness_with_scope(tmp_path, [f"{http_server.url}/api"], {"max_requests": 2})
+    token = "Bearer sk-secret-token-value-123456"
+    out = _http_request(
+        h,
+        url="/api/orders?id=1",
+        headers={"Authorization": token, "Cookie": "session=abcdef", "X-Test": "ok"},
+    )
+    assert out.startswith("HTTP 200")
+    # The real header still went on the wire.
+    assert http_server.records[-1]["headers"]["authorization"] == token
+
+    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])
+    logged = record["request"]["headers"]
+    assert "sk-secret-token-value-123456" not in json.dumps(record)
+    assert logged["Authorization"].startswith("Bearer [redacted")
+    assert logged["Cookie"] == "[redacted 14 chars]"
+    assert logged["X-Test"] == "ok"
+
+    # Unit behaviour of the masker.
+    masked = _redact_log_headers({"X-Api-Key": "abc", "Accept": "application/json"})
+    assert masked == {"X-Api-Key": "[redacted 3 chars]", "Accept": "application/json"}
+    assert _redact_log_headers(None) == {}

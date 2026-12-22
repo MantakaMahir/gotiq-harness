@@ -114,6 +114,39 @@ FORBIDDEN_HEADERS = {
     "expect",
 }
 METHOD_OVERRIDE_HEADERS = {"x-http-method-override", "x-method-override", "x-http-method"}
+# Header values masked before a traffic record is written to .gotiq/evidence/http.jsonl,
+# so the on-disk evidence log never holds a live credential in cleartext. The request
+# that goes on the wire still carries the real value.
+SECRET_HEADER_NAMES = {
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "api-key",
+    "x-auth-token",
+    "x-amz-security-token",
+}
+
+
+def _redact_log_headers(headers: dict[str, Any] | None) -> dict[str, Any]:
+    """Copy headers for logging, masking credential values. Keeps the name and a
+    short hint of the value's shape so the record stays useful as evidence."""
+    if not isinstance(headers, dict):
+        return {}
+    masked: dict[str, Any] = {}
+    for name, value in headers.items():
+        if str(name).lower() in SECRET_HEADER_NAMES and value:
+            text = value if isinstance(value, str) else str(value)
+            scheme = text.split(" ", 1)[0] if " " in text else ""
+            prefix = (
+                f"{scheme} " if scheme and scheme.lower() in ("bearer", "basic", "digest") else ""
+            )
+            masked[name] = f"{prefix}[redacted {len(text)} chars]"
+        else:
+            masked[name] = value
+    return masked
+
 
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
 _RAW_AMBIGUOUS_ESCAPE = re.compile(r"%(?:2e|2f|5c|25)", re.IGNORECASE)
@@ -687,7 +720,12 @@ def _http_request(
     data = body.encode("utf-8") if body else None
     request = urllib.request.Request(target_url, data=data, headers=clean_headers, method=verb)
     opener = urllib.request.build_opener(_NoRedirect)
-    request_log = {"method": verb, "url": target_url, "headers": clean_headers, "body": body}
+    request_log = {
+        "method": verb,
+        "url": target_url,
+        "headers": _redact_log_headers(clean_headers),
+        "body": body,
+    }
     status: int
     resp_headers: dict[str, str]
     resp_text: str
@@ -733,7 +771,7 @@ def _http_request(
         "request": request_log,
         "response": {
             "status": status,
-            "headers": resp_headers,
+            "headers": _redact_log_headers(resp_headers),
             "body": resp_text[:MAX_LOG_BODY],
             "truncated": truncated or len(resp_text) > MAX_LOG_BODY,
         },
