@@ -452,6 +452,13 @@ def _event_printer(quiet: bool):
 def _print_run_footer(label: str, result) -> None:
     if result.transcript_path:
         print(f"[Gotiq {label}] transcript: {result.transcript_path}", file=sys.stderr)
+    if getattr(result, "incomplete", False):
+        print(
+            f"[Gotiq {label}] INCOMPLETE: stopped at the {result.turns}-turn limit before the "
+            f"case reached a stopping point (stage {result.stage}). Results are partial. "
+            "Rerun with `gotiq run` to continue, or raise --max-turns.",
+            file=sys.stderr,
+        )
     if result.stop_reason in ("max_tokens", "length"):
         print(
             f"[Gotiq {label}] the model response hit its output limit and may be cut off. "

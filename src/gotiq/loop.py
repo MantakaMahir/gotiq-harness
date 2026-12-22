@@ -108,6 +108,7 @@ class LoopResult:
     transcript_path: str = ""
     stop_reason: str = ""
     skipped_calls: int = 0
+    incomplete: bool = False
 
 
 EventFn = Callable[..., None]
@@ -477,6 +478,7 @@ def run_loop(
             transcript_path=recorder.transcript_path,
             stop_reason=stop_reason,
             skipped_calls=skipped_calls,
+            incomplete=status == "max_turns",
         )
     finally:
         if pool is not None:

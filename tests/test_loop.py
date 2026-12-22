@@ -695,3 +695,24 @@ def test_loop_exposes_v02_tools_skills_and_sandbox_modes(tmp_path):
     run_loop(h, with_agents, "Use helpers if useful", browser_enabled=False)
     helper_names = {tool["name"] for tool in with_agents.tool_schemas}
     assert {"spawn_agent", "wait_agent", "list_agents"} <= helper_names
+
+
+def test_loop_flags_incomplete_when_the_turn_limit_is_hit(tmp_path):
+    h = Harness(tmp_path)
+    h.init()
+    # The model keeps calling a tool and never stops, so max_turns ends the run.
+    turns = [ModelTurn(tool_calls=[_call("gotiq_status", f"c{i}")]) for i in range(5)]
+    provider = ScriptedProvider(turns)
+    result = run_loop(h, provider, "Keep going", max_turns=2)
+    assert result.incomplete is True
+    assert result.turns == 2
+    assert "[stopped after 2 model turns]" in result.final_text
+    summary = json.loads(
+        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+    )
+    assert summary["status"] == "max_turns"
+
+    # A run that stops on its own is not flagged incomplete.
+    done = ScriptedProvider([ModelTurn(text="All done, nothing more to do.")])
+    ok = run_loop(h, done, "Stop cleanly", max_turns=5)
+    assert ok.incomplete is False
