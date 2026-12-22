@@ -251,13 +251,15 @@ class Store:
                 if os.name == "posix":
                     import fcntl
 
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)  # type: ignore[attr-defined]
+                    fcntl_api: Any = fcntl
+                    fcntl_api.flock(handle.fileno(), fcntl_api.LOCK_EX)
                     locked = True
                     with contextlib.suppress(OSError):
                         lock_path.chmod(0o600)
                 else:
                     import msvcrt
 
+                    msvcrt_api: Any = msvcrt
                     handle.seek(0, os.SEEK_END)
                     if handle.tell() == 0:
                         handle.write(b"\0")
@@ -266,7 +268,7 @@ class Store:
                     while True:
                         handle.seek(0)
                         try:
-                            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                            msvcrt_api.locking(handle.fileno(), msvcrt_api.LK_NBLCK, 1)
                             locked = True
                             break
                         except OSError:
@@ -282,12 +284,14 @@ class Store:
                         if os.name == "posix":
                             import fcntl
 
-                            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)  # type: ignore[attr-defined]
+                            fcntl_api = fcntl
+                            fcntl_api.flock(handle.fileno(), fcntl_api.LOCK_UN)
                         else:
                             import msvcrt
 
+                            msvcrt_api = msvcrt
                             handle.seek(0)
-                            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                            msvcrt_api.locking(handle.fileno(), msvcrt_api.LK_UNLCK, 1)
                 handle.close()
 
     def load_config(self) -> dict[str, Any]:
