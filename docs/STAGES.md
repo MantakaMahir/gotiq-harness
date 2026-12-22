@@ -1,0 +1,249 @@
+# Stages, fields and examples
+
+One case is one JSON file under `.gotiq/cases/`. Tools and commands edit it
+through `Harness`; the gates decide when the case can move on.
+
+## Stage reference
+
+| # | Stage id | Required for | Gates and what satisfies them |
+|---|---|---|---|
+| 1 | `scope` | engineer, bounty | `scope.authorization` has text; `scope.allow` has at least one text item; `scope.budget` has a positive `max_requests`, `max_minutes` or `max_usd`; `scope.rules` has at least one text rule. |
+| 2 | `map` | engineer, bounty | `map.assets`, `map.entrypoints`, `map.trust_boundaries` each have at least one item. `map.summary` is recommended but not gated. |
+| 3 | `pick` | engineer, bounty | At least one hypothesis (`pick.hypotheses`). Every hypothesis has `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk` (`read_only`, `active` or `write`) and a valid status (`pick.complete`). Every non-dropped hypothesis with risk `active` or `write` has an approval whose `scope` is its id, e.g. `H-1`, with a fingerprint of the current hypothesis fields (`pick.approval`). |
+| 4 | `prove` | engineer, bounty | At least one hypothesis is `proven` (`prove.proven`). Every proven hypothesis has a proof sentence and `evidence_ids` that exist (`prove.evidence`), each linked evidence item has a summary (`prove.evidence_summary`), proven active or write tests have a current approval (`prove.approval`). Open leads left when all leads are resolved give a warning (`prove.open_leads`). |
+| 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`). |
+| 6 | `fix` | engineer (optional for bounty) | `fix.proposal` and `fix.owner` are text (`fix.proposal`). If `fix.applied` is true (strict boolean), an approval with `scope: "fix"` exists (`fix.approval`). |
+| 7 | `retest` | engineer (optional for bounty) | `retest.security_property`, `retest.revision`, valid `outcome`, boolean `poc_passed`, boolean `property_passed`, and `evidence_ids` that exist and include fresh retest evidence, not only the report evidence (`retest.fields`); the outcome matches the booleans (`retest.consistency`); a contradiction warns (`retest.weak_property`). |
+| 8 | `retro` | engineer, bounty | `retro.learned` has text (`retro.learned`). `retro.pattern` is a warning when missing (`retro.pattern`). Passing the gate and running `advance` closes the case. An engineer case whose retest was not skipped closes only when `retest.outcome` is `not_reproduced`; otherwise use `gotiq close --reason "..."`. |
+
+`advance` re-checks every earlier stage gate before moving on. A case that was
+advanced and then edited so an earlier gate fails will not move further.
+
+To finish early with an honest negative result, record why every lead was
+resolved (`not_reproduced`, `inconclusive` or `dropped`), then run
+`gotiq close --reason "..."`. Closing does not need a passing gate.
+
+Bounty cases can skip `fix` and `retest` only:
+`gotiq advance --skip "bug bounty report, no patch access"`.
+
+## Case fields
+
+### Scope
+
+| Field | Type | Notes |
+|---|---|---|
+| `scope.authorization` | text | Written permission, or "self-owned lab". |
+| `scope.allow` | list of text | Hosts, URLs, paths or repos in scope. `http_request` only accepts URLs that match an `http(s)` entry on scheme, host, port and path prefix. |
+| `scope.deny` | list of text | Out of scope. Enforced by `http_request`: full URLs (origin and path prefix), path prefixes such as `/api/admin`, `host/path`, `host`, and wildcard hosts such as `*.example.test/internal`. Other free text (for example a repo folder) is recorded for people and not enforced by URL checks. |
+| `scope.budget` | object | `max_requests` (enforced by `http_request`), `max_minutes` (enforced from the first request), `max_usd` (recorded for model spend; not enforced). |
+| `scope.rules` | list of text | Rules of engagement. |
+
+### Map
+
+| Field | Type | Notes |
+|---|---|---|
+| `map.summary` | text | Short description of how the system works. |
+| `map.assets` | list | Apps, APIs, repos, agents, data stores. |
+| `map.entrypoints` | list | Reachable entry points. |
+| `map.trust_boundaries` | list | Where data or control crosses a trust level. |
+
+### Hypothesis item
+
+Added with `gotiq hypothesis add` (CLI) or `gotiq_add_hypothesis` (MCP). Gotiq
+assigns `id` (`H-1`, `H-2`, ...) and starts `status` as `open`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `title` | text | Short claim, e.g. "Any user can read any invoice". |
+| `bug_class` | text | e.g. broken access control, injection, business logic. |
+| `target` | text | Asset and location. |
+| `why` | text | Reason to believe it is plausible. |
+| `impact` | text | Realistic impact if true. |
+| `test_plan` | text | The smallest safe test and what would prove it. |
+| `risk` | `read_only`, `active`, `write` | Active and write tests need approval. |
+| `status` | `open`, `proven`, `not_reproduced`, `inconclusive`, `dropped` | Set by `prove` or `resolve`. |
+| `proof` | text | Set by `prove`: one sentence that states what was shown. |
+| `evidence_ids` | list of ids | Set by `prove`; every id must exist. |
+
+### Evidence item
+
+Added with `gotiq evidence add` (CLI) or `gotiq_add_evidence` (MCP). Gotiq
+assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind` | text | `request`, `response`, `code`, `log` or `other`. |
+| `summary` | text | What the evidence shows, without secrets. |
+| `reference` | text | `file:line`, URL, path or request line. |
+| `hypothesis_id` | text | Optional link. The evidence id is appended to the hypothesis automatically. |
+| `redacted` | boolean | Set true only after secrets are removed. Report gate requires it and scans summaries and references for secret patterns. Mark an existing item with `gotiq set evidence.E-1.redacted true`. No other evidence field can be edited in place. |
+
+### Report object
+
+Set as a whole with `gotiq set report '<json>'`. `private` stays `true` until
+the owner approves disclosure.
+
+```json
+{
+  "title": "Any user can read another user's invoice",
+  "severity": "high",
+  "summary": "The invoice endpoint loads rows by id without checking the owner.",
+  "steps": [
+    "Sign in as user A.",
+    "Request GET /invoices/2.",
+    "Observe user B's invoice."
+  ],
+  "impact": "A customer can read another customer's invoice and address.",
+  "fix": "Load the invoice through a query scoped to the session's user id.",
+  "verification": "Repeat the request as user A and expect 404.",
+  "hypothesis_id": "H-1",
+  "evidence_ids": ["E-1"],
+  "private": true
+}
+```
+
+Optional: `root_cause` (text). `severity` must be one of `critical`, `high`,
+`medium`, `low`, `info`. Report text and cited evidence are scanned for common
+secret patterns (private keys, cloud keys, tokens, JWTs). A report rendered
+before the report gate passes carries a DRAFT banner, withholds unredacted
+evidence summaries and lists only the reported hypothesis.
+
+### Fix object
+
+```json
+{"proposal": "Scope the invoice query to the session user.", "owner": "billing team", "applied": false, "link": ""}
+```
+
+`applied` must be a JSON boolean. `applied: true` requires an approval with
+`scope: "fix"`.
+
+### Retest object
+
+```json
+{
+  "security_property": "A session can read only its own invoices.",
+  "revision": "abc1234",
+  "outcome": "not_reproduced",
+  "poc_passed": false,
+  "property_passed": true,
+  "evidence_ids": ["E-3"],
+  "notes": "Old request now returns 404. A second session still reads only its own row."
+}
+```
+
+`evidence_ids` must include at least one record added for the retest (for
+example the response after the fix), not only the evidence cited in the
+report.
+
+| `outcome` | `poc_passed` | `property_passed` | Meaning |
+|---|---|---|---|
+| `not_reproduced` | `false` | `true` | Old PoC fails and the security property holds. Counts as fixed. |
+| `partially_reproduced` | `false` | `false` | Old PoC fails but another route or shape still breaks the property. |
+| `reproduced` | `true` | `false` (or `true`) | Old PoC still works. `true`/`true` adds a weak-property warning. |
+| `inconclusive` | any | any | Not enough evidence to decide. |
+
+### Retro object
+
+```json
+{"learned": "Ownership checks belong at the data fetch, not only in the route guard.", "pattern": "IDOR on account-scoped endpoints"}
+```
+
+### Approvals
+
+Recorded with `gotiq approve SCOPE --reason "..." --by "Name"` or
+`gotiq_approve(scope, reason, approved_by)`. The approver's name is required.
+Generic `set`/`add` cannot touch `approvals`. The name is an attestation: the
+harness cannot verify that a person approved, and an MCP agent can call
+`gotiq_approve` itself. Ask the user first.
+
+| Scope value | Covers |
+|---|---|
+| `H-1`, `H-2`, ... | An active or write test for that hypothesis. The approval stores a fingerprint of the hypothesis fields; editing any of them voids the approval. |
+| `fix` | Applying a fix (`fix.applied: true`). |
+| `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (`X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`), or a read-only request with a non-empty body through the own-loop `http_request` tool. |
+
+## Worked example (CLI)
+
+```bash
+gotiq init --track engineer --mode guided --name "Shop API review"
+
+# 1. scope
+gotiq set scope.authorization "Self-owned staging copy of shop-api"
+gotiq set scope.allow '["http://127.0.0.1:3000"]'
+gotiq set scope.budget '{"max_requests": 40, "max_minutes": 30}'
+gotiq set scope.rules '["read-only payloads only", "stop on any write or data change"]'
+gotiq advance
+
+# 2. map
+gotiq set map.summary "Express shop API with session login and invoice routes."
+gotiq set map.assets '["shop API", "invoices database"]'
+gotiq set map.entrypoints '["POST /login", "GET /invoices/{id}", "GET /account"]'
+gotiq set map.trust_boundaries '["browser to API", "API to database"]'
+gotiq advance
+
+# 3. pick
+gotiq hypothesis add --title "Any user can read any invoice" --bug-class "broken access control" \
+  --target "GET /invoices/{id}" --why "The handler loads by id without an owner check" \
+  --impact "A customer can read another customer's invoice" \
+  --test-plan "Create two users and request user B's invoice as user A" --risk read_only
+gotiq advance
+
+# 4. prove
+gotiq evidence add --kind request --summary "User A got user B's invoice 200" \
+  --reference "GET /invoices/2" --hypothesis H-1
+gotiq prove H-1 --proof "User A can read user B's invoice by changing the id." --evidence E-1
+gotiq evidence add --kind response --summary "Invoice body preview checked, no secrets" \
+  --reference "response 200 body" --hypothesis H-1
+# Review for secrets first, then mark each item redacted:
+gotiq set evidence.E-1.redacted true
+gotiq set evidence.E-2.redacted true
+gotiq advance
+
+# 5. report
+gotiq set report '{"title":"Any user can read any invoice","severity":"high","summary":"The invoice endpoint loads rows by id without checking the owner.","steps":["Sign in as user A.","Request GET /invoices/2.","Observe user B invoice."],"impact":"A customer can read another customer invoice.","fix":"Scope the invoice query to the session user.","verification":"Repeat the request as user A and expect 404.","hypothesis_id":"H-1","evidence_ids":["E-1","E-2"],"private":true}'
+gotiq advance
+
+# 6. fix
+gotiq set fix '{"proposal":"Scope the invoice query to the session user.","owner":"billing team","applied":false}'
+gotiq advance
+
+# 7. retest: record fresh evidence after the fix first
+gotiq evidence add --kind response --summary "Repeat request as user A now returns 404" \
+  --reference "GET /invoices/2 -> 404"
+gotiq set evidence.E-3.redacted true
+gotiq set retest '{"security_property":"A session can read only its own invoices.","revision":"abc1234","outcome":"not_reproduced","poc_passed":false,"property_passed":true,"evidence_ids":["E-3"]}'
+gotiq advance
+
+# 8. retro and close
+gotiq set retro '{"learned":"Ownership checks belong at the data fetch.","pattern":"IDOR on account-scoped endpoints"}'
+gotiq advance
+gotiq export --out gotiq-report.md
+```
+
+Add `--path <project>` to any command to work in another folder. Use
+`gotiq mode pro` to hide coaching text.
+
+## Own-loop checks
+
+The own loop calls the same operations as tools. Two differences matter:
+
+- `gotiq_set` and `gotiq_add` refuse `scope` and `approvals`. The loop cannot
+  record approvals or widen scope. The user fills scope with the CLI or the host
+  agent does it through MCP after asking.
+- The loop has `gotiq_case` for a full read-only view, plus `read_file`,
+  `search_files` and `http_request`. The HTTP tool requires the
+  `scope.authorization` and `scope.rules` gates to pass, checks scope and deny
+  rules on a normalized URL, enforces `max_requests` and `max_minutes`, requires
+  an `http-write` approval for write-like calls (including method-override
+  headers and bodies on read-only methods), checks `hypothesis_id` approval for
+  active or write hypotheses, does not follow redirects, and logs traffic to
+  `.gotiq/evidence/http.jsonl` including failures. The run pins its case id and
+  puts scope, rules, budget and open leads in the first message.
+
+Example tasks:
+
+```bash
+gotiq run "Review the scope I filled and stop if anything is missing"
+gotiq run "Prove or resolve the open lead with read-only requests"
+gotiq run "Fill the report for the proven hypothesis and advance"
+```
