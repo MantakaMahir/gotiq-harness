@@ -633,3 +633,65 @@ def test_cli_run_requires_case_and_reports_truncated_output(tmp_path, capsys, mo
     captured = capsys.readouterr()
     assert "Cut off" in captured.out
     assert "hit its output limit" in captured.err
+
+
+def test_loop_exposes_v02_tools_skills_and_sandbox_modes(tmp_path):
+    h = Harness(tmp_path)
+    h.init()
+    h.set_field("scope.authorization", "Self-owned test range")
+    h.set_field("scope.allow", json.dumps(["http://127.0.0.1:3000"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 40}))
+    h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+
+    provider = ScriptedProvider([ModelTurn(text="Ready")])
+    run_loop(
+        h,
+        provider,
+        "Look around",
+        allow_agents=False,
+        sandbox_enabled=False,
+        browser_enabled=False,
+    )
+    names = {tool["name"] for tool in provider.tool_schemas}
+    for expected in (
+        "terminal",
+        "python_exec",
+        "browser",
+        "load_skill",
+        "http_history",
+        "http_replay",
+    ):
+        assert expected in names
+    assert "spawn_agent" not in names
+    assert "wait_agent" not in names
+    assert "list_agents" not in names
+    assert "gotiq_approve" not in names
+    system = provider.systems[0]
+    assert "autonomous AI security engineer" in system
+    assert "spawn_agent" in system
+    assert "http_history" in system
+    user = provider.users[0]
+    assert "Skill packs (call load_skill" in user
+    assert "sql-injection:" in user
+    assert "access-control-idor:" in user
+    assert "Sandbox tools are disabled for this run (--no-sandbox)." in user
+
+    read_only = ScriptedProvider([ModelTurn(text="Ready again")])
+    run_loop(h, read_only, "Again", allow_agents=False, browser_enabled=False)
+    assert "Sandbox: /workspace mounts this project read-only." in read_only.users[0]
+
+    writable = ScriptedProvider([ModelTurn(text="Writable")])
+    run_loop(
+        h,
+        writable,
+        "Again writable",
+        allow_agents=False,
+        browser_enabled=False,
+        workspace_write=True,
+    )
+    assert "Sandbox: /workspace mounts this project read-write." in writable.users[0]
+
+    with_agents = ScriptedProvider([ModelTurn(text="With helpers")])
+    run_loop(h, with_agents, "Use helpers if useful", browser_enabled=False)
+    helper_names = {tool["name"] for tool in with_agents.tool_schemas}
+    assert {"spawn_agent", "wait_agent", "list_agents"} <= helper_names

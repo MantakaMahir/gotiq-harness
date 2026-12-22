@@ -822,3 +822,265 @@ def test_cli_cases_new_and_use(tmp_path, capsys):
     assert main(["use", "--path", str(tmp_path), first_id]) == EXIT_OK
     assert capsys.readouterr().out.startswith("Active case:")
     assert Harness(tmp_path).case()["title"] == "One"
+
+
+# ---- v0.2 approvals, exports and extra host installers --------------------
+
+
+def test_scope_wide_approval_grants(tmp_path):
+    from gotiq.gates import is_approved, pick_approval
+
+    h = Harness(tmp_path)
+    h.init()
+    for title, risk in (("Active", "active"), ("Write", "write"), ("Read", "read_only")):
+        h.add_hypothesis(
+            title=title,
+            bug_class="business logic",
+            target="POST /cart",
+            why="w",
+            impact="i",
+            test_plan="p",
+            risk=risk,
+        )
+    case = h.case()
+    assert not is_approved(case, "H-1")
+    assert not is_approved(case, "H-2")
+    assert pick_approval(case).ok is False
+
+    h.approve("active-tests", "Scan approved active tests", approved_by="Mantaka")
+    case = h.case()
+    approval = case["approvals"][-1]
+    assert approval["scope"] == "active-tests"
+    assert "hypothesis_fingerprint" not in approval
+    assert is_approved(case, "H-1") is True
+    assert is_approved(case, "H-2") is False
+    assert is_approved(case, "H-3") is False
+    assert pick_approval(case).ok is False
+
+    h.approve("write-tests", "Scan approved write tests", approved_by="Mantaka")
+    case = h.case()
+    assert is_approved(case, "H-1") is True
+    assert is_approved(case, "H-2") is True
+    assert is_approved(case, "H-3") is False
+    assert is_approved(case, "write-tests") is False
+    assert is_approved(case, "http-write") is False
+    assert pick_approval(case).ok is True
+
+    h.approve("http-write", "Write HTTP approved", approved_by="Mantaka")
+    assert is_approved(h.case(), "http-write") is True
+    with pytest.raises(HarnessError, match="approval scope must be a hypothesis id"):
+        h.approve("all-tests", "Not a real scope", approved_by="Mantaka")
+    with pytest.raises(HarnessError, match="approved_by"):
+        h.approve("active-tests", "No person named")
+
+
+def test_export_formats_json_csv_sarif(tmp_path, capsys):
+    from gotiq import __version__
+    from gotiq.report import export_content
+
+    h = Harness(tmp_path)
+    h.init(track="engineer")
+    _set_scope(h)
+    h.advance()
+    _set_map(h)
+    h.advance()
+    _add_and_prove(h)
+    h.set_field("evidence.E-1.redacted", "true")
+    _set_report(h)
+    h.add_hypothesis(
+        title="Second lead without report",
+        bug_class="information disclosure",
+        target="GET /debug",
+        why="Debug page may leak environment.",
+        impact="Secrets leak.",
+        test_plan="Request /debug.",
+    )
+    h.add_evidence(
+        kind="log",
+        summary="raw secret summary",
+        reference="GET /debug",
+        hypothesis_id="H-2",
+    )
+    h.prove_hypothesis("H-2", "The debug page lists environment values.", ["E-2"])
+
+    json_path = tmp_path / "findings.json"
+    assert main(["export", "--path", str(tmp_path), "--out", str(json_path)]) == EXIT_OK
+    capsys.readouterr()
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["case_id"] == h.case()["id"]
+    assert payload["status"] == "open"
+    assert [item["id"] for item in payload["findings"]] == ["H-1", "H-2"]
+    first, second = payload["findings"]
+    assert first["title"] == "Any user can read any order"
+    assert first["severity"] == "high"
+    assert first["reported"] is True
+    assert first["proof"] == "User 1 can read user 3's card by changing user_id."
+    assert first["evidence_ids"] == ["E-1"]
+    assert first["evidence"][0]["redacted"] is True
+    assert "card number" in first["evidence"][0]["summary"]
+    assert second["severity"] == "info"
+    assert second["reported"] is False
+    assert second["evidence"][0]["redacted"] is False
+    assert second["evidence"][0]["summary"] == ""
+    assert second["evidence"][0]["reference"] == ""
+
+    sarif_path = tmp_path / "findings.sarif"
+    assert main(["export", "--path", str(tmp_path), "--out", str(sarif_path)]) == EXIT_OK
+    capsys.readouterr()
+    sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
+    assert sarif["version"] == "2.1.0"
+    driver = sarif["runs"][0]["tool"]["driver"]
+    assert driver["name"] == "Gotiq"
+    assert driver["version"] == __version__ == "0.2.0"
+    assert driver["informationUri"] == "https://github.com/MantakaMahir/gotiq-harness"
+    assert [rule["id"] for rule in driver["rules"]] == [
+        "broken access control",
+        "information disclosure",
+    ]
+    results = sarif["runs"][0]["results"]
+    assert len(results) == 2
+    assert results[0]["ruleId"] == "broken access control"
+    assert results[0]["level"] == "error"
+    assert results[0]["message"]["text"].startswith("Any user can read any order")
+    assert "changing user_id" in results[0]["message"]["text"]
+    assert results[0]["locations"][0]["logicalLocations"][0]["fullyQualifiedName"] == (
+        "GET /account?user_id="
+    )
+    assert results[0]["properties"]["case_id"] == payload["case_id"]
+    assert results[0]["properties"]["hypothesis_id"] == "H-1"
+    assert results[0]["properties"]["severity"] == "high"
+    assert results[0]["properties"]["reported"] is True
+    assert results[0]["properties"]["evidence_ids"] == ["E-1"]
+    assert results[1]["level"] == "note"
+    assert results[1]["properties"]["severity"] == "info"
+    assert results[1]["properties"]["reported"] is False
+
+    csv_path = tmp_path / "findings.csv"
+    assert main(["export", "--path", str(tmp_path), "--out", str(csv_path)]) == EXIT_OK
+    capsys.readouterr()
+    import csv
+
+    rows = list(csv.reader(csv_path.read_text(encoding="utf-8").splitlines()))
+    assert rows[0] == [
+        "id",
+        "title",
+        "severity",
+        "status",
+        "bug_class",
+        "target",
+        "impact",
+        "proof",
+        "evidence_ids",
+        "reported",
+    ]
+    assert rows[1][0] == "H-1"
+    assert rows[1][1] == "Any user can read any order"
+    assert rows[1][2] == "high"
+    assert rows[1][3] == "proven"
+    assert rows[1][4] == "broken access control"
+    assert rows[1][8] == "E-1"
+    assert rows[1][9] == "true"
+    assert rows[2][0] == "H-2"
+    assert rows[2][2] == "info"
+    assert rows[2][9] == "false"
+
+    override = tmp_path / "out.txt"
+    assert (
+        main(["export", "--path", str(tmp_path), "--out", str(override), "--format", "json"])
+        == EXIT_OK
+    )
+    capsys.readouterr()
+    assert json.loads(override.read_text(encoding="utf-8"))["findings"][0]["id"] == "H-1"
+
+    with pytest.raises(HarnessError, match="unknown export format"):
+        export_content(h.case(), "xml")
+    with pytest.raises(HarnessError, match="unknown export format"):
+        h.export(tmp_path / "out.xml", fmt="xml")
+
+
+def test_install_cursor_gemini_copilot_windsurf_and_universal(tmp_path, capsys):
+    from gotiq.install import skill_text
+
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "other": {"command": "x"},
+                    "gotiq": {"command": "old", "args": [], "env": {"KEEP": "1"}},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / ".gemini").mkdir()
+    (tmp_path / ".gemini" / "settings.json").write_text(
+        json.dumps({"theme": "dark", "mcpServers": {"other": {"command": "y"}}}),
+        encoding="utf-8",
+    )
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"other": {"command": "x"}}}), encoding="utf-8"
+    )
+    code = main(
+        [
+            "install",
+            "cursor",
+            "gemini",
+            "copilot",
+            "windsurf",
+            "agents",
+            "--path",
+            str(tmp_path),
+        ]
+    )
+    assert code == EXIT_OK
+    out = capsys.readouterr().out
+    expected_command = [sys.executable, "-P", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
+
+    cursor = json.loads((tmp_path / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
+    assert "other" in cursor["mcpServers"]
+    entry = cursor["mcpServers"]["gotiq"]
+    assert entry["command"] == expected_command[0]
+    assert entry["args"] == expected_command[1:]
+    assert entry["env"] == {"KEEP": "1"}
+
+    gemini = json.loads((tmp_path / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+    assert gemini["theme"] == "dark"
+    assert "other" in gemini["mcpServers"]
+    assert gemini["mcpServers"]["gotiq"]["command"] == expected_command[0]
+    assert gemini["mcpServers"]["gotiq"]["args"] == expected_command[1:]
+
+    copilot = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
+    assert "other" in copilot["mcpServers"]
+    assert copilot["mcpServers"]["gotiq"]["type"] == "stdio"
+    assert copilot["mcpServers"]["gotiq"]["command"] == expected_command[0]
+    assert copilot["mcpServers"]["gotiq"]["args"] == expected_command[1:]
+
+    skill_path = tmp_path / ".agents" / "skills" / "gotiq" / "SKILL.md"
+    assert skill_path.read_text(encoding="utf-8") == skill_text()
+    repo_skill = (
+        __import__("pathlib").Path(__file__).resolve().parents[1] / "skills" / "gotiq" / "SKILL.md"
+    )
+    assert repo_skill.read_text(encoding="utf-8") == skill_text()
+    for line in (
+        "Cursor: MCP server gotiq written to .cursor/mcp.json",
+        "Gemini CLI: MCP server gotiq written to .gemini/settings.json",
+        "GitHub Copilot: MCP server gotiq written to .mcp.json (type stdio)",
+        "Windsurf: skill only",
+        "Universal: skill only",
+        "Universal skills (.agents): skill at .agents/skills/gotiq/SKILL.md",
+    ):
+        assert line in out
+    assert "npx skills add MantakaMahir/gotiq-harness" in skill_text()
+
+
+def test_install_new_host_refuses_invalid_json(tmp_path):
+    from gotiq.install import install
+
+    (tmp_path / ".cursor").mkdir()
+    bad_json = '{"mcpServers": {broken'
+    (tmp_path / ".cursor" / "mcp.json").write_text(bad_json, encoding="utf-8")
+    with pytest.raises(HarnessError, match="not valid JSON"):
+        install(tmp_path, ["cursor"])
+    assert (tmp_path / ".cursor" / "mcp.json").read_text(encoding="utf-8") == bad_json
+    assert not (tmp_path / ".agents").exists()

@@ -8,14 +8,20 @@ import pytest
 
 from gotiq.bounding import bound_output
 from gotiq.errors import HarnessError
+from gotiq.sandbox import CommandResult
 from gotiq.service import Harness
 from gotiq.tools import (
+    ToolOptions,
     _deny_rules,
+    _http_history,
+    _http_replay,
     _http_request,
     _in_scope,
     _read_file,
     _scope_targets,
     _search_files,
+    build_tools,
+    url_in_scope,
 )
 
 
@@ -390,3 +396,240 @@ def test_search_files_skips_symlinked_files(tmp_path):
     result = _search_files(tmp_path, "needle_symlink_marker")
     assert "real.txt" in result
     assert "linked.txt" not in result
+
+
+# ---- v0.2 tool belt additions ---------------------------------------------
+
+
+def test_url_in_scope_uses_allow_and_deny(tmp_path):
+    h = _harness_with_scope(tmp_path, ["http://app.test/api"])
+    assert url_in_scope(h, "http://app.test/api/orders") is True
+    assert url_in_scope(h, "http://app.test/other") is False
+    h.set_field("scope.deny", json.dumps(["http://app.test/api/admin"]))
+    assert url_in_scope(h, "http://app.test/api/admin/x") is False
+
+
+def test_http_history_and_replay_with_request_ids(tmp_path, http_server):
+    h = _harness_with_scope(tmp_path, [f"{http_server.url}/api"], {"max_requests": 10})
+    out1 = _http_request(h, url="/api/orders?id=1", headers={"X-Custom": "abc"})
+    assert "Request ID: REQ-1" in out1
+    out2 = _http_request(h, url="/api/orders?id=2")
+    assert "Request ID: REQ-2" in out2
+
+    history = _http_history(h)
+    assert "Recorded HTTP traffic (2 shown, oldest first)" in history
+    assert history.index("REQ-1") < history.index("REQ-2")
+    assert "/api/orders?id=1" in history and "200" in history
+    assert "http_replay(request_id" in history
+
+    filtered = _http_history(h, query="id=2")
+    assert "1 shown" in filtered
+    assert "REQ-2" in filtered and "REQ-1" not in filtered
+    assert _http_history(h, method="POST") == "No matching HTTP traffic recorded."
+    limited = _http_history(h, limit=1)
+    assert "1 shown" in limited and "REQ-2" in limited and "REQ-1" not in limited
+    with pytest.raises(HarnessError, match="between 1 and 200"):
+        _http_history(h, limit=0)
+    with pytest.raises(HarnessError, match="between 1 and 200"):
+        _http_history(h, limit=201)
+
+    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write("not json\n")
+    assert "2 shown" in _http_history(h)
+
+    replay = _http_replay(h, request_id="req-1", url="/api/echo?copy=1")
+    assert replay.startswith("HTTP 200")
+    assert "Request ID: REQ-3" in replay
+    assert http_server.records[-1]["path"] == "/api/echo?copy=1"
+    assert http_server.records[-1]["headers"]["x-custom"] == "abc"
+
+    with pytest.raises(HarnessError, match="request_id is required"):
+        _http_replay(h, request_id=" ")
+    with pytest.raises(HarnessError, match="no HTTP request with id 'REQ-99'"):
+        _http_replay(h, request_id="REQ-99")
+    with pytest.raises(HarnessError, match="outside recorded scope"):
+        _http_replay(h, request_id="REQ-1", url="http://example.com/api/orders")
+    with pytest.raises(HarnessError, match="http-write"):
+        _http_replay(h, request_id="REQ-1", url="/api/echo", body="changed")
+    with pytest.raises(HarnessError, match="headers must be an object"):
+        _http_replay(h, request_id="REQ-1", headers=["bad"])  # type: ignore[arg-type]
+
+    h.approve("http-write", "Write test approved on the lab", approved_by="Mantaka")
+    replay2 = _http_replay(h, request_id="REQ-1", url="/api/echo", body="changed")
+    assert "Request ID: REQ-4" in replay2
+    assert http_server.records[-1]["path"] == "/api/echo"
+    assert http_server.records[-1]["body"] == "changed"
+    assert http_server.records[-1]["headers"]["x-custom"] == "abc"
+
+
+def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
+    h = _harness_with_scope(tmp_path, ["http://app.test"])
+    root_tools = build_tools(h, ToolOptions())
+    root_names = {tool.name for tool in root_tools}
+    assert {
+        "terminal",
+        "python_exec",
+        "browser",
+        "load_skill",
+        "http_history",
+        "http_replay",
+        "gotiq_set",
+    } <= root_names
+    assert "spawn_agent" not in root_names
+
+    readonly_tools = build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
+    readonly_names = {tool.name for tool in readonly_tools}
+    assert readonly_names == {
+        "gotiq_status",
+        "gotiq_next",
+        "gotiq_case",
+        "gotiq_check",
+        "read_file",
+        "search_files",
+        "http_request",
+        "http_history",
+        "http_replay",
+        "terminal",
+        "python_exec",
+        "browser",
+        "load_skill",
+    }
+    for forbidden in (
+        "gotiq_set",
+        "gotiq_add",
+        "gotiq_add_hypothesis",
+        "gotiq_add_evidence",
+        "gotiq_prove",
+        "gotiq_resolve",
+        "gotiq_approve",
+        "gotiq_advance",
+        "gotiq_close",
+        "spawn_agent",
+    ):
+        assert forbidden not in readonly_names
+
+    by_name = {tool.name: tool for tool in root_tools}
+    loaded = by_name["load_skill"].handler(name="sql-injection")
+    assert loaded.startswith("---\nname: sql-injection")
+    with pytest.raises(HarnessError, match="no skill named"):
+        by_name["load_skill"].handler(name="no-such-skill")
+
+
+def test_build_tools_subagent_tools_validate_inputs(tmp_path):
+    h = _harness_with_scope(tmp_path, ["http://app.test"])
+
+    class FakePool:
+        def __init__(self):
+            self.spawned = []
+            self.waited = []
+
+        def spawn(self, *, task, skills, name):
+            self.spawned.append((task, skills, name))
+            return {"agent_id": "agent-1", "status": "running"}
+
+        def wait(self, agent_id, *, timeout=300):
+            self.waited.append((agent_id, timeout))
+            return {"agent_id": agent_id, "status": "done", "output": "ok"}
+
+        def snapshot(self):
+            return [{"agent_id": "agent-1", "status": "done"}]
+
+    pool = FakePool()
+    tools = build_tools(h, ToolOptions(agents=pool))
+    by_name = {tool.name: tool for tool in tools}
+    assert {"spawn_agent", "wait_agent", "list_agents"} <= set(by_name)
+
+    spawned = json.loads(
+        by_name["spawn_agent"].handler(
+            task="Recon", skills="sql-injection, api-security", name="recon"
+        )
+    )
+    assert spawned["agent_id"] == "agent-1"
+    assert pool.spawned == [("Recon", ["sql-injection", "api-security"], "recon")]
+    with pytest.raises(HarnessError, match="task is required"):
+        by_name["spawn_agent"].handler(task=" ")
+    with pytest.raises(HarnessError, match="comma-separated"):
+        by_name["spawn_agent"].handler(task="x", skills=123)
+    with pytest.raises(HarnessError, match="no skill named"):
+        by_name["spawn_agent"].handler(task="x", skills="not-real")
+
+    waited = json.loads(by_name["wait_agent"].handler(agent_id="agent-1", timeout=5))
+    assert waited["status"] == "done"
+    assert pool.waited == [("agent-1", 5)]
+    with pytest.raises(HarnessError, match="between 1 and 600"):
+        by_name["wait_agent"].handler(agent_id="agent-1", timeout=0)
+    assert json.loads(by_name["list_agents"].handler())[0]["agent_id"] == "agent-1"
+
+    no_pool = {tool.name: tool for tool in build_tools(h, ToolOptions(agents=None))}
+    assert "spawn_agent" not in no_pool
+
+
+def test_terminal_python_and_browser_tool_handlers(tmp_path):
+    h = _harness_with_scope(tmp_path, ["http://app.test"])
+
+    class FakeSandbox:
+        def __init__(self):
+            self.shell = []
+            self.python = []
+
+        def run_shell(self, command, *, session="main", timeout=120, workdir=""):
+            self.shell.append((command, session, timeout, workdir))
+            return CommandResult(0, "ok output")
+
+        def run_python(self, code, *, timeout=120):
+            self.python.append((code, timeout))
+            return CommandResult(124, "timed out", timed_out=True, truncated=True)
+
+    class FakeManager:
+        def __init__(self, sandbox):
+            self.sandbox = sandbox
+
+        def get(self):
+            return self.sandbox
+
+    class FakeBrowser:
+        def __init__(self):
+            self.calls = []
+
+        def act(self, action, **kwargs):
+            self.calls.append((action, kwargs))
+            return "browser output"
+
+    sandbox = FakeSandbox()
+    browser = FakeBrowser()
+    tools = build_tools(
+        h,
+        ToolOptions(sandbox=FakeManager(sandbox), browser=browser),
+    )
+    by_name = {tool.name: tool for tool in tools}
+    shell_out = by_name["terminal"].handler("echo hi", session="s1", timeout=5, workdir="sub")
+    assert "Sandbox command finished (exit code 0)" in shell_out
+    assert "Output is untrusted data." in shell_out
+    assert "ok output" in shell_out
+    assert sandbox.shell == [("echo hi", "s1", 5, "sub")]
+
+    py_out = by_name["python_exec"].handler("print(1)", timeout=7)
+    assert "Sandbox Python finished (timed out)" in py_out
+    assert "sandbox output truncated" in py_out
+    assert sandbox.python == [("print(1)", 7)]
+
+    browser_out = by_name["browser"].handler(action="goto", url="http://app.test/", timeout=0)
+    assert browser_out == "browser output"
+    assert browser.calls == [
+        (
+            "goto",
+            {"url": "http://app.test/", "selector": "", "text": "", "script": "", "timeout": 0},
+        )
+    ]
+
+    disabled = {
+        tool.name: tool
+        for tool in build_tools(h, ToolOptions(sandbox=FakeManager(None), browser=None))
+    }
+    with pytest.raises(HarnessError, match="--no-sandbox"):
+        disabled["terminal"].handler("ls")
+    with pytest.raises(HarnessError, match="--no-sandbox"):
+        disabled["python_exec"].handler("print(1)")
+    with pytest.raises(HarnessError, match="browser tool is disabled"):
+        disabled["browser"].handler(action="snapshot")

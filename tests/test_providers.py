@@ -478,3 +478,118 @@ def test_tool_call_defaults_are_safe():
     call = ToolCall(id="1", name="x", arguments={})
     assert call.parse_error == ""
     assert call.raw_arguments == ""
+
+
+# ---- v0.2 provider aliases, prefixes, extra headers and fork --------------
+
+
+def test_resolve_provider_aliases_prefixes_and_keys(monkeypatch):
+    for name in (
+        "GOTIQ_MODEL",
+        "GOTIQ_PROVIDER",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OLLAMA_API_KEY",
+        "GOTIQ_API_KEY",
+        "OPENAI_BASE_URL",
+        "GOTIQ_API_BASE",
+        "OPENROUTER_BASE_URL",
+        "OLLAMA_BASE_URL",
+        "ANTHROPIC_BASE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    provider = resolve_provider(provider="openrouter", model="z-ai/glm-5.3")
+    assert isinstance(provider, OpenAIProvider)
+    assert provider.model == "z-ai/glm-5.3"
+    assert provider.base_url == "https://openrouter.ai/api/v1"
+    assert provider.endpoint == "https://openrouter.ai/api/v1/chat/completions"
+    assert provider.extra_headers["X-Title"] == "Gotiq"
+    assert "HTTP-Referer" in provider.extra_headers
+
+    prefixed = resolve_provider(model="openrouter/z-ai/glm-5.3")
+    assert isinstance(prefixed, OpenAIProvider)
+    assert prefixed.model == "z-ai/glm-5.3"
+    assert prefixed.base_url == "https://openrouter.ai/api/v1"
+
+    ollama = resolve_provider(model="ollama/llama3.2")
+    assert isinstance(ollama, OpenAIProvider)
+    assert ollama.model == "llama3.2"
+    assert ollama.base_url == "http://127.0.0.1:11434/v1"
+
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:9999/v1")
+    local = resolve_provider(provider="ollama", model="qwen3")
+    assert local.base_url == "http://127.0.0.1:9999/v1"
+
+    monkeypatch.setenv("GOTIQ_API_KEY", "shared-key")
+    compat = resolve_provider(provider="openai-compatible", model="local-model")
+    assert isinstance(compat, OpenAIProvider)
+    assert compat.api_key == "shared-key"
+    assert compat.model == "local-model"
+
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    explicit = resolve_provider(provider="openai", model="gpt-test", api_key="explicit")
+    assert explicit.api_key == "explicit"
+
+    with pytest.raises(ProviderError, match="unknown provider"):
+        resolve_provider(provider="mystery", model="gpt-test")
+
+
+def test_openrouter_sends_extra_headers(model_server, monkeypatch):
+    server = model_server([{"status": 200, "body": {"choices": [{"message": {"content": "ok"}}]}}])
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    monkeypatch.setenv("OPENROUTER_BASE_URL", server.base)
+    provider = resolve_provider(provider="openrouter", model="z-ai/glm-5.3")
+    turn = provider.first_turn(system="s", user="u", tools=[])
+    assert turn.text == "ok"
+    headers = server.requests[0]["headers"]
+    assert headers["authorization"] == "Bearer or-key"
+    assert headers["x-title"] == "Gotiq"
+    assert "github.com/MantakaMahir/gotiq-harness" in headers["http-referer"]
+
+
+def test_provider_fork_copies_settings_with_fresh_history():
+    from gotiq.providers import Provider
+
+    anthropic = AnthropicProvider(
+        "claude-test", api_key="a-key", base_url="http://anthropic.test/v1", max_tokens=321
+    )
+    anthropic.system = "sys"
+    anthropic.messages.append({"role": "user", "content": "hello"})
+    anthropic.total_usage.append({"input_tokens": 1})
+    forked_a = anthropic.fork()
+    assert isinstance(forked_a, AnthropicProvider)
+    assert forked_a is not anthropic
+    assert (forked_a.model, forked_a.api_key, forked_a.base_url, forked_a.max_tokens) == (
+        "claude-test",
+        "a-key",
+        "http://anthropic.test/v1",
+        321,
+    )
+    assert forked_a.endpoint == "http://anthropic.test/v1/messages"
+    assert forked_a.messages == []
+    assert forked_a.system == ""
+    assert forked_a.total_usage == []
+
+    openai = OpenAIProvider(
+        "gpt-test",
+        api_key="o-key",
+        base_url="http://openai.test/v1",
+        extra_headers={"X-Test": "1"},
+    )
+    openai.messages.append({"role": "user", "content": "hello"})
+    forked_o = openai.fork()
+    assert isinstance(forked_o, OpenAIProvider)
+    assert forked_o is not openai
+    assert (forked_o.model, forked_o.api_key, forked_o.base_url) == (
+        "gpt-test",
+        "o-key",
+        "http://openai.test/v1",
+    )
+    assert forked_o.extra_headers == {"X-Test": "1"}
+    assert forked_o.endpoint == "http://openai.test/v1/chat/completions"
+    assert forked_o.messages == []
+
+    with pytest.raises(ProviderError, match="cannot start subagents"):
+        Provider("base").fork()
