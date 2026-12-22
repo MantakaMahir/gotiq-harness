@@ -307,6 +307,10 @@ class Provider:
     def next_turn(self, *, results: list[ToolResult], tools: list[dict[str, Any]]) -> ModelTurn:
         raise NotImplementedError
 
+    def fork(self) -> Provider:
+        """Return a fresh provider with the same settings for a subagent."""
+        raise ProviderError("this provider cannot start subagents")
+
 
 class AnthropicProvider(Provider):
     """Anthropic Messages API: POST /v1/messages."""
@@ -326,10 +330,19 @@ class AnthropicProvider(Provider):
         base = (
             base_url or os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
         ).rstrip("/")
+        self.base_url = base
         self.endpoint = base + ("/messages" if base.endswith("/v1") else "/v1/messages")
         self.max_tokens = max_tokens
         self.system = ""
         self.messages: list[dict[str, Any]] = []
+
+    def fork(self) -> Provider:
+        return AnthropicProvider(
+            self.model,
+            api_key=self.api_key,
+            base_url=self.base_url,
+            max_tokens=self.max_tokens,
+        )
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
         body: dict[str, Any] = {
@@ -382,17 +395,40 @@ class AnthropicProvider(Provider):
 class OpenAIProvider(Provider):
     """OpenAI-compatible Chat Completions API: POST /chat/completions."""
 
-    def __init__(self, model: str, api_key: str | None = None, base_url: str | None = None):
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        api_key_env: str = "OPENAI_API_KEY",
+        extra_headers: dict[str, str] | None = None,
+    ):
         super().__init__(model)
-        key = api_key or os.environ.get("OPENAI_API_KEY")
+        key = api_key or os.environ.get(api_key_env) or os.environ.get("GOTIQ_API_KEY")
         if not key:
-            raise ProviderError("OPENAI_API_KEY is not set")
+            raise ProviderError(f"{api_key_env} (or GOTIQ_API_KEY) is not set")
         self.api_key: str = key
+        self.api_key_env = api_key_env
+        self.extra_headers = dict(extra_headers or {})
         base = (
-            base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1"
+            base_url
+            or os.environ.get("OPENAI_BASE_URL")
+            or os.environ.get("GOTIQ_API_BASE")
+            or "https://api.openai.com/v1"
         ).rstrip("/")
+        self.base_url = base
         self.endpoint = base + "/chat/completions"
         self.messages: list[dict[str, Any]] = []
+
+    def fork(self) -> Provider:
+        return OpenAIProvider(
+            self.model,
+            api_key=self.api_key,
+            base_url=self.base_url,
+            api_key_env=self.api_key_env,
+            extra_headers=self.extra_headers,
+        )
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
         body: dict[str, Any] = {
@@ -413,6 +449,7 @@ class OpenAIProvider(Provider):
             ]
             body["tool_choice"] = "auto"
         headers = {
+            **self.extra_headers,
             "authorization": f"Bearer {self.api_key}",
             "content-type": "application/json",
         }
@@ -452,11 +489,22 @@ class OpenAIProvider(Provider):
 def resolve_provider(
     provider: str | None = None, model: str | None = None, api_key: str | None = None
 ) -> Provider:
-    """Pick a provider from arguments, environment or the model name."""
+    """Pick a provider from arguments, environment or the model name.
+
+    Model ids can carry a provider prefix, for example openrouter/z-ai/glm-5.3
+    or ollama/llama3.2. The provider keeps the rest of the id.
+    """
     model = (model or os.environ.get("GOTIQ_MODEL") or "").strip()
     if not model:
         raise ProviderError("set --model or GOTIQ_MODEL, for example claude-sonnet-4-5 or gpt-5")
     name = (provider or os.environ.get("GOTIQ_PROVIDER") or "").strip().lower()
+    aliases = ("anthropic", "openai", "openai-compatible", "openrouter", "ollama")
+    if "/" in model:
+        prefix, rest = model.split("/", 1)
+        low = prefix.lower()
+        if low in aliases and (not name or name == low) and rest:
+            name = low
+            model = rest
     if not name:
         lower = model.lower()
         if lower.startswith("claude"):
@@ -465,10 +513,31 @@ def resolve_provider(
             name = "openai"
         else:
             raise ProviderError(
-                "cannot infer provider from model name. Pass --provider anthropic or --provider openai"
+                "cannot infer provider from model name. Pass --provider anthropic, openai, "
+                "openrouter or ollama"
             )
     if name == "anthropic":
         return AnthropicProvider(model, api_key=api_key)
     if name in ("openai", "openai-compatible"):
         return OpenAIProvider(model, api_key=api_key)
-    raise ProviderError(f"unknown provider {name!r}. Use anthropic or openai")
+    if name == "openrouter":
+        return OpenAIProvider(
+            model,
+            api_key=api_key,
+            base_url=os.environ.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1",
+            api_key_env="OPENROUTER_API_KEY",
+            extra_headers={
+                "HTTP-Referer": "https://github.com/MantakaMahir/gotiq-harness",
+                "X-Title": "Gotiq",
+            },
+        )
+    if name == "ollama":
+        return OpenAIProvider(
+            model,
+            api_key=api_key or os.environ.get("OLLAMA_API_KEY") or "ollama",
+            base_url=os.environ.get("OLLAMA_BASE_URL") or "http://127.0.0.1:11434/v1",
+            api_key_env="OLLAMA_API_KEY",
+        )
+    raise ProviderError(
+        f"unknown provider {name!r}. Use anthropic, openai, openai-compatible, openrouter or ollama"
+    )

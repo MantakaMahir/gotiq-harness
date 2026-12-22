@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 from typing import Any
 
-from gotiq.gates import report_evidence, report_fields, report_hypothesis, report_private
+from gotiq import __version__
+from gotiq.errors import HarnessError
+from gotiq.gates import (
+    SEVERITIES,
+    report_evidence,
+    report_fields,
+    report_hypothesis,
+    report_private,
+)
 
 
 def _text(value: Any) -> str:
@@ -166,3 +177,178 @@ def render_report(case: dict[str, Any]) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
+    """Structured proven findings. Severity comes from the report when it covers the lead."""
+    report = _as_dict(case.get("report"))
+    reported_id = _text(report.get("hypothesis_id"))
+    reported_severity = _text(report.get("severity")).lower()
+    by_evidence = _evidence(case)
+    raw_hyps = case.get("hypotheses")
+    hyps: list[Any] = raw_hyps if isinstance(raw_hyps, list) else []
+    items: list[dict[str, Any]] = []
+    for hyp in hyps:
+        if not isinstance(hyp, dict) or str(hyp.get("status", "")) != "proven":
+            continue
+        hid = str(hyp.get("id", ""))
+        is_reported = bool(reported_id) and hid == reported_id
+        severity = reported_severity if is_reported and reported_severity in SEVERITIES else "info"
+        raw_ids = hyp.get("evidence_ids")
+        ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
+        evidence_items: list[dict[str, Any]] = []
+        for eid in ids:
+            item = by_evidence.get(str(eid)) or {}
+            redacted = item.get("redacted") is True
+            evidence_items.append(
+                {
+                    "id": str(eid),
+                    "kind": str(item.get("kind") or item.get("type") or "evidence"),
+                    "summary": _text(item.get("summary")) if redacted else "",
+                    "reference": _text(item.get("reference")) if redacted else "",
+                    "redacted": redacted,
+                }
+            )
+        items.append(
+            {
+                "id": hid,
+                "title": _text(hyp.get("title")),
+                "severity": severity,
+                "status": "proven",
+                "reported": is_reported,
+                "bug_class": _text(hyp.get("bug_class")),
+                "target": _text(hyp.get("target")),
+                "why": _text(hyp.get("why")),
+                "impact": _text(hyp.get("impact")),
+                "proof": _text(hyp.get("proof")),
+                "evidence_ids": [str(x) for x in ids],
+                "evidence": evidence_items,
+            }
+        )
+    return items
+
+
+def findings_json(case: dict[str, Any]) -> str:
+    return (
+        json.dumps(
+            {
+                "case_id": case.get("id", ""),
+                "title": case.get("title", ""),
+                "status": case.get("status", ""),
+                "stage": case.get("stage", ""),
+                "findings": findings(case),
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+
+
+def findings_csv(case: dict[str, Any]) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(
+        [
+            "id",
+            "title",
+            "severity",
+            "status",
+            "bug_class",
+            "target",
+            "impact",
+            "proof",
+            "evidence_ids",
+            "reported",
+        ]
+    )
+    for item in findings(case):
+        writer.writerow(
+            [
+                item["id"],
+                item["title"],
+                item["severity"],
+                item["status"],
+                item["bug_class"],
+                item["target"],
+                item["impact"],
+                item["proof"],
+                ";".join(item["evidence_ids"]),
+                "true" if item["reported"] else "false",
+            ]
+        )
+    return buffer.getvalue()
+
+
+def sarif_report(case: dict[str, Any]) -> str:
+    """SARIF 2.1.0 for proven findings, suitable for code scanning ingestion."""
+    items = findings(case)
+    rules: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+    level_map = {
+        "critical": "error",
+        "high": "error",
+        "medium": "warning",
+        "low": "note",
+        "info": "note",
+    }
+    for item in items:
+        rule_id = item["bug_class"] or "security-finding"
+        if rule_id not in rules:
+            rules[rule_id] = {
+                "id": rule_id,
+                "name": rule_id,
+                "shortDescription": {"text": rule_id},
+            }
+        message = item["title"] or "Proven security finding"
+        if item["proof"]:
+            message += f": {item['proof']}"
+        location: dict[str, Any] = {
+            "logicalLocations": [{"fullyQualifiedName": item["target"] or "target"}]
+        }
+        results.append(
+            {
+                "ruleId": rule_id,
+                "level": level_map.get(item["severity"], "note"),
+                "message": {"text": message},
+                "locations": [location],
+                "properties": {
+                    "case_id": case.get("id", ""),
+                    "hypothesis_id": item["id"],
+                    "severity": item["severity"],
+                    "reported": item["reported"],
+                    "evidence_ids": item["evidence_ids"],
+                },
+            }
+        )
+    payload = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Gotiq",
+                        "version": __version__,
+                        "informationUri": "https://github.com/MantakaMahir/gotiq-harness",
+                        "rules": list(rules.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+def export_content(case: dict[str, Any], fmt: str = "md") -> str:
+    clean = (fmt or "md").strip().lower()
+    if clean in ("md", "markdown"):
+        return render_report(case)
+    if clean == "json":
+        return findings_json(case)
+    if clean == "sarif":
+        return sarif_report(case)
+    if clean == "csv":
+        return findings_csv(case)
+    raise HarnessError(f"unknown export format {fmt!r}. Use md, json, sarif or csv.")

@@ -96,23 +96,33 @@ def hypothesis_fingerprint(hyp: dict[str, Any]) -> str:
 
 
 def is_approved(case: dict[str, Any], scope: str) -> bool:
-    """True only when an approval matches the scope and the current hypothesis."""
+    """True when an approval matches the current hypothesis or risk grant.
+
+    A per-hypothesis approval is tied to a fingerprint of the approved fields.
+    A scan-wide grant (active-tests or write-tests) was recorded by the person
+    who authorised the scan and allows that risk class for any hypothesis.
+    """
     hyps = {str(h.get("id")): h for h in _hypotheses(case)}
+    hyp = hyps.get(scope)
+    risk = str(hyp.get("risk", "")) if hyp is not None else ""
     for approval in _list(case.get("approvals")):
         if not isinstance(approval, dict):
             continue
-        if (
-            str(approval.get("scope", "")) != scope
-            or str(approval.get("decision", "")).lower() != "approved"
-        ):
+        if str(approval.get("decision", "")).lower() != "approved":
             continue
-        if scope in ("fix", "http-write"):
-            return True
-        hyp = hyps.get(scope)
-        if hyp is not None and approval.get("hypothesis_fingerprint") == hypothesis_fingerprint(
-            hyp
-        ):
-            return True
+        approved_scope = str(approval.get("scope", ""))
+        if approved_scope == scope:
+            if scope in ("fix", "http-write"):
+                return True
+            if hyp is not None and approval.get("hypothesis_fingerprint") == (
+                hypothesis_fingerprint(hyp)
+            ):
+                return True
+        if hyp is not None:
+            if risk == "active" and approved_scope in ("active-tests", "write-tests"):
+                return True
+            if risk == "write" and approved_scope == "write-tests":
+                return True
     return False
 
 

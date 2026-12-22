@@ -1,9 +1,19 @@
 """Write the Gotiq skill and MCP server config for a coding assistant.
 
 Supported hosts:
-  claude    Claude Code   .claude/skills/gotiq/SKILL.md + .mcp.json
-  opencode  OpenCode      .opencode/skills/gotiq/SKILL.md + opencode.json
-  codex     Codex         .agents/skills/gotiq/SKILL.md + .codex/config.toml
+  claude     Claude Code       .claude/skills/gotiq/SKILL.md + .mcp.json
+  opencode   OpenCode          .opencode/skills/gotiq/SKILL.md + opencode.json
+  codex      Codex             .agents/skills/gotiq/SKILL.md + .codex/config.toml
+  cursor     Cursor            .agents/skills/gotiq/SKILL.md + .cursor/mcp.json
+  gemini     Gemini CLI        .agents/skills/gotiq/SKILL.md + .gemini/settings.json
+  copilot    GitHub Copilot    .agents/skills/gotiq/SKILL.md + .mcp.json
+  windsurf   Windsurf          .agents/skills/gotiq/SKILL.md
+  agents     any SKILL.md host .agents/skills/gotiq/SKILL.md
+
+Most agents read project skills from `.agents/skills`, the shared skills folder.
+Windsurf MCP config lives in the IDE settings, so Gotiq installs the skill and
+leaves that file alone. Other hosts also read the skill alone; point their MCP
+client at `gotiq mcp <project>` if you want the tools without an installer.
 
 Only files inside the project are touched. Existing config entries are kept.
 Invalid JSON or TOML is never rewritten: the command refuses and leaves the file
@@ -25,15 +35,30 @@ from pathlib import Path
 from gotiq.errors import HarnessError
 from gotiq.store import clean_text, is_link
 
-HOSTS = ("claude", "opencode", "codex")
+HOSTS = ("claude", "opencode", "codex", "cursor", "gemini", "copilot", "windsurf", "agents")
 
+_UNIVERSAL_SKILL = Path(".agents") / "skills" / "gotiq" / "SKILL.md"
 SKILL_PATHS = {
     "claude": Path(".claude") / "skills" / "gotiq" / "SKILL.md",
     "opencode": Path(".opencode") / "skills" / "gotiq" / "SKILL.md",
-    "codex": Path(".agents") / "skills" / "gotiq" / "SKILL.md",
+    "codex": _UNIVERSAL_SKILL,
+    "cursor": _UNIVERSAL_SKILL,
+    "gemini": _UNIVERSAL_SKILL,
+    "copilot": _UNIVERSAL_SKILL,
+    "windsurf": _UNIVERSAL_SKILL,
+    "agents": _UNIVERSAL_SKILL,
 }
 
-HOST_NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "codex": "Codex"}
+HOST_NAMES = {
+    "claude": "Claude Code",
+    "opencode": "OpenCode",
+    "codex": "Codex",
+    "cursor": "Cursor",
+    "gemini": "Gemini CLI",
+    "copilot": "GitHub Copilot",
+    "windsurf": "Windsurf",
+    "agents": "Universal skills (.agents)",
+}
 
 
 def skill_text() -> str:
@@ -112,8 +137,10 @@ def _write_json(root: Path, path: Path, data: dict) -> None:
     _write_text_safely(root, path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
-def _install_claude_config(root: Path, cmd: list[str]) -> str:
-    path = root / ".mcp.json"
+def _install_mcp_json(root: Path, rel: str, cmd: list[str], *, typed: bool = False) -> str:
+    """Write `mcpServers.gotiq` into a JSON config, keeping existing keys."""
+    rel_path = Path(rel)
+    path = root / rel_path
     data = _read_json_object(root, path) if path.exists() else {}
     servers = data.setdefault("mcpServers", {})
     if not isinstance(servers, dict):
@@ -121,9 +148,27 @@ def _install_claude_config(root: Path, cmd: list[str]) -> str:
     existing = servers.get("gotiq")
     entry = dict(existing) if isinstance(existing, dict) else {}
     entry.update({"command": cmd[0], "args": cmd[1:]})
+    if typed:
+        entry["type"] = "stdio"
     servers["gotiq"] = entry
     _write_json(root, path, data)
-    return ".mcp.json"
+    return rel_path.as_posix()
+
+
+def _install_claude_config(root: Path, cmd: list[str]) -> str:
+    return _install_mcp_json(root, ".mcp.json", cmd)
+
+
+def _install_cursor_config(root: Path, cmd: list[str]) -> str:
+    return _install_mcp_json(root, str(Path(".cursor") / "mcp.json"), cmd)
+
+
+def _install_gemini_config(root: Path, cmd: list[str]) -> str:
+    return _install_mcp_json(root, str(Path(".gemini") / "settings.json"), cmd)
+
+
+def _install_copilot_config(root: Path, cmd: list[str]) -> str:
+    return _install_mcp_json(root, ".mcp.json", cmd, typed=True)
 
 
 def _install_opencode_config(root: Path, cmd: list[str]) -> list[str]:
@@ -210,13 +255,34 @@ def install_host(root: str | Path, host: str) -> list[str]:
     # Pre-check the skill target, then edit config before writing the skill, so a
     # refused config leaves nothing half done.
     _check_no_symlink(root, root / SKILL_PATHS[host])
+    config_lines: list[str] = []
     if host == "claude":
         path = _install_claude_config(root, command)
         config_lines = [f"Claude Code: MCP server gotiq written to {path}"]
+    elif host == "cursor":
+        path = _install_cursor_config(root, command)
+        config_lines = [f"Cursor: MCP server gotiq written to {path}"]
+    elif host == "gemini":
+        path = _install_gemini_config(root, command)
+        config_lines = [f"Gemini CLI: MCP server gotiq written to {path}"]
+    elif host == "copilot":
+        path = _install_copilot_config(root, command)
+        config_lines = [f"GitHub Copilot: MCP server gotiq written to {path} (type stdio)"]
     elif host == "opencode":
         config_lines = [f"OpenCode: {item}" for item in _install_opencode_config(root, command)]
-    else:
+    elif host == "codex":
         config_lines = [f"Codex: {item}" for item in _install_codex_config(root, command)]
+    elif host == "windsurf":
+        config_lines = [
+            (
+                "Windsurf: skill only. Add the gotiq server in Windsurf MCP settings if you "
+                "want the tools without a repo config."
+            )
+        ]
+    else:
+        config_lines = [
+            "Universal: skill only. Point your MCP client at `gotiq mcp <project>` for the tools."
+        ]
     skill_line = f"{HOST_NAMES[host]}: skill at {write_skill(root, host)}"
     return [skill_line, *config_lines]
 

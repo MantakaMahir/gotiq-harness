@@ -2,11 +2,52 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from gotiq.gates import GateResult
 from gotiq.playbook import gate_labels, index_of, stage_by_id, stages
 from gotiq.store import Store
+
+
+def case_brief(case: dict[str, Any]) -> str:
+    """Put the rules, scope and leads in front of the model from turn one."""
+    raw_scope = case.get("scope")
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    lines = ["Scope and rules:"]
+    lines.append(f"- Authorization: {scope.get('authorization') or 'not recorded'}")
+    for key in ("allow", "deny", "rules"):
+        value = scope.get(key)
+        items: list[Any] = value if isinstance(value, list) else []
+        shown = ", ".join(str(item) for item in items) if items else "not recorded"
+        lines.append(f"- {key.title()}: {shown}")
+    budget = scope.get("budget")
+    budget_text = (
+        json.dumps(budget, ensure_ascii=False)
+        if isinstance(budget, dict) and budget
+        else "not recorded"
+    )
+    lines.append(f"- Budget: {budget_text}")
+    raw_hyps = case.get("hypotheses")
+    hyps = [h for h in raw_hyps if isinstance(h, dict)] if isinstance(raw_hyps, list) else []
+    open_hyps = [h for h in hyps if str(h.get("status", "open")) in ("open", "")]
+    if open_hyps:
+        lines.append("Open hypotheses:")
+        for hyp in open_hyps:
+            lines.append(f"- {hyp.get('id', '?')} [{hyp.get('risk', '?')}] {hyp.get('title', '')}")
+            for key in ("target", "why", "impact", "test_plan"):
+                lines.append(f"  {key.replace('_', ' ').capitalize()}: {hyp.get(key, '')}")
+    proven = [h for h in hyps if str(h.get("status", "")) == "proven"]
+    if proven:
+        lines.append("Proven hypotheses:")
+        for hyp in proven:
+            raw_ids = hyp.get("evidence_ids")
+            ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
+            lines.append(
+                f"- {hyp.get('id', '?')}: {hyp.get('proof', '')} "
+                f"(evidence: {', '.join(str(x) for x in ids) or 'none'})"
+            )
+    return "\n".join(lines)
 
 
 def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:

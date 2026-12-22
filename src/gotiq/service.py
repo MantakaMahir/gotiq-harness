@@ -395,14 +395,15 @@ class Harness:
             "reason": reason_text,
             "approved_by": by_text,
         }
-        if scope_text in ("fix", "http-write"):
+        if scope_text in ("fix", "http-write", "active-tests", "write-tests"):
             pass
         else:
             try:
                 hyp = self._find_hypothesis(case, scope_text)
             except HarnessError:
                 raise HarnessError(
-                    "approval scope must be a hypothesis id (for example H-1), 'fix' or 'http-write'."
+                    "approval scope must be a hypothesis id (for example H-1), 'fix', "
+                    "'http-write', 'active-tests' or 'write-tests'."
                 ) from None
             item["hypothesis_fingerprint"] = hypothesis_fingerprint(hyp)
         added = self.store.add_item(case, "approvals", item, allow_reserved=True)
@@ -512,11 +513,13 @@ class Harness:
         self.store.save_case(case)
         return f"Case closed: {reason}"
 
-    def export(self, out: str | Path) -> Path:
+    def export(self, out: str | Path, fmt: str = "md") -> Path:
+        from gotiq.report import export_content
+
         target = Path(out)
         if not target.is_absolute():
             target = self.store.root / target
-        Store._atomic_write(target, self.report_markdown())
+        Store._atomic_write(target, export_content(self.case(), fmt))
         return target
 
 

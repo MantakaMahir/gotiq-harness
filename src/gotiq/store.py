@@ -467,6 +467,27 @@ class Store:
         self._atomic_write(path, text)
         return f"{STATE_DIR}/{RUNS_DIR}/{run_id}/tool-output/{name}"
 
+    def append_child_event(self, run_id: str, child_id: str, event: dict[str, Any]) -> None:
+        if not re.fullmatch(r"agent-[0-9]{1,4}", child_id):
+            raise HarnessError(f"invalid subagent id {child_id!r}")
+        path = self.run_path(run_id) / "agents" / f"{child_id}.jsonl"
+        self._check_state_symlinks(path)
+        _private_dir(path.parent)
+        line = clean_text(json.dumps(event, ensure_ascii=False, default=str)) + "\n"
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line)
+        if os.name == "posix":
+            with contextlib.suppress(OSError):
+                path.chmod(0o600)
+
+    def save_run_artifact(self, run_id: str, name: str, text: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+            raise HarnessError(f"invalid artifact name {name!r}")
+        path = self.run_path(run_id) / "artifacts" / name
+        self._check_state_symlinks(path)
+        self._atomic_write(path, text)
+        return f"{STATE_DIR}/{RUNS_DIR}/{run_id}/artifacts/{name}"
+
     def list_run_summaries(self) -> list[dict[str, Any]]:
         if not self.runs_dir.is_dir():
             return []

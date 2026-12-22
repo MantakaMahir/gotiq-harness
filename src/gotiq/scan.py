@@ -1,0 +1,306 @@
+"""Autonomous scan setup for `gotiq scan`.
+
+A scan is a normal Gotiq case with its scope, budget and rules filled from the
+command line before the own loop starts. The agent still has to pass the gates
+and prove findings with evidence.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+from gotiq.errors import HarnessError
+from gotiq.service import Harness
+
+SCAN_MODES: dict[str, tuple[int, int, int]] = {
+    # mode: (max_turns, max_requests, max_minutes)
+    "quick": (40, 100, 15),
+    "standard": (120, 300, 60),
+    "deep": (300, 800, 240),
+}
+MAX_TARGETS = 50
+_HOST_RE = re.compile(
+    r"^(?:(?:localhost)|(?:\d{1,3}\.){3}\d{1,3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d{1,5})?$",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class ScanPlan:
+    targets: list[str]
+    allow: list[str]
+    deny: list[str]
+    rules: list[str]
+    title: str
+    authorized_by: str
+    authorization: str
+    allow_active: bool
+    allow_write: bool
+    scan_mode: str
+    max_turns: int
+    max_requests: int
+    max_minutes: int
+    instruction: str
+    workspace_write: bool = False
+    sandbox_enabled: bool = True
+    extra_task: str = ""
+
+
+def _is_url(value: str) -> bool:
+    return value.startswith(("http://", "https://"))
+
+
+def _normalize_target(raw: str) -> str:
+    text = raw.strip()
+    if not text:
+        return ""
+    if _is_url(text):
+        parsed = urlsplit(text)
+        if not parsed.hostname:
+            raise HarnessError(f"invalid target URL: {raw!r}")
+        return text
+    if "://" in text:
+        raise HarnessError(f"unsupported target scheme: {raw!r}. Use http(s) URL or a local path.")
+    if _HOST_RE.fullmatch(text):
+        lower = text.lower()
+        local = (
+            lower.startswith("localhost") or lower.startswith("127.") or lower.startswith("0.0.0.0")
+        )
+        if local:
+            scheme = "http"
+        elif ":" in text:
+            port = lower.rsplit(":", 1)[1]
+            scheme = "http" if port in {"80", "3000", "5000", "8000", "8080", "8888"} else "https"
+        else:
+            scheme = "https"
+        return f"{scheme}://{text}"
+    return text
+
+
+def load_targets(targets: list[str] | None, target_lists: list[str] | None) -> list[str]:
+    raw: list[str] = list(targets or [])
+    for list_path in target_lists or []:
+        path = Path(list_path)
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise HarnessError(f"could not read target list {list_path}: {exc}") from None
+        for line in lines:
+            item = line.strip()
+            if item and not item.startswith("#"):
+                raw.append(item)
+    normalized: list[str] = []
+    for item in raw:
+        value = _normalize_target(item)
+        if value and value not in normalized:
+            normalized.append(value)
+    if not normalized:
+        raise HarnessError("at least one --target or --target-list entry is required")
+    if len(normalized) > MAX_TARGETS:
+        raise HarnessError(f"too many targets (limit {MAX_TARGETS})")
+    return normalized
+
+
+def _scope_entry_for_target(target: str) -> str:
+    if not _is_url(target):
+        return target
+    parsed = urlsplit(target)
+    path = parsed.path or "/"
+    prefix = "" if path in ("", "/") else path.rstrip("/")
+    return urlunsplit((parsed.scheme, parsed.netloc, prefix, "", ""))
+
+
+def _default_rules(allow_active: bool, allow_write: bool) -> list[str]:
+    rules = [
+        "Stay inside the recorded scope, budget and rules of engagement.",
+        "Do not delete or corrupt target data or cause a denial of service.",
+    ]
+    if allow_write:
+        rules.append(
+            "Write-class HTTP requests and active tests are approved for this scan. "
+            "Avoid destructive changes."
+        )
+    elif allow_active:
+        rules.append(
+            "Active tests are approved for this scan. Do not make write requests or change data."
+        )
+    else:
+        rules.append("Use read-only tests only. Stop if a test needs active or write approval.")
+    return rules
+
+
+def build_scan_plan(
+    *,
+    targets: list[str] | None = None,
+    target_lists: list[str] | None = None,
+    extra_allow: list[str] | None = None,
+    deny: list[str] | None = None,
+    rules: list[str] | None = None,
+    name: str = "",
+    authorized_by: str = "",
+    authorization: str = "",
+    allow_active: bool = False,
+    allow_write: bool = False,
+    scan_mode: str = "standard",
+    max_turns: int | None = None,
+    max_requests: int | None = None,
+    max_minutes: int | None = None,
+    instruction: str = "",
+    workspace_write: bool = False,
+    sandbox_enabled: bool = True,
+    extra_task: str = "",
+) -> ScanPlan:
+    mode = (scan_mode or "standard").strip().lower()
+    if mode not in SCAN_MODES:
+        raise HarnessError(f"scan mode must be one of: {', '.join(SCAN_MODES)}")
+    by = (authorized_by or "").strip()
+    if not by:
+        raise HarnessError(
+            "--authorized-by is required: name the person who authorised this scan and its scope"
+        )
+    if not isinstance(workspace_write, bool) or not isinstance(sandbox_enabled, bool):
+        raise HarnessError("workspace_write and sandbox_enabled must be true or false")
+    normalized = load_targets(targets, target_lists)
+    allow: list[str] = []
+    for target in normalized:
+        entry = _scope_entry_for_target(target)
+        if entry and entry not in allow:
+            allow.append(entry)
+    for item in extra_allow or []:
+        text = str(item).strip()
+        if text and _is_url(text):
+            text = _scope_entry_for_target(text)
+        if text and text not in allow:
+            allow.append(text)
+    deny_list: list[str] = []
+    for item in deny or []:
+        text = str(item).strip()
+        if text and text not in deny_list:
+            deny_list.append(text)
+    rule_list = _default_rules(allow_active, allow_write)
+    for item in rules or []:
+        text = str(item).strip()
+        if text and text not in rule_list:
+            rule_list.append(text)
+    turn_cap = max_turns if max_turns is not None else SCAN_MODES[mode][0]
+    req_cap = max_requests if max_requests is not None else SCAN_MODES[mode][1]
+    min_cap = max_minutes if max_minutes is not None else SCAN_MODES[mode][2]
+    if not 1 <= int(turn_cap) <= 1000:
+        raise HarnessError("max_turns must be between 1 and 1000")
+    if not 1 <= int(req_cap) <= 10_000:
+        raise HarnessError("max_requests must be between 1 and 10000")
+    if not 1 <= int(min_cap) <= 1440:
+        raise HarnessError("max_minutes must be between 1 and 1440")
+    title = (name or f"Scan: {normalized[0]}").strip()[:100]
+    auth_text = (
+        authorization.strip()
+        if authorization and authorization.strip()
+        else f"Authorised by {by} for an automated security scan"
+    )
+    return ScanPlan(
+        targets=normalized,
+        allow=allow,
+        deny=deny_list,
+        rules=rule_list,
+        title=title,
+        authorized_by=by,
+        authorization=auth_text,
+        allow_active=bool(allow_active),
+        allow_write=bool(allow_write),
+        scan_mode=mode,
+        max_turns=int(turn_cap),
+        max_requests=int(req_cap),
+        max_minutes=int(min_cap),
+        instruction=instruction.strip(),
+        workspace_write=workspace_write,
+        sandbox_enabled=sandbox_enabled,
+        extra_task=extra_task.strip(),
+    )
+
+
+def plan_task(plan: ScanPlan) -> str:
+    lines = [
+        f"Autonomous security scan ({plan.scan_mode}).",
+        "Targets: " + ", ".join(plan.targets),
+        {
+            "quick": "Quick scan: focus on the highest-signal entry points and obvious exploit paths.",
+            "standard": (
+                "Standard scan: map the main attack surface, test the strongest leads and prove "
+                "what you can."
+            ),
+            "deep": (
+                "Deep scan: map broadly, test many leads, chain findings where useful and record "
+                "coverage limits."
+            ),
+        }[plan.scan_mode],
+    ]
+    if plan.instruction:
+        lines.append(f"Instruction from the operator: {plan.instruction}")
+    if plan.extra_task:
+        lines.append(plan.extra_task)
+    lines.append(
+        "Work through the Gotiq stages: map the system, pick leads, prove them with real "
+        "evidence, write the report, then advance as gates pass. Resolve leads that do not "
+        "hold up honestly and record coverage limits. Do not stop until the report is recorded "
+        "or you are blocked by a user-only decision."
+    )
+    return "\n".join(lines)
+
+
+def create_scan_case(harness: Harness, plan: ScanPlan) -> tuple[Harness, dict]:
+    """Create a fresh bounty/pro case and prefill the user-owned scope and approvals."""
+    if harness.is_initialized():
+        case = harness.new_case(title=plan.title, track="bounty", mode="pro")
+    else:
+        case = harness.init(name=plan.title, track="bounty", mode="pro")
+    scoped = harness.for_case(str(case["id"]))
+    scoped.set_field("scope.authorization", plan.authorization)
+    scoped.set_field("scope.allow", json.dumps(plan.allow, ensure_ascii=False))
+    if plan.deny:
+        scoped.set_field("scope.deny", json.dumps(plan.deny, ensure_ascii=False))
+    scoped.set_field(
+        "scope.budget",
+        json.dumps(
+            {"max_requests": plan.max_requests, "max_minutes": plan.max_minutes},
+            ensure_ascii=False,
+        ),
+    )
+    scoped.set_field("scope.rules", json.dumps(plan.rules, ensure_ascii=False))
+    if plan.allow_write:
+        scoped.approve(
+            "write-tests",
+            "Scan launched with --allow-write by the authorising person",
+            approved_by=plan.authorized_by,
+        )
+        scoped.approve(
+            "http-write",
+            "Scan launched with --allow-write by the authorising person",
+            approved_by=plan.authorized_by,
+        )
+    elif plan.allow_active:
+        scoped.approve(
+            "active-tests",
+            "Scan launched with --allow-active by the authorising person",
+            approved_by=plan.authorized_by,
+        )
+    return scoped, scoped.case()
+
+
+def severity_level(severity: str) -> int:
+    return {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}.get(
+        (severity or "").lower(), 0
+    )
+
+
+def has_findings(case: dict, fail_on: str = "info") -> bool:
+    from gotiq.report import findings
+
+    threshold = severity_level(fail_on)
+    for item in findings(case):
+        if severity_level(str(item.get("severity", "info"))) >= threshold:
+            return True
+    return False

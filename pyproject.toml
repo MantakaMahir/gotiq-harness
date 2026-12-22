@@ -1,7 +1,7 @@
 [project]
 name = "gotiq"
-version = "0.1.0"
-description = "The open security harness for any AI agent: one shared case, from scope to verified fix."
+version = "0.2.0"
+description = "Autonomous, gated security testing for any AI agent: sandboxed recon and exploitation with proof, reports and verified fixes."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -15,7 +15,10 @@ keywords = [
     "claude-code",
     "opencode",
     "codex",
+    "cursor",
+    "gemini-cli",
     "bug-bounty",
+    "pentest",
     "appsec",
 ]
 classifiers = [
@@ -36,8 +39,8 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/MantakaMahir/gotiq"
-Source = "https://github.com/MantakaMahir/gotiq"
+Homepage = "https://github.com/MantakaMahir/gotiq-harness"
+Source = "https://github.com/MantakaMahir/gotiq-harness"
 
 [project.scripts]
 gotiq = "gotiq.cli:main"
@@ -45,6 +48,13 @@ gotiq = "gotiq.cli:main"
 [project.optional-dependencies]
 mcp = [
     "mcp>=2.3,<3",
+]
+browser = [
+    "playwright>=1.50,<2",
+]
+all = [
+    "mcp>=2.3,<3",
+    "playwright>=1.50,<2",
 ]
 
 [build-system]

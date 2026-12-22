@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -16,11 +17,25 @@ from gotiq.install import HOSTS, install
 from gotiq.loop import run_loop
 from gotiq.playbook import VALID_MODES, VALID_TRACKS, stage_ids
 from gotiq.providers import resolve_provider
+from gotiq.report import export_content, findings
+from gotiq.sandbox import (
+    DEFAULT_IMAGE,
+    SandboxManager,
+    build_sandbox_image,
+    docker_available,
+    image_exists,
+)
+from gotiq.scan import build_scan_plan, create_scan_case, has_findings, plan_task
 from gotiq.service import Harness
+from gotiq.skills import list_skills, skill_text
 
 EXIT_OK = 0
 EXIT_ERROR = 1
+EXIT_FINDINGS = 2
 EXIT_USAGE = 2
+
+PROVIDER_CHOICES = ("anthropic", "openai", "openai-compatible", "openrouter", "ollama")
+FAIL_ON_CHOICES = ("none", "info", "low", "medium", "high", "critical")
 
 
 def _add_path(parser: argparse.ArgumentParser) -> None:
@@ -143,24 +158,119 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report", help="print the Markdown report")
     _add_path(p)
 
-    p = sub.add_parser("export", help="write the Markdown report to a file")
+    p = sub.add_parser(
+        "export", help="write the report or findings (md, json, sarif or csv) to a file"
+    )
     _add_path(p)
     p.add_argument("--out", default="gotiq-report.md")
+    p.add_argument(
+        "--format",
+        choices=["md", "json", "sarif", "csv"],
+        default=None,
+        help="output format (default: inferred from the file extension, otherwise md)",
+    )
 
     p = sub.add_parser("run", help="run Gotiq's own agent loop on the active case")
     _add_path(p)
     p.add_argument(
         "task", nargs="?", default="", help="task for the agent (default: continue the active case)"
     )
-    p.add_argument("--provider", choices=["anthropic", "openai"], default=None)
+    p.add_argument("--provider", choices=PROVIDER_CHOICES, default=None)
     p.add_argument("--model", default=None, help="model name (or set GOTIQ_MODEL)")
     p.add_argument("--max-turns", type=int, default=20, help="maximum model turns (default: 20)")
+    p.add_argument(
+        "--workspace-write",
+        action="store_true",
+        help="mount the project read-write in the sandbox (default: read-only)",
+    )
+    p.add_argument(
+        "--no-sandbox",
+        action="store_true",
+        help="disable the Docker sandbox tools for this run",
+    )
+    p.add_argument(
+        "--no-agents", action="store_true", help="disable read-only subagents for this run"
+    )
+    p.add_argument("--quiet", action="store_true", help="do not print the tool trace to stderr")
+
+    p = sub.add_parser(
+        "scan", help="run an autonomous, scope-gated security scan against targets you own"
+    )
+    _add_path(p)
+    p.add_argument(
+        "--target", "-t", action="append", default=[], help="URL, host or path (repeatable)"
+    )
+    p.add_argument(
+        "--target-list", action="append", default=[], help="file with one target per line"
+    )
+    p.add_argument(
+        "--authorized-by",
+        required=True,
+        help="name of the person who authorised this scan and its scope",
+    )
+    p.add_argument("--authorization", default="", help="authorization note recorded in scope")
+    p.add_argument("--allow", action="append", default=[], help="extra in-scope entry")
+    p.add_argument("--deny", action="append", default=[], help="out-of-scope entry")
+    p.add_argument("--rules", action="append", default=[], help="extra rule of engagement")
+    p.add_argument("--name", default="", help="case title (default: Scan: first target)")
+    p.add_argument("--mode", choices=["quick", "standard", "deep"], default="standard")
+    p.add_argument("--max-turns", type=int, default=None, help="maximum model turns")
+    p.add_argument("--max-requests", type=int, default=None, help="HTTP request budget")
+    p.add_argument("--max-minutes", type=int, default=None, help="time budget in minutes")
+    p.add_argument(
+        "--allow-active",
+        action="store_true",
+        help="record a scope-wide approval for active tests (no write requests)",
+    )
+    p.add_argument(
+        "--allow-write",
+        action="store_true",
+        help="record approval for active tests and write-class HTTP requests",
+    )
+    p.add_argument(
+        "--workspace-write",
+        action="store_true",
+        help="mount the project read-write in the sandbox (default: read-only)",
+    )
+    p.add_argument(
+        "--no-sandbox", action="store_true", help="do not use the Docker sandbox for this scan"
+    )
+    p.add_argument("--no-agents", action="store_true", help="disable read-only subagents")
+    p.add_argument("--instruction", default="", help="extra instruction from the operator")
+    p.add_argument(
+        "--fail-on",
+        choices=FAIL_ON_CHOICES,
+        default="info",
+        help="return exit code 2 when a proven finding reaches this severity (default: info; none disables)",
+    )
+    p.add_argument("--provider", choices=PROVIDER_CHOICES, default=None)
+    p.add_argument("--model", default=None, help="model name (or set GOTIQ_MODEL)")
     p.add_argument("--quiet", action="store_true", help="do not print the tool trace to stderr")
 
     p = sub.add_parser("runs", help="list agent-loop runs recorded in this project")
     _add_path(p)
 
-    p = sub.add_parser("install", help="connect Gotiq to Claude Code, OpenCode and/or Codex")
+    sb = sub.add_parser("sandbox", help="check or build the Docker sandbox image")
+    sb_sub = sb.add_subparsers(dest="sandbox_command", required=True)
+    p = sb_sub.add_parser("status", help="show Docker and sandbox image status")
+    _add_path(p)
+    p.add_argument("--image", default="", help=f"sandbox image (default: {DEFAULT_IMAGE})")
+    p = sb_sub.add_parser("build", help="build the bundled Kali sandbox image")
+    p.add_argument("--image", default="", help=f"image tag (default: {DEFAULT_IMAGE})")
+    p.add_argument(
+        "--dockerfile", default="", help="use a custom Dockerfile instead of the bundled one"
+    )
+
+    sk = sub.add_parser("skills", help="list and read the built-in security skill packs")
+    sk_sub = sk.add_subparsers(dest="skills_command", required=True)
+    sk_sub.add_parser("list", help="list skill pack names and descriptions")
+    p = sk_sub.add_parser("show", help="print one skill pack")
+    p.add_argument("name")
+
+    p = sub.add_parser(
+        "install",
+        help="connect Gotiq to Claude Code, OpenCode, Codex, Cursor, Gemini CLI, Copilot or a skills host",
+    )
     _add_path(p)
     p.add_argument("hosts", nargs="+", choices=[*HOSTS, "all"])
 
@@ -310,7 +420,11 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    target = _harness(args).export(args.out)
+    fmt = args.format
+    if not fmt:
+        suffix = Path(args.out).suffix.lower()
+        fmt = {".json": "json", ".sarif": "sarif", ".csv": "csv"}.get(suffix, "md")
+    target = _harness(args).export(args.out, fmt=fmt)
     print(f"Wrote {target}")
     return EXIT_OK
 
@@ -321,14 +435,9 @@ def _brief_event(value: object, limit: int = 100) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-def _cmd_run(args: argparse.Namespace) -> int:
-    harness = _harness(args)
-    if not harness.is_initialized():
-        raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
-    provider = resolve_provider(provider=args.provider, model=args.model)
-
+def _event_printer(quiet: bool):
     def on_event(kind: str, *payload: object) -> None:
-        if args.quiet or kind != "tool":
+        if quiet or kind != "tool":
             return
         name, arguments, output, is_error = payload
         mark = "ERROR" if is_error else "ok"
@@ -337,7 +446,40 @@ def _cmd_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
-    result = run_loop(harness, provider, args.task, max_turns=args.max_turns, on_event=on_event)
+    return on_event
+
+
+def _print_run_footer(label: str, result) -> None:
+    if result.transcript_path:
+        print(f"[Gotiq {label}] transcript: {result.transcript_path}", file=sys.stderr)
+    if result.stop_reason in ("max_tokens", "length"):
+        print(
+            f"[Gotiq {label}] the model response hit its output limit and may be cut off. "
+            "Rerun to continue.",
+            file=sys.stderr,
+        )
+    if result.skipped_calls:
+        print(
+            f"[Gotiq {label}] {result.skipped_calls} extra tool call(s) were skipped by the limit.",
+            file=sys.stderr,
+        )
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    if not harness.is_initialized():
+        raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
+    provider = resolve_provider(provider=args.provider, model=args.model)
+    result = run_loop(
+        harness,
+        provider,
+        args.task,
+        max_turns=args.max_turns,
+        on_event=_event_printer(args.quiet),
+        workspace_write=args.workspace_write,
+        sandbox_enabled=not args.no_sandbox,
+        allow_agents=not args.no_agents,
+    )
     if result.final_text:
         print(result.final_text)
     print(
@@ -345,19 +487,100 @@ def _cmd_run(args: argparse.Namespace) -> int:
         f"turns={result.turns} tool_calls={result.tool_calls}",
         file=sys.stderr,
     )
-    if result.transcript_path:
-        print(f"[Gotiq loop] transcript: {result.transcript_path}", file=sys.stderr)
-    if result.stop_reason in ("max_tokens", "length"):
-        print(
-            "[Gotiq loop] the model response hit its output limit and may be cut off. Rerun to continue.",
-            file=sys.stderr,
-        )
-    if result.skipped_calls:
-        print(
-            f"[Gotiq loop] {result.skipped_calls} extra tool call(s) were skipped by the limit.",
-            file=sys.stderr,
-        )
+    _print_run_footer("loop", result)
     return EXIT_OK
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    plan = build_scan_plan(
+        targets=args.target,
+        target_lists=args.target_list,
+        extra_allow=args.allow,
+        deny=args.deny,
+        rules=args.rules,
+        name=args.name,
+        authorized_by=args.authorized_by,
+        authorization=args.authorization,
+        allow_active=args.allow_active,
+        allow_write=args.allow_write,
+        scan_mode=args.mode,
+        max_turns=args.max_turns,
+        max_requests=args.max_requests,
+        max_minutes=args.max_minutes,
+        instruction=args.instruction,
+        workspace_write=args.workspace_write,
+        sandbox_enabled=not args.no_sandbox,
+    )
+    if plan.sandbox_enabled:
+        manager = SandboxManager(harness.store.root, writable=plan.workspace_write)
+        print(manager.ensure_ready(), file=sys.stderr)
+    provider = resolve_provider(provider=args.provider, model=args.model)
+    scoped, case = create_scan_case(harness, plan)
+    result = run_loop(
+        scoped,
+        provider,
+        plan_task(plan),
+        max_turns=plan.max_turns,
+        on_event=_event_printer(args.quiet),
+        workspace_write=plan.workspace_write,
+        sandbox_enabled=plan.sandbox_enabled,
+        allow_agents=not args.no_agents,
+    )
+    final_case = scoped.case()
+    artifacts: list[str] = []
+    for name, fmt in (("report.md", "md"), ("findings.json", "json"), ("findings.sarif", "sarif")):
+        text = export_content(final_case, fmt)
+        artifacts.append(scoped.store.save_run_artifact(result.run_id, name, text))
+    if result.final_text:
+        print(result.final_text)
+    items = findings(final_case)
+    print(
+        f"[Gotiq scan] case={case['id']} run={result.run_id} findings={len(items)} "
+        f"stage={result.stage} status={result.status} turns={result.turns} "
+        f"tool_calls={result.tool_calls}",
+        file=sys.stderr,
+    )
+    for path in artifacts:
+        print(f"[Gotiq scan] artifact: {path}", file=sys.stderr)
+    _print_run_footer("scan", result)
+    if args.fail_on != "none" and has_findings(final_case, args.fail_on):
+        return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def _cmd_sandbox(args: argparse.Namespace) -> int:
+    image = args.image or (os.environ.get("GOTIQ_SANDBOX_IMAGE") or "") or DEFAULT_IMAGE
+    if args.sandbox_command == "status":
+        ok, detail = docker_available()
+        print(f"Docker: {'available' if ok else 'unavailable'} ({detail})")
+        if not ok:
+            return EXIT_ERROR
+        state = "built" if image_exists(image) else "missing, run `gotiq sandbox build`"
+        print(f"Sandbox image: {image} ({state})")
+        root = Path(args.path).resolve()
+        print(f"Project mount: {root} -> /workspace (read-only unless --workspace-write)")
+        return EXIT_OK
+    if args.sandbox_command == "build":
+        built = build_sandbox_image(image=image, dockerfile=args.dockerfile or "")
+        print(f"Built sandbox image {built}")
+        return EXIT_OK
+    raise HarnessError(f"unknown sandbox command {args.sandbox_command!r}")
+
+
+def _cmd_skills(args: argparse.Namespace) -> int:
+    if args.skills_command == "list":
+        items = list_skills()
+        if not items:
+            print("No skill packs are installed.")
+            return EXIT_OK
+        for item in items:
+            print(f"{item.name}  {item.description}")
+        return EXIT_OK
+    if args.skills_command == "show":
+        print(skill_text(args.name), end="")
+        return EXIT_OK
+    raise HarnessError(f"unknown skills command {args.skills_command!r}")
 
 
 def _cmd_runs(args: argparse.Namespace) -> int:
@@ -436,6 +659,9 @@ def main(argv: list[str] | None = None) -> int:
         "report": _cmd_report,
         "export": _cmd_export,
         "run": _cmd_run,
+        "scan": _cmd_scan,
+        "sandbox": _cmd_sandbox,
+        "skills": _cmd_skills,
         "runs": _cmd_runs,
         "install": _cmd_install,
         "mcp": _cmd_mcp,
