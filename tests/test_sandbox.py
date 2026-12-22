@@ -208,10 +208,11 @@ def test_sandbox_manager_lazy_start_ready_and_close(tmp_path, monkeypatch):
     events: list[str] = []
 
     class FakeSandbox:
-        def __init__(self, root, *, writable=False, image=""):
+        def __init__(self, root, *, writable=False, image="", local_ports=None):
             self.root = root
             self.writable = writable
             self.image = image or sb.DEFAULT_IMAGE
+            self.local_ports = list(local_ports or [])
             self.container_name = "gotiq-sandbox-fake"
             events.append("new")
 
@@ -271,3 +272,44 @@ def test_bundled_dockerfile_exists_and_lists_tools():
         assert tool in text
     assert "USER pentester" in text
     assert 'CMD ["sleep", "infinity"]' in text
+
+
+def test_loopback_ports_reads_only_local_http_targets():
+    entries = [
+        "http://127.0.0.1:3000",
+        "http://localhost:8080/api",
+        "https://localhost",
+        "http://127.0.0.1:3000/admin",
+        "https://example.com:8443",
+        "src/app",
+        42,
+    ]
+    assert sb.loopback_ports(entries) == [3000, 8080, 443]
+    assert sb.loopback_ports(None) == []
+    assert sb.loopback_ports(["http://localhost:99999"]) == []
+
+
+def test_docker_sandbox_forwards_in_scope_localhost_ports(tmp_path, monkeypatch):
+    docker = FakeDocker(tmp_path)
+    docker.install(monkeypatch)
+    sandbox = sb.DockerSandbox(tmp_path, local_ports=[3000, 8080])
+    sandbox.start()
+    run_args = docker.calls[0]
+    assert run_args[run_args.index("--add-host") + 1] == "host.docker.internal:host-gateway"
+    forwards = [c for c in docker.calls if c[:3] == ["docker", "exec", "-d"]]
+    assert [c[-2:] for c in forwards] == [
+        ["3000", "host.docker.internal"],
+        ["8080", "host.docker.internal"],
+    ]
+    assert all(c[3] == "cid123" and c[4] == "python3" for c in forwards)
+
+    plain = FakeDocker(tmp_path)
+    plain.install(monkeypatch)
+    sb.DockerSandbox(tmp_path).start()
+    assert "--add-host" not in plain.calls[0]
+    assert len(plain.calls) == 1
+
+    manager = sb.SandboxManager(tmp_path, local_ports=[3000])
+    started = manager.get()
+    assert started is not None and started.local_ports == [3000]
+    manager.close()

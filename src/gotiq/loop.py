@@ -20,7 +20,7 @@ from gotiq.browser import BrowserManager
 from gotiq.coach import case_brief
 from gotiq.errors import HarnessError
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
-from gotiq.sandbox import SandboxManager
+from gotiq.sandbox import SandboxManager, loopback_ports
 from gotiq.service import Harness
 from gotiq.skills import skill_index
 from gotiq.store import now_iso
@@ -281,11 +281,14 @@ def run_loop(
     pinned = harness.for_case(str(case.get("id", "")))
     recorder = RunRecorder(pinned, task_text, provider.model)
     run_dir = pinned.store.run_path(recorder.run_id)
+    scope = case.get("scope")
+    local_ports = loopback_ports(scope.get("allow") if isinstance(scope, dict) else [])
     sandbox_manager = SandboxManager(
         pinned.store.root,
         writable=workspace_write,
         image=sandbox_image,
         enabled=sandbox_enabled,
+        local_ports=local_ports,
     )
     browser_manager = BrowserManager(
         run_dir / "browser",
@@ -317,6 +320,12 @@ def run_loop(
     if sandbox_enabled:
         mount = "read-write" if workspace_write else "read-only"
         sandbox_note = f"Sandbox: /workspace mounts this project {mount}."
+        if local_ports:
+            sandbox_note += (
+                " In-scope localhost ports ("
+                + ", ".join(str(port) for port in local_ports)
+                + ") are forwarded into the sandbox, so use the same localhost URLs there."
+            )
     else:
         sandbox_note = "Sandbox tools are disabled for this run (--no-sandbox)."
     user_text = (

@@ -19,12 +19,73 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from gotiq.errors import HarnessError
 
 DEFAULT_IMAGE = "gotiq-sandbox:latest"
 MAX_OUTPUT_CHARS = 200_000
 SESSION_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+HOST_GATEWAY = "host.docker.internal"
+MAX_FORWARDED_PORTS = 10
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+
+# Runs inside the container. It listens on 127.0.0.1:<port> and relays each
+# connection to the same port on the host, so a target on the host's localhost
+# keeps its URL inside the sandbox.
+_FORWARDER = """
+import socket, sys, threading
+port, host = int(sys.argv[1]), sys.argv[2]
+def pipe(src, dst):
+    try:
+        while True:
+            data = src.recv(65536)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    try:
+        dst.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+def serve(conn):
+    try:
+        up = socket.create_connection((host, port), timeout=10)
+    except OSError:
+        conn.close()
+        return
+    up.settimeout(None)
+    back = threading.Thread(target=pipe, args=(up, conn), daemon=True)
+    back.start()
+    pipe(conn, up)
+    back.join()
+    conn.close()
+    up.close()
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", port))
+srv.listen(64)
+while True:
+    conn, _ = srv.accept()
+    threading.Thread(target=serve, args=(conn,), daemon=True).start()
+"""
+
+
+def loopback_ports(entries: Any) -> list[int]:
+    """Ports of in-scope targets that live on this computer's localhost."""
+    ports: list[int] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, str) or not entry.startswith(("http://", "https://")):
+            continue
+        try:
+            parsed = urlsplit(entry)
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError:
+            continue
+        if (parsed.hostname or "").lower() in LOOPBACK_HOSTS and port not in ports:
+            ports.append(port)
+    return ports[:MAX_FORWARDED_PORTS]
 
 
 @dataclass
@@ -115,6 +176,7 @@ class DockerSandbox:
         memory: str = "2g",
         cpus: str = "2",
         network: bool = True,
+        local_ports: list[int] | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.image = image or os.environ.get("GOTIQ_SANDBOX_IMAGE") or DEFAULT_IMAGE
@@ -122,6 +184,7 @@ class DockerSandbox:
         self.memory = memory
         self.cpus = cpus
         self.network = network
+        self.local_ports = list(local_ports or []) if network else []
         self.container_id = ""
         self.container_name = ""
 
@@ -172,6 +235,8 @@ class DockerSandbox:
         ]
         if not self.network:
             args += ["--network", "none"]
+        if self.local_ports:
+            args += ["--add-host", f"{HOST_GATEWAY}:host-gateway"]
         args += [self.image, "sleep", "infinity"]
         result = _call(args, timeout=60)
         if result.returncode != 0:
@@ -180,6 +245,41 @@ class DockerSandbox:
         self.container_id = result.stdout.strip()
         if not self.container_id:
             raise HarnessError("docker run did not return a container id")
+        self._forward_local_ports()
+
+    def _forward_local_ports(self) -> None:
+        """Relay in-scope localhost ports to the host. Without this, a target on
+        127.0.0.1 is unreachable from the container and commands fail silently."""
+        for port in self.local_ports:
+            _call(
+                [
+                    "docker",
+                    "exec",
+                    "-d",
+                    self.container_id,
+                    "python3",
+                    "-c",
+                    _FORWARDER,
+                    str(port),
+                    HOST_GATEWAY,
+                ],
+                timeout=20,
+            )
+        if self.local_ports:
+            wait = (
+                "import socket,sys,time\n"
+                "for p in map(int, sys.argv[1:]):\n"
+                "    for _ in range(40):\n"
+                "        try:\n"
+                "            socket.create_connection(('127.0.0.1', p), 0.25).close(); break\n"
+                "        except OSError:\n"
+                "            time.sleep(0.05)\n"
+            )
+            _call(
+                ["docker", "exec", self.container_id, "python3", "-c", wait]
+                + [str(port) for port in self.local_ports],
+                timeout=20,
+            )
 
     def close(self) -> None:
         container = self.container_id or self.container_name
@@ -300,8 +400,10 @@ class SandboxManager:
         writable: bool = False,
         image: str = "",
         enabled: bool = True,
+        local_ports: list[int] | None = None,
     ) -> None:
         self.root = Path(root)
+        self.local_ports = list(local_ports or [])
         self.writable = writable
         self.image = image
         self.enabled = enabled
@@ -313,7 +415,12 @@ class SandboxManager:
             return None
         with self._lock:
             if self._sandbox is None:
-                sandbox = DockerSandbox(self.root, writable=self.writable, image=self.image)
+                sandbox = DockerSandbox(
+                    self.root,
+                    writable=self.writable,
+                    image=self.image,
+                    local_ports=self.local_ports,
+                )
                 sandbox.start()
                 self._sandbox = sandbox
             return self._sandbox
