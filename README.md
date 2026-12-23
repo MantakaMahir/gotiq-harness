@@ -27,7 +27,7 @@ uv run gotiq doctor                   # optional: check environment and provider
 uv run gotiq scan --target http://127.0.0.1:8765 --authorized-by "Your Name"
 ```
 
-`setup` is idempotent: it creates a case if there is none and writes the Gotiq skill and MCP config for every coding agent it detects, without overwriting your config. `doctor` is read-only and offline; it reports the interpreter, the case, whether `.gotiq/` is git-ignored, and whether a provider key, Docker and the sandbox image are present. The scan above hits the bundled practice range; start it first in another terminal with `uv run python -m gotiq.range --port 8765`, and set a model provider key (see [Gotiq's own loop](#gotiqs-own-loop)).
+`setup` is idempotent: it creates a case if there is none and writes the Gotiq skill and MCP config for every coding agent it detects, without overwriting your config. `doctor` is read-only and offline; it reports the interpreter, the case, whether `.gotiq/` is git-ignored, and whether a provider key, Docker and the sandbox image are present. The scan above hits the bundled practice range; start it first in another terminal with `uv run python -m gotiq.range --port 8765`, and set a model provider key (see [Gotiq's own loop](#gotiqs-own-loop)). The range describes its own endpoints at `/openapi.json`, so the agent finds the surface and a real bug instead of guessing paths.
 
 To run the steps by hand instead:
 

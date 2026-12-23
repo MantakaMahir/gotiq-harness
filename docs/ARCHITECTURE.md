@@ -344,7 +344,10 @@ non-loopback host before a socket is opened. Five known holes ship (IDOR, auth
 bypass, SSRF, a business-logic flaw and information disclosure), each driven by a
 mode: `vulnerable` leaves the hole open, `fixed` closes it, and `weak` is a
 shallow patch that blocks only the one original payload so an alternate spelling
-still works. Every planted secret is obviously fake. Run it with
+still works. Every planted secret is obviously fake. The root (`GET /`) links a
+concise OpenAPI description at `/openapi.json` that documents the endpoints and
+their parameters and headers, so a scanner finds the surface without guessing; it
+reveals no secret values and changes no hole. Run it with
 `python -m gotiq.range --port N [--mode vulnerable|fixed|weak]`; tests start it
 through `make_range_server(port, mode)`.
 
