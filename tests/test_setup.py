@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -121,3 +122,78 @@ def test_next_steps_are_json_serialisable(project):
     result = setup_project(project, host="claude")
     # A thin guard that the result can be surfaced as JSON by the CLI.
     json.dumps({"actions": result.actions, "next_steps": result.next_steps})
+
+
+def test_setup_keeps_configured_codex_table_unchanged(project):
+    # P0-5: a configured Codex table with a custom key is never rewritten.
+    codex = project / ".codex"
+    codex.mkdir()
+    config = codex / "config.toml"
+    original = '[mcp_servers.gotiq]\ncommand = "codex"\nenv = { GOTIQ_TOKEN = "keep-me" }\n'
+    config.write_text(original, encoding="utf-8")
+    before = config.read_bytes()
+
+    result = setup_project(project, host="codex")
+
+    assert config.read_bytes() == before  # byte-for-byte unchanged, custom env kept
+    assert any("Kept existing codex config" in line for line in result.actions)
+
+
+def test_setup_keeps_customized_universal_skill(project):
+    # P0-5: a user-edited SKILL.md that differs from the shipped text survives.
+    skill = project / ".agents" / "skills" / "gotiq" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    custom = "# Customized gotiq skill\n\nEdited by the user; differs from shipped.\n"
+    skill.write_text(custom, encoding="utf-8")
+
+    setup_project(project, host="agents")
+
+    assert skill.read_text(encoding="utf-8") == custom
+
+
+def test_setup_skips_configured_host_but_connects_others(project):
+    # P0-5: codex is already connected and is kept; cursor is not, so it is wired up.
+    codex = project / ".codex"
+    codex.mkdir()
+    (codex / "config.toml").write_text('[mcp_servers.gotiq]\ncommand = "codex"\n', encoding="utf-8")
+    before = (codex / "config.toml").read_bytes()
+    (project / ".cursor").mkdir()  # present but not configured
+
+    result = setup_project(project, host="auto")
+
+    assert set(result.hosts) == {"codex", "cursor"}
+    assert any("Kept existing codex config" in line for line in result.actions)
+    assert (codex / "config.toml").read_bytes() == before  # configured host untouched
+    assert (project / ".cursor" / "mcp.json").is_file()  # unconfigured host connected
+
+
+def test_setup_preflights_malformed_host_config_before_writing(project):
+    # P1-6: a malformed selected config aborts setup before anything is created.
+    cursor = project / ".cursor"
+    cursor.mkdir()
+    bad = cursor / "mcp.json"
+    malformed = "{bad"
+    bad.write_text(malformed, encoding="utf-8")
+
+    with pytest.raises(HarnessError):
+        setup_project(project, host="cursor")
+
+    assert not (project / ".gotiq").exists()  # no case created
+    assert bad.read_text(encoding="utf-8") == malformed  # malformed file untouched
+
+
+def test_setup_refuses_symlinked_gotiq_state(project):
+    # The store refuses a symlinked .gotiq before any write.
+    sibling = project / "sibling"
+    sibling.mkdir()
+    (sibling / "keep.txt").write_text("keep", encoding="utf-8")
+    try:
+        os.symlink(sibling, project / ".gotiq", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not supported on this platform")
+
+    with pytest.raises(HarnessError):
+        setup_project(project)
+
+    assert (sibling / "keep.txt").read_text(encoding="utf-8") == "keep"
+    assert [p.name for p in sibling.iterdir()] == ["keep.txt"]  # target untouched

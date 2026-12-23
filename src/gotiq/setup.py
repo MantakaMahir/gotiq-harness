@@ -4,6 +4,10 @@
 `Harness`. It never overwrites or damages an existing case or host config:
 
 * An existing case is kept untouched; setup is idempotent.
+* A host already connected via its own config is kept as-is; only hosts that are
+  not yet connected are installed, so a customized config is never rewritten.
+* Selected host configs are parsed before any write: a malformed one stops setup
+  before it creates the case or touches another host.
 * Host skills and MCP config are written by the existing installer, which
   refuses (does not rewrite) invalid existing JSON/TOML.
 * `dry_run=True` computes the plan and writes nothing.
@@ -14,11 +18,13 @@ Host auto-detection uses simple project markers mapped to the real host ids in
 
 from __future__ import annotations
 
+import json
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from gotiq.errors import HarnessError
-from gotiq.install import HOSTS, install_host
+from gotiq.install import HOSTS, host_configured, install_host
 from gotiq.service import Harness
 
 # Markers that say a coding-agent host is used in this project, mapped to the
@@ -31,6 +37,18 @@ HOST_MARKERS: dict[str, tuple[str, ...]] = {
     "gemini": (".gemini",),
     "copilot": (".github/copilot-instructions.md",),
     "windsurf": (".windsurf",),
+}
+
+# The config file each host would edit, and how to parse it. A host missing here
+# (windsurf, agents) writes only the non-destructive skill, so there is nothing
+# to pre-check.
+_HOST_CONFIGS: dict[str, tuple[str, str]] = {
+    "claude": (".mcp.json", "json"),
+    "copilot": (".mcp.json", "json"),
+    "cursor": (".cursor/mcp.json", "json"),
+    "gemini": (".gemini/settings.json", "json"),
+    "opencode": ("opencode.json", "json"),
+    "codex": (".codex/config.toml", "toml"),
 }
 
 
@@ -69,6 +87,34 @@ def _resolve_hosts(root: Path, host: str) -> list[str]:
     raise HarnessError(f"unknown host {host!r}. Use 'auto', 'all' or one of: {', '.join(HOSTS)}")
 
 
+def _preflight_host_configs(root: Path, hosts: list[str]) -> None:
+    """Fail before any write if a host config we would edit cannot be parsed.
+
+    `install_host` refuses to edit malformed JSON/TOML, but only after the case is
+    created. Parsing it here first means a bad config stops setup before it creates
+    the case or writes an earlier host.
+    """
+    for host in hosts:
+        spec = _HOST_CONFIGS.get(host)
+        if spec is None:
+            continue
+        rel, fmt = spec
+        path = root / rel
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue  # no config yet; install_host will create it
+        try:
+            if fmt == "toml":
+                tomllib.loads(text)
+            else:
+                json.loads(text)
+        except (json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise HarnessError(
+                f"cannot edit {path}: it is not valid {fmt.upper()} ({exc}). File left unchanged."
+            ) from None
+
+
 def setup_project(
     root: Path,
     *,
@@ -87,6 +133,16 @@ def setup_project(
     result = SetupResult(host=host, hosts=list(hosts), dry_run=dry_run)
 
     harness = Harness(root)
+
+    # Hosts already connected via their own config are kept untouched (P0-5), so a
+    # customized Codex table or MCP entry survives setup.
+    configured = {item for item in hosts if host_configured(root, item)}
+    to_install = [item for item in hosts if item not in configured]
+
+    # Validate the configs we would edit before writing anything, so a malformed
+    # host config cannot leave a half-created project (P1-6).
+    if not dry_run:
+        _preflight_host_configs(root, to_install)
 
     # --- case ---------------------------------------------------------
     if harness.is_initialized():
@@ -112,8 +168,10 @@ def setup_project(
             result.actions.append(f"Would connect host {item} (`gotiq install {item}`).")
     else:
         for item in hosts:
-            # install_host refuses (does not rewrite) invalid existing config.
-            result.actions.extend(install_host(root, item))
+            if item in configured:
+                result.actions.append(f"Kept existing {item} config (already connected).")
+            else:
+                result.actions.extend(install_host(root, item))
 
     # --- next steps ---------------------------------------------------
     primary = hosts[0] if hosts else "<host>"
