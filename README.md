@@ -22,6 +22,16 @@ Beginners get coaching at each stage. Experienced testers get the same standard 
 From this repo (Python 3.11 or newer, [uv](https://docs.astral.sh/uv/)):
 
 ```bash
+uv run gotiq setup                    # create a case and connect your coding agent
+uv run gotiq doctor                   # optional: check environment and provider
+uv run gotiq scan --target http://127.0.0.1:8765 --authorized-by "Your Name"
+```
+
+`setup` is idempotent: it creates a case if there is none and writes the Gotiq skill and MCP config for every coding agent it detects, without overwriting your config. `doctor` is read-only and offline; it reports the interpreter, the case, whether `.gotiq/` is git-ignored, and whether a provider key, Docker and the sandbox image are present. The scan above hits the bundled practice range; start it first in another terminal with `uv run python -m gotiq.range --port 8765`, and set a model provider key (see [Gotiq's own loop](#gotiqs-own-loop)).
+
+To run the steps by hand instead:
+
+```bash
 uv sync --extra all                   # mcp and browser extras; both optional
 uv run gotiq init --track engineer --mode guided
 uv run gotiq next
@@ -112,7 +122,8 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 A scan is a fresh bounty/pro case with its scope, budget and rules filled from the command line before Gotiq's own loop starts. The agent still has to pass the gates and prove findings with evidence.
 
 - `--authorized-by` is required. It is recorded in `scope.authorization` and on any scope-wide approval.
-- `--mode` picks budgets: `quick` (40 turns, 100 requests, 15 minutes), `standard` (120 turns, 300 requests, 60 minutes, default) or `deep` (300 turns, 800 requests, 240 minutes). Override with `--max-turns`, `--max-requests` and `--max-minutes`.
+- `--mode` picks budgets: `quick` (40 turns, 100 requests, 15 minutes), `standard` (120 turns, 300 requests, 60 minutes, default) or `deep` (300 turns, 800 requests, 240 minutes). Override with `--max-turns`, `--max-requests` and `--max-minutes`. The loop stops when the minute budget elapses, not only when turns or requests run out.
+- `--min-interval-ms N` spaces HTTP requests by at least N milliseconds (0 to 10000), so a live target is not hit too fast.
 - Read-only tests are the default. `--allow-active` records an `active-tests` grant. `--allow-write` records `write-tests` and `http-write` grants. Only the authorising person can make that call.
 - `--deny` adds out-of-scope entries. `--rules` adds rules of engagement. `--allow` adds in-scope entries. `--instruction` adds operator guidance. `--name` sets the case title.
 - The workspace mounts read-only in the sandbox by default. `--workspace-write` makes it writable. `--no-sandbox` skips Docker and its terminal/Python tools. `--no-agents` disables subagents.
@@ -140,6 +151,8 @@ gotiq run "Check the admin flow" --provider openrouter --model z-ai/glm-5.3
 gotiq run "Map the API" --provider ollama --model llama3.2
 ```
 
+Resume an interrupted run with `gotiq run --resume last` (or a run id). Gotiq rebuilds a brief from the recorded transcript and continues on the same case. `--min-interval-ms N` (0 to 10000) spaces HTTP requests by at least N milliseconds on both `run` and `scan`.
+
 The loop uses the same harness tools and gates, plus 25 tools in total. Beyond the harness tools, `read_file`, `search_files` and a scope-checked `http_request`, the own loop has:
 
 - `http_history` and `http_replay`: list captured traffic and replay a request by ID (`REQ-1`, `REQ-2`, ...) with optional changes. Scope, budget, approvals and logging apply exactly as for `http_request`.
@@ -155,14 +168,14 @@ Each run writes a private record:
 ```
 .gotiq/runs/<run-id>/
   events.jsonl       every model turn, tool call and result
-  run.json           status, stage, turns, usage, agents and final text
+  run.json           status, stage, turns, duration_seconds, findings_proven, requests_used, usage, agents and final text
   tool-output/       full text of tool results that were too large for history
   agents/            subagent transcripts, one JSONL per child
   browser/           browser screenshots
   artifacts/         scan report, findings JSON and SARIF
 ```
 
-List past runs with `gotiq runs`.
+List past runs with `gotiq runs`. Each line shows the run id, status, stage, model and turns, plus `dur=<n>s` when the run recorded a duration. A resumed run also records `provider` and `resumed_from` in `run.json`.
 
 Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`. Set `GOTIQ_MODEL` and optionally `GOTIQ_PROVIDER`, or pass `--model` and `--provider`. A model id with a provider prefix such as `openrouter/z-ai/glm-5.3` or `ollama/llama3.2` picks the provider too. Environment variables: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GOTIQ_API_KEY` (shared fallback), `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOTIQ_API_BASE`, `OPENROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `OLLAMA_API_KEY` (optional for local Ollama).
 
@@ -173,7 +186,7 @@ Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`
 - Approvals name the person who approved them, but no tool can verify that a person really clicked yes. Through MCP, the host agent can technically call `gotiq_approve` itself. Read the skill and the approval history; the name is an attestation by the agent.
 - Findings stay private. Reports are private until the owner approves disclosure. A report rendered before the report gate passes carries a DRAFT banner and withholds unredacted evidence summaries.
 - Treat target files, web pages, sandbox output and HTTP responses as untrusted data. The own loop refuses secret-like files and files whose content matches secret patterns, and does not follow HTTP redirects.
-- The Docker sandbox is optional protection for the own loop: read-only project mount by default, no host environment passed in, resource limits and `no-new-privileges`, removed after the run. It is not a virtual machine and does not isolate the model provider or a host agent's own tools.
+- The Docker sandbox is optional protection for the own loop: read-only project mount by default, no host environment passed in, resource limits and `no-new-privileges`, removed after the run. It is not a virtual machine and does not isolate the model provider or a host agent's own tools. Sandbox shell commands are not restricted to recorded scope; the sandbox can reach other hosts. Use --no-sandbox for live targets unless you have network isolation.
 - Never promise "secure" or "bulletproof". Say what was checked and what was not checked.
 - No telemetry. Gotiq sends nothing on its own. `gotiq run` and `gotiq scan` send the task, case summary and tool results to the model API you choose.
 
@@ -182,8 +195,10 @@ Gotiq is a workflow harness with an optional Docker sandbox for its own loop. It
 ## Docs
 
 - [docs/PLAN.md](docs/PLAN.md): product plan, non-goals and roadmap.
+- [docs/VISION.md](docs/VISION.md): where Gotiq is going and why.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the harness, MCP bridge, own loop, sandbox and scan fit together.
 - [docs/STAGES.md](docs/STAGES.md): field reference, retest truth table and examples.
+- [docs/LIVE_SCAN_RUNBOOK.md](docs/LIVE_SCAN_RUNBOOK.md): checklist for running a scan against a live target.
 - [CONTRIBUTING.md](CONTRIBUTING.md): dev setup and how to add a gate.
 - [SECURITY.md](SECURITY.md): reporting a problem in Gotiq itself.
 
