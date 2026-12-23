@@ -205,6 +205,20 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
     run_summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert index_of(run_summary["stage"]) >= index_of("report")
 
+    # The real HTTP request actually succeeded; the scripted turns did not fabricate it.
+    assert run_summary.get("requests_used", 0) >= 1
+    assert case["usage"]["http_requests"] >= 1
+    assert len(case.get("evidence", [])) >= 1  # the proof evidence was recorded
+    events = [
+        json.loads(line)
+        for line in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    http_results = [
+        e for e in events if e.get("event") == "tool_result" and e.get("name") == "http_request"
+    ]
+    assert http_results and not http_results[0].get("is_error")
+    assert "HTTP 200" in str(http_results[0].get("output", ""))
+
 
 def test_weak_retest_cannot_be_recorded_as_not_reproduced():
     # Weak fix: the old PoC fails but the security property still fails. Not a fix.
