@@ -344,7 +344,7 @@ def test_run_loop_spawns_waits_and_records_subagent(tmp_path):
     root_names = {tool["name"] for tool in root.tool_schemas}
     assert {"spawn_agent", "wait_agent", "list_agents"} <= root_names
     assert "Skill packs" in root.users[0]
-    assert "Sandbox tools are disabled for this run (--no-sandbox)." in root.users[0]
+    assert "Sandbox shell and Python tools are off for this run (--no-sandbox)." in root.users[0]
 
     spawned_payload = json.loads(root.results[0][0].output)
     assert spawned_payload["agent_id"] == "agent-1"

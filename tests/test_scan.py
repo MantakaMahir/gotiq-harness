@@ -217,6 +217,12 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "Targets: http://127.0.0.1:9" in task
     assert "Instruction from the operator: Check the admin path" in task
     assert "Work through the Gotiq stages" in task
+    # SPA guidance: fetch same-origin assets, use the browser, try read-only routes,
+    # and do not treat a sandbox-off run as unable to inspect the UI or bundle.
+    assert "single-page app" in task
+    assert "same-origin script and asset URLs" in task
+    assert "http_request" in task and "browser" in task
+    assert "Disabling the sandbox does not disable this" in task
 
     h = Harness(tmp_path)
     h.init()
@@ -402,7 +408,7 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
 
     assert "Autonomous security scan (quick)." in fake.users[0]
     assert "Instruction from the operator: Check the auth flow" in fake.users[0]
-    assert "Sandbox tools are disabled for this run (--no-sandbox)." in fake.users[0]
+    assert "Sandbox shell and Python tools are off for this run (--no-sandbox)." in fake.users[0]
     assert "No brute force" in fake.users[0]
     run_dir = tmp_path / ".gotiq" / "runs" / run_id
     summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))

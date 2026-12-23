@@ -9,7 +9,7 @@ import pytest
 
 from gotiq.cli import EXIT_OK, main
 from gotiq.errors import HarnessError, ProviderError
-from gotiq.loop import SANDBOX_SCOPE_WARNING, run_loop
+from gotiq.loop import SANDBOX_OFF_NOTE, SANDBOX_SCOPE_WARNING, run_loop
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
 from gotiq.service import Harness
 
@@ -674,7 +674,7 @@ def test_loop_exposes_v02_tools_skills_and_sandbox_modes(tmp_path):
     assert "Skill packs (call load_skill" in user
     assert "sql-injection:" in user
     assert "access-control-idor:" in user
-    assert "Sandbox tools are disabled for this run (--no-sandbox)." in user
+    assert SANDBOX_OFF_NOTE in user
 
     read_only = ScriptedProvider([ModelTurn(text="Ready again")])
     run_loop(h, read_only, "Again", allow_agents=False, browser_enabled=False)
@@ -718,3 +718,32 @@ def test_loop_flags_incomplete_when_the_turn_limit_is_hit(tmp_path):
     done = ScriptedProvider([ModelTurn(text="All done, nothing more to do.")])
     ok = run_loop(h, done, "Stop cleanly", max_turns=5)
     assert ok.incomplete is False
+
+
+def test_loop_sandbox_off_note_and_run_metadata(tmp_path):
+    # With the sandbox off, the prompt must say only shell/Python tools are gone,
+    # not that inspection is impossible; and run.json must record the caps.
+    h = Harness(tmp_path)
+    h.init(name="Shop", track="engineer", mode="guided")
+    h.set_field("scope.authorization", "Self-owned test range")
+    h.set_field("scope.allow", json.dumps(["http://127.0.0.1:3000"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 7, "max_minutes": 30}))
+
+    provider = ScriptedProvider([ModelTurn(text="Nothing to do; stopping.")])
+    result = run_loop(h, provider, "Scan the target", max_turns=4, sandbox_enabled=False)
+
+    prompt = provider.users[0]
+    assert SANDBOX_OFF_NOTE in prompt
+    assert "http_request" in SANDBOX_OFF_NOTE
+    assert "browser" in SANDBOX_OFF_NOTE
+    assert "impossible" in SANDBOX_OFF_NOTE
+    assert "disabled for this run" not in prompt  # the old misleading wording is gone
+
+    run_dir = tmp_path / ".gotiq" / "runs" / result.run_id
+    summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert summary["budget"]["max_turns"] == 4
+    assert summary["budget"]["max_requests"] == 7
+
+    # The loop records its final turn count on the case so the outcome report
+    # can show effort even when the case is exported later without a run.
+    assert h.case()["usage"]["turns"] == result.turns

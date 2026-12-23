@@ -13,7 +13,6 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from gotiq.agents import CHILD_TURNS, MAX_AGENTS, AgentPool
@@ -27,7 +26,7 @@ from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
 from gotiq.sandbox import SandboxManager, loopback_ports
 from gotiq.service import Harness
 from gotiq.skills import skill_index
-from gotiq.store import now_iso
+from gotiq.store import duration_seconds, now_iso
 from gotiq.tools import Tool, ToolOptions, build_tools, url_in_scope
 
 MAX_TOOLS_PER_TURN = 8
@@ -41,6 +40,15 @@ SANDBOX_SCOPE_WARNING = (
     "Sandbox shell commands are not restricted to recorded scope; the sandbox "
     "can reach other hosts. Use --no-sandbox for live targets unless you have "
     "network isolation."
+)
+
+SANDBOX_OFF_NOTE = (
+    "Sandbox shell and Python tools are off for this run (--no-sandbox). Only "
+    "those are disabled. The scope-checked http_request and browser, the file "
+    "tools, load_skill and subagents are still available, so you can still fetch "
+    "pages, read same-origin script and asset URLs, render client-rendered routes "
+    "and try read-only requests within scope. Do not claim UI or bundle inspection "
+    "is impossible just because the sandbox is off."
 )
 
 SYSTEM_PROMPT = """You are Gotiq, an autonomous AI security engineer working through the Gotiq harness.
@@ -188,6 +196,12 @@ class RunRecorder:
         raw_usage = current.get("usage")
         case_usage = raw_usage if isinstance(raw_usage, dict) else {}
         requests_used = int(case_usage.get("http_requests", 0) or 0)
+        # Record the final turn count on the case so a closed-case outcome report
+        # can show effort (requests and started_at are already written here).
+        if not isinstance(raw_usage, dict):
+            current["usage"] = case_usage
+        case_usage["turns"] = turns
+        self.harness.store.save_case(current)
         summary = {
             "id": self.run_id,
             "case_id": current.get("id"),
@@ -198,7 +212,7 @@ class RunRecorder:
             "case_status": case_status,
             "started_at": self.started_at,
             "finished_at": finished_at,
-            "duration_seconds": _duration_seconds(self.started_at, finished_at),
+            "duration_seconds": duration_seconds(self.started_at, finished_at),
             "turns": turns,
             "tool_calls": tool_calls,
             "skipped_calls": skipped_calls,
@@ -237,15 +251,6 @@ def _budget_note(max_minutes: float | None) -> str:
         return "[stopped at the time budget]"
     label = str(int(max_minutes)) if float(max_minutes).is_integer() else str(max_minutes)
     return f"[stopped at the {label}-minute budget]"
-
-
-def _duration_seconds(started_at: str, finished_at: str) -> int | None:
-    try:
-        start = datetime.fromisoformat(started_at)
-        end = datetime.fromisoformat(finished_at)
-    except (ValueError, TypeError):
-        return None
-    return max(0, round((end - start).total_seconds()))
 
 
 def _preview(text: str, limit: int = EVENT_OUTPUT_PREVIEW_CHARS) -> str:
@@ -407,7 +412,7 @@ def run_loop(
                 + ") are forwarded into the sandbox, so use the same localhost URLs there."
             )
     else:
-        sandbox_note = "Sandbox tools are disabled for this run (--no-sandbox)."
+        sandbox_note = SANDBOX_OFF_NOTE
     user_text = (
         f"Task: {task_text}\n\nCurrent case summary:\n{status_text}\n\n"
         f"{case_brief(case)}\n\n{skill_index()}\n\n{sandbox_note}"
@@ -439,10 +444,18 @@ def run_loop(
             last_compaction = dict(stats)
             recorder.event("context_compacted", turn=turns, **stats)
 
-    def budget_summary() -> dict[str, Any] | None:
-        if max_minutes is None:
-            return None
-        return {"max_minutes": max_minutes, "stopped": status == "budget"}
+    def budget_summary() -> dict[str, Any]:
+        # Every run has a turn cap; requests and minutes are capped only sometimes.
+        out: dict[str, Any] = {"max_turns": max_turns}
+        scope = pinned.case().get("scope")
+        budget = scope.get("budget") if isinstance(scope, dict) else None
+        max_requests = budget.get("max_requests") if isinstance(budget, dict) else None
+        if isinstance(max_requests, (int, float)) and not isinstance(max_requests, bool):
+            out["max_requests"] = int(max_requests)
+        if max_minutes is not None:
+            out["max_minutes"] = max_minutes
+            out["stopped"] = status == "budget"
+        return out
 
     def compaction_summary() -> dict[str, Any] | None:
         if compaction_count == 0:

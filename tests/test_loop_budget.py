@@ -68,7 +68,7 @@ def test_run_loop_stops_at_time_budget(tmp_path, monkeypatch):
     summary = _read_summary(tmp_path, result.run_id)
     assert summary["status"] == "budget"
     assert summary["stop_reason"] == "time_budget"
-    assert summary["budget"] == {"max_minutes": 1, "stopped": True}
+    assert summary["budget"] == {"max_turns": 50, "max_minutes": 1, "stopped": True}
     assert "duration_seconds" in summary
     assert summary["findings_proven"] == 0
     assert "requests_used" in summary
