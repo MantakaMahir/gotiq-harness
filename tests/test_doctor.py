@@ -115,6 +115,8 @@ def test_provider_model_var_counts(project, no_keys, offline, monkeypatch):
 def test_docker_pass_warn_paths(project, no_keys, monkeypatch):
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    # Clean Docker config dir (no config.json) so no context selects a remote daemon.
+    monkeypatch.setenv("DOCKER_CONFIG", str(project))
     monkeypatch.setattr(doctor, "find_spec", lambda name: None)
     # Available with image present -> pass.
     monkeypatch.setattr(doctor, "docker_available", lambda: (True, "Docker 25.0"))
@@ -144,6 +146,21 @@ def test_git_hygiene_warns_without_gitignore_entry(project, no_keys, offline):
     assert ".gotiq/" in warn.fix
     # Add the exact line and it passes.
     (project / ".gitignore").write_text(".gotiq/\n", encoding="utf-8")
+    assert _by_id(run_checks(project))["git_hygiene"].status == PASS
+
+
+def test_git_hygiene_effective_rule_is_last_decisive_line(project, no_keys, offline):
+    (project / ".git").mkdir()
+    gitignore = project / ".gitignore"
+
+    # A later negation re-includes .gotiq, so doctor must WARN.
+    gitignore.write_text(".gotiq/\n!.gotiq/\n", encoding="utf-8")
+    result = _by_id(run_checks(project))["git_hygiene"]
+    assert result.status == WARN
+    assert ".gotiq/" in result.fix
+
+    # The cover is the last decisive line, so it passes.
+    gitignore.write_text("!.gotiq/\n.gotiq/\n", encoding="utf-8")
     assert _by_id(run_checks(project))["git_hygiene"].status == PASS
 
 
@@ -230,6 +247,7 @@ def test_doctor_does_not_leak_corrupt_state_values(project, no_keys, offline):
 def test_doctor_does_not_leak_docker_error(project, no_keys, monkeypatch):
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setenv("DOCKER_CONFIG", str(project))  # clean dir: reach the probe path
     monkeypatch.setattr(doctor, "find_spec", lambda name: None)
 
     def raise_docker():
@@ -251,6 +269,31 @@ def test_docker_probe_skipped_when_docker_host_set(monkeypatch):
     monkeypatch.setattr(doctor, "docker_available", boom)
     monkeypatch.setattr(doctor, "image_exists", boom)
     assert doctor._check_docker().status == WARN
+
+
+def test_docker_probe_skipped_when_non_default_context(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    (tmp_path / "config.json").write_text('{"currentContext": "remote-ctx"}', encoding="utf-8")
+
+    def boom(*args, **kwargs):
+        raise AssertionError("docker must not be probed when a non-default context is selected")
+
+    monkeypatch.setattr(doctor, "docker_available", boom)
+    monkeypatch.setattr(doctor, "image_exists", boom)
+    assert doctor._check_docker().status == WARN
+
+
+def test_docker_default_context_allows_probe(tmp_path, monkeypatch):
+    # currentContext == "default" is local, so the probe must still run.
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    (tmp_path / "config.json").write_text('{"currentContext": "default"}', encoding="utf-8")
+    monkeypatch.setattr(doctor, "docker_available", lambda: (True, "Docker 25.0"))
+    monkeypatch.setattr(doctor, "image_exists", lambda image: True)
+    assert doctor._check_docker().status == PASS
 
 
 def test_doctor_does_not_follow_gotiq_symlink(project, no_keys, offline):

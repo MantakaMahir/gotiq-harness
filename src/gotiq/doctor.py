@@ -15,6 +15,7 @@ a fresh repo with no keys, `run_checks` therefore yields only pass/warn so
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ MODEL_ENV_VAR = "GOTIQ_MODEL"
 
 GITIGNORE_LINE = ".gotiq/"
 _GITIGNORE_COVERS = {".gotiq", ".gotiq/", "/.gotiq", "/.gotiq/", ".gotiq/*", "/.gotiq/*"}
+_GITIGNORE_NEGATES = {"!.gotiq", "!.gotiq/", "!/.gotiq", "!/.gotiq/"}
 
 _STATUS_MARK = {PASS: "ok  ", WARN: "warn", FAIL: "FAIL"}
 
@@ -130,6 +132,25 @@ def _check_provider() -> CheckResult:
     )
 
 
+def _non_default_docker_context() -> bool:
+    """True when the Docker CLI config selects a context other than `default`.
+
+    A non-default context can point `docker info` at a remote daemon, so reading
+    it keeps doctor offline. Any read/parse problem means no context selected.
+    """
+    config_dir = os.environ.get("DOCKER_CONFIG")
+    if config_dir:
+        config = Path(config_dir) / "config.json"
+    else:
+        config = Path.home() / ".docker" / "config.json"
+    try:
+        data = json.loads(config.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    context = data.get("currentContext") if isinstance(data, dict) else None
+    return isinstance(context, str) and context not in ("", "default")
+
+
 def _check_docker() -> CheckResult:
     # Stay strictly offline: DOCKER_HOST/DOCKER_CONTEXT can select a remote
     # daemon, so never run a docker subprocess when either is set.
@@ -139,6 +160,15 @@ def _check_docker() -> CheckResult:
             WARN,
             "Skipped Docker probe: DOCKER_HOST/DOCKER_CONTEXT is set (doctor stays offline).",
             "Unset DOCKER_HOST/DOCKER_CONTEXT and re-run doctor, or check the sandbox manually.",
+        )
+    # A Docker CLI context can also select a remote daemon; honor it the same way.
+    if _non_default_docker_context():
+        return CheckResult(
+            "docker",
+            WARN,
+            "Skipped Docker probe: a non-default Docker context is selected (doctor stays offline).",
+            "Switch to the default context (`docker context use default`) and re-run, "
+            "or check the sandbox manually.",
         )
     try:
         ok, _ = docker_available()
@@ -206,7 +236,13 @@ def _check_git(root: Path) -> CheckResult:
             lines = gitignore.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             lines = []
-        covered = any(line.strip() in _GITIGNORE_COVERS for line in lines)
+        # Later lines win, like git: the last line to cover or negate `.gotiq` decides.
+        for line in lines:
+            stripped = line.strip()
+            if stripped in _GITIGNORE_COVERS:
+                covered = True
+            elif stripped in _GITIGNORE_NEGATES:
+                covered = False
     if covered:
         return CheckResult("git_hygiene", PASS, ".gotiq/ is covered by .gitignore.")
     return CheckResult(
