@@ -14,9 +14,9 @@ from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
 from gotiq.install import HOSTS, install
-from gotiq.loop import run_loop
+from gotiq.loop import SANDBOX_SCOPE_WARNING, run_loop
 from gotiq.playbook import VALID_MODES, VALID_TRACKS, stage_ids
-from gotiq.providers import resolve_provider
+from gotiq.providers import Provider, resolve_provider
 from gotiq.report import export_content, findings
 from gotiq.resume import (
     build_resume_brief,
@@ -199,7 +199,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_path(p)
     p.add_argument("--json", action="store_true", help="print the report as JSON")
 
-    p = sub.add_parser("run", help="run Gotiq's own agent loop on the active case")
+    p = sub.add_parser(
+        "run",
+        help="run Gotiq's own agent loop on the active case",
+        epilog=SANDBOX_SCOPE_WARNING,
+    )
     _add_path(p)
     p.add_argument(
         "task", nargs="?", default="", help="task for the agent (default: continue the active case)"
@@ -232,7 +236,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quiet", action="store_true", help="do not print the tool trace to stderr")
 
     p = sub.add_parser(
-        "scan", help="run an autonomous, scope-gated security scan against targets you own"
+        "scan",
+        help="run an autonomous, scope-gated security scan against targets you own",
+        epilog=SANDBOX_SCOPE_WARNING,
     )
     _add_path(p)
     p.add_argument(
@@ -551,26 +557,59 @@ def _print_run_footer(label: str, result) -> None:
         )
 
 
+def _prior_run_model_provider(harness: Harness, run_id: str) -> tuple[str, str]:
+    """The model and provider alias recorded in a prior run's run.json, if any.
+
+    A class-name label from an older run is dropped: only a known provider alias
+    is a usable --provider value; otherwise the model name infers the provider.
+    """
+    path = harness.store.run_path(run_id) / "run.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "", ""
+    model = str(data.get("model") or "").strip()
+    provider = str(data.get("provider") or "").strip()
+    if provider not in PROVIDER_CHOICES:
+        provider = ""
+    return model, provider
+
+
+def _resolve_run_provider(
+    args: argparse.Namespace, prior_model: str, prior_provider: str
+) -> Provider:
+    """Pick the provider for a resumed run: CLI flags, then env, then the prior run."""
+    model = args.model or os.environ.get("GOTIQ_MODEL") or prior_model
+    provider = args.provider or os.environ.get("GOTIQ_PROVIDER") or prior_provider
+    if not (model or "").strip():
+        raise HarnessError(
+            "cannot resume: no model is set. Pass --model/--provider, set "
+            "GOTIQ_MODEL/GOTIQ_PROVIDER, or resume a run that recorded a model."
+        )
+    return resolve_provider(provider=provider or None, model=model)
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     harness = _harness(args)
     if not harness.is_initialized():
         raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
-    provider = resolve_provider(provider=args.provider, model=args.model)
     if args.resume:
+        # Resolve the run and enforce the case time budget before touching a
+        # provider, so a missing run or a spent/invalid budget refuses first.
         run_id = resolve_run_id(harness.store, args.resume)
         case_id = ensure_resumable(harness, run_id)
         scoped = harness.for_case(case_id)
-        task = build_resume_brief(harness, run_id)
-        if args.task:
-            task += "\n\nOperator note: " + args.task
-        # remaining_minutes is None unless scope.budget.max_minutes is set, so it tells us
-        # both whether a time budget exists and how much is left.
-        rem = remaining_minutes(scoped.case())
+        rem = remaining_minutes(scoped.case())  # raises on bad/future start or invalid limit
         if rem is not None and rem <= 0:
             raise HarnessError(
                 "the case time budget is spent; start a new authorized scan or close the case"
             )
-        max_minutes = int(rem) if (rem is not None and rem > 0) else None
+        max_minutes = rem  # float remaining (sub-minute kept) or None when no budget
+        prior_model, prior_provider = _prior_run_model_provider(harness, run_id)
+        provider = _resolve_run_provider(args, prior_model, prior_provider)
+        task = build_resume_brief(harness, run_id)
+        if args.task:
+            task += "\n\nOperator note: " + args.task
         result = run_loop(
             scoped,
             provider,
@@ -585,6 +624,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             allow_agents=not args.no_agents,
         )
     else:
+        provider = resolve_provider(provider=args.provider, model=args.model)
         result = run_loop(
             harness,
             provider,

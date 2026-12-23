@@ -7,8 +7,9 @@ import types
 
 import pytest
 
-from gotiq.cli import EXIT_OK, _print_run_footer, build_parser, main
+from gotiq.cli import EXIT_OK, _print_run_footer, _resolve_run_provider, build_parser, main
 from gotiq.errors import HarnessError
+from gotiq.loop import SANDBOX_SCOPE_WARNING
 from gotiq.providers import ModelTurn, Provider
 from gotiq.scan import build_scan_plan
 from gotiq.service import Harness
@@ -264,3 +265,161 @@ def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch):
     assert "min_interval_ms=50" in err
     assert "allow_active=" in err
     assert "allow_write=" in err
+
+
+# ---- run/scan help carry the sandbox scope warning (D3) ---------------------
+
+
+def _subcommand_help(capsys, name):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([name, "--help"])
+    return " ".join(capsys.readouterr().out.split())  # collapse argparse wrapping
+
+
+def test_run_and_scan_help_carry_the_sandbox_warning(capsys):
+    warning = " ".join(SANDBOX_SCOPE_WARNING.split())
+    assert warning in _subcommand_help(capsys, "run")
+    assert warning in _subcommand_help(capsys, "scan")
+
+
+# ---- resume provider/model fallback: CLI > env > prior run (D2) -------------
+
+
+def _run_args(**over):
+    base = {"provider": None, "model": None}
+    base.update(over)
+    return types.SimpleNamespace(**base)
+
+
+def test_resolve_run_provider_prefers_cli_then_env_then_prior(monkeypatch):
+    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
+    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    # Providers need a key at construction (Anthropic reads its own env var).
+    monkeypatch.setenv("GOTIQ_API_KEY", "test-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    # No CLI flag and no env: the prior run's model is used.
+    prov = _resolve_run_provider(_run_args(), "gpt-6-luna", "openai")
+    assert prov.model == "gpt-6-luna"
+    assert prov.alias == "openai"
+    # The env model beats the prior model (no recorded provider, so it is inferred).
+    monkeypatch.setenv("GOTIQ_MODEL", "claude-from-env")
+    prov = _resolve_run_provider(_run_args(), "gpt-6-luna", "")
+    assert prov.model == "claude-from-env"
+    assert prov.alias == "anthropic"
+    # A CLI flag beats both env and the prior run.
+    prov = _resolve_run_provider(_run_args(model="claude-from-cli"), "gpt-6-luna", "openai")
+    assert prov.model == "claude-from-cli"
+
+
+def test_resolve_run_provider_uses_prior_provider_label(monkeypatch):
+    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
+    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    monkeypatch.setenv("GOTIQ_API_KEY", "test-key")
+    # A model whose provider cannot be inferred resolves via the recorded alias.
+    prov = _resolve_run_provider(_run_args(), "mystery-7b", "openai-compatible")
+    assert prov.alias == "openai-compatible"
+
+
+def test_resolve_run_provider_errors_when_no_model_anywhere(monkeypatch):
+    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
+    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    with pytest.raises(HarnessError, match="model"):
+        _resolve_run_provider(_run_args(), "", "")
+
+
+def test_resume_missing_run_reports_run_not_provider(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
+    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    project = tmp_path / "proj"
+    project.mkdir()
+    Harness(project).init()
+    code = main(
+        ["run", "--path", str(project), "--resume", "run-20200101-000000-zzzz", "--no-sandbox"]
+    )
+    assert code != EXIT_OK
+    err = capsys.readouterr().err
+    assert "no run" in err  # the run is resolved before any provider
+    assert "set --model" not in err
+
+
+# ---- resume enforces the case time budget before any provider call (D2) -----
+
+
+def _seed_resumable_run(project):
+    assert main(["run", "--path", str(project), "--no-sandbox", "--no-agents", "seed"]) == EXIT_OK
+
+
+def test_resume_refuses_invalid_budget_before_provider(tmp_path, capsys, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    h = Harness(project)
+    h.init()
+    resolved = []
+    monkeypatch.setattr(
+        "gotiq.cli.resolve_provider",
+        lambda provider=None, model=None: resolved.append(1) or _OneTurnProvider(),
+    )
+    _seed_resumable_run(project)
+    h.set_field("scope.budget", json.dumps({"max_minutes": -5}))  # configured but invalid
+    resolved.clear()
+    capsys.readouterr()
+    code = main(["run", "--path", str(project), "--resume", "last", "--no-sandbox", "--no-agents"])
+    assert code != EXIT_OK
+    assert "positive number" in capsys.readouterr().err
+    assert not resolved  # failed closed before resolving a provider
+
+
+def test_resume_refuses_spent_budget_before_provider(tmp_path, capsys, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    Harness(project).init()
+    resolved = []
+    monkeypatch.setattr(
+        "gotiq.cli.resolve_provider",
+        lambda provider=None, model=None: resolved.append(1) or _OneTurnProvider(),
+    )
+    _seed_resumable_run(project)
+    resolved.clear()
+    monkeypatch.setattr("gotiq.cli.remaining_minutes", lambda case: -1.0)
+    capsys.readouterr()
+    code = main(["run", "--path", str(project), "--resume", "last", "--no-sandbox", "--no-agents"])
+    assert code != EXIT_OK
+    assert "spent" in capsys.readouterr().err
+    assert not resolved
+
+
+def test_resume_keeps_sub_minute_budget(tmp_path, capsys, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    Harness(project).init()
+    monkeypatch.setattr(
+        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+    )
+    _seed_resumable_run(project)
+    # Under a minute remaining must pass through as a float, not truncate to 0
+    # (which run_loop would reject as "must be a positive number").
+    monkeypatch.setattr("gotiq.cli.remaining_minutes", lambda case: 0.5)
+    capsys.readouterr()
+    code = main(["run", "--path", str(project), "--resume", "last", "--no-sandbox", "--no-agents"])
+    assert code == EXIT_OK
+
+
+def test_resume_preserves_case_usage_approvals_and_audit(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    h = Harness(project)
+    h.init()
+    monkeypatch.setattr(
+        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+    )
+    _seed_resumable_run(project)
+    before = h.case()
+    assert (
+        main(["run", "--path", str(project), "--resume", "last", "--no-sandbox", "--no-agents"])
+        == EXIT_OK
+    )
+    after = h.case()
+    assert after["id"] == before["id"]  # same case, not switched or recreated
+    assert after["usage"]["http_requests"] == before["usage"]["http_requests"]
+    assert len(after.get("audit", [])) >= len(before.get("audit", []))  # audit not wiped
+    assert after.get("approvals") == before.get("approvals")
