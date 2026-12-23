@@ -259,9 +259,14 @@ def plan_task(plan: ScanPlan) -> str:
     )
     lines.append(
         "Work through the Gotiq stages: map the system, pick leads, prove them with real "
-        "evidence, write the report, then advance as gates pass. Resolve leads that do not "
-        "hold up honestly and record coverage limits. Do not stop until the report is recorded "
-        "or you are blocked by a user-only decision."
+        "evidence, then write and record the report. Resolve leads that do not hold up "
+        "honestly and record coverage limits. Do not stop before the report is recorded "
+        "unless you are blocked by a user-only decision."
+    )
+    lines.append(
+        "Once the report is recorded or the case is closed, stop and give the final summary. "
+        "Fix and retest are optional stages: do not enter them on this scan unless the "
+        "operator instruction above explicitly asks for a fix or a retest."
     )
     return "\n".join(lines)
 

@@ -223,6 +223,10 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "same-origin script and asset URLs" in task
     assert "http_request" in task and "browser" in task
     assert "Disabling the sandbox does not disable this" in task
+    # Stop once the report is recorded; fix and retest are optional on a scan.
+    assert "Do not stop before the report is recorded" in task
+    assert "Once the report is recorded or the case is closed, stop" in task
+    assert "Fix and retest are optional stages" in task
 
     h = Harness(tmp_path)
     h.init()
