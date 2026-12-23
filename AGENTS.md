@@ -18,7 +18,7 @@ Run from the repo root:
 
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
-uv run pytest                       # full suite, no internet, 295 tests
+uv run pytest                       # full suite, no internet, 298 tests
 uv run ruff check src tests
 uv run ruff format --check src tests
 uv run mypy

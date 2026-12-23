@@ -142,7 +142,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   outbound call. An end-to-end test scans it from an authorised scope, proves a
   finding and checks the result.
 - **Docs refresh:** README, this plan and `AGENTS.md` brought up to v0.3.
-- 295 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
+- 298 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
 
 ## What Gotiq is not
 
