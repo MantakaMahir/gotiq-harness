@@ -482,6 +482,16 @@ def report_private(case: dict[str, Any]) -> CheckResult:
     )
 
 
+def report_recorded(case: dict[str, Any]) -> bool:
+    """True once a report is fully recorded: the fields, a proven hypothesis with
+    linked redacted evidence, and report.private. Stage-independent, so it is the
+    signal for stopping an autonomous scan once the report gate passes."""
+    return all(
+        check(case).ok
+        for check in (report_fields, report_hypothesis, report_evidence, report_private)
+    )
+
+
 # ---- fix -----------------------------------------------------------------
 
 

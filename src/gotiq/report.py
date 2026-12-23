@@ -9,13 +9,7 @@ from typing import Any
 
 from gotiq import __version__
 from gotiq.errors import HarnessError
-from gotiq.gates import (
-    SEVERITIES,
-    report_evidence,
-    report_fields,
-    report_hypothesis,
-    report_private,
-)
+from gotiq.gates import SEVERITIES, report_recorded
 from gotiq.store import duration_seconds
 
 
@@ -24,10 +18,7 @@ def _text(value: Any) -> str:
 
 
 def _report_gate_passed(case: dict[str, Any]) -> bool:
-    return all(
-        check(case).ok
-        for check in (report_fields, report_hypothesis, report_evidence, report_private)
-    )
+    return report_recorded(case)
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
