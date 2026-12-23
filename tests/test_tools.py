@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import time
+import urllib.request
 
 import pytest
 
+from gotiq.agents import AgentPool
 from gotiq.bounding import bound_output
 from gotiq.errors import HarnessError
+from gotiq.pacing import RequestPacer
 from gotiq.sandbox import CommandResult
 from gotiq.service import Harness
 from gotiq.tools import (
@@ -685,3 +690,133 @@ def test_http_request_default_headers_inject_scrub_and_redact(tmp_path, http_ser
     assert "super-secret-token-ZZZ999" not in log
     record = json.loads(log.splitlines()[-1])
     assert record["request"]["headers"]["Authorization"].startswith("Bearer [redacted")
+
+
+# ---- request pacing at the dispatch call sites -----------------------------
+
+
+class _FakeHeaders:
+    def items(self):
+        return []
+
+    def get_content_charset(self):
+        return "utf-8"
+
+
+class _FakeResponse:
+    status = 200
+    headers = _FakeHeaders()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, _n):
+        return b"ok"
+
+
+def test_http_request_dispatches_are_spaced_by_the_pacer(tmp_path, monkeypatch):
+    # Record the moment each request is actually dispatched (opener.open), with no
+    # real socket. A shared pacer must space those real dispatch starts, not just
+    # the wall-clock total, by the interval.
+    dispatches: list[float] = []
+
+    def fake_open(self, request, timeout=None):
+        dispatches.append(time.monotonic())
+        return _FakeResponse()
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", fake_open)
+
+    h = _harness_with_scope(tmp_path, ["http://app.test/api"], {"max_requests": 10})
+    opts = ToolOptions(pacer=RequestPacer(60))
+    for _ in range(4):
+        out = _http_request(h, url="/api/orders", pacer=opts.pacer)
+        assert out.startswith("HTTP 200")
+
+    assert len(dispatches) == 4
+    gaps = [dispatches[i + 1] - dispatches[i] for i in range(len(dispatches) - 1)]
+    assert all(gap >= 0.060 * 0.85 for gap in gaps), (gaps, dispatches)
+
+
+def test_subagent_reuses_the_root_pacer_instance(tmp_path, monkeypatch):
+    # agents.py builds each child ToolOptions from base_options; the pacer must be
+    # the same object so the whole run shares one rate limit.
+    captured: dict[str, ToolOptions] = {}
+    import gotiq.agents as agents_mod
+
+    real_build = agents_mod.build_tools
+
+    def capture_build(harness, options):
+        captured["options"] = options
+        return real_build(harness, options)
+
+    monkeypatch.setattr(agents_mod, "build_tools", capture_build)
+
+    class FakeTurn:
+        def __init__(self):
+            self.text = "done"
+            self.tool_calls = []
+            self.stop_reason = "end_turn"
+            self.usage = {}
+
+    class FakeProvider:
+        def first_turn(self, *, system, user, tools):
+            return FakeTurn()
+
+    h = _harness_with_scope(tmp_path, ["http://app.test/api"])
+    pacer = RequestPacer(60)
+    pool = AgentPool(h, FakeProvider, run_id="run-1", base_options=ToolOptions(pacer=pacer))
+    pool.spawn(task="recon")
+    record = pool.wait("agent-1", timeout=5)
+
+    assert record["status"] == "done"
+    assert captured["options"].pacer is pacer
+
+
+def test_http_replay_also_paces_the_request(tmp_path, http_server):
+    # Both call sites must pace: http_request and the replay path that reuses it.
+    class CountingPacer:
+        def __init__(self):
+            self.calls = 0
+
+        def wait(self):
+            self.calls += 1
+
+    h = _harness_with_scope(tmp_path, [f"{http_server.url}/api"], {"max_requests": 5})
+    pacer = CountingPacer()
+    out = _http_request(h, url="/api/orders?id=1", pacer=pacer)
+    assert out.startswith("HTTP 200")
+    assert pacer.calls == 1
+
+    replay = _http_replay(h, request_id="REQ-1", pacer=pacer)
+    assert replay.startswith("HTTP 200")
+    assert pacer.calls == 2
+
+
+def test_pacing_runs_outside_the_store_edit_lock(tmp_path, http_server, monkeypatch):
+    # The pacer must wait outside the store edit lock, so a slow target never
+    # blocks case writes and the two locks are never held together.
+    h = _harness_with_scope(tmp_path, [f"{http_server.url}/api"], {"max_requests": 5})
+    order: list[str] = []
+    real_edit_lock = h.store.edit_lock
+
+    @contextlib.contextmanager
+    def recording_lock(*args, **kwargs):
+        order.append("lock_enter")
+        try:
+            with real_edit_lock(*args, **kwargs):
+                yield
+        finally:
+            order.append("lock_exit")
+
+    monkeypatch.setattr(h.store, "edit_lock", recording_lock)
+
+    class OrderPacer:
+        def wait(self):
+            order.append("wait")
+
+    out = _http_request(h, url="/api/orders?id=1", pacer=OrderPacer())
+    assert out.startswith("HTTP 200")
+    assert order == ["lock_enter", "lock_exit", "wait"]

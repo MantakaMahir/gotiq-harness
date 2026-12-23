@@ -53,6 +53,60 @@ def test_two_threads_share_one_pacer():
     assert len(stamps) == 6
 
 
+def test_concurrent_callers_get_distinct_spaced_slots():
+    # N threads reserve slots at once; each returns at its own slot, so the
+    # timestamps spread across (N-1) intervals. Proves slots are distinct and
+    # increasing, not all bunched at one moment.
+    interval = 0.060
+    pacer = RequestPacer(60)
+    n = 5
+    stamps: list[float] = []
+    lock = threading.Lock()
+    ready = threading.Barrier(n)
+
+    def worker():
+        ready.wait()
+        pacer.wait()
+        stamp = time.monotonic()
+        with lock:
+            stamps.append(stamp)
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    span = max(stamps) - min(stamps)
+    assert span >= (n - 1) * interval * 0.85, (span, sorted(stamps))
+
+
+def test_wait_releases_lock_before_sleeping():
+    # Reserve the first slot (returns at once), then a second caller must sleep
+    # until its slot. While it sleeps, the pacer lock must be free: the fix moved
+    # the sleep outside the lock. The old code held the lock across the sleep.
+    pacer = RequestPacer(120)
+    pacer.wait()
+    started = threading.Event()
+    done = threading.Event()
+
+    def sleeper():
+        started.set()
+        pacer.wait()
+        done.set()
+
+    thread = threading.Thread(target=sleeper)
+    thread.start()
+    started.wait()
+    time.sleep(0.03)  # let the sleeper reserve its slot and enter time.sleep()
+    assert not done.is_set()  # still inside its interval sleep
+    acquired = pacer._lock.acquire(blocking=False)
+    if acquired:
+        pacer._lock.release()
+    thread.join()
+    assert acquired, "wait() held its lock during sleep"
+
+
 def test_validation_rejects_bad_values():
     with pytest.raises(ValueError):
         RequestPacer(-1)

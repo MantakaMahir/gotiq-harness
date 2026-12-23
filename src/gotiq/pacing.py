@@ -4,8 +4,9 @@ A single ``RequestPacer`` is shared by the root loop and every subagent through
 ``ToolOptions``. It spaces outgoing HTTP requests by a minimum interval so a live
 target is not hit too fast. At interval 0 it does nothing and never sleeps.
 
-The pacer keeps its own lock. It is never held together with the store edit lock:
-callers wait() before taking any case lock.
+The pacer keeps its own lock, held only long enough to reserve the next slot. It
+is never held during the sleep or the dispatch that follows, and never together
+with the store edit lock: callers wait() before taking any case lock.
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ class RequestPacer:
             return
         interval = self.min_interval_ms / 1000.0
         with self._lock:
-            now = time.monotonic()
-            if now < self._next_allowed:
-                time.sleep(self._next_allowed - now)
-                now = time.monotonic()
-            self._next_allowed = max(now, self._next_allowed) + interval
+            slot = max(time.monotonic(), self._next_allowed)
+            self._next_allowed = slot + interval
+        delay = slot - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
