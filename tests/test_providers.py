@@ -556,9 +556,11 @@ def test_provider_fork_copies_settings_with_fresh_history():
         "claude-test", api_key="a-key", base_url="http://anthropic.test/v1", max_tokens=321
     )
     anthropic.system = "sys"
+    anthropic.alias = "anthropic"
     anthropic.messages.append({"role": "user", "content": "hello"})
     anthropic.total_usage.append({"input_tokens": 1})
     forked_a = anthropic.fork()
+    assert forked_a.alias == "anthropic"  # a subagent resolves to the same provider
     assert isinstance(forked_a, AnthropicProvider)
     assert forked_a is not anthropic
     assert (forked_a.model, forked_a.api_key, forked_a.base_url, forked_a.max_tokens) == (
@@ -578,8 +580,10 @@ def test_provider_fork_copies_settings_with_fresh_history():
         base_url="http://openai.test/v1",
         extra_headers={"X-Test": "1"},
     )
+    openai.alias = "openai-compatible"
     openai.messages.append({"role": "user", "content": "hello"})
     forked_o = openai.fork()
+    assert forked_o.alias == "openai-compatible"
     assert isinstance(forked_o, OpenAIProvider)
     assert forked_o is not openai
     assert (forked_o.model, forked_o.api_key, forked_o.base_url) == (

@@ -364,12 +364,14 @@ class AnthropicProvider(Provider):
         self.messages: list[dict[str, Any]] = []
 
     def fork(self) -> Provider:
-        return AnthropicProvider(
+        clone = AnthropicProvider(
             self.model,
             api_key=self.api_key,
             base_url=self.base_url,
             max_tokens=self.max_tokens,
         )
+        clone.alias = self.alias
+        return clone
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
         self.messages, compaction = compact_anthropic_messages(
@@ -455,13 +457,15 @@ class OpenAIProvider(Provider):
         self.messages: list[dict[str, Any]] = []
 
     def fork(self) -> Provider:
-        return OpenAIProvider(
+        clone = OpenAIProvider(
             self.model,
             api_key=self.api_key,
             base_url=self.base_url,
             api_key_env=self.api_key_env,
             extra_headers=self.extra_headers,
         )
+        clone.alias = self.alias
+        return clone
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
         self.messages, compaction = compact_openai_messages(
