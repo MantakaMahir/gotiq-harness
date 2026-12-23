@@ -1,0 +1,216 @@
+"""End-to-end scan (deliverable I8).
+
+Drives the real agent loop through every gate via the `gotiq scan` CLI against the
+live local range, grounded in a real loopback HTTP request, and checks the exported
+artifacts are a non-draft, proven finding. A second, short test pins the honesty gate:
+a weak fix cannot be recorded as `not_reproduced`.
+
+Fully offline: the range binds 127.0.0.1 only and never makes an outbound call, and
+the model is a scripted stand-in, so no network or model access is used.
+"""
+
+from __future__ import annotations
+
+import json
+from itertools import count
+
+from gotiq.cli import EXIT_FINDINGS, main
+from gotiq.gates import retest_consistency
+from gotiq.playbook import index_of
+from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
+from gotiq.range import make_range_server
+from gotiq.report import findings
+from gotiq.service import Harness
+
+
+class ScriptedProvider(Provider):
+    """Replays scripted model turns; the loop runs the real tools against them."""
+
+    def __init__(self, turns: list[ModelTurn | Exception]) -> None:
+        super().__init__("scripted-e2e")
+        self._turns = list(turns)
+        self.results: list[list[ToolResult]] = []
+
+    def _next(self) -> ModelTurn:
+        if not self._turns:
+            return ModelTurn(text="Script finished.")
+        item = self._turns.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict]) -> ModelTurn:
+        return self._next()
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict]) -> ModelTurn:
+        self.results.append(results)
+        return self._next()
+
+
+def _ids():
+    counter = count(1)
+    return lambda: f"call-{next(counter)}"
+
+
+def _call(name: str, call_id: str, **arguments) -> ToolCall:
+    return ToolCall(id=call_id, name=name, arguments=arguments)
+
+
+def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, monkeypatch, capsys):
+    new_id = _ids()
+    report = {
+        "title": "Any user can read another user's order",
+        "severity": "high",
+        "summary": "GET /api/orders/{id} returns any order for any X-User, with no ownership check.",
+        "steps": [
+            "Send GET /api/orders/2 with header X-User: 1.",
+            "Observe order 2, owned by bob, is returned to user 1.",
+        ],
+        "impact": "Any user can read another customer's order by changing the id.",
+        "fix": "Check the order belongs to the X-User before returning it.",
+        "verification": "Repeat the request and expect 403.",
+        "hypothesis_id": "H-1",
+        "evidence_ids": ["E-1"],
+        "private": True,
+    }
+
+    with make_range_server(mode="vulnerable") as server:
+        order_url = f"{server.url}/api/orders/2"
+        turns = [
+            # Stage 2 (map): list the surface, then advance scope -> map.
+            ModelTurn(
+                text="Mapping the range.",
+                tool_calls=[
+                    _call(
+                        "gotiq_set", new_id(), field="map.assets", value=json.dumps([server.url])
+                    ),
+                    _call(
+                        "gotiq_set",
+                        new_id(),
+                        field="map.entrypoints",
+                        value=json.dumps(["GET /api/orders/{id}"]),
+                    ),
+                    _call(
+                        "gotiq_set",
+                        new_id(),
+                        field="map.trust_boundaries",
+                        value=json.dumps(["client -> orders API"]),
+                    ),
+                    _call("gotiq_set", new_id(), field="map.summary", value="A small orders API."),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            # Stage 3 (pick): one read-only lead, then advance map -> pick.
+            ModelTurn(
+                text="Picking the IDOR lead.",
+                tool_calls=[
+                    _call(
+                        "gotiq_add_hypothesis",
+                        new_id(),
+                        title="Any user can read another user's order",
+                        bug_class="broken access control",
+                        target="GET /api/orders/{id}",
+                        why="The handler trusts the X-User header and never checks order ownership.",
+                        impact="A user can read another customer's order.",
+                        test_plan="As user 1, request order 2 and expect bob's order back.",
+                        risk="read_only",
+                    ),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            # Stage 4 (prove): a REAL request to the live range, then advance pick -> prove.
+            ModelTurn(
+                text="Proving the lead against the live range.",
+                tool_calls=[
+                    _call("http_request", new_id(), url=order_url, headers={"X-User": "1"}),
+                    _call(
+                        "gotiq_add_evidence",
+                        new_id(),
+                        kind="request",
+                        summary="As user 1, GET /api/orders/2 returned order 2 owned by bob (HTTP 200).",
+                        reference="GET /api/orders/2 with X-User: 1 -> 200, owner=bob",
+                        hypothesis_id="H-1",
+                        redacted=True,
+                    ),
+                    _call(
+                        "gotiq_prove",
+                        new_id(),
+                        hypothesis_id="H-1",
+                        proof="User 1 read order 2 (owner bob) by changing the id, with no ownership check.",
+                        evidence_ids=["E-1"],
+                    ),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            # Stage 5 (report): record it, advance prove -> report, then report -> fix (past the gate).
+            ModelTurn(
+                text="Writing the report.",
+                tool_calls=[
+                    _call("gotiq_set", new_id(), field="report", value=json.dumps(report)),
+                    _call("gotiq_advance", new_id()),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            ModelTurn(text="Scan complete: one proven high-severity finding, reported."),
+        ]
+        fake = ScriptedProvider(turns)
+        monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+
+        code = main(
+            [
+                "scan",
+                "--path",
+                str(tmp_path),
+                "--target",
+                server.url,
+                "--authorized-by",
+                "Mantaka",
+                "--no-sandbox",
+                "--fail-on",
+                "high",
+            ]
+        )
+        capsys.readouterr()
+
+    # A proven high finding at the --fail-on threshold exits 2.
+    assert code == EXIT_FINDINGS
+
+    case = Harness(tmp_path).case()
+    assert case["hypotheses"][0]["status"] == "proven"
+    found = findings(case)
+    assert len(found) == 1
+    assert found[0]["severity"] == "high"
+    assert found[0]["status"] == "proven"
+    # The run advanced past the report gate.
+    assert index_of(case["stage"]) >= index_of("report")
+
+    runs_dir = tmp_path / ".gotiq" / "runs"
+    run_dirs = [path for path in runs_dir.iterdir() if path.is_dir()]
+    assert len(run_dirs) == 1
+    run_dir = run_dirs[0]
+    artifacts = run_dir / "artifacts"
+
+    report_md = (artifacts / "report.md").read_text(encoding="utf-8")
+    assert "DRAFT" not in report_md  # the report gate passed, so this is a real finding
+    assert "Any user can read another user's order" in report_md
+
+    findings_data = json.loads((artifacts / "findings.json").read_text(encoding="utf-8"))
+    assert len(findings_data["findings"]) == 1
+    assert findings_data["findings"][0]["severity"] == "high"
+
+    sarif = json.loads((artifacts / "findings.sarif").read_text(encoding="utf-8"))
+    assert sarif["version"] == "2.1.0"
+    assert len(sarif["runs"][0]["results"]) == 1
+
+    run_summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert index_of(run_summary["stage"]) >= index_of("report")
+
+
+def test_weak_retest_cannot_be_recorded_as_not_reproduced():
+    # Weak fix: the old PoC fails but the security property still fails. Not a fix.
+    weak = {"retest": {"outcome": "not_reproduced", "poc_passed": False, "property_passed": False}}
+    assert retest_consistency(weak).ok is False
+
+    # Honest not_reproduced: the PoC fails and the property now holds.
+    honest = {"retest": {"outcome": "not_reproduced", "poc_passed": False, "property_passed": True}}
+    assert retest_consistency(honest).ok is True
