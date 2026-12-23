@@ -288,6 +288,19 @@ def test_ensure_resumable_refuses_other_project_run(tmp_path):
         ensure_resumable(h, "run-20261222-hhhh")
 
 
+def test_ensure_resumable_targets_runs_case_without_switching_active(tmp_path):
+    # Resuming a run that belongs to a non-active case must not switch the active
+    # case; the run's own case is pinned separately by the caller.
+    h, case_a = _ready_case(tmp_path)
+    case_b = str(h.new_case(title="Second", track="engineer", mode="guided")["id"])
+    _write_run(h, "run-20261222-bbbb", case_id=case_b, started_at=_iso(datetime.now(UTC)))
+    h.use_case(case_a)
+    assert h.case()["id"] == case_a
+
+    assert ensure_resumable(h, "run-20261222-bbbb") == case_b  # targets the run's case
+    assert h.case()["id"] == case_a  # the active case is unchanged
+
+
 def test_ensure_resumable_refuses_closed_case(tmp_path):
     h, case_id = _ready_case(tmp_path)
     _write_run(h, "run-20261222-iiii", case_id=case_id, started_at=_iso(datetime.now(UTC)))
