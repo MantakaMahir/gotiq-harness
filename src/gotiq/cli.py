@@ -702,6 +702,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         workspace_write=plan.workspace_write,
         sandbox_enabled=plan.sandbox_enabled,
         allow_agents=not args.no_agents,
+        stop_on_report=True,
     )
     final_case = scoped.case()
     artifacts: list[str] = []

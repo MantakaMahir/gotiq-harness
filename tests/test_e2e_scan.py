@@ -15,7 +15,7 @@ import json
 from itertools import count
 
 from gotiq.cli import EXIT_FINDINGS, main
-from gotiq.gates import retest_consistency
+from gotiq.gates import report_recorded, retest_consistency
 from gotiq.playbook import index_of
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
 from gotiq.range import make_range_server
@@ -181,14 +181,21 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
     assert len(found) == 1
     assert found[0]["severity"] == "high"
     assert found[0]["status"] == "proven"
-    # The run advanced past the report gate.
-    assert index_of(case["stage"]) >= index_of("report")
+    # The scan stopped the moment the report gate passed, without entering the
+    # optional fix or retest stages (the two bundled gotiq_advance calls were skipped).
+    assert report_recorded(case)
+    assert index_of(case["stage"]) < index_of("fix")
 
     runs_dir = tmp_path / ".gotiq" / "runs"
     run_dirs = [path for path in runs_dir.iterdir() if path.is_dir()]
     assert len(run_dirs) == 1
     run_dir = run_dirs[0]
     artifacts = run_dir / "artifacts"
+
+    # The run ended cleanly (final), not INCOMPLETE at a turn or budget limit.
+    run_summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run_summary["status"] == "final"
+    assert run_summary["stop_reason"] == "report_recorded"
 
     report_md = (artifacts / "report.md").read_text(encoding="utf-8")
     assert "DRAFT" not in report_md  # the report gate passed, so this is a real finding
@@ -202,8 +209,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
     assert sarif["version"] == "2.1.0"
     assert len(sarif["runs"][0]["results"]) == 1
 
-    run_summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-    assert index_of(run_summary["stage"]) >= index_of("report")
+    assert index_of(run_summary["stage"]) < index_of("fix")
 
     # The real HTTP request actually succeeded; the scripted turns did not fabricate it.
     assert run_summary.get("requests_used", 0) >= 1

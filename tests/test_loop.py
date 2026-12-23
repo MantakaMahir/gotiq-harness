@@ -747,3 +747,83 @@ def test_loop_sandbox_off_note_and_run_metadata(tmp_path):
     # The loop records its final turn count on the case so the outcome report
     # can show effort even when the case is exported later without a run.
     assert h.case()["usage"]["turns"] == result.turns
+
+
+def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):
+    # A scan must stop as soon as the report gate passes, before the optional fix and
+    # retest stages, even when the model bundles gotiq_advance with the report or keeps
+    # advancing afterwards. gotiq run (stop_on_report False) keeps its old behaviour.
+    h = Harness(tmp_path)
+    h.init(name="Shop", track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned test range")
+    h.set_field("scope.allow", json.dumps(["http://127.0.0.1:3000"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 40, "max_minutes": 30}))
+    h.add_hypothesis(
+        title="Any user can read any order",
+        bug_class="broken access control",
+        target="GET /account?user_id=",
+        why="The handler does not check ownership.",
+        impact="A user reads another user's card.",
+        test_plan="Ask for user 3's account as user 1.",
+        risk="read_only",
+    )
+    h.add_evidence(
+        kind="request",
+        summary="Session 1 received user 3's card from /account",
+        reference="GET /account?session=1&user_id=3",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    h.prove_hypothesis("H-1", "User 1 reads user 3's card by changing user_id.", ["E-1"])
+
+    report = {
+        "title": "Any user can read any order",
+        "severity": "high",
+        "summary": "The account endpoint trusts the user_id parameter.",
+        "steps": ["Sign in as user 1.", "Request user 3's account."],
+        "impact": "Cross-account data exposure.",
+        "fix": "Check ownership before returning the row.",
+        "verification": "Repeat the request and expect 403.",
+        "hypothesis_id": "H-1",
+        "evidence_ids": ["E-1"],
+        "private": True,
+    }
+    new_id = _ids()
+    provider = ScriptedProvider(
+        [
+            # Records the report, then (wrongly) tries to advance into fix in the same turn.
+            ModelTurn(
+                text="Writing the report.",
+                tool_calls=[
+                    _call("gotiq_set", new_id(), field="report", value=json.dumps(report)),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            # Would keep going into fix and retest; must never run.
+            ModelTurn(
+                text="Proposing a fix.",
+                tool_calls=[
+                    _call(
+                        "gotiq_set",
+                        new_id(),
+                        field="fix",
+                        value=json.dumps({"proposal": "Check ownership.", "owner": "backend"}),
+                    ),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+        ]
+    )
+    result = run_loop(h, provider, "Scan the shop", max_turns=20, stop_on_report=True)
+
+    assert result.incomplete is False
+    assert result.turns == 1  # stopped on the first turn, right after the report was set
+    case = h.case()
+    # The bundled advance was skipped and the fix turn never ran.
+    assert case["stage"] not in ("fix", "retest", "retro")
+    assert not (case.get("fix") or {}).get("proposal")
+    summary = json.loads(
+        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+    )
+    assert summary["status"] == "final"
+    assert summary["stop_reason"] == "report_recorded"

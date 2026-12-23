@@ -21,6 +21,7 @@ from gotiq.browser import BrowserManager
 from gotiq.coach import case_brief
 from gotiq.context import load_compaction_settings
 from gotiq.errors import HarnessError
+from gotiq.gates import report_recorded
 from gotiq.pacing import RequestPacer
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
 from gotiq.sandbox import SandboxManager, loopback_ports
@@ -253,6 +254,25 @@ def _budget_note(max_minutes: float | None) -> str:
     return f"[stopped at the {label}-minute budget]"
 
 
+_SCAN_DONE_NOTE = {
+    "report_recorded": (
+        "[scan complete: the report is recorded. Fix and retest are optional and were not entered.]"
+    ),
+    "case_closed": "[scan complete: the case is closed.]",
+}
+
+
+def _scan_stop_reason(case: dict[str, Any]) -> str:
+    """Why an autonomous scan should stop now, or '' to keep going. A scan is done
+    once the case is closed or the report gate is recorded; fix and retest are
+    optional stages it must not enter on its own."""
+    if str(case.get("status", "")) == "closed":
+        return "case_closed"
+    if report_recorded(case):
+        return "report_recorded"
+    return ""
+
+
 def _preview(text: str, limit: int = EVENT_OUTPUT_PREVIEW_CHARS) -> str:
     if len(text) <= limit:
         return text
@@ -328,8 +348,14 @@ def run_loop(
     max_context_chars: int | None = None,
     keep_recent_turns: int | None = None,
     resumed_from: str = "",
+    stop_on_report: bool = False,
 ) -> LoopResult:
-    """Run the model against the harness tools until it stops or max_turns is reached."""
+    """Run the model against the harness tools until it stops or max_turns is reached.
+
+    With stop_on_report (used by `gotiq scan`), the loop also stops cleanly as soon as
+    the report gate is recorded or the case is closed, before the next model call, so a
+    scan does not wander into the optional fix and retest stages.
+    """
     if not harness.is_initialized():
         raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
     case = harness.case()
@@ -527,6 +553,7 @@ def run_loop(
                     break
 
                 results: list[ToolResult] = []
+                scan_stop = ""
                 truncated_turn = turn.stop_reason in ("max_tokens", "length")
                 for index, call in enumerate(turn.tool_calls):
                     skipped = index >= max_tools_per_turn
@@ -577,6 +604,21 @@ def run_loop(
                     if on_event:
                         on_event("tool", call.name, call.arguments, model_output, is_error)
                     results.append(ToolResult(call=call, output=model_output, is_error=is_error))
+
+                    # A scan is done the moment the report is recorded or the case is
+                    # closed. Stop here, mid-turn, so a bundled gotiq_advance in the
+                    # same turn never carries it into the optional fix or retest stages.
+                    if stop_on_report and not scan_stop:
+                        scan_stop = _scan_stop_reason(pinned.case())
+                        if scan_stop:
+                            break
+
+                if scan_stop:
+                    status = "final"
+                    stop_reason = scan_stop
+                    prefix = (final_text + "\n\n") if final_text else ""
+                    final_text = prefix + _SCAN_DONE_NOTE[scan_stop]
+                    break
 
                 if turns >= max_turns:
                     status = "max_turns"
