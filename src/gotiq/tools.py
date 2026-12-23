@@ -21,7 +21,7 @@ import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -129,14 +129,18 @@ SECRET_HEADER_NAMES = {
 }
 
 
-def _redact_log_headers(headers: dict[str, Any] | None) -> dict[str, Any]:
+def _redact_log_headers(
+    headers: dict[str, Any] | None, extra_names: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     """Copy headers for logging, masking credential values. Keeps the name and a
-    short hint of the value's shape so the record stays useful as evidence."""
+    short hint of the value's shape so the record stays useful as evidence.
+    ``extra_names`` adds run-specific secret header names (lowercased)."""
     if not isinstance(headers, dict):
         return {}
+    secret = SECRET_HEADER_NAMES | {str(n).lower() for n in extra_names}
     masked: dict[str, Any] = {}
     for name, value in headers.items():
-        if str(name).lower() in SECRET_HEADER_NAMES and value:
+        if str(name).lower() in secret and value:
             text = value if isinstance(value, str) else str(value)
             scheme = text.split(" ", 1)[0] if " " in text else ""
             prefix = (
@@ -146,6 +150,32 @@ def _redact_log_headers(headers: dict[str, Any] | None) -> dict[str, Any]:
         else:
             masked[name] = value
     return masked
+
+
+def _apply_default_headers(
+    clean_headers: dict[str, str], default_headers: dict[str, str] | None
+) -> dict[str, str]:
+    """Overlay run default headers. An injected default wins over an agent-supplied
+    header of the same name, compared case-insensitively."""
+    if not default_headers:
+        return clean_headers
+    lower_defaults = {name.lower() for name in default_headers}
+    merged = {
+        name: value for name, value in clean_headers.items() if name.lower() not in lower_defaults
+    }
+    merged.update(default_headers)
+    return merged
+
+
+def _scrub_secret_values(text: str, secrets: list[str]) -> str:
+    """Replace every exact occurrence of an injected secret value with [redacted].
+    Used so a target that echoes a default auth header cannot leak it into output."""
+    if not text or not secrets:
+        return text
+    for secret in secrets:
+        if secret and secret in text:
+            text = text.replace(secret, "[redacted]")
+    return text
 
 
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
@@ -179,6 +209,9 @@ class ToolOptions:
     agents: Any = None
     readonly: bool = False
     include_agent_tools: bool = True
+    pacer: Any = None
+    default_headers: dict[str, str] = field(default_factory=dict)
+    secret_header_names: frozenset[str] = frozenset()
 
 
 def _object_schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -630,6 +663,9 @@ def _http_request(
     headers: dict[str, str] | None = None,
     body: str | None = None,
     hypothesis_id: str = "",
+    pacer: Any = None,
+    default_headers: dict[str, str] | None = None,
+    secret_header_names: frozenset[str] = frozenset(),
 ) -> str:
     verb = (method or "GET").strip().upper()
     if verb not in HTTP_METHODS:
@@ -640,10 +676,16 @@ def _http_request(
         raise HarnessError("body must be a string")
     if isinstance(body, str) and len(body.encode("utf-8")) > MAX_REQUEST_BODY_BYTES:
         raise HarnessError(f"refused: request body is larger than {MAX_REQUEST_BODY_BYTES} bytes")
-    clean_headers = _clean_headers(headers)
+    clean_headers = _apply_default_headers(_clean_headers(headers), default_headers)
     override = any(name.lower() in METHOD_OVERRIDE_HEADERS for name in clean_headers)
     write_like = verb not in READ_ONLY_METHODS or override or bool(body)
     log_path = harness.store.evidence_path()
+    # Exact secret values to keep out of stored and shown output.
+    scrub_values = [
+        value
+        for name, value in (default_headers or {}).items()
+        if name.lower() in secret_header_names and value
+    ]
 
     with harness.store.edit_lock():
         case = harness.case()
@@ -723,9 +765,12 @@ def _http_request(
     request_log = {
         "method": verb,
         "url": target_url,
-        "headers": _redact_log_headers(clean_headers),
+        "headers": _redact_log_headers(clean_headers, secret_header_names),
         "body": body,
     }
+    # Pace the request outside the store edit lock, so pacing never blocks case writes.
+    if pacer is not None:
+        pacer.wait()
     status: int
     resp_headers: dict[str, str]
     resp_text: str
@@ -765,13 +810,15 @@ def _http_request(
         resp_text = raw.decode(charset, errors="replace")
     except LookupError:
         resp_text = raw.decode("utf-8", errors="replace")
+    # An injected default secret must never surface in shown output or the stored log.
+    resp_text = _scrub_secret_values(resp_text, scrub_values)
     log_entry = {
         "id": request_id,
         "ts": now_iso(),
         "request": request_log,
         "response": {
             "status": status,
-            "headers": _redact_log_headers(resp_headers),
+            "headers": _redact_log_headers(resp_headers, secret_header_names),
             "body": resp_text[:MAX_LOG_BODY],
             "truncated": truncated or len(resp_text) > MAX_LOG_BODY,
         },
@@ -878,6 +925,9 @@ def _http_replay(
     headers: dict[str, Any] | None = None,
     body: str | None = None,
     hypothesis_id: str = "",
+    pacer: Any = None,
+    default_headers: dict[str, str] | None = None,
+    secret_header_names: frozenset[str] = frozenset(),
 ) -> str:
     if not isinstance(request_id, str) or not request_id.strip():
         raise HarnessError("request_id is required")
@@ -911,6 +961,9 @@ def _http_replay(
         headers=merged,
         body=orig_body if body is None else body,
         hypothesis_id=hypothesis_id,
+        pacer=pacer,
+        default_headers=default_headers,
+        secret_header_names=secret_header_names,
     )
 
 
@@ -1268,6 +1321,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 headers=headers,
                 body=body,
                 hypothesis_id=hypothesis_id,
+                pacer=opts.pacer,
+                default_headers=opts.default_headers,
+                secret_header_names=opts.secret_header_names,
             ),
         ),
         Tool(
@@ -1309,6 +1365,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     headers=headers,
                     body=body,
                     hypothesis_id=hypothesis_id,
+                    pacer=opts.pacer,
+                    default_headers=opts.default_headers,
+                    secret_header_names=opts.secret_header_names,
                 )
             ),
         ),

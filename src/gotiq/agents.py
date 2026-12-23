@@ -230,6 +230,9 @@ class AgentPool:
                 agents=None,
                 readonly=True,
                 include_agent_tools=False,
+                pacer=self.base_options.pacer,
+                default_headers=self.base_options.default_headers,
+                secret_header_names=self.base_options.secret_header_names,
             )
             tools = build_tools(self.harness, options)
             schemas = [tool.schema() for tool in tools]

@@ -661,3 +661,27 @@ def test_http_request_redacts_secret_headers_in_the_traffic_log(tmp_path, http_s
     masked = _redact_log_headers({"X-Api-Key": "abc", "Accept": "application/json"})
     assert masked == {"X-Api-Key": "[redacted 3 chars]", "Accept": "application/json"}
     assert _redact_log_headers(None) == {}
+
+
+def test_http_request_default_headers_inject_scrub_and_redact(tmp_path, http_server):
+    h = _harness_with_scope(tmp_path, [f"{http_server.url}/api"], {"max_requests": 3})
+    secret = "Bearer super-secret-token-ZZZ999"
+    out = _http_request(
+        h,
+        url="/api/echo",
+        headers={"Authorization": "Bearer agent-supplied", "X-Keep": "yes"},
+        default_headers={"Authorization": secret},
+        secret_header_names=frozenset({"authorization"}),
+    )
+    # The injected default header won over the agent-supplied one on the wire.
+    assert http_server.records[-1]["headers"]["authorization"] == secret
+    # The non-secret agent header still goes through.
+    assert http_server.records[-1]["headers"]["x-keep"] == "yes"
+    # The echoed secret value is scrubbed from the shown output.
+    assert "super-secret-token-ZZZ999" not in out
+    assert "[redacted]" in out
+    # http.jsonl never stores the raw secret and masks the header.
+    log = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
+    assert "super-secret-token-ZZZ999" not in log
+    record = json.loads(log.splitlines()[-1])
+    assert record["request"]["headers"]["Authorization"].startswith("Bearer [redacted")
