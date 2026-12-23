@@ -1,0 +1,283 @@
+"""Read-only, offline health check for a Gotiq project.
+
+`run_checks` inspects the interpreter, the project state and the local
+environment, then returns a list of `CheckResult`. It is strictly read-only and
+offline: it never writes a file, never reaches the network, never pulls a Docker
+image and never prints a secret value. For providers it reports only whether an
+environment variable is set, never its contents. For the browser it detects
+Playwright with `importlib.util.find_spec` and does not launch anything.
+
+Checks are limited to true blockers for `fail`; a missing key, Docker, image or
+browser is a `warn`, because `--no-sandbox` and offline work still function. In
+a fresh repo with no keys, `run_checks` therefore yields only pass/warn so
+`doctor --json` works in CI.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from importlib.util import find_spec
+from pathlib import Path
+
+from gotiq.errors import HarnessError
+from gotiq.install import HOST_NAMES, SKILL_PATHS
+from gotiq.sandbox import DEFAULT_IMAGE, docker_available, image_exists
+from gotiq.service import Harness
+from gotiq.store import Store
+
+PASS = "pass"
+WARN = "warn"
+FAIL = "fail"
+
+# Any one of these means a model provider is configured. We only ever report
+# whether the name is set, never the value.
+PROVIDER_ENV_VARS = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OLLAMA_API_KEY",
+    "GOTIQ_API_KEY",
+)
+MODEL_ENV_VAR = "GOTIQ_MODEL"
+
+GITIGNORE_LINE = ".gotiq/"
+_GITIGNORE_COVERS = {".gotiq", ".gotiq/", "/.gotiq", "/.gotiq/", ".gotiq/*", "/.gotiq/*"}
+
+_STATUS_MARK = {PASS: "ok  ", WARN: "warn", FAIL: "FAIL"}
+
+
+@dataclass
+class CheckResult:
+    id: str
+    status: str  # "pass" | "warn" | "fail"
+    detail: str
+    fix: str = ""
+
+
+# --- individual checks --------------------------------------------------
+
+
+def _check_python() -> CheckResult:
+    version = sys.version_info
+    if version < (3, 11):
+        return CheckResult(
+            "python_version",
+            FAIL,
+            f"Python {version.major}.{version.minor} is too old; Gotiq needs 3.11 or newer.",
+            "Install Python 3.11+ and reinstall Gotiq in that interpreter.",
+        )
+    return CheckResult(
+        "python_version",
+        PASS,
+        f"Python {version.major}.{version.minor}.{version.micro}.",
+    )
+
+
+def _check_case(root: Path) -> CheckResult:
+    store = Store(root)
+    if not store.is_initialized():
+        return CheckResult(
+            "case",
+            WARN,
+            "No Gotiq case in this project yet.",
+            "Run `gotiq setup` (or `gotiq init`) to create the first case.",
+        )
+    try:
+        broken = store.broken_case_files()
+        if broken:
+            return CheckResult(
+                "case",
+                FAIL,
+                f"Corrupt case file(s) under .gotiq/cases: {', '.join(broken)}.",
+                "Restore the file from version control or remove it, then re-run.",
+            )
+        status = Harness(root).status()
+    except HarnessError as exc:
+        return CheckResult(
+            "case",
+            FAIL,
+            f"Gotiq state is unreadable: {exc}",
+            "Fix or remove the broken file under .gotiq/, then run `gotiq setup`.",
+        )
+    detail = (
+        f"Active case {status.get('case_id')} at stage "
+        f"{status.get('stage')} ({status.get('stage_title')})."
+    )
+    return CheckResult("case", PASS, detail)
+
+
+def _check_provider() -> CheckResult:
+    present = [name for name in PROVIDER_ENV_VARS if os.environ.get(name)]
+    model_set = bool(os.environ.get(MODEL_ENV_VAR))
+    if present or model_set:
+        names = list(present)
+        if model_set:
+            names.append(MODEL_ENV_VAR)
+        # Names only; values are never read into the message.
+        return CheckResult(
+            "provider",
+            PASS,
+            "Provider configuration set: " + ", ".join(names) + ".",
+        )
+    return CheckResult(
+        "provider",
+        WARN,
+        "No provider API key or GOTIQ_MODEL is set (needed for `gotiq run`/`scan`).",
+        "Set one of " + ", ".join(PROVIDER_ENV_VARS) + " or GOTIQ_MODEL.",
+    )
+
+
+def _check_docker() -> CheckResult:
+    try:
+        ok, detail = docker_available()
+    except HarnessError as exc:
+        ok, detail = False, str(exc)
+    if not ok:
+        return CheckResult(
+            "docker",
+            WARN,
+            f"Docker sandbox unavailable: {detail}",
+            "Install/start Docker for sandboxed tools, or scan with --no-sandbox.",
+        )
+    if not image_exists(DEFAULT_IMAGE):
+        return CheckResult(
+            "docker",
+            WARN,
+            f"Docker is available but the sandbox image {DEFAULT_IMAGE} is missing.",
+            "Build it with `gotiq sandbox build`, or scan with --no-sandbox.",
+        )
+    return CheckResult(
+        "docker",
+        PASS,
+        f"Docker available; sandbox image {DEFAULT_IMAGE} present.",
+    )
+
+
+def _check_browser() -> CheckResult:
+    # Detect only; importing or launching Playwright is never done here.
+    if find_spec("playwright") is None:
+        return CheckResult(
+            "browser",
+            WARN,
+            "Playwright is not installed; the optional browser tool is unavailable.",
+            "Install with `pip install 'gotiq[browser]'`, then `playwright install chromium`.",
+        )
+    return CheckResult("browser", PASS, "Playwright is importable.")
+
+
+def _check_hosts(root: Path) -> CheckResult:
+    # Reuse install.py's skill registry. Several hosts share the universal
+    # .agents skill path; label that path as the universal host.
+    label_by_path: dict[str, str] = {SKILL_PATHS["agents"].as_posix(): "agents"}
+    for host, rel in SKILL_PATHS.items():
+        label_by_path.setdefault(rel.as_posix(), host)
+
+    found: list[str] = []
+    for rel_posix, host in label_by_path.items():
+        try:
+            exists = (root / rel_posix).is_file()
+        except OSError:
+            exists = False
+        if exists:
+            found.append(HOST_NAMES.get(host, host))
+    if found:
+        return CheckResult(
+            "host_setup",
+            PASS,
+            "Gotiq skill installed for: " + ", ".join(found) + ".",
+        )
+    return CheckResult(
+        "host_setup",
+        PASS,
+        "No coding-agent host is connected to Gotiq yet.",
+        "Connect one with `gotiq setup` or `gotiq install claude`.",
+    )
+
+
+def _check_git(root: Path) -> CheckResult:
+    if not (root / ".git").exists():
+        return CheckResult("git_hygiene", PASS, "Not a git repository; nothing to ignore.")
+    gitignore = root / ".gitignore"
+    covered = False
+    if gitignore.is_file():
+        try:
+            lines = gitignore.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        covered = any(line.strip() in _GITIGNORE_COVERS for line in lines)
+    if covered:
+        return CheckResult("git_hygiene", PASS, ".gotiq/ is covered by .gitignore.")
+    return CheckResult(
+        "git_hygiene",
+        WARN,
+        ".gotiq/ holds local case state and is not covered by .gitignore.",
+        f"Add this line to .gitignore:\n{GITIGNORE_LINE}",
+    )
+
+
+def run_checks(root: Path) -> list[CheckResult]:
+    """Run every doctor check against `root`. Read-only and offline."""
+    root = Path(root)
+    return [
+        _check_python(),
+        _check_case(root),
+        _check_provider(),
+        _check_docker(),
+        _check_browser(),
+        _check_hosts(root),
+        _check_git(root),
+    ]
+
+
+# --- rendering and exit code -------------------------------------------
+
+
+def exit_code(results: list[CheckResult]) -> int:
+    """0 when there are no `fail` items (warnings do not fail), else 1."""
+    return 1 if any(r.status == FAIL for r in results) else 0
+
+
+def next_command(results: list[CheckResult]) -> str:
+    """The single most useful next thing to run, given the results."""
+    by_id = {r.id: r for r in results}
+    for result in results:
+        if result.status == FAIL:
+            return result.fix.splitlines()[0] if result.fix else "fix the failing check above"
+    case = by_id.get("case")
+    if case is not None and case.status == WARN:
+        return "gotiq setup"
+    provider = by_id.get("provider")
+    if provider is not None and provider.status == WARN:
+        return "set a provider key (e.g. ANTHROPIC_API_KEY) or GOTIQ_MODEL, then run `gotiq scan`"
+    return 'gotiq scan --target http://127.0.0.1:3000 --authorized-by "<you>"'
+
+
+def render_text(results: list[CheckResult]) -> str:
+    """Compact human report ending with the single next command to run."""
+    lines = ["Gotiq doctor"]
+    for result in results:
+        mark = _STATUS_MARK.get(result.status, result.status)
+        lines.append(f"  [{mark}] {result.id}: {result.detail}")
+        if result.status != PASS and result.fix:
+            for fix_line in result.fix.splitlines():
+                lines.append(f"         fix: {fix_line}")
+    fails = sum(1 for r in results if r.status == FAIL)
+    warns = sum(1 for r in results if r.status == WARN)
+    lines.append("")
+    lines.append(f"{fails} failed, {warns} warning(s).")
+    lines.append(f"Next: {next_command(results)}")
+    return "\n".join(lines)
+
+
+def to_json(results: list[CheckResult]) -> dict[str, object]:
+    """A JSON-able structure for `doctor --json`."""
+    return {
+        "ok": exit_code(results) == 0,
+        "exit_code": exit_code(results),
+        "next": next_command(results),
+        "checks": [
+            {"id": r.id, "status": r.status, "detail": r.detail, "fix": r.fix} for r in results
+        ],
+    }

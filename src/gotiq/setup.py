@@ -1,0 +1,128 @@
+"""Non-interactive project setup: create the first case and connect hosts.
+
+`setup_project` reuses the existing safe installer (`gotiq.install`) and the
+`Harness`. It never overwrites or damages an existing case or host config:
+
+* An existing case is kept untouched; setup is idempotent.
+* Host skills and MCP config are written by the existing installer, which
+  refuses (does not rewrite) invalid existing JSON/TOML.
+* `dry_run=True` computes the plan and writes nothing.
+
+Host auto-detection uses simple project markers mapped to the real host ids in
+`gotiq.install`. The mapping lives here so `install.py` stays untouched.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from gotiq.errors import HarnessError
+from gotiq.install import HOSTS, install_host
+from gotiq.service import Harness
+
+# Markers that say a coding-agent host is used in this project, mapped to the
+# host ids in gotiq.install (HOSTS).
+HOST_MARKERS: dict[str, tuple[str, ...]] = {
+    "claude": (".claude",),
+    "opencode": (".opencode",),
+    "codex": (".codex",),
+    "cursor": (".cursor",),
+    "gemini": (".gemini",),
+    "copilot": (".github/copilot-instructions.md",),
+    "windsurf": (".windsurf",),
+}
+
+
+@dataclass
+class SetupResult:
+    actions: list[str] = field(default_factory=list)
+    next_steps: list[str] = field(default_factory=list)
+    created_case: bool = False
+    host: str = "auto"
+    hosts: list[str] = field(default_factory=list)
+    dry_run: bool = False
+
+
+def detect_hosts(root: Path) -> list[str]:
+    """Supported hosts whose project marker is present under `root`."""
+    found: list[str] = []
+    for host, markers in HOST_MARKERS.items():
+        for marker in markers:
+            try:
+                present = (root / marker).exists()
+            except OSError:
+                present = False
+            if present:
+                found.append(host)
+                break
+    return found
+
+
+def _resolve_hosts(root: Path, host: str) -> list[str]:
+    if host == "auto":
+        return detect_hosts(root)
+    if host == "all":
+        return list(HOSTS)
+    if host in HOSTS:
+        return [host]
+    raise HarnessError(f"unknown host {host!r}. Use 'auto', 'all' or one of: {', '.join(HOSTS)}")
+
+
+def setup_project(
+    root: Path,
+    *,
+    host: str = "auto",
+    track: str = "engineer",
+    mode: str = "guided",
+    name: str = "",
+    dry_run: bool = False,
+) -> SetupResult:
+    """Set up Gotiq in `root`: create the case if none exists, connect hosts.
+
+    Idempotent and non-destructive. With `dry_run=True`, nothing is written.
+    """
+    root = Path(root)
+    hosts = _resolve_hosts(root, host)
+    result = SetupResult(host=host, hosts=list(hosts), dry_run=dry_run)
+
+    harness = Harness(root)
+
+    # --- case ---------------------------------------------------------
+    if harness.is_initialized():
+        try:
+            case_id = harness.status().get("case_id")
+            result.actions.append(f"Kept existing case {case_id} (setup is idempotent).")
+        except HarnessError:
+            result.actions.append("Kept existing Gotiq state (setup is idempotent).")
+    elif dry_run:
+        result.actions.append(f"Would create the first case (track {track}, mode {mode}).")
+    else:
+        case = harness.init(name=name or None, track=track, mode=mode)
+        result.created_case = True
+        result.actions.append(f"Created case {case.get('id')} (track {track}, mode {mode}).")
+
+    # --- hosts --------------------------------------------------------
+    if not hosts:
+        result.actions.append(
+            "No coding-agent host detected. Run `gotiq install <host>` to connect one."
+        )
+    elif dry_run:
+        for item in hosts:
+            result.actions.append(f"Would connect host {item} (`gotiq install {item}`).")
+    else:
+        for item in hosts:
+            # install_host refuses (does not rewrite) invalid existing config.
+            result.actions.extend(install_host(root, item))
+
+    # --- next steps ---------------------------------------------------
+    primary = hosts[0] if hosts else "<host>"
+    result.next_steps = [
+        f"Connect your coding agent: reload it, or run `gotiq install {primary}`.",
+        "Verify the setup: run `gotiq doctor`.",
+        (
+            "Scan something you own: `gotiq scan --target http://127.0.0.1:3000 "
+            '--authorized-by "<you>"`.'
+        ),
+    ]
+    return result
