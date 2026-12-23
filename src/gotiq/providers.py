@@ -26,6 +26,12 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from gotiq.context import (
+    CompactionResult,
+    compact_anthropic_messages,
+    compact_openai_messages,
+    load_compaction_settings,
+)
 from gotiq.errors import ProviderError
 
 RETRY_ATTEMPTS = 3
@@ -300,6 +306,26 @@ class Provider:
             raise ProviderError("a model name is required")
         self.model = model
         self.total_usage: list[dict[str, Any]] = []
+        self.compaction_events: list[dict[str, Any]] = []
+        # Validated from env at construction, so a bad override fails before any request.
+        self.max_context_chars, self.keep_recent_turns = load_compaction_settings()
+
+    def take_compaction_events(self) -> list[dict[str, Any]]:
+        """Return and clear compaction stats recorded since the last call."""
+        events = self.compaction_events
+        self.compaction_events = []
+        return events
+
+    def _record_compaction(self, result: CompactionResult | None) -> None:
+        if result is not None:
+            self.compaction_events.append(
+                {
+                    "turns_before": result.turns_before,
+                    "turns_after": result.turns_after,
+                    "chars_before": result.chars_before,
+                    "chars_after": result.chars_after,
+                }
+            )
 
     def first_turn(self, *, system: str, user: str, tools: list[dict[str, Any]]) -> ModelTurn:
         raise NotImplementedError
@@ -345,6 +371,12 @@ class AnthropicProvider(Provider):
         )
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
+        self.messages, compaction = compact_anthropic_messages(
+            self.messages,
+            max_chars=self.max_context_chars,
+            keep_recent_turns=self.keep_recent_turns,
+        )
+        self._record_compaction(compaction)
         body: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -431,6 +463,12 @@ class OpenAIProvider(Provider):
         )
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
+        self.messages, compaction = compact_openai_messages(
+            self.messages,
+            max_chars=self.max_context_chars,
+            keep_recent_turns=self.keep_recent_turns,
+        )
+        self._record_compaction(compaction)
         body: dict[str, Any] = {
             "model": self.model,
             "messages": self.messages,
