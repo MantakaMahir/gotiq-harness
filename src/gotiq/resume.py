@@ -8,6 +8,7 @@ the live case through the harness, and never switches the active case itself.
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -33,34 +34,44 @@ FINAL_TEXT_CHARS = 4_000
 
 
 def _run_dirs(store: Store) -> list[Any]:
-    """Every run folder under .gotiq/runs/, newest filesystem change last."""
+    """Every run folder under .gotiq/runs/, in arbitrary order."""
     if not store.runs_dir.is_dir():
         return []
     return [path for path in store.runs_dir.iterdir() if path.is_dir()]
+
+
+def _newest_run_id(store: Store) -> str | None:
+    """The newest run id across all run folders, by id, readable summary or not.
+
+    Run ids are timestamp-prefixed, so ordering by folder name keeps a newer run
+    whose summary is missing or corrupt ahead of an older, readable one.
+    """
+    dirs = _run_dirs(store)
+    if not dirs:
+        return None
+    return str(max(dirs, key=lambda path: path.name).name)
 
 
 def resolve_run_id(store: Store, selector: str) -> str:
     """Turn a selector into a concrete run id.
 
     `selector` is either an exact run id or the literal "last", which picks the
-    newest run by recorded run summaries, falling back to folder mtime. Raises
-    HarnessError when the run (or any run, for "last") is missing.
+    newest run folder by id, even when that run's summary is missing or corrupt
+    (an interrupted run), so an older readable run is never chosen over it.
+    Raises HarnessError when the run (or any run, for "last") is missing.
     """
     selector = (selector or "").strip()
     if not selector:
         raise HarnessError("no run selected: pass a run id or 'last'.")
 
     if selector == "last":
-        summaries = store.list_run_summaries()
-        if summaries:
-            run_id = str(summaries[0].get("id") or "").strip()
-            if run_id:
-                return run_id
-        dirs = _run_dirs(store)
-        if dirs:
-            newest = max(dirs, key=lambda path: path.stat().st_mtime)
-            return str(newest.name)
-        raise HarnessError("no recorded runs in this project yet. Run `gotiq run` first.")
+        newest = _newest_run_id(store)
+        if newest is None:
+            raise HarnessError("no recorded runs in this project yet. Run `gotiq run` first.")
+        # Return the newest run even when its summary is missing or corrupt, so an
+        # interrupted run is never passed over for an older readable one; the
+        # reader (_load_run_json) reports the unreadable summary clearly.
+        return newest
 
     # An exact id. run_path validates the id shape and raises on a bad one.
     path = store.run_path(selector)
@@ -161,24 +172,30 @@ def _parse_iso(value: Any) -> datetime | None:
     return parsed
 
 
-def remaining_minutes(case: dict[str, Any]) -> float | None:
+def remaining_minutes(case: dict[str, Any], now: datetime | None = None) -> float | None:
     """Minutes left on the case's time budget, or None when there is no budget.
 
     Uses case["scope"]["budget"]["max_minutes"] and case["usage"]["started_at"]
-    (timezone-aware UTC). The result may be zero or negative once the budget is
-    spent. Returns None if either value is missing or unusable.
+    (timezone-aware UTC). `now` defaults to the current UTC time; pass a fixed
+    UTC time to test. A start time in the future (clock skew) is clamped to zero
+    elapsed, so it never grants more than the full budget. The result may be zero
+    or negative once the budget is spent. Returns None when a value is missing,
+    unparseable, or not a finite, non-negative number of minutes.
     """
     scope = case.get("scope")
     budget = scope.get("budget") if isinstance(scope, dict) else None
     max_minutes = budget.get("max_minutes") if isinstance(budget, dict) else None
     if not isinstance(max_minutes, (int, float)) or isinstance(max_minutes, bool):
         return None
+    if not math.isfinite(max_minutes) or max_minutes < 0:
+        return None
     usage = case.get("usage")
     started = usage.get("started_at") if isinstance(usage, dict) else None
     start_dt = _parse_iso(started) if started else None
     if start_dt is None:
         return None
-    elapsed_minutes = (datetime.now(UTC) - start_dt).total_seconds() / 60.0
+    reference = now if now is not None else datetime.now(UTC)
+    elapsed_minutes = max(0.0, (reference - start_dt).total_seconds() / 60.0)
     return float(max_minutes) - elapsed_minutes
 
 
@@ -232,6 +249,23 @@ def _usage_line(usage: Any) -> str:
     return "not recorded"
 
 
+def _assemble_brief(body_lines: list[str], tail_lines: list[str]) -> str:
+    """Join the verbose body and the mandatory tail within BRIEF_HARD_CAP.
+
+    Only the body is shortened, so the live budget, gate state and closing
+    instructions in the tail are always kept and the brief still ends with them.
+    shortcut: assumes the tail stays well under the cap (a few short lines plus
+    the live gate status); revisit if gate status can grow large.
+    """
+    tail = "\n".join(tail_lines)
+    body = "\n".join(body_lines)
+    budget = BRIEF_HARD_CAP - len(tail) - 1  # one newline joins body and tail
+    if len(body) > budget:
+        keep = max(0, budget - len(TRUNCATION_MARKER))
+        body = body[:keep].rstrip() + TRUNCATION_MARKER
+    return body + "\n" + tail
+
+
 def build_resume_brief(harness: Harness, run_id: str) -> str:
     """Build a bounded text brief for resuming a recorded run.
 
@@ -275,28 +309,9 @@ def build_resume_brief(harness: Harness, run_id: str) -> str:
         lines.append(f"- Error: {_truncate(data.get('error'), 600)}")
     lines.append("")
 
-    # Live case: scope budget, remaining minutes, gate status.
-    live_case: dict[str, Any] | None = None
-    if case_id:
-        try:
-            live_case = harness.for_case(case_id).case()
-        except HarnessError:
-            live_case = None
-
-    lines.append("## Budget")
-    if live_case is not None:
-        scope = live_case.get("scope")
-        budget = scope.get("budget") if isinstance(scope, dict) else None
-        if isinstance(budget, dict) and budget:
-            lines.append(f"- Recorded budget: {json.dumps(budget, ensure_ascii=False)}")
-        else:
-            lines.append("- Recorded budget: not recorded")
-        left = remaining_minutes(live_case)
-        if left is not None:
-            lines.append(f"- Minutes remaining: {left:.1f}")
-    else:
-        lines.append("- Live case unavailable; see the recorded usage above.")
-    lines.append("")
+    # Verbose body: last assistant message and recent tool calls. This is what
+    # gets truncated first when the brief runs long; the mandatory tail below is
+    # always kept.
 
     # Last assistant message.
     final_text = _last_final_text(data, events)
@@ -315,33 +330,53 @@ def build_resume_brief(harness: Harness, run_id: str) -> str:
         lines.append("(no tool calls recorded)")
     else:
         lines.append("(events.jsonl missing or unreadable; recorded run.json used instead)")
-    lines.append("")
 
-    # Live gate status.
-    lines.append("## Current gate status (live case)")
+    # Live case, read once for the mandatory tail (budget + gate status).
+    live_case: dict[str, Any] | None = None
+    if case_id:
+        try:
+            live_case = harness.for_case(case_id).case()
+        except HarnessError:
+            live_case = None
+
+    # Mandatory tail: live budget, gate state and the closing instructions are
+    # always present, even when the body above is truncated to fit the cap.
+    tail: list[str] = ["", "## Budget"]
+    if live_case is not None:
+        scope = live_case.get("scope")
+        budget = scope.get("budget") if isinstance(scope, dict) else None
+        if isinstance(budget, dict) and budget:
+            tail.append(f"- Recorded budget: {json.dumps(budget, ensure_ascii=False)}")
+        else:
+            tail.append("- Recorded budget: not recorded")
+        left = remaining_minutes(live_case)
+        if left is not None:
+            tail.append(f"- Minutes remaining: {left:.1f}")
+    else:
+        tail.append("- Live case unavailable; see the recorded usage above.")
+    tail.append("")
+
+    tail.append("## Current gate status (live case)")
     if live_case is not None:
         try:
             status_text = harness.for_case(case_id).status_text()
         except HarnessError as exc:
             status_text = f"(could not read live status: {exc})"
-        lines.append(status_text)
+        tail.append(status_text)
     else:
-        lines.append("(live case unavailable)")
-    lines.append("")
+        tail.append("(live case unavailable)")
+    tail.append("")
 
-    # Fixed instruction block.
-    lines.append("## How to continue")
-    lines.append(
+    # Fixed instruction block (same-case + approvals): always the closing text.
+    tail.append("## How to continue")
+    tail.append(
         f"- Continue the same case ({case_id or 'the recorded case'}). Do not open a new case."
     )
-    lines.append("- The case file is the single source of truth for scope, rules and findings.")
-    lines.append("- Call gotiq_status and gotiq_case first, before any other action.")
-    lines.append("- Do not repeat work already recorded above; build on it.")
-    lines.append(
+    tail.append("- The case file is the single source of truth for scope, rules and findings.")
+    tail.append("- Call gotiq_status and gotiq_case first, before any other action.")
+    tail.append("- Do not repeat work already recorded above; build on it.")
+    tail.append(
         "- Stay inside the recorded scope and budget. Scope and approvals belong to the user."
     )
 
-    brief = "\n".join(lines)
-    if len(brief) > BRIEF_HARD_CAP:
-        brief = brief[: BRIEF_HARD_CAP - len(TRUNCATION_MARKER)].rstrip() + TRUNCATION_MARKER
-    return brief
+    return _assemble_brief(lines, tail)

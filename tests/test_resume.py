@@ -145,6 +145,22 @@ def test_resolve_last_with_no_runs_errors(tmp_path):
         resolve_run_id(h.store, "last")
 
 
+def test_resolve_last_prefers_newest_even_if_unreadable(tmp_path):
+    h, case_id = _ready_case(tmp_path)
+    # Older run with a complete, readable summary.
+    _write_run(h, "run-20261220-aaaa", case_id=case_id, started_at="2026-12-20T10:00:00+00:00")
+    # Newer run: the folder exists but its summary is corrupt (interrupted recording).
+    newer = "run-20261222-zzzz"
+    run_dir = h.store.run_path(newer)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "run.json").write_text("{not valid json", encoding="utf-8")
+
+    resolved = resolve_run_id(h.store, "last")
+    assert resolved == newer  # newest wins, never the older readable run
+    with pytest.raises(HarnessError):
+        run_case_id(h.store, resolved)  # the unreadable summary is reported downstream
+
+
 def test_run_case_id_returns_recorded_id(tmp_path):
     h, case_id = _ready_case(tmp_path)
     _write_run(h, "run-20261222-bbbb", case_id=case_id, started_at=_iso(datetime.now(UTC)))
@@ -189,7 +205,28 @@ def test_brief_truncates_when_over_the_cap(tmp_path):
     )
     brief = build_resume_brief(h, "run-20261222-dddd")
     assert len(brief) <= BRIEF_HARD_CAP
-    assert brief.endswith("context budget]")
+    assert "truncated to stay within the context budget" in brief  # verbose body trimmed
+    # The mandatory tail survives truncation and still closes the brief.
+    assert brief.rstrip().endswith("Scope and approvals belong to the user.")
+
+
+def test_brief_keeps_budget_and_closing_when_body_is_huge(tmp_path):
+    h, case_id = _ready_case(tmp_path)
+    blob = "z" * 60_000
+    _write_run(
+        h,
+        "run-20261222-huge",
+        case_id=case_id,
+        started_at=_iso(datetime.now(UTC)),
+        task=blob,
+        final_text=blob,
+        usage=[{"blob": blob}],
+    )
+    brief = build_resume_brief(h, "run-20261222-huge")
+    assert len(brief) <= BRIEF_HARD_CAP
+    assert "Minutes remaining" in brief  # live budget line is kept
+    assert "gotiq_status and gotiq_case first" in brief  # closing instructions are kept
+    assert brief.rstrip().endswith("Scope and approvals belong to the user.")
 
 
 def test_brief_survives_missing_events_file(tmp_path):
@@ -279,3 +316,26 @@ def test_remaining_minutes_can_be_spent():
     left = remaining_minutes(case)
     assert left is not None
     assert left <= 0
+
+
+def test_remaining_minutes_rejects_malformed_start():
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    case = {"scope": {"budget": {"max_minutes": 30}}, "usage": {"started_at": "not-a-timestamp"}}
+    assert remaining_minutes(case, now=now) is None  # not the full 30-minute budget
+
+
+def test_remaining_minutes_future_start_not_over_limit():
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    started = (now + timedelta(minutes=10)).isoformat()
+    case = {"scope": {"budget": {"max_minutes": 30}}, "usage": {"started_at": started}}
+    left = remaining_minutes(case, now=now)
+    assert left is not None
+    assert left <= 30  # clock skew never grants more than the full budget
+
+
+def test_remaining_minutes_rejects_non_finite_or_negative_limit():
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    started = (now - timedelta(minutes=5)).isoformat()
+    for bad in (float("inf"), float("nan"), -30):
+        case = {"scope": {"budget": {"max_minutes": bad}}, "usage": {"started_at": started}}
+        assert remaining_minutes(case, now=now) is None
