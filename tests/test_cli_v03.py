@@ -223,3 +223,44 @@ def test_run_resume_starts_new_run_and_preserves_old(tmp_path, capsys, monkeypat
     after = {p.relative_to(run1).as_posix(): p.read_bytes() for p in run1.rglob("*") if p.is_file()}
     assert after == before
     assert (project / ".gotiq" / "config.json").read_bytes() == config_before
+
+
+def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    monkeypatch.setattr(
+        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+    )
+    code = main(
+        [
+            "scan",
+            "--path",
+            str(project),
+            "--target",
+            "http://127.0.0.1:9",
+            "--authorized-by",
+            "Mantaka",
+            "--no-sandbox",
+            "--no-agents",
+            "--deny",
+            "http://127.0.0.1:9/private",
+            "--max-requests",
+            "5",
+            "--min-interval-ms",
+            "50",
+            "--fail-on",
+            "none",
+        ]
+    )
+    assert code == EXIT_OK
+    err = capsys.readouterr().err
+    assert "[Gotiq scan] allow:" in err
+    assert "[Gotiq scan] deny:" in err
+    assert "mode=" in err
+    assert "budget: max_turns=" in err
+    assert "max_requests=5" in err
+    assert "max_minutes=" in err
+    assert "sandbox=off" in err
+    assert "min_interval_ms=50" in err
+    assert "allow_active=" in err
+    assert "allow_write=" in err
