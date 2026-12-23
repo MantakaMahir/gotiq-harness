@@ -163,6 +163,10 @@ def test_git_hygiene_effective_rule_is_last_decisive_line(project, no_keys, offl
     gitignore.write_text("!.gotiq/\n.gotiq/\n", encoding="utf-8")
     assert _by_id(run_checks(project))["git_hygiene"].status == PASS
 
+    # A wildcard negation (!.gotiq/*) also re-includes .gotiq, so it must WARN too.
+    gitignore.write_text(".gotiq/\n!.gotiq/*\n", encoding="utf-8")
+    assert _by_id(run_checks(project))["git_hygiene"].status == WARN
+
 
 def test_host_setup_reports_installed_hosts(project, no_keys, offline):
     from gotiq.install import install_host

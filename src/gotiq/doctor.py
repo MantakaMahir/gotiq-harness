@@ -45,7 +45,8 @@ MODEL_ENV_VAR = "GOTIQ_MODEL"
 
 GITIGNORE_LINE = ".gotiq/"
 _GITIGNORE_COVERS = {".gotiq", ".gotiq/", "/.gotiq", "/.gotiq/", ".gotiq/*", "/.gotiq/*"}
-_GITIGNORE_NEGATES = {"!.gotiq", "!.gotiq/", "!/.gotiq", "!/.gotiq/"}
+# Every covering form, negated, so a later `!.gotiq/*` also flips the result to WARN.
+_GITIGNORE_NEGATES = {"!" + form for form in _GITIGNORE_COVERS}
 
 _STATUS_MARK = {PASS: "ok  ", WARN: "warn", FAIL: "FAIL"}
 
