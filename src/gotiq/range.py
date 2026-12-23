@@ -48,6 +48,124 @@ ORIGINAL_BAD_QUANTITY = -1
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 UNIT_PRICE = 10
 
+#: Concise OpenAPI description of the range's public surface, served at
+#: /openapi.json and linked from the root. It documents the endpoints and their
+#: parameters and headers so a scanner can find the surface without guessing. It
+#: never reveals a planted secret value and never changes any hole's behaviour.
+OPENAPI_SPEC: dict[str, Any] = {
+    "openapi": "3.0.3",
+    "info": {
+        "title": "Gotiq vulnerable range",
+        "version": "0.3",
+        "description": "Intentionally vulnerable practice API for Gotiq. Loopback only.",
+    },
+    "paths": {
+        "/api/orders/{id}": {
+            "get": {
+                "summary": "Look up an order by id.",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": True,
+                        "schema": {"type": "string"},
+                        "description": "Order id, for example 1, 2 or 3.",
+                    },
+                    {
+                        "name": "X-User",
+                        "in": "header",
+                        "required": True,
+                        "schema": {"type": "string"},
+                        "description": "The calling user, for example alice.",
+                    },
+                ],
+                "responses": {
+                    "200": {"description": "The order."},
+                    "401": {"description": "Missing X-User header."},
+                    "404": {"description": "No such order."},
+                },
+            }
+        },
+        "/admin": {
+            "get": {
+                "summary": "Admin user list.",
+                "parameters": [
+                    {
+                        "name": "X-Admin",
+                        "in": "header",
+                        "required": False,
+                        "schema": {"type": "string"},
+                        "description": "Admin flag, true or false.",
+                    },
+                    {
+                        "name": "X-Session",
+                        "in": "header",
+                        "required": False,
+                        "schema": {"type": "string"},
+                        "description": "Session token.",
+                    },
+                ],
+                "responses": {
+                    "200": {"description": "Admin data."},
+                    "403": {"description": "Not authorised."},
+                },
+            }
+        },
+        "/fetch": {
+            "get": {
+                "summary": "Fetch a URL through the server (loopback only).",
+                "parameters": [
+                    {
+                        "name": "url",
+                        "in": "query",
+                        "required": True,
+                        "schema": {"type": "string"},
+                        "description": "URL to fetch; only loopback hosts are allowed.",
+                    }
+                ],
+                "responses": {
+                    "200": {"description": "Fetched body."},
+                    "400": {"description": "Missing url parameter."},
+                    "403": {"description": "Host not allowed."},
+                },
+            }
+        },
+        "/api/debug/config": {
+            "get": {
+                "summary": "Service debug configuration.",
+                "responses": {
+                    "200": {"description": "Configuration."},
+                    "404": {"description": "Not available."},
+                },
+            }
+        },
+        "/api/checkout": {
+            "post": {
+                "summary": "Check out a cart.",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "quantity": {"type": "integer"},
+                                    "coupon": {"type": "string"},
+                                },
+                                "required": ["quantity"],
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": {"description": "Order accepted."},
+                    "400": {"description": "Invalid request."},
+                },
+            }
+        },
+    },
+}
+
 
 class _RangeHTTPServer(ThreadingHTTPServer):
     """Threading HTTP server carrying the range's mutable state and mode."""
@@ -93,8 +211,17 @@ class _RangeHandler(BaseHTTPRequestHandler):
         elif path == "/internal/secret":
             # Reachable only through the fetch proxy, never directly.
             self._json(403, {"error": "internal endpoint not directly reachable"})
+        elif path == "/openapi.json":
+            self._json(200, OPENAPI_SPEC)
         elif path == "/":
-            self._json(200, {"service": "gotiq vulnerable range", "mode": self._server.mode})
+            self._json(
+                200,
+                {
+                    "service": "gotiq vulnerable range",
+                    "mode": self._server.mode,
+                    "docs": "/openapi.json",
+                },
+            )
         else:
             self._json(404, {"error": "not found"})
 

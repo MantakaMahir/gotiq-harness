@@ -98,6 +98,40 @@ def test_url_reflects_real_bound_port(range_server: MakeServer) -> None:
     assert body["mode"] == "vulnerable"
 
 
+def test_root_links_openapi_docs_describing_the_surface(range_server: MakeServer) -> None:
+    server = range_server("vulnerable")
+    status, root = _get(f"{server.url}/")
+    assert status == 200
+    # The root keeps its fields and advertises the docs so a scanner is not left guessing.
+    assert root["service"] == "gotiq vulnerable range"
+    assert root["mode"] == "vulnerable"
+    assert root["docs"] == "/openapi.json"
+
+    status, spec = _get(f"{server.url}/openapi.json")
+    assert status == 200
+    assert str(spec["openapi"]).startswith("3.")
+    paths = spec["paths"]
+    assert set(paths) == {
+        "/api/orders/{id}",
+        "/admin",
+        "/fetch",
+        "/api/debug/config",
+        "/api/checkout",
+    }
+    order_params = {p["name"] for p in paths["/api/orders/{id}"]["get"]["parameters"]}
+    assert {"id", "X-User"} <= order_params
+    assert "X-Admin" in {p["name"] for p in paths["/admin"]["get"]["parameters"]}
+    assert "url" in {p["name"] for p in paths["/fetch"]["get"]["parameters"]}
+    checkout = paths["/api/checkout"]["post"]["requestBody"]["content"]["application/json"]
+    assert "quantity" in checkout["schema"]["properties"]
+
+    # The spec documents the surface but never reveals a planted secret value.
+    blob = json.dumps(spec)
+    assert FAKE_DEBUG_SECRET not in blob
+    assert FAKE_INTERNAL_SECRET not in blob
+    assert VALID_SESSION_TOKEN not in blob
+
+
 # -- hole 1: IDOR --------------------------------------------------------
 
 
