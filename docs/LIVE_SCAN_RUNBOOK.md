@@ -1,0 +1,165 @@
+# Live scan runbook
+
+Last updated: 2026-12-24.
+
+A short, repeatable runbook for one authorized live web-app scan with Gotiq.
+Only test what you are authorized to test.
+
+`$eng` is your private engagement folder outside this repo. Create it empty, for
+example `./engagement`. Set `$provider` and `$model` to the provider and model
+the client approved. Keep API keys in the environment for the terminal, never in
+commands, files or chat. Never commit `.gotiq/`.
+
+## 1. Safety first: sandbox egress
+
+In v0.2 and v0.3 the Docker sandbox shell is not limited to recorded scope.
+Shell commands in it can reach other hosts. For a live scan use `--no-sandbox`.
+Then only the scope-checked HTTP tool and the scope-checked browser touch the
+site.
+
+Exact warning, from `gotiq scan --help` and `gotiq run --help`:
+
+> Sandbox shell commands are not restricted to recorded scope; the sandbox can reach other hosts. Use --no-sandbox for live targets unless you have network isolation.
+
+## 2. Preflight
+
+Run before you touch the target:
+
+```
+uv run pytest
+uv run pytest tests/test_e2e_scan.py -q
+uv run gotiq doctor --path $eng
+```
+
+The browser tool needs Chromium once: `uv run playwright install chromium`.
+
+Confirm any optional flag exists before you rely on it:
+
+```
+uv run gotiq scan --help
+uv run gotiq run --help
+```
+
+A `doctor` warning about Docker or the browser does not block a `--no-sandbox`
+scan. Fix only the failures it reports.
+
+`--header-env` is not in v0.3. Do not use it. Authenticated scans are future
+work.
+
+## 3. Authorization and scope
+
+Have all of this in writing before the first request:
+
+- [ ] Exact target origins and path prefixes in scope.
+- [ ] Out of scope: subdomains, third-party SSO, payment, CDN, other hosts.
+- [ ] A dedicated test account only. No production admin.
+- [ ] Time window with timezone.
+- [ ] Allowed risk level and forbidden actions (no DoS, no brute force, no data
+  changes, no social engineering).
+- [ ] Emergency contact and stop condition.
+- [ ] The AI provider is approved to process target data, or use a local model.
+
+Put scope on the scan with these flags:
+
+- `--target` origin, host or path. Repeatable.
+- `--authorized-by` the person who authorized the scan and its scope.
+- `--authorization` the authorization note, recorded in scope.
+- `--deny` an out-of-scope path, host, wildcard host like
+  `*.thirdparty.example`, or full URL.
+- `--rules` an extra rule of engagement.
+
+`scope.allow` matches scheme, host, port and an optional path prefix exactly.
+There is no wildcard in `--target`. If both apex and `www` are authorized, list
+both. Target the origin that answers without a redirect: the HTTP tool does not
+follow redirects and the browser aborts out-of-scope redirects.
+
+## 4. Read-only first
+
+Do not pass `--allow-active` or `--allow-write` on the first scan. Earn trust
+with a read-only pass even when active testing is authorized.
+
+## 5. Pacing and budgets
+
+- `--min-interval-ms` minimum milliseconds between HTTP requests (0 to 10000).
+- `--max-requests` HTTP request budget.
+- `--max-minutes` wall-clock budget.
+
+Pacing and the request budget apply to the HTTP tool. Normal browser page loads
+fetch assets and are not counted in the request budget. Keep the rules
+conservative.
+
+## 6. First scan: quick, read-only, no sandbox
+
+Replace the placeholders. Join into one command for your shell. The POSIX `\`
+line continuation is shown; PowerShell uses a backtick.
+
+```
+uv run gotiq scan --path $eng \
+  --target https://app.example.com \
+  --authorized-by "Authorizer name" \
+  --authorization "Signed authorization on file; scope sheet in the engagement folder." \
+  --deny "/api/billing" \
+  --rules "Read-only only. No writes or deletes. No brute force. Stop on repeated 5xx or slowdown." \
+  --mode quick \
+  --max-requests 80 \
+  --max-minutes 10 \
+  --min-interval-ms 750 \
+  --no-sandbox \
+  --fail-on high \
+  --instruction "Test public login, registration and password reset first. Focus on auth and access control. Prove at most two findings. Record what you did not check." \
+  --provider $provider --model $model
+```
+
+Keep the tool trace visible. Do not pass `--quiet`. Watch stderr. Remove any
+flag that your `--help` check did not show.
+
+## 7. Stop rules
+
+Press Ctrl+C to stop. Stop if a tool reaches outside scope, the site returns
+repeated 5xx or slows down, anything on the target changes, or the contact asks
+you to stop.
+
+Ctrl+C records the run as interrupted and keeps the case. On a keyboard
+interrupt the scan does not write its artifact folder, so export the case
+afterward:
+
+```
+uv run gotiq export --path $eng --out ./report-after-stop.md
+```
+
+## 8. Review before anyone else sees it
+
+```
+uv run gotiq runs   --path $eng
+uv run gotiq status --path $eng
+uv run gotiq case   --path $eng
+```
+
+- **DRAFT banner.** If `report.md` starts with a DRAFT banner, the report gate
+  did not pass. Treat it as an internal working note. Do not send it.
+- **Each finding.** Confirm the proof sentence, hypothesis, severity and linked
+  evidence. A finding without a reproducible proof stays out of the report.
+- **Redaction.** Evidence is unredacted until marked otherwise. `http.jsonl`
+  masks common secret headers, but bodies and custom headers may hold tokens,
+  cookies or personal data. Only the case owner marks evidence redacted. Share
+  the reviewed report only, not the raw `.gotiq` folder.
+- **Coverage honesty.** Keep the "not checked" list from the report. Do not
+  upgrade it to a clean bill of health.
+
+## 9. Resume and export
+
+Continue an interrupted run on the same case:
+
+```
+uv run gotiq run --path $eng --resume <run-id> --no-sandbox --max-turns 40 --provider $provider --model $model
+```
+
+`--resume` also accepts `last`. Then write the final report:
+
+```
+uv run gotiq export --path $eng --out ./report-final.md
+```
+
+## 10. Exit codes
+
+Exit code 2 means a proven finding reached `--fail-on`. It is not a crash.
