@@ -258,6 +258,12 @@ def plan_task(plan: ScanPlan) -> str:
         "and in scope."
     )
     lines.append(
+        "If a response links API docs (an OpenAPI or Swagger spec, or a docs field or "
+        "URL), fetch and read them with http_request for the real endpoints, parameters "
+        "and headers before you close. Do not close a target as empty without reading "
+        "any docs it advertises."
+    )
+    lines.append(
         "Work through the Gotiq stages: map the system, pick leads, prove them with real "
         "evidence, then write and record the report. Resolve leads that do not hold up "
         "honestly and record coverage limits. Do not stop before the report is recorded "

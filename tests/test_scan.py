@@ -227,6 +227,9 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "Do not stop before the report is recorded" in task
     assert "Once the report is recorded or the case is closed, stop" in task
     assert "Fix and retest are optional stages" in task
+    # Read API docs the target links before closing.
+    assert "OpenAPI or Swagger" in task
+    assert "Do not close a target as empty without reading any docs it advertises" in task
 
     h = Harness(tmp_path)
     h.init()
