@@ -36,6 +36,13 @@ TOOL_OUTPUT_MAX_BYTES = 24_000
 EVENT_OUTPUT_PREVIEW_CHARS = 6_000
 SUMMARY_TEXT_CHARS = 4_000
 
+# Shared between the own-loop sandbox note and the run/scan CLI help epilogs.
+SANDBOX_SCOPE_WARNING = (
+    "Sandbox shell commands are not restricted to recorded scope; the sandbox "
+    "can reach other hosts. Use --no-sandbox for live targets unless you have "
+    "network isolation."
+)
+
 SYSTEM_PROMPT = """You are Gotiq, an autonomous AI security engineer working through the Gotiq harness.
 
 The harness is a staged method with gates. Your job is to move the active security
@@ -392,12 +399,7 @@ def run_loop(
     status_text = pinned.status_text()
     if sandbox_enabled:
         mount = "read-write" if workspace_write else "read-only"
-        sandbox_note = (
-            f"Sandbox: /workspace mounts this project {mount}. "
-            "Sandbox shell commands are not restricted to recorded scope; the sandbox "
-            "can reach other hosts. Use --no-sandbox for live targets unless you have "
-            "network isolation."
-        )
+        sandbox_note = f"Sandbox: /workspace mounts this project {mount}. {SANDBOX_SCOPE_WARNING}"
         if local_ports:
             sandbox_note += (
                 " In-scope localhost ports ("
@@ -417,7 +419,7 @@ def run_loop(
     skipped_calls = 0
     stop_reason = ""
     status = "final"
-    provider_label = type(provider).__name__
+    provider_label = getattr(provider, "alias", "") or type(provider).__name__
 
     deadline = time.monotonic() + max_minutes * 60 if max_minutes else None
     compaction_count = 0
