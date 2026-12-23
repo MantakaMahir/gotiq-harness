@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import contextlib
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from gotiq.agents import CHILD_TURNS, MAX_AGENTS, AgentPool
 from gotiq.bounding import bound_output
 from gotiq.browser import BrowserManager
 from gotiq.coach import case_brief
+from gotiq.context import load_compaction_settings
 from gotiq.errors import HarnessError
+from gotiq.pacing import RequestPacer
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
 from gotiq.sandbox import SandboxManager, loopback_ports
 from gotiq.service import Harness
@@ -162,24 +166,49 @@ class RunRecorder:
         usage: list[dict[str, Any]],
         error: str = "",
         agents: list[dict[str, Any]] | None = None,
+        provider_label: str = "",
+        resumed_from: str = "",
+        compaction: dict[str, Any] | None = None,
+        budget: dict[str, Any] | None = None,
     ) -> None:
+        finished_at = now_iso()
+        current = self.harness.case()
+        raw_hyps = current.get("hypotheses")
+        hyps = raw_hyps if isinstance(raw_hyps, list) else []
+        findings_proven = sum(
+            1 for h in hyps if isinstance(h, dict) and str(h.get("status", "")) == "proven"
+        )
+        raw_usage = current.get("usage")
+        case_usage = raw_usage if isinstance(raw_usage, dict) else {}
+        requests_used = int(case_usage.get("http_requests", 0) or 0)
         summary = {
             "id": self.run_id,
-            "case_id": self.harness.case().get("id"),
+            "case_id": current.get("id"),
             "task": self.task,
             "model": self.model,
             "status": status,
             "stage": stage,
             "case_status": case_status,
             "started_at": self.started_at,
-            "finished_at": now_iso(),
+            "finished_at": finished_at,
+            "duration_seconds": _duration_seconds(self.started_at, finished_at),
             "turns": turns,
             "tool_calls": tool_calls,
             "skipped_calls": skipped_calls,
             "stop_reason": stop_reason,
+            "findings_proven": findings_proven,
+            "requests_used": requests_used,
             "final_text": final_text[:SUMMARY_TEXT_CHARS],
             "usage": usage,
         }
+        if provider_label:
+            summary["provider"] = provider_label
+        if resumed_from:
+            summary["resumed_from"] = resumed_from
+        if compaction:
+            summary["compaction"] = compaction
+        if budget:
+            summary["budget"] = budget
         if agents:
             summary["agents"] = agents
         if error:
@@ -194,6 +223,22 @@ class RunRecorder:
             skipped_calls=skipped_calls,
             stop_reason=stop_reason,
         )
+
+
+def _budget_note(max_minutes: float | None) -> str:
+    if max_minutes is None:
+        return "[stopped at the time budget]"
+    label = str(int(max_minutes)) if float(max_minutes).is_integer() else str(max_minutes)
+    return f"[stopped at the {label}-minute budget]"
+
+
+def _duration_seconds(started_at: str, finished_at: str) -> int | None:
+    try:
+        start = datetime.fromisoformat(started_at)
+        end = datetime.fromisoformat(finished_at)
+    except (ValueError, TypeError):
+        return None
+    return max(0, round((end - start).total_seconds()))
 
 
 def _preview(text: str, limit: int = EVENT_OUTPUT_PREVIEW_CHARS) -> str:
@@ -264,6 +309,13 @@ def run_loop(
     max_agents: int = MAX_AGENTS,
     agent_max_turns: int = CHILD_TURNS,
     sandbox_image: str = "",
+    max_minutes: float | None = None,
+    min_interval_ms: int = 0,
+    default_headers: dict[str, str] | None = None,
+    secret_header_names: frozenset[str] = frozenset(),
+    max_context_chars: int | None = None,
+    keep_recent_turns: int | None = None,
+    resumed_from: str = "",
 ) -> LoopResult:
     """Run the model against the harness tools until it stops or max_turns is reached."""
     if not harness.is_initialized():
@@ -275,6 +327,21 @@ def run_loop(
         raise HarnessError("max_turns must be at least 1")
     if max_tools_per_turn < 1:
         raise HarnessError("max_tools_per_turn must be at least 1")
+    if max_minutes is not None and (not isinstance(max_minutes, (int, float)) or max_minutes <= 0):
+        raise HarnessError("max_minutes must be a positive number")
+    # Fail fast on invalid pacing or context settings, before any provider request.
+    try:
+        pacer = RequestPacer(min_interval_ms)
+    except ValueError as exc:
+        raise HarnessError(str(exc)) from None
+    try:
+        settings_chars, settings_keep = load_compaction_settings(
+            max_context_chars, keep_recent_turns
+        )
+    except ValueError as exc:
+        raise HarnessError(str(exc)) from None
+    provider.max_context_chars = settings_chars
+    provider.keep_recent_turns = settings_keep
 
     task_text = task.strip() or "Continue the active Gotiq case from its current stage."
     # Pin the case for the whole run. Switching the active case elsewhere must not
@@ -301,6 +368,9 @@ def run_loop(
         browser=browser_manager,
         agents=None,
         readonly=False,
+        pacer=pacer,
+        default_headers=dict(default_headers or {}),
+        secret_header_names=secret_header_names,
     )
     pool: AgentPool | None = None
     if allow_agents:
@@ -320,7 +390,12 @@ def run_loop(
     status_text = pinned.status_text()
     if sandbox_enabled:
         mount = "read-write" if workspace_write else "read-only"
-        sandbox_note = f"Sandbox: /workspace mounts this project {mount}."
+        sandbox_note = (
+            f"Sandbox: /workspace mounts this project {mount}. "
+            "Sandbox shell commands are not restricted to recorded scope; the sandbox "
+            "can reach other hosts. Use --no-sandbox for live targets unless you have "
+            "network isolation."
+        )
         if local_ports:
             sandbox_note += (
                 " In-scope localhost ports ("
@@ -340,6 +415,39 @@ def run_loop(
     skipped_calls = 0
     stop_reason = ""
     status = "final"
+    provider_label = type(provider).__name__
+
+    deadline = time.monotonic() + max_minutes * 60 if max_minutes else None
+    compaction_count = 0
+    compaction_turns_dropped = 0
+    last_compaction: dict[str, Any] = {}
+
+    def over_budget() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
+    def drain_compaction() -> None:
+        nonlocal compaction_count, compaction_turns_dropped, last_compaction
+        for stats in provider.take_compaction_events():
+            compaction_count += 1
+            before = int(stats.get("turns_before", 0) or 0)
+            after = int(stats.get("turns_after", 0) or 0)
+            compaction_turns_dropped += max(0, before - after)
+            last_compaction = dict(stats)
+            recorder.event("context_compacted", turn=turns, **stats)
+
+    def budget_summary() -> dict[str, Any] | None:
+        if max_minutes is None:
+            return None
+        return {"max_minutes": max_minutes, "stopped": status == "budget"}
+
+    def compaction_summary() -> dict[str, Any] | None:
+        if compaction_count == 0:
+            return None
+        return {
+            "count": compaction_count,
+            "turns_dropped": compaction_turns_dropped,
+            **last_compaction,
+        }
 
     def agent_snapshot() -> list[dict[str, Any]] | None:
         return pool.snapshot() if pool is not None else None
@@ -357,12 +465,23 @@ def run_loop(
             final_text=final_text.strip(),
             usage=list(provider.total_usage),
             agents=agent_snapshot(),
+            provider_label=provider_label,
+            resumed_from=resumed_from,
+            compaction=compaction_summary(),
+            budget=budget_summary(),
         )
 
     try:
         try:
-            turn = provider.first_turn(system=SYSTEM_PROMPT, user=user_text, tools=schemas)
-            while True:
+            if over_budget():
+                status = "budget"
+                stop_reason = "time_budget"
+                final_text = _budget_note(max_minutes)
+                turn = None
+            else:
+                turn = provider.first_turn(system=SYSTEM_PROMPT, user=user_text, tools=schemas)
+                drain_compaction()
+            while turn is not None:
                 turns += 1
                 stop_reason = turn.stop_reason
                 if turn.text:
@@ -381,6 +500,13 @@ def run_loop(
                     ],
                 )
                 if not turn.tool_calls:
+                    break
+
+                if over_budget():
+                    status = "budget"
+                    stop_reason = "time_budget"
+                    prefix = (final_text + "\n\n") if final_text else ""
+                    final_text = prefix + _budget_note(max_minutes)
                     break
 
                 results: list[ToolResult] = []
@@ -440,7 +566,14 @@ def run_loop(
                     prefix = (final_text + "\n\n") if final_text else ""
                     final_text = prefix + f"[stopped after {max_turns} model turns]"
                     break
+                if over_budget():
+                    status = "budget"
+                    stop_reason = "time_budget"
+                    prefix = (final_text + "\n\n") if final_text else ""
+                    final_text = prefix + _budget_note(max_minutes)
+                    break
                 turn = provider.next_turn(results=results, tools=schemas)
+                drain_compaction()
         except KeyboardInterrupt:
             status = "interrupted"
             stop_reason = "interrupted"
@@ -478,7 +611,7 @@ def run_loop(
             transcript_path=recorder.transcript_path,
             stop_reason=stop_reason,
             skipped_calls=skipped_calls,
-            incomplete=status == "max_turns",
+            incomplete=status in ("max_turns", "budget"),
         )
     finally:
         if pool is not None:
