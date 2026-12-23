@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from gotiq import __version__
+from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
 from gotiq.install import HOSTS, install
@@ -18,6 +18,12 @@ from gotiq.loop import run_loop
 from gotiq.playbook import VALID_MODES, VALID_TRACKS, stage_ids
 from gotiq.providers import resolve_provider
 from gotiq.report import export_content, findings
+from gotiq.resume import (
+    build_resume_brief,
+    ensure_resumable,
+    remaining_minutes,
+    resolve_run_id,
+)
 from gotiq.sandbox import (
     DEFAULT_IMAGE,
     SandboxManager,
@@ -42,6 +48,17 @@ def _add_path(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--path", "-p", default=".", help="project folder (default: current folder)"
     )
+
+
+def _interval_ms(value: str) -> int:
+    """argparse type for --min-interval-ms: a whole number in 0..10000, else exit 2."""
+    try:
+        ms = int(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(f"must be a whole number of ms (got {value!r})") from None
+    if not 0 <= ms <= 10000:
+        raise argparse.ArgumentTypeError("must be between 0 and 10000 ms")
+    return ms
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -170,6 +187,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="output format (default: inferred from the file extension, otherwise md)",
     )
 
+    p = sub.add_parser("setup", help="set up Gotiq: create the first case and connect a host")
+    _add_path(p)
+    p.add_argument("--host", default="auto", help="host id, 'auto' (detect) or 'all'")
+    p.add_argument("--track", choices=VALID_TRACKS, default="engineer")
+    p.add_argument("--mode", choices=VALID_MODES, default="guided")
+    p.add_argument("--name", default="", help="case title (default: project folder name)")
+    p.add_argument("--dry-run", action="store_true", help="show the plan and write nothing")
+
+    p = sub.add_parser("doctor", help="check the environment, project and provider setup")
+    _add_path(p)
+    p.add_argument("--json", action="store_true", help="print the report as JSON")
+
     p = sub.add_parser("run", help="run Gotiq's own agent loop on the active case")
     _add_path(p)
     p.add_argument(
@@ -178,6 +207,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--provider", choices=PROVIDER_CHOICES, default=None)
     p.add_argument("--model", default=None, help="model name (or set GOTIQ_MODEL)")
     p.add_argument("--max-turns", type=int, default=20, help="maximum model turns (default: 20)")
+    p.add_argument(
+        "--resume", default="", metavar="RUN_ID", help="resume a recorded run (accepts 'last')"
+    )
+    p.add_argument(
+        "--min-interval-ms",
+        type=_interval_ms,
+        default=0,
+        help="minimum ms between HTTP requests (0-10000)",
+    )
     p.add_argument(
         "--workspace-write",
         action="store_true",
@@ -217,6 +255,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-turns", type=int, default=None, help="maximum model turns")
     p.add_argument("--max-requests", type=int, default=None, help="HTTP request budget")
     p.add_argument("--max-minutes", type=int, default=None, help="time budget in minutes")
+    p.add_argument(
+        "--min-interval-ms",
+        type=_interval_ms,
+        default=0,
+        help="minimum ms between HTTP requests (0-10000)",
+    )
     p.add_argument(
         "--allow-active",
         action="store_true",
@@ -429,6 +473,33 @@ def _cmd_export(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    results = doctor.run_checks(Path(args.path))
+    if args.json:
+        print(json.dumps(doctor.to_json(results), indent=2))
+    else:
+        print(doctor.render_text(results))
+    return doctor.exit_code(results)
+
+
+def _cmd_setup(args: argparse.Namespace) -> int:
+    result = setup.setup_project(
+        Path(args.path),
+        host=args.host,
+        track=args.track,
+        mode=args.mode,
+        name=args.name,
+        dry_run=args.dry_run,
+    )
+    for line in result.actions:
+        print(line)
+    print()
+    print("Next steps:")
+    for step in result.next_steps:
+        print(f"- {step}")
+    return EXIT_OK
+
+
 def _brief_event(value: object, limit: int = 100) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     text = " ".join(text.split())
@@ -452,7 +523,15 @@ def _event_printer(quiet: bool):
 def _print_run_footer(label: str, result) -> None:
     if result.transcript_path:
         print(f"[Gotiq {label}] transcript: {result.transcript_path}", file=sys.stderr)
-    if getattr(result, "incomplete", False):
+    budget_stop = getattr(result, "status", "") == "budget" or result.stop_reason == "time_budget"
+    if budget_stop:
+        run_id = getattr(result, "run_id", "") or "<run>"
+        print(
+            f"[Gotiq {label}] stopped at the time budget; results are partial; "
+            f"rerun with `gotiq run --resume {run_id}` to continue.",
+            file=sys.stderr,
+        )
+    elif getattr(result, "incomplete", False):
         print(
             f"[Gotiq {label}] INCOMPLETE: stopped at the {result.turns}-turn limit before the "
             f"case reached a stopping point (stage {result.stage}). Results are partial. "
@@ -477,16 +556,46 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if not harness.is_initialized():
         raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
     provider = resolve_provider(provider=args.provider, model=args.model)
-    result = run_loop(
-        harness,
-        provider,
-        args.task,
-        max_turns=args.max_turns,
-        on_event=_event_printer(args.quiet),
-        workspace_write=args.workspace_write,
-        sandbox_enabled=not args.no_sandbox,
-        allow_agents=not args.no_agents,
-    )
+    if args.resume:
+        run_id = resolve_run_id(harness.store, args.resume)
+        case_id = ensure_resumable(harness, run_id)
+        scoped = harness.for_case(case_id)
+        task = build_resume_brief(harness, run_id)
+        if args.task:
+            task += "\n\nOperator note: " + args.task
+        # remaining_minutes is None unless scope.budget.max_minutes is set, so it tells us
+        # both whether a time budget exists and how much is left.
+        rem = remaining_minutes(scoped.case())
+        if rem is not None and rem <= 0:
+            raise HarnessError(
+                "the case time budget is spent; start a new authorized scan or close the case"
+            )
+        max_minutes = int(rem) if (rem is not None and rem > 0) else None
+        result = run_loop(
+            scoped,
+            provider,
+            task,
+            max_turns=args.max_turns,
+            min_interval_ms=args.min_interval_ms,
+            max_minutes=max_minutes,
+            resumed_from=run_id,
+            on_event=_event_printer(args.quiet),
+            workspace_write=args.workspace_write,
+            sandbox_enabled=not args.no_sandbox,
+            allow_agents=not args.no_agents,
+        )
+    else:
+        result = run_loop(
+            harness,
+            provider,
+            args.task,
+            max_turns=args.max_turns,
+            min_interval_ms=args.min_interval_ms,
+            on_event=_event_printer(args.quiet),
+            workspace_write=args.workspace_write,
+            sandbox_enabled=not args.no_sandbox,
+            allow_agents=not args.no_agents,
+        )
     if result.final_text:
         print(result.final_text)
     print(
@@ -495,6 +604,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     _print_run_footer("loop", result)
+    if args.resume:
+        print(f"[Gotiq loop] resumed case {case_id} from run {run_id}", file=sys.stderr)
     return EXIT_OK
 
 
@@ -515,6 +626,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         max_turns=args.max_turns,
         max_requests=args.max_requests,
         max_minutes=args.max_minutes,
+        min_interval_ms=args.min_interval_ms,
         instruction=args.instruction,
         workspace_write=args.workspace_write,
         sandbox_enabled=not args.no_sandbox,
@@ -524,11 +636,28 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(manager.ensure_ready(), file=sys.stderr)
     provider = resolve_provider(provider=args.provider, model=args.model)
     scoped, case = create_scan_case(harness, plan)
+    print(f"[Gotiq scan] case {case['id']} mode={plan.scan_mode}", file=sys.stderr)
+    print(f"[Gotiq scan] allow: {', '.join(plan.allow)}", file=sys.stderr)
+    if plan.deny:
+        print(f"[Gotiq scan] deny: {', '.join(plan.deny)}", file=sys.stderr)
+    print(
+        f"[Gotiq scan] budget: max_turns={plan.max_turns} max_requests={plan.max_requests} "
+        f"max_minutes={plan.max_minutes}",
+        file=sys.stderr,
+    )
+    print(
+        f"[Gotiq scan] sandbox={'on' if plan.sandbox_enabled else 'off'} "
+        f"min_interval_ms={plan.min_interval_ms} "
+        f"allow_active={plan.allow_active} allow_write={plan.allow_write}",
+        file=sys.stderr,
+    )
     result = run_loop(
         scoped,
         provider,
         plan_task(plan),
         max_turns=plan.max_turns,
+        max_minutes=plan.max_minutes,
+        min_interval_ms=plan.min_interval_ms,
         on_event=_event_printer(args.quiet),
         workspace_write=plan.workspace_write,
         sandbox_enabled=plan.sandbox_enabled,
@@ -597,9 +726,11 @@ def _cmd_runs(args: argparse.Namespace) -> int:
         print('No agent-loop runs yet. Run `gotiq run "..."`.')
         return EXIT_OK
     for run in runs:
+        duration = run.get("duration_seconds")
+        dur = f"  dur={duration}s" if duration is not None else ""
         print(
             f"{run.get('id', '?')}  [{run.get('status', '?')}]  stage {run.get('stage', '?')}  "
-            f"model={run.get('model', '?')}  turns={run.get('turns', '?')}  "
+            f"model={run.get('model', '?')}  turns={run.get('turns', '?')}{dur}  "
             f"{run.get('task', '')[:80]}"
         )
     return EXIT_OK
@@ -665,6 +796,8 @@ def main(argv: list[str] | None = None) -> int:
         "close": _cmd_close,
         "report": _cmd_report,
         "export": _cmd_export,
+        "setup": _cmd_setup,
+        "doctor": _cmd_doctor,
         "run": _cmd_run,
         "scan": _cmd_scan,
         "sandbox": _cmd_sandbox,
