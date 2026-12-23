@@ -26,6 +26,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from gotiq import __version__
 from gotiq.context import (
     CompactionResult,
     compact_anthropic_messages,
@@ -38,6 +39,8 @@ RETRY_ATTEMPTS = 3
 RETRY_BASE_DELAY_SECONDS = 1.0
 RETRY_AFTER_CAP_SECONDS = 5.0
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+# Some provider gateways reject urllib's default User-Agent, so send our own.
+USER_AGENT = f"gotiq/{__version__}"
 MALFORMED_ARGUMENTS_KEY = "malformed_arguments"
 
 
@@ -154,6 +157,11 @@ def _post_json(
     url: str, headers: dict[str, str], body: dict[str, Any], timeout: int = 180
 ) -> dict[str, Any]:
     data = json.dumps(body).encode("utf-8")
+    # Default a User-Agent (a caller header still wins), so a bare urllib request
+    # is not blocked by gateways that reject the default agent.
+    headers = dict(headers)
+    if not any(name.lower() == "user-agent" for name in headers):
+        headers["User-Agent"] = USER_AGENT
     last_error: Exception | None = None
     for attempt in range(1, RETRY_ATTEMPTS + 1):
         request = urllib.request.Request(url, data=data, headers=headers, method="POST")

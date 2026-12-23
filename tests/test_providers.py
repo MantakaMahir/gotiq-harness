@@ -597,3 +597,39 @@ def test_provider_fork_copies_settings_with_fresh_history():
 
     with pytest.raises(ProviderError, match="cannot start subagents"):
         Provider("base").fork()
+
+
+def test_providers_send_user_agent_that_fork_keeps_and_caller_overrides(model_server):
+    # Some provider gateways (Cloudflare) reject urllib's default agent, so every
+    # provider request must carry our own User-Agent. A caller header still wins.
+    from gotiq.providers import USER_AGENT
+
+    ok_anthropic = {
+        "status": 200,
+        "body": {"content": [{"type": "text", "text": "hi"}], "stop_reason": "end_turn"},
+    }
+    ok_openai = {
+        "status": 200,
+        "body": {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]},
+    }
+
+    a_server = model_server([ok_anthropic, ok_anthropic])
+    anthropic = AnthropicProvider("claude-test", api_key="k", base_url=a_server.base)
+    anthropic.first_turn(system="s", user="u", tools=TOOLS)
+    assert a_server.requests[0]["headers"]["user-agent"] == USER_AGENT
+    # A forked provider (a subagent) keeps sending it.
+    anthropic.fork().first_turn(system="s", user="u", tools=TOOLS)
+    assert a_server.requests[1]["headers"]["user-agent"] == USER_AGENT
+
+    o_server = model_server([ok_openai])
+    openai = OpenAIProvider("gpt-test", api_key="k", base_url=o_server.base)
+    openai.first_turn(system="s", user="u", tools=TOOLS)
+    assert o_server.requests[0]["headers"]["user-agent"] == USER_AGENT
+
+    # A caller-supplied User-Agent overrides the default.
+    c_server = model_server([ok_openai])
+    custom = OpenAIProvider(
+        "gpt-test", api_key="k", base_url=c_server.base, extra_headers={"User-Agent": "custom/9"}
+    )
+    custom.first_turn(system="s", user="u", tools=TOOLS)
+    assert c_server.requests[0]["headers"]["user-agent"] == "custom/9"
