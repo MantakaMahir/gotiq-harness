@@ -9,7 +9,7 @@ import pytest
 
 from gotiq.cli import EXIT_OK, main
 from gotiq.errors import HarnessError, ProviderError
-from gotiq.loop import run_loop
+from gotiq.loop import SANDBOX_SCOPE_WARNING, run_loop
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
 from gotiq.service import Harness
 
@@ -679,6 +679,8 @@ def test_loop_exposes_v02_tools_skills_and_sandbox_modes(tmp_path):
     read_only = ScriptedProvider([ModelTurn(text="Ready again")])
     run_loop(h, read_only, "Again", allow_agents=False, browser_enabled=False)
     assert "Sandbox: /workspace mounts this project read-only." in read_only.users[0]
+    # The honest scope warning rides along in the own-loop sandbox note.
+    assert SANDBOX_SCOPE_WARNING in read_only.users[0]
 
     writable = ScriptedProvider([ModelTurn(text="Writable")])
     run_loop(
