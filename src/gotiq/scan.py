@@ -248,6 +248,16 @@ def plan_task(plan: ScanPlan) -> str:
     if plan.extra_task:
         lines.append(plan.extra_task)
     lines.append(
+        "If a target returns a near-empty HTML shell (a single-page app), do not stop "
+        "there. Fetch the same-origin script and asset URLs it references with "
+        "http_request and read them for routes and backend endpoints. Use the "
+        "scope-checked browser (snapshot and evaluate) to render client-side routes. "
+        "Try likely read-only public routes such as login, register and password reset "
+        "as GET requests before you resolve a lead or close. Disabling the sandbox does "
+        "not disable this: http_request and the browser stay available. Stay read-only "
+        "and in scope."
+    )
+    lines.append(
         "Work through the Gotiq stages: map the system, pick leads, prove them with real "
         "evidence, write the report, then advance as gates pass. Resolve leads that do not "
         "hold up honestly and record coverage limits. Do not stop until the report is recorded "
