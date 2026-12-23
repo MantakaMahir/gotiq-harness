@@ -31,6 +31,7 @@ import tomllib
 import uuid
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 from gotiq.errors import HarnessError
 from gotiq.store import clean_text, is_link
@@ -116,8 +117,77 @@ def write_skill(root: str | Path, host: str) -> str:
     if host not in SKILL_PATHS:
         raise HarnessError(f"unknown host {host!r}. Use one of: {', '.join(HOSTS)}")
     rel = SKILL_PATHS[host]
-    _write_text_safely(root, root / rel, skill_text())
+    target = root / rel
+    _check_no_symlink(root, target)
+    # Never clobber a skill a user has edited: keep an existing file that differs
+    # from the shipped text; only write when it is absent or already identical.
+    if target.is_file():
+        try:
+            current = target.read_text(encoding="utf-8")
+        except OSError:
+            current = None
+        if current is not None and current != skill_text():
+            return rel.as_posix()
+    _write_text_safely(root, target, skill_text())
     return rel.as_posix()
+
+
+def _mcp_gotiq_entry(path: Path, *keys: str) -> dict | None:
+    """The `gotiq` server entry nested under `keys` in a JSON config, or None."""
+    try:
+        data: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    for key in keys:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    if isinstance(data, dict) and isinstance(data.get("gotiq"), dict):
+        return data["gotiq"]
+    return None
+
+
+def host_configured(root: str | Path, host: str) -> bool:
+    """True when this host's own config already connects the gotiq server.
+
+    Config-based, so a shared `.agents` skill never counts as a connected host.
+    Claude and Copilot share `.mcp.json`; Copilot's entry carries type "stdio".
+    """
+    root = Path(root)
+    if host in ("claude", "copilot"):
+        entry = _mcp_gotiq_entry(root / ".mcp.json", "mcpServers")
+        if entry is None:
+            return False
+        is_stdio = entry.get("type") == "stdio"
+        return is_stdio if host == "copilot" else not is_stdio
+    if host == "cursor":
+        return _mcp_gotiq_entry(root / ".cursor" / "mcp.json", "mcpServers") is not None
+    if host == "gemini":
+        return _mcp_gotiq_entry(root / ".gemini" / "settings.json", "mcpServers") is not None
+    if host == "opencode":
+        if _mcp_gotiq_entry(root / "opencode.json", "mcp", "servers") is not None:
+            return True
+        try:
+            return "gotiq" in (root / "opencode.jsonc").read_text(encoding="utf-8")
+        except OSError:
+            return False
+    if host == "codex":
+        try:
+            return "[mcp_servers.gotiq]" in (root / ".codex" / "config.toml").read_text(
+                encoding="utf-8"
+            )
+        except OSError:
+            return False
+    # Windsurf keeps its MCP config in the IDE, and its only repo artifact is the
+    # shared `.agents` skill, which cannot confirm a windsurf-specific connection.
+    # So, like the universal `agents` host, it is never reported as configured.
+    return False
+
+
+def configured_hosts(root: str | Path) -> list[str]:
+    """Supported hosts whose own config already connects the gotiq server."""
+    root = Path(root)
+    return [host for host in HOSTS if host != "agents" and host_configured(root, host)]
 
 
 def _read_json_object(root: Path, path: Path) -> dict:
