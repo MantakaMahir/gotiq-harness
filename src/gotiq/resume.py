@@ -173,29 +173,42 @@ def _parse_iso(value: Any) -> datetime | None:
 
 
 def remaining_minutes(case: dict[str, Any], now: datetime | None = None) -> float | None:
-    """Minutes left on the case's time budget, or None when there is no budget.
+    """Minutes left on the case's time budget.
 
-    Uses case["scope"]["budget"]["max_minutes"] and case["usage"]["started_at"]
-    (timezone-aware UTC). `now` defaults to the current UTC time; pass a fixed
-    UTC time to test. A start time in the future (clock skew) is clamped to zero
-    elapsed, so it never grants more than the full budget. The result may be zero
-    or negative once the budget is spent. Returns None when a value is missing,
-    unparseable, or not a finite, non-negative number of minutes.
+    Returns None only when NO time budget is configured (no
+    scope.budget.max_minutes). When a budget IS configured it fails closed:
+    it raises HarnessError for an invalid limit (non-finite, zero or negative)
+    and for a start time (usage.started_at) that is missing, unparseable or in
+    the future, so a resume can never bypass the budget. Otherwise it returns the
+    remaining minutes as a float, which may be zero or negative when spent.
+
+    `now` defaults to the current UTC time; pass a fixed UTC time to test.
     """
     scope = case.get("scope")
     budget = scope.get("budget") if isinstance(scope, dict) else None
     max_minutes = budget.get("max_minutes") if isinstance(budget, dict) else None
-    if not isinstance(max_minutes, (int, float)) or isinstance(max_minutes, bool):
-        return None
-    if not math.isfinite(max_minutes) or max_minutes < 0:
-        return None
+    if max_minutes is None:
+        return None  # no time budget configured: the run is unbounded in time
+    if (
+        not isinstance(max_minutes, (int, float))
+        or isinstance(max_minutes, bool)
+        or not math.isfinite(max_minutes)
+        or max_minutes <= 0
+    ):
+        raise HarnessError(
+            "the case time budget (scope.budget.max_minutes) is not a positive number"
+        )
     usage = case.get("usage")
     started = usage.get("started_at") if isinstance(usage, dict) else None
     start_dt = _parse_iso(started) if started else None
     if start_dt is None:
-        return None
+        raise HarnessError(
+            "cannot resume: the case start time (usage.started_at) is missing or unreadable"
+        )
     reference = now if now is not None else datetime.now(UTC)
-    elapsed_minutes = max(0.0, (reference - start_dt).total_seconds() / 60.0)
+    if start_dt > reference:
+        raise HarnessError("cannot resume: the case start time is in the future")
+    elapsed_minutes = (reference - start_dt).total_seconds() / 60.0
     return float(max_minutes) - elapsed_minutes
 
 
@@ -301,7 +314,10 @@ def build_resume_brief(harness: Harness, run_id: str) -> str:
         lines.append(f"- Skipped tool calls: {data.get('skipped_calls')}")
     model = data.get("model")
     if model:
-        lines.append(f"- Model/provider: {model}")
+        lines.append(f"- Model: {model}")
+    provider = data.get("provider")
+    if provider:
+        lines.append(f"- Provider: {provider}")
     lines.append(f"- Started at: {data.get('started_at') or '(unknown)'}")
     lines.append(f"- Finished at: {data.get('finished_at') or '(unknown)'}")
     lines.append(f"- Usage: {_usage_line(data.get('usage'))}")

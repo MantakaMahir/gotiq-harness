@@ -29,6 +29,7 @@ def _write_run(
     *,
     case_id: str,
     started_at: str,
+    provider: str = "",
     task: str = "Find the IDOR on /account",
     status: str = "final",
     stage: str = "map",
@@ -48,6 +49,7 @@ def _write_run(
         "case_id": case_id,
         "task": task,
         "model": "scripted-test",
+        "provider": provider,
         "status": status,
         "stage": stage,
         "case_status": case_status,
@@ -193,6 +195,20 @@ def test_brief_includes_state_and_is_bounded(tmp_path):
     assert len(brief) <= BRIEF_HARD_CAP
 
 
+def test_brief_renders_model_and_provider_independently(tmp_path):
+    h, case_id = _ready_case(tmp_path)
+    _write_run(
+        h,
+        "run-20261222-prov",
+        case_id=case_id,
+        started_at=_iso(datetime.now(UTC)),
+        provider="openai",
+    )
+    brief = build_resume_brief(h, "run-20261222-prov")
+    assert "- Model: scripted-test" in brief
+    assert "- Provider: openai" in brief
+
+
 def test_brief_truncates_when_over_the_cap(tmp_path):
     h, case_id = _ready_case(tmp_path)
     huge_usage = [{"call": i, "blob": "y" * 400} for i in range(60)]
@@ -305,9 +321,22 @@ def test_remaining_minutes_none_without_budget():
     assert remaining_minutes(case) is None
 
 
-def test_remaining_minutes_none_without_start_time():
+def test_remaining_minutes_sub_minute_is_kept_as_float():
+    # A budget with under a minute left must survive as a positive float, never
+    # truncate to zero (which run_loop would reject as "must be positive").
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    started = (now - timedelta(seconds=90)).isoformat()  # 1.5 min elapsed of 2
+    case = {"scope": {"budget": {"max_minutes": 2}}, "usage": {"started_at": started}}
+    left = remaining_minutes(case, now=now)
+    assert left is not None
+    assert 0 < left < 1
+
+
+def test_remaining_minutes_raises_without_start_time():
+    # A configured budget with no start fails closed, so resume cannot bypass it.
     case = {"scope": {"budget": {"max_minutes": 30}}, "usage": {"http_requests": 0}}
-    assert remaining_minutes(case) is None
+    with pytest.raises(HarnessError, match="start time"):
+        remaining_minutes(case)
 
 
 def test_remaining_minutes_can_be_spent():
@@ -321,21 +350,22 @@ def test_remaining_minutes_can_be_spent():
 def test_remaining_minutes_rejects_malformed_start():
     now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
     case = {"scope": {"budget": {"max_minutes": 30}}, "usage": {"started_at": "not-a-timestamp"}}
-    assert remaining_minutes(case, now=now) is None  # not the full 30-minute budget
+    with pytest.raises(HarnessError, match="start time"):
+        remaining_minutes(case, now=now)
 
 
-def test_remaining_minutes_future_start_not_over_limit():
+def test_remaining_minutes_rejects_future_start():
     now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
     started = (now + timedelta(minutes=10)).isoformat()
     case = {"scope": {"budget": {"max_minutes": 30}}, "usage": {"started_at": started}}
-    left = remaining_minutes(case, now=now)
-    assert left is not None
-    assert left <= 30  # clock skew never grants more than the full budget
+    with pytest.raises(HarnessError, match="future"):
+        remaining_minutes(case, now=now)
 
 
 def test_remaining_minutes_rejects_non_finite_or_negative_limit():
     now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
     started = (now - timedelta(minutes=5)).isoformat()
-    for bad in (float("inf"), float("nan"), -30):
+    for bad in (float("inf"), float("nan"), -30, 0):
         case = {"scope": {"budget": {"max_minutes": bad}}, "usage": {"started_at": started}}
-        assert remaining_minutes(case, now=now) is None
+        with pytest.raises(HarnessError, match="not a positive number"):
+            remaining_minutes(case, now=now)
