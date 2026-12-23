@@ -1,8 +1,11 @@
 # Product plan
 
-Status: v0.2.0 alpha. The harness core, CLI, MCP bridge, host installers, own
-agent loop, autonomous scan, Docker sandbox, optional browser, built-in skill
-packs, read-only subagents, reports and tests are in this repo.
+Status: v0.3.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
+installers, own agent loop, autonomous scan, Docker sandbox, optional browser,
+built-in skill packs, read-only subagents, one-command setup, an offline doctor
+check, run metrics, context compaction, resume, request pacing, a local
+vulnerable range, reports and tests are in this repo. See [VISION.md](VISION.md)
+for direction.
 
 ## Problem
 
@@ -110,6 +113,37 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   `skills/gotiq/SKILL.md` for `npx skills add MantakaMahir/gotiq-harness`.
 - 114 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
 
+## What v0.3 adds
+
+- **One-command setup:** `gotiq setup` creates the first case and connects every
+  coding agent it detects, reusing the safe installer. It is idempotent, keeps an
+  existing case and host config untouched, and `--dry-run` shows the plan and
+  writes nothing.
+- **Offline doctor:** `gotiq doctor` is a read-only, offline health check. It
+  reports the interpreter, the case, whether `.gotiq/` is git-ignored, and
+  whether a provider key, Docker and the sandbox image are present. It reports
+  only whether a provider variable is set, never its value. `--json` for CI.
+- **Run metrics:** each run records `duration_seconds`, `findings_proven` and
+  `requests_used` in `run.json`, plus `provider` and `resumed_from` where they
+  apply. `gotiq runs` shows `dur=<n>s` for recorded durations.
+- **Context compaction:** long own-loop runs trim old tool-result turns to fit
+  the context window, keeping the preamble and the newest turns and noting that
+  earlier turns were compacted. The case file stays the source of truth.
+- **Wall-clock time budget:** the own loop stops when the minute budget elapses,
+  not only when turns or requests run out, and records a budget stop in
+  `run.json`.
+- **Resume:** `gotiq run --resume last` (or a run id) rebuilds a brief from a
+  recorded run and continues on the same case.
+- **Request pacing:** `--min-interval-ms N` on `run` and `scan` spaces HTTP
+  requests by at least N milliseconds (0 to 10000), shared across subagents.
+- **Local vulnerable range:** `python -m gotiq.range` serves five known holes
+  (IDOR, auth bypass, SSRF, a business-logic flaw and information disclosure) on
+  loopback only, with `vulnerable`, `fixed` and `weak` modes, and never makes an
+  outbound call. An end-to-end test scans it from an authorised scope, proves a
+  finding and checks the result.
+- **Docs refresh:** README, this plan and `AGENTS.md` brought up to v0.3.
+- 285 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
+
 ## What Gotiq is not
 
 - Not a scanner engine bundle. It does not ship SAST, dependency or network
@@ -124,19 +158,15 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 
 ## Roadmap
 
-### 0.3 Context, resume and local range
+### Remaining for 0.3 and 0.4
 
-- Context management for long own-loop runs: trim or summarize old tool results
-  while keeping the first task and recent turns. Subagent summaries are already
-  bounded, but the root transcript grows.
-- Resume or continue a recorded run from its transcript.
-- `gotiq init` reminder when `.gotiq/` is not ignored by the project's
-  `.gitignore`.
-- Ship a small intentionally vulnerable local range (IDOR, auth bypass, SSRF,
-  business logic) with an exploit and a sealed check for each hole.
-- End-to-end test: `gotiq scan` starts from an authorised scope, proves a
-  finding, writes the report and passes a property retest.
-- Record real test evidence from this range in the repo.
+Most of the 0.3 roadmap has shipped: context compaction, resume, the local
+range, the end-to-end scan test and the doctor git-ignore check. Still open:
+
+- Record real scan evidence from the local range in the repo.
+- `--header-env`: pass target auth headers from environment variables so a token
+  never lands in the case file. Not shipped; a future item.
+- The 0.4 work below.
 
 ### 0.4 Extensible tools and evaluation
 

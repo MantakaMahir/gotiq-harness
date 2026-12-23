@@ -18,7 +18,7 @@ Run from the repo root:
 
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
-uv run pytest                       # full suite, no internet, 114 tests
+uv run pytest                       # full suite, no internet, 285 tests
 uv run ruff check src tests
 uv run ruff format --check src tests
 uv run mypy
@@ -65,12 +65,18 @@ a test checks they match.
 - `src/gotiq/scan.py`: autonomous scan planning and case setup.
 - `src/gotiq/providers.py`: Anthropic and OpenAI-compatible adapters, aliases, fork.
 - `src/gotiq/loop.py`: own loop and run recorder.
+- `src/gotiq/context.py`: context-window compaction for long own-loop runs.
+- `src/gotiq/resume.py`: resume a recorded run and build its brief.
+- `src/gotiq/pacing.py`: request pacing shared by the loop and subagents.
 - `src/gotiq/report.py`: Markdown, JSON, CSV and SARIF exports.
 - `src/gotiq/mcp_server.py`: MCP tools; wrap `HarnessError` in `ToolError`.
 - `src/gotiq/install.py`: skill and host config installer.
+- `src/gotiq/setup.py`: one-command setup (case plus detected-host install).
+- `src/gotiq/doctor.py`: offline, read-only environment and project check.
+- `src/gotiq/range.py`: intentionally vulnerable local range for tests.
 - `src/gotiq/data/skill/SKILL.md`: skill copied by `gotiq install`.
 - `skills/gotiq/SKILL.md`: copy for `npx skills add MantakaMahir/gotiq-harness`.
-- `docs/`: plan, architecture and stage reference.
+- `docs/`: plan, vision, architecture, stage reference and live-scan runbook.
 
 ## Conventions
 
