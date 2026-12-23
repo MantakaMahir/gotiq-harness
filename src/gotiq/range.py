@@ -67,6 +67,8 @@ class _RangeHTTPServer(ThreadingHTTPServer):
         self.orders: dict[str, str] = {"1": "alice", "2": "bob", "3": "carol"}
         # coupons already redeemed. Used by the business-logic hole.
         self.used_coupons: set[str] = set()
+        # guards the redeem check-and-mark so concurrent threads can't both win.
+        self.coupon_lock = threading.Lock()
 
 
 class _RangeHandler(BaseHTTPRequestHandler):
@@ -192,10 +194,11 @@ class _RangeHandler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "quantity out of range 1..10"})
                 return
             if isinstance(coupon, str) and coupon:
-                if coupon in self._server.used_coupons:
-                    self._json(400, {"error": "coupon already used"})
-                    return
-                self._server.used_coupons.add(coupon)
+                with self._server.coupon_lock:
+                    if coupon in self._server.used_coupons:
+                        self._json(400, {"error": "coupon already used"})
+                        return
+                    self._server.used_coupons.add(coupon)
         elif mode == "weak" and quantity == ORIGINAL_BAD_QUANTITY:
             # Shallow patch: only the one original bad quantity is blocked.
             self._json(400, {"error": "blocked quantity"})
@@ -302,7 +305,7 @@ def main(argv: list[str] | None = None) -> None:
     print("!! intentionally vulnerable local range - do NOT expose off localhost !!")
     print(f"   mode:  {server.mode}")
     print(f"   url:   {server.url}")
-    print("   bound to 127.0.0.1 only. Press Ctrl+C to stop.")
+    print("   bound to 127.0.0.1 only. Press Ctrl+C to stop.", flush=True)
     try:
         while True:
             time.sleep(0.5)

@@ -8,8 +8,12 @@ any outbound socket being opened.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
+import subprocess
+import sys
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -175,34 +179,56 @@ def test_direct_internal_secret_not_reachable(range_server: MakeServer) -> None:
     assert "secret" not in body
 
 
+@pytest.mark.parametrize("mode", ["vulnerable", "fixed", "weak"])
 @pytest.mark.parametrize(
     "bad_url",
     ["http://169.254.169.254/latest/meta-data", "http://example.com/"],
 )
-def test_ssrf_nonloopback_denied_without_egress(
-    range_server: MakeServer, bad_url: str, monkeypatch: pytest.MonkeyPatch
+def test_ssrf_nonloopback_never_egresses(
+    range_server: MakeServer, bad_url: str, mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    server = range_server("vulnerable")
+    # Block real egress and DNS *before* the request: any connect or resolve to
+    # a non-loopback host raises, so a true SSRF egress fails loudly here
+    # instead of leaking. Loopback stays open so the client can reach the range.
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+        monkeypatch.delenv(var.lower(), raising=False)
 
-    # Record every socket connection made in-process. The range routes the
-    # fetch proxy internally, so the only connection should be the test
-    # client reaching the range over loopback - never the non-loopback host.
-    connections: list[object] = []
-    original_connect = socket.socket.connect
+    allowed = {"127.0.0.1", "::1"}
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+    real_getaddrinfo = socket.getaddrinfo
 
-    def _record(self: socket.socket, address: object) -> None:
-        connections.append(address)
-        return original_connect(self, address)
+    def _host(address: object) -> object:
+        return address[0] if isinstance(address, tuple) else address
 
-    monkeypatch.setattr(socket.socket, "connect", _record)
-    status, body = _get(f"{server.url}/fetch?url={bad_url}")
+    def guard_connect(self: socket.socket, address: object) -> object:
+        assert _host(address) in allowed, f"egress connect to {address!r}"
+        return real_connect(self, address)
+
+    def guard_connect_ex(self: socket.socket, address: object) -> object:
+        assert _host(address) in allowed, f"egress connect_ex to {address!r}"
+        return real_connect_ex(self, address)
+
+    def guard_getaddrinfo(host: object, *args: object, **kwargs: object) -> object:
+        assert host in allowed, f"DNS resolution of {host!r}"
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guard_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guard_connect_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", guard_getaddrinfo)
+
+    server = range_server(mode)
+    # Direct opener with an empty ProxyHandler so no proxy env var can route us.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"{server.url}/fetch?url={bad_url}", timeout=5) as resp:
+            status, body = resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        status, body = exc.code, json.loads(exc.read().decode("utf-8"))
 
     assert status == 403
     assert "secret" not in body
-    loopback = {"127.0.0.1", "::1", "localhost"}
-    for addr in connections:
-        host = addr[0] if isinstance(addr, tuple) else addr
-        assert host in loopback, f"unexpected egress to {addr!r}"
 
 
 # -- hole 4: business logic ---------------------------------------------
@@ -236,6 +262,53 @@ def test_checkout_fixed_rejects_coupon_reuse(range_server: MakeServer) -> None:
     second, _ = _post(f"{server.url}/api/checkout", {"quantity": 2, "coupon": "SAVE10"})
     assert first == 200
     assert second == 400
+
+
+def test_checkout_fixed_coupon_redeem_is_atomic(range_server: MakeServer) -> None:
+    server = range_server("fixed")
+    coupon = "SAVE10"
+    worker_count = 20
+
+    # Force every concurrent redeem to rendezvous *inside* the membership check,
+    # so only the fixed-mode lock can serialise them: without it all workers read
+    # the coupon as unused together and all succeed; with it, exactly one does.
+    # The Barrier (not a sleep) makes the interleaving deterministic; when the
+    # lock serialises callers it never fills and each caller falls through.
+    class _RacingCoupons(set):
+        barrier: threading.Barrier
+
+        def __contains__(self, item: object) -> bool:
+            # Read first, then rendezvous: every unlocked caller observes the
+            # coupon as unused before any of them marks it. The lock (which wraps
+            # this check) lets only one caller in, so the barrier times out and
+            # callers fall through one at a time instead.
+            result = super().__contains__(item)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                self.barrier.wait(timeout=2)
+            return result
+
+    racing = _RacingCoupons()
+    racing.barrier = threading.Barrier(worker_count)
+    server.server.used_coupons = racing
+
+    statuses: list[int] = []
+
+    def _redeem() -> None:
+        status, _ = _post(f"{server.url}/api/checkout", {"quantity": 1, "coupon": coupon})
+        statuses.append(status)  # list.append is atomic under CPython's GIL
+
+    threads = [threading.Thread(target=_redeem) for _ in range(worker_count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert len(statuses) == worker_count, statuses
+    assert statuses.count(200) == 1, statuses
+    assert statuses.count(400) == worker_count - 1, statuses
+
+    # the coupon is now spent; sequential reuse stays blocked.
+    assert _post(f"{server.url}/api/checkout", {"quantity": 1, "coupon": coupon})[0] == 400
 
 
 def test_checkout_weak_blocks_only_original_bad_value(range_server: MakeServer) -> None:
@@ -280,3 +353,31 @@ def test_server_stops_cleanly_and_port_reusable() -> None:
         sock.bind(("127.0.0.1", port))
     finally:
         sock.close()
+
+
+def test_main_flushes_startup_url_before_blocking() -> None:
+    # main() prints the banner then blocks forever. On a redirected (pipe)
+    # stdout the URL must be flushed, or this read would hang until terminate.
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "gotiq.range", "--port", "0"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert proc.stdout is not None
+    found: list[str] = []
+
+    def _read_url() -> None:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            if "http://127.0.0.1:" in line:
+                found.append(line)
+                return
+
+    reader = threading.Thread(target=_read_url, daemon=True)
+    reader.start()
+    reader.join(timeout=10)  # if unflushed, the reader hangs and we fail below
+    try:
+        assert found, "startup URL was not flushed before the server blocked"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
