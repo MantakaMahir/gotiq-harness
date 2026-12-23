@@ -27,17 +27,23 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `report.py` | Renders the Markdown report, findings JSON, CSV and SARIF 2.1.0. Draft banner and redaction withholding before the report gate passes. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
-| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `sandbox`, `skills`, `install`, `export`, `mcp`. |
+| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `mcp`. |
 | `mcp_server.py` | MCP server with 19 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
+| `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
+| `doctor.py` | Read-only offline health check: Python, case, provider env, Docker, browser, host configs and git hygiene. Returns pass, warn or fail with fix hints. |
 | `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history and replay, harness edits, sandbox, browser, skills, subagents. |
 | `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries and `fork()`. |
-| `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle and transcript layout. |
+| `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
+| `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, keeps the preamble and the newest turns, drops the oldest first, and notes that earlier turns were compacted. Pure, no mutation. |
+| `resume.py` | Resume a recorded run: resolve the run id (or `last`), check it belongs to this project and is not closed, and build a bounded text brief from the recorded state. Never switches the active case. |
+| `pacing.py` | `RequestPacer`: a shared minimum-interval limiter for outgoing HTTP requests. Interval 0 never sleeps. |
 | `sandbox.py` | Docker sandbox: image build, container lifecycle, shell and Python execution. |
 | `browser.py` | Lazy Playwright Chromium session with per-request scope route blocking. |
 | `skills.py` | Loads the built-in security knowledge packs and builds the skill index. |
 | `agents.py` | Read-only subagent pool with threads, timeouts, limits and per-child transcripts. |
 | `scan.py` | Autonomous scan planning, target normalization, fresh case setup, task text and finding thresholds. |
+| `range.py` | Intentionally vulnerable local HTTP range (loopback only) with five known holes in vulnerable, fixed and weak modes. Offline target for end-to-end tests. |
 | `bounding.py` | Head-and-tail bounding for oversized tool output. |
 
 The core package uses only the Python standard library. The `mcp` extra adds the
@@ -155,6 +161,10 @@ Root run options:
 - `workspace_write` (`--workspace-write` mounts the project read-write)
 - `browser_enabled` (default true; lazy, only starts on first browser action)
 - `allow_agents`, `max_agents`, `agent_max_turns`
+- `max_minutes` (time budget; the run stops with status `budget` and stop reason `time_budget`)
+- `min_interval_ms` (`--min-interval-ms`; request pacing, 0 means no delay)
+- `max_context_chars`, `keep_recent_turns` (context compaction; also `GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`)
+- `resumed_from` (set by `gotiq run --resume`)
 
 Fixed bounds:
 
@@ -186,6 +196,50 @@ Reliability details:
 - **Provider failure or interrupt** still records `run.json` with status
   `error` or `interrupted` before the exception is re-raised. Run cleanup still
   runs.
+
+Context compaction:
+
+Before each provider call the adapter estimates the message-history size and
+compacts it when it passes a character budget. The estimate is the length of the
+history's JSON serialization, a cheap stand-in for token pressure, not an exact
+token count. Compaction keeps the preamble (system prompt and first user
+message), keeps the newest whole turn groups that fit, drops the oldest first,
+and adds one note to the first user message so the model knows earlier turns were
+summarised away and the case file is the source of truth. The budget defaults to
+160,000 chars with the newest 6 turns kept; override per run or through
+`GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`. Each pass appends a
+`context_compacted` event and `run.json` carries a `compaction` summary.
+
+Request pacing:
+
+`run_loop` builds one `RequestPacer` from `min_interval_ms` and shares it with
+the root loop and every subagent. `wait()` runs immediately before each
+`http_request` and `http_replay` network call, outside the store edit lock, so
+pacing never blocks case writes. Interval 0 never sleeps. Browser asset requests
+do not go through the pacer or the HTTP request budget.
+
+Run metrics:
+
+`run.json` records three metrics for later scoring: `duration_seconds` (from
+`started_at` to `finished_at`), `findings_proven` (hypotheses with status
+`proven` at run end) and `requests_used` (the case's `http_requests` count at run
+end). `gotiq runs` prints the duration when present and still reads older
+summaries that lack these fields.
+
+## Resume
+
+`gotiq run --resume RUN_ID|last` continues a recorded run. Resume continues from
+recorded state, not hidden model memory. `resume.py` resolves the run (the newest
+run folder by id for `last`, even when its summary is missing), checks the run
+belongs to this project and its case is not closed, then builds a bounded text
+brief from the run's `run.json`, its `events.jsonl` and the live case. The brief
+holds the original task, the prior stage and status, the last assistant message,
+recent tool calls, the live budget and gate status, and instructions to continue
+the same case. The resumed run is a fresh loop over the same pinned case and
+records `resumed_from` in `run.json`. Its model and provider are chosen in order:
+command-line flags, then the environment (`GOTIQ_MODEL` and `GOTIQ_PROVIDER`),
+then the prior run's recorded model and provider. The case time budget is
+re-checked first, so a spent or invalid budget refuses before any provider call.
 
 ## Subagents
 
@@ -280,6 +334,19 @@ runs the own loop with the plan's turn cap and flags. After the loop it writes
 `report.md`, `findings.json` and `findings.sarif` as run artifacts under
 `.gotiq/runs/<run-id>/artifacts/` and returns exit code 2 when a proven finding
 reaches `--fail-on`.
+
+## Local range
+
+`range.py` is an intentionally vulnerable HTTP service for end-to-end tests of
+the harness. It binds `127.0.0.1` only and makes no outbound network call: the
+`/fetch` SSRF proxy routes to an in-process handler map and rejects any
+non-loopback host before a socket is opened. Five known holes ship (IDOR, auth
+bypass, SSRF, a business-logic flaw and information disclosure), each driven by a
+mode: `vulnerable` leaves the hole open, `fixed` closes it, and `weak` is a
+shallow patch that blocks only the one original payload so an alternate spelling
+still works. Every planted secret is obviously fake. Run it with
+`python -m gotiq.range --port N [--mode vulnerable|fixed|weak]`; tests start it
+through `make_range_server(port, mode)`.
 
 ## Tool boundaries
 
@@ -400,16 +467,28 @@ patterns, then rewritten for a stdlib-only harness with a much smaller surface.
 - The Docker sandbox is a container, not a virtual machine. It limits the own
   loop's shell and Python tools, but does not isolate the model provider or a
   host agent's own tools. With `--no-sandbox` the own loop has no shell.
+- The Docker sandbox egress is not restricted to recorded scope. Only the HTTP
+  tool (`http_request` and `http_replay`) and the browser are scope-checked.
+  Sandbox shell commands are not restricted to recorded scope; the sandbox can
+  reach other hosts. Use --no-sandbox for live targets unless you have network
+  isolation.
 - The browser tool needs the optional `[browser]` extra and a Chromium install.
   Route blocking is enforced in the Playwright context; page scripts cannot
   bypass it through normal browser requests, but a vulnerable browser or kernel
   is outside its control.
+- Browser asset requests are not counted in the HTTP request budget. Pacing and
+  the `scope.budget.max_requests` counter apply to the HTTP tool and replay, not
+  to browser page loads.
 - Subagents can make read-only HTTP requests through the shared scope and can
   use the same sandbox, subject to the sandbox mount mode and the case rules.
   They cannot edit the case or approve tests.
-- No automatic context compaction in the own loop yet. Tool output is bounded
-  per call, subagent output is bounded, and turns are capped.
-- Runs are recorded but cannot be resumed mid-run.
+- Context compaction uses a char-based size estimate (the JSON length of the
+  message history), not a real token count, so it is approximate and can compact
+  earlier or later than the model's true context limit.
+- A run is resumed as a fresh loop from recorded state (`run.json`,
+  `events.jsonl` and the live case), not from hidden model memory. In-memory
+  context from the first run is not restored; the resumed model sees only the
+  recorded brief.
 - MCP `gotiq_approve` and `gotiq scan --authorized-by` cannot verify that a
   person really approved; they record the name given. The scan CLI is typed by
   the person at the terminal. An MCP agent can call `gotiq_approve` itself.
@@ -419,4 +498,12 @@ patterns, then rewritten for a stdlib-only harness with a much smaller surface.
   are recorded for people and not enforced by `http_request` or browser routes.
 - Sandbox command output and browser page text can contain instructions. The
   prompt labels them untrusted data, but prompt injection remains a model risk.
+- `gotiq doctor` skips the Docker probe when `DOCKER_HOST`, `DOCKER_CONTEXT` or
+  a non-default Docker CLI context (for example Docker Desktop's `desktop-linux`)
+  is selected, so it stays offline. The skip is reported as a warning, which
+  never blocks a `--no-sandbox` scan.
+- The `gotiq doctor` git-hygiene check recognizes `.gotiq` ignore and negation
+  forms, including the `/*` wildcard spellings (`.gotiq`, `.gotiq/`, `/.gotiq`,
+  `.gotiq/*` and their `!` negations). An unusual spelling may read as not
+  ignored.
 - No hosted service, telemetry or bundled scanner engines.
