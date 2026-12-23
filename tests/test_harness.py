@@ -447,6 +447,75 @@ def test_close_and_new_case(tmp_path):
     assert h.case()["status"] == "open"
 
 
+def test_closed_inconclusive_case_renders_honest_outcome_report(tmp_path):
+    from gotiq.report import export_content, render_report
+
+    h = Harness(tmp_path)
+    h.init(track="engineer")
+    _set_scope(h)
+    h.add_hypothesis(
+        title="Public auth surface",
+        bug_class="access control",
+        target="GET /login",
+        why="The login route may expose state.",
+        impact="Account takeover.",
+        test_plan="Fetch the login route read-only.",
+    )
+    h.resolve_hypothesis("H-1", "inconclusive", "Only the SPA shell loaded; no API was reached.")
+    h.close(
+        "Saw only the SPA shell at / and /login. Registration and password reset were not checked."
+    )
+
+    report = render_report(h.case())
+    # The honest outcome report, not the empty proof template.
+    assert "Closed with no finding proven" in report
+    assert "DRAFT: gates not passed" not in report
+    assert "## Steps to reproduce" not in report
+    # Status, close reason, the resolved hypothesis, coverage and scope all appear.
+    assert "**Status:** closed" in report
+    assert "Registration and password reset were not checked" in report
+    assert "**H-1** [inconclusive] Public auth surface" in report
+    assert "Only the SPA shell loaded; no API was reached." in report
+    assert "## Coverage" in report
+    assert "Self-owned test range" in report
+    # No empty "Not recorded." proof sections before the hypotheses block.
+    assert "Not recorded." not in report.split("## Hypotheses")[0]
+    # Exporting markdown produces the same honest report.
+    assert export_content(h.case(), "md") == report
+
+
+def test_closed_report_shows_requests_turns_time_and_scope():
+    from gotiq.report import render_report
+
+    case = {
+        "id": "case-x",
+        "status": "closed",
+        "stage": "prove",
+        "track": "bounty",
+        "title": "Range scan",
+        "close_reason": "Shell only; API not reached.",
+        "target": {"name": "app", "kind": "web", "url": "https://app.example"},
+        "scope": {
+            "allow": ["https://app.example"],
+            "deny": ["api.app.example"],
+            "authorization": "owner ok",
+        },
+        "usage": {"http_requests": 2, "turns": 20, "started_at": "2026-12-23T19:03:10+00:00"},
+        "closed_at": "2026-12-23T19:03:52+00:00",
+        "hypotheses": [
+            {"id": "H-1", "status": "inconclusive", "title": "auth", "bug_class": "access-control"},
+        ],
+        "report": {},
+    }
+    report = render_report(case)
+    assert "- HTTP requests: 2" in report
+    assert "- Model turns: 20" in report
+    assert "- Time: 42 seconds" in report
+    assert "- In scope: https://app.example" in report
+    assert "- Out of scope: api.app.example" in report
+    assert "- Authorisation: owner ok" in report
+
+
 def test_install_all_writes_valid_configs_and_keeps_existing_entries(tmp_path, capsys):
     (tmp_path / ".mcp.json").write_text(
         json.dumps({"mcpServers": {"other": {"command": "x"}}}), encoding="utf-8"
