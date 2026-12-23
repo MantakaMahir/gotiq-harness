@@ -348,6 +348,8 @@ def run_loop(
     # move a live run onto another case's scope or approvals.
     pinned = harness.for_case(str(case.get("id", "")))
     recorder = RunRecorder(pinned, task_text, provider.model)
+    if resumed_from:
+        recorder.event("run_resumed", prior_run_id=resumed_from)
     run_dir = pinned.store.run_path(recorder.run_id)
     scope = case.get("scope")
     local_ports = loopback_ports(scope.get("allow") if isinstance(scope, dict) else [])

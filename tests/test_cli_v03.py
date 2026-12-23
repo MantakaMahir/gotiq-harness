@@ -9,6 +9,7 @@ import pytest
 
 from gotiq.cli import EXIT_OK, _print_run_footer, build_parser, main
 from gotiq.errors import HarnessError
+from gotiq.providers import ModelTurn, Provider
 from gotiq.scan import build_scan_plan
 from gotiq.service import Harness
 
@@ -152,3 +153,73 @@ def test_footer_prints_time_budget_not_turn_limit(capsys):
     err = capsys.readouterr().err
     assert "time budget" in err
     assert "turn limit" not in err
+
+
+# ---- run --resume execution -------------------------------------------------
+
+
+class _OneTurnProvider(Provider):
+    """A provider that ends the run in one turn, so a run gets recorded."""
+
+    def __init__(self) -> None:
+        super().__init__("scripted-test")
+
+    def first_turn(self, *, system, user, tools):
+        self.last_user = user
+        return ModelTurn(text="done.")
+
+    def next_turn(self, *, results, tools):
+        return ModelTurn(text="done.")
+
+
+def _run_dirs(project):
+    return sorted(p for p in (project / ".gotiq" / "runs").iterdir() if p.is_dir())
+
+
+def test_run_resume_starts_new_run_and_preserves_old(tmp_path, capsys, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    Harness(project).init()
+    monkeypatch.setattr(
+        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+    )
+
+    assert (
+        main(["run", "--path", str(project), "--no-sandbox", "--no-agents", "first task"])
+        == EXIT_OK
+    )
+    first_runs = _run_dirs(project)
+    assert len(first_runs) == 1
+    run1 = first_runs[0]
+    run1_id = run1.name
+    before = {
+        p.relative_to(run1).as_posix(): p.read_bytes() for p in run1.rglob("*") if p.is_file()
+    }
+    config_before = (project / ".gotiq" / "config.json").read_bytes()
+    capsys.readouterr()
+
+    assert (
+        main(["run", "--path", str(project), "--resume", "last", "--no-sandbox", "--no-agents"])
+        == EXIT_OK
+    )
+    captured = capsys.readouterr()
+    assert "resumed case" in captured.err
+
+    runs = _run_dirs(project)
+    assert len(runs) == 2
+    run2 = next(r for r in runs if r.name != run1_id)
+
+    summary = json.loads((run2 / "run.json").read_text(encoding="utf-8"))
+    assert summary["resumed_from"] == run1_id
+
+    events = [
+        json.loads(line)
+        for line in (run2 / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    resumed = [e for e in events if e.get("event") == "run_resumed"]
+    assert resumed and resumed[0]["prior_run_id"] == run1_id
+
+    # The old run folder is untouched and the active case did not switch.
+    after = {p.relative_to(run1).as_posix(): p.read_bytes() for p in run1.rglob("*") if p.is_file()}
+    assert after == before
+    assert (project / ".gotiq" / "config.json").read_bytes() == config_before
