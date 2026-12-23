@@ -292,6 +292,9 @@ def create_scan_case(harness: Harness, plan: ScanPlan) -> tuple[Harness, dict]:
             "Scan launched with --allow-active by the authorising person",
             approved_by=plan.authorized_by,
         )
+    # Start the time-budget clock now so a budgeted scan is resumable even if it
+    # is interrupted before its first HTTP request (which is what otherwise sets it).
+    scoped.start_time_budget_clock()
     return scoped, scoped.case()
 
 

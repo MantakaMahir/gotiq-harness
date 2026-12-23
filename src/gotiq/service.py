@@ -192,6 +192,29 @@ class Harness:
         return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
 
     @_locked
+    def start_time_budget_clock(self) -> None:
+        """Start usage.started_at now if a time budget is set and not yet started.
+
+        A scan case gets scope.budget.max_minutes at creation, but usage.started_at
+        is otherwise set only on the first HTTP request. Starting it here makes a
+        budgeted case resumable even when it is interrupted before any request. A
+        case with no time budget, or one already started, is left unchanged.
+        """
+        case = self._editable_case()
+        budget = case.get("scope", {}).get("budget", {})
+        minutes = budget.get("max_minutes") if isinstance(budget, dict) else None
+        if not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or minutes <= 0:
+            return
+        usage = case.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
+            case["usage"] = usage
+        if isinstance(usage.get("started_at"), str) and usage["started_at"].strip():
+            return  # already started
+        usage["started_at"] = now_iso()
+        self.store.save_case(case)
+
+    @_locked
     def set_field(self, field: str, value: Any) -> str:
         case = self._editable_case()
         parsed = parse_value(value) if isinstance(value, str) else value

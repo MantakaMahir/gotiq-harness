@@ -10,6 +10,7 @@ import pytest
 from gotiq.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, main
 from gotiq.errors import HarnessError
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
+from gotiq.resume import remaining_minutes
 from gotiq.scan import (
     build_scan_plan,
     create_scan_case,
@@ -569,3 +570,16 @@ def test_cli_skills_list_show_and_unknown(capsys):
 
     assert main(["skills", "show", "not-a-skill"]) == EXIT_ERROR
     assert "no skill named 'not-a-skill'" in capsys.readouterr().err
+
+
+def test_budgeted_scan_case_starts_the_clock_so_early_resume_works(tmp_path):
+    # A budgeted scan interrupted before its first HTTP request must still resume:
+    # the time budget clock starts at case creation, not on the first request.
+    harness = Harness(tmp_path)
+    _scoped, case = create_scan_case(harness, _plan(tmp_path, max_minutes=30))
+    assert case["scope"]["budget"]["max_minutes"] == 30
+    started = case["usage"]["started_at"]
+    assert isinstance(started, str) and started.strip()
+    left = remaining_minutes(case)  # must not raise "start time missing"
+    assert left is not None
+    assert 0 < left <= 30
