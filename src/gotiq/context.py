@@ -152,6 +152,14 @@ def _compact(
         # Only a preamble, nothing to drop.
         return messages, None
 
+    # A trailing plain user prompt is a new instruction, not an assistant turn:
+    # keep it with the recent tail, but don't let it consume a keep-recent slot
+    # or push out the newest real assistant/tool group.
+    trailing: list[list[dict[str, Any]]] = []
+    while len(groups) > 1 and _is_plain_user(groups[-1][0], is_continuation):
+        trailing.insert(0, groups.pop())
+    tail_fixed = _flatten(trailing)
+
     preamble_noted = _with_compaction_note(preamble)
 
     # Consider only the newest keep_recent_turns groups as candidates to keep,
@@ -163,16 +171,16 @@ def _compact(
         if not selected:
             selected.insert(0, group)
             continue
-        trial = preamble_noted + _flatten([group, *selected])
+        trial = preamble_noted + _flatten([group, *selected]) + tail_fixed
         if approx_chars(trial) <= max_chars:
             selected.insert(0, group)
         else:
             break
 
-    result = preamble_noted + _flatten(selected)
+    result = preamble_noted + _flatten(selected) + tail_fixed
     outcome = CompactionResult(
-        turns_before=len(messages),
-        turns_after=len(result),
+        turns_before=_count_turns(messages),
+        turns_after=_count_turns(result),
         chars_before=chars_before,
         chars_after=approx_chars(result),
     )
@@ -219,26 +227,58 @@ def _with_compaction_note(preamble: list[dict[str, Any]]) -> list[dict[str, Any]
         if not noted and isinstance(msg, dict) and msg.get("role") == "user":
             noted = True
             content = msg.get("content")
-            if isinstance(content, str) and COMPACTION_MARKER not in content:
+            if not _content_has_marker(content):
                 new_msg = dict(msg)
-                new_msg["content"] = (
-                    (content + "\n\n" + COMPACTION_MARKER) if content else COMPACTION_MARKER
-                )
-                result.append(new_msg)
-                continue
+                if isinstance(content, list):
+                    # Anthropic block content: prepend the note as a text block.
+                    new_msg["content"] = [{"type": "text", "text": COMPACTION_MARKER}, *content]
+                    result.append(new_msg)
+                    continue
+                if isinstance(content, str):
+                    new_msg["content"] = (
+                        (content + "\n\n" + COMPACTION_MARKER) if content else COMPACTION_MARKER
+                    )
+                    result.append(new_msg)
+                    continue
         result.append(msg)
     return result
+
+
+def _content_has_marker(content: Any) -> bool:
+    """Whether the compaction note is already present in a message's content."""
+    if isinstance(content, str):
+        return COMPACTION_MARKER in content
+    if isinstance(content, list):
+        return any(
+            isinstance(block, dict)
+            and block.get("type") == "text"
+            and COMPACTION_MARKER in str(block.get("text", ""))
+            for block in content
+        )
+    return False
 
 
 def _flatten(groups: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     return [msg for group in groups for msg in group]
 
 
+def _is_plain_user(msg: dict[str, Any], is_continuation: Callable[[dict[str, Any]], bool]) -> bool:
+    """A user message that is a new prompt, not a tool-result continuation."""
+    return isinstance(msg, dict) and msg.get("role") == "user" and not is_continuation(msg)
+
+
+def _count_turns(messages: list[dict[str, Any]]) -> int:
+    """Count assistant turn groups: one assistant message plus its tool results."""
+    return sum(1 for m in messages if isinstance(m, dict) and m.get("role") == "assistant")
+
+
 def _resolve_int(env_name: str, arg: int | None, default: int, minimum: int) -> int:
     if arg is not None:
         return _check_int(env_name, arg, minimum)
     raw = os.getenv(env_name)
-    if raw is None or raw.strip() == "":
+    if raw is None:
+        # Unset: fall back to the default. A present-but-blank value is invalid
+        # and falls through to _check_int, which raises.
         return default
     return _check_int(env_name, raw, minimum)
 

@@ -78,6 +78,20 @@ def _anthropic_history(num_turns: int, filler: str = FILLER) -> list[dict[str, A
     return messages
 
 
+def _marker_count(content: Any) -> int:
+    """Count the compaction note across string or Anthropic block-list content."""
+
+    if isinstance(content, str):
+        return content.count(COMPACTION_MARKER)
+    if isinstance(content, list):
+        return sum(
+            str(b.get("text", "")).count(COMPACTION_MARKER)
+            for b in content
+            if isinstance(b, dict) and b.get("type") == "text"
+        )
+    return 0
+
+
 # --- under / over threshold --------------------------------------------------
 
 
@@ -129,6 +143,27 @@ def test_compaction_note_idempotent_on_second_pass() -> None:
     assert out2[1]["content"].count(COMPACTION_MARKER) == 1
 
 
+def test_block_content_first_message_gets_single_note() -> None:
+    messages = _anthropic_history(20)
+    # First user message uses Anthropic block-list content, not a plain string.
+    messages[0] = {"role": "user", "content": [{"type": "text", "text": messages[0]["content"]}]}
+    out, result = compact_anthropic_messages(messages, max_chars=1800, keep_recent_turns=4)
+    assert result is not None
+    assert isinstance(out[0]["content"], list)
+    assert _marker_count(out[0]["content"]) == 1
+
+
+def test_block_content_note_idempotent_on_second_pass() -> None:
+    messages = _anthropic_history(20)
+    messages[0] = {"role": "user", "content": [{"type": "text", "text": messages[0]["content"]}]}
+    out1, _ = compact_anthropic_messages(messages, max_chars=1800, keep_recent_turns=4)
+    # Feed a still-oversized history that reuses the already-noted first message.
+    big = _anthropic_history(20)
+    out1_big = [out1[0], *big[1:]]
+    out2, _ = compact_anthropic_messages(out1_big, max_chars=1800, keep_recent_turns=4)
+    assert _marker_count(out2[0]["content"]) == 1
+
+
 # --- group selection ---------------------------------------------------------
 
 
@@ -162,6 +197,35 @@ def test_keep_recent_turns_caps_kept_groups() -> None:
     assert result is not None
     assistant_turns = [m for m in out if m.get("role") == "assistant"]
     assert len(assistant_turns) <= 3
+
+
+def test_trailing_user_prompt_does_not_consume_keep_slot() -> None:
+    # History ends with a plain user prompt (a new instruction, not a tool result).
+    messages = _openai_history(20)
+    messages.append({"role": "user", "content": "new instruction " + FILLER})
+    out, result = compact_openai_messages(messages, max_chars=9000, keep_recent_turns=3)
+    assert result is not None
+    # The trailing prompt is kept, at the end.
+    assert out[-1]["role"] == "user"
+    assert out[-1]["content"].startswith("new instruction")
+    # Three real assistant turns survive: the trailing prompt did not steal a slot,
+    # and the newest assistant/tool group (turn 19) is retained, not displaced.
+    kept = [int(m["content"].split()[1]) for m in out if m.get("role") == "assistant"]
+    assert kept == [17, 18, 19]
+    # Its tool result stays paired with it.
+    assert any(m.get("role") == "tool" for m in out)
+
+
+def test_stats_count_turn_groups_not_messages() -> None:
+    messages = _openai_history(20)  # 20 assistant turns across 42 messages
+    out, result = compact_openai_messages(messages, max_chars=8000, keep_recent_turns=4)
+    assert result is not None
+    # turns_before counts assistant turn groups, not raw messages.
+    assert result.turns_before == 20
+    assert result.turns_before != len(messages)
+    kept_assistants = sum(1 for m in out if m.get("role") == "assistant")
+    assert result.turns_after == kept_assistants
+    assert result.turns_after <= 4
 
 
 # --- pairing is never orphaned ----------------------------------------------
@@ -243,6 +307,24 @@ def test_explicit_invalid_argument_raises() -> None:
         load_compaction_settings(max_chars=10)
     with pytest.raises(ValueError, match="GOTIQ_KEEP_RECENT_TURNS"):
         load_compaction_settings(keep_recent=0)
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_env_blank_max_chars_raises(monkeypatch: pytest.MonkeyPatch, blank: str) -> None:
+    # A present-but-blank env override must fail fast, not silently use the default.
+    monkeypatch.setenv("GOTIQ_MAX_CONTEXT_CHARS", blank)
+    with pytest.raises(ValueError, match="GOTIQ_MAX_CONTEXT_CHARS"):
+        load_compaction_settings()
+
+
+def test_env_unset_with_none_args_returns_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Unset env plus None args returns the defaults (loop.py relies on this).
+    monkeypatch.delenv("GOTIQ_MAX_CONTEXT_CHARS", raising=False)
+    monkeypatch.delenv("GOTIQ_KEEP_RECENT_TURNS", raising=False)
+    assert load_compaction_settings(None, None) == (
+        DEFAULT_MAX_CONTEXT_CHARS,
+        DEFAULT_KEEP_RECENT_TURNS,
+    )
 
 
 # --- approx_chars sanity -----------------------------------------------------
