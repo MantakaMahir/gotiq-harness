@@ -47,6 +47,7 @@ class ScanPlan:
     instruction: str
     workspace_write: bool = False
     sandbox_enabled: bool = True
+    min_interval_ms: int = 0
     extra_task: str = ""
 
 
@@ -152,6 +153,7 @@ def build_scan_plan(
     instruction: str = "",
     workspace_write: bool = False,
     sandbox_enabled: bool = True,
+    min_interval_ms: int = 0,
     extra_task: str = "",
 ) -> ScanPlan:
     mode = (scan_mode or "standard").strip().lower()
@@ -195,6 +197,8 @@ def build_scan_plan(
         raise HarnessError("max_requests must be between 1 and 10000")
     if not 1 <= int(min_cap) <= 1440:
         raise HarnessError("max_minutes must be between 1 and 1440")
+    if not 0 <= int(min_interval_ms) <= 10000:
+        raise HarnessError("min_interval_ms must be between 0 and 10000")
     title = (name or f"Scan: {normalized[0]}").strip()[:100]
     auth_text = (
         authorization.strip()
@@ -218,6 +222,7 @@ def build_scan_plan(
         instruction=instruction.strip(),
         workspace_write=workspace_write,
         sandbox_enabled=sandbox_enabled,
+        min_interval_ms=int(min_interval_ms),
         extra_task=extra_task.strip(),
     )
 
