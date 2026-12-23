@@ -305,6 +305,7 @@ class Provider:
         if not model or not isinstance(model, str):
             raise ProviderError("a model name is required")
         self.model = model
+        self.alias = ""  # the provider alias resolve_provider built this from, if any
         self.total_usage: list[dict[str, Any]] = []
         self.compaction_events: list[dict[str, Any]] = []
         # Validated from env at construction, so a bad override fails before any request.
@@ -555,11 +556,11 @@ def resolve_provider(
                 "openrouter or ollama"
             )
     if name == "anthropic":
-        return AnthropicProvider(model, api_key=api_key)
-    if name in ("openai", "openai-compatible"):
-        return OpenAIProvider(model, api_key=api_key)
-    if name == "openrouter":
-        return OpenAIProvider(
+        prov: Provider = AnthropicProvider(model, api_key=api_key)
+    elif name in ("openai", "openai-compatible"):
+        prov = OpenAIProvider(model, api_key=api_key)
+    elif name == "openrouter":
+        prov = OpenAIProvider(
             model,
             api_key=api_key,
             base_url=os.environ.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1",
@@ -569,13 +570,17 @@ def resolve_provider(
                 "X-Title": "Gotiq",
             },
         )
-    if name == "ollama":
-        return OpenAIProvider(
+    elif name == "ollama":
+        prov = OpenAIProvider(
             model,
             api_key=api_key or os.environ.get("OLLAMA_API_KEY") or "ollama",
             base_url=os.environ.get("OLLAMA_BASE_URL") or "http://127.0.0.1:11434/v1",
             api_key_env="OLLAMA_API_KEY",
         )
-    raise ProviderError(
-        f"unknown provider {name!r}. Use anthropic, openai, openai-compatible, openrouter or ollama"
-    )
+    else:
+        raise ProviderError(
+            f"unknown provider {name!r}. Use anthropic, openai, openai-compatible, openrouter or ollama"
+        )
+    # Record the alias so a resumed run can rebuild the same provider.
+    prov.alias = name
+    return prov
