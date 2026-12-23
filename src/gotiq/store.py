@@ -191,6 +191,7 @@ class Store:
             raise HarnessError(
                 "Gotiq is already set up in this project. Use `gotiq status` or `gotiq new` for another case."
             )
+        self._check_state_symlinks(self.state_dir)
         title = (name or self.root.name or "security-case").strip() or "security-case"
         case_id = _new_case_id(set())
         case = new_case(title, track, mode, case_id)
@@ -241,6 +242,7 @@ class Store:
     def edit_lock(self) -> Iterator[None]:
         """Serialize case edits across threads and processes."""
         with _PROCESS_LOCK:
+            self._check_state_symlinks(self.state_dir)
             _private_dir(self.state_dir)
             lock_path = self.state_dir / ".lock"
             if is_link(lock_path):
@@ -359,6 +361,7 @@ class Store:
         return cases
 
     def broken_case_files(self) -> list[str]:
+        self._check_state_symlinks(self.cases_dir)
         if not self.cases_dir.is_dir():
             return []
         broken: list[str] = []
