@@ -18,6 +18,7 @@ from gotiq.doctor import (
     run_checks,
     to_json,
 )
+from gotiq.errors import HarnessError
 from gotiq.service import Harness
 
 ALL_PROVIDER_VARS = (*doctor.PROVIDER_ENV_VARS, doctor.MODEL_ENV_VAR)
@@ -57,7 +58,7 @@ def test_fresh_repo_has_no_fail_and_does_not_write(project, no_keys, offline):
     assert ids["provider"].status == WARN
     assert ids["docker"].status == WARN
     assert ids["browser"].status == WARN
-    assert ids["host_setup"].status == PASS
+    assert ids["host_setup"].status == WARN  # no host config connects gotiq
     assert ids["git_hygiene"].status == PASS  # not a git repo
 
     # No "fail" in a fresh repo, so --json works in CI without keys.
@@ -112,6 +113,8 @@ def test_provider_model_var_counts(project, no_keys, offline, monkeypatch):
 
 
 def test_docker_pass_warn_paths(project, no_keys, monkeypatch):
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     monkeypatch.setattr(doctor, "find_spec", lambda name: None)
     # Available with image present -> pass.
     monkeypatch.setattr(doctor, "docker_available", lambda: (True, "Docker 25.0"))
@@ -183,3 +186,89 @@ def test_next_command_prefers_failures():
         CheckResult("case", WARN, "no case", "Run `gotiq setup`."),
     ]
     assert next_command(results) == "Install Python 3.11+."
+
+
+def test_host_setup_warns_without_config(project, no_keys, offline):
+    # A fresh project connects no host, so this is a warning, not a pass.
+    host = _by_id(run_checks(project))["host_setup"]
+    assert host.status == WARN
+
+
+def test_host_setup_passes_with_cursor_config(project, no_keys, offline):
+    cursor = project / ".cursor"
+    cursor.mkdir()
+    (cursor / "mcp.json").write_text(
+        '{"mcpServers": {"gotiq": {"command": "gotiq", "args": ["mcp", "."]}}}',
+        encoding="utf-8",
+    )
+    host = _by_id(run_checks(project))["host_setup"]
+    assert host.status == PASS
+    assert "Cursor" in host.detail
+
+
+def test_host_setup_warns_with_shared_agents_skill_only(project, no_keys, offline):
+    # A shared .agents skill cannot distinguish or connect a host, so still WARN.
+    skill = project / ".agents" / "skills" / "gotiq"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# gotiq skill", encoding="utf-8")
+    host = _by_id(run_checks(project))["host_setup"]
+    assert host.status == WARN
+
+
+def test_doctor_does_not_leak_corrupt_state_values(project, no_keys, offline):
+    # config.json points at a case that does not exist; the marker must not leak.
+    state = project / ".gotiq"
+    state.mkdir()
+    (state / "config.json").write_text('{"active_case": "LEAK_MARKER_XYZ"}', encoding="utf-8")
+    results = run_checks(project)
+    case = _by_id(results)["case"]
+    assert case.status == FAIL
+    assert "LEAK_MARKER_XYZ" not in render_text(results)
+    assert "LEAK_MARKER_XYZ" not in json.dumps(to_json(results))
+
+
+def test_doctor_does_not_leak_docker_error(project, no_keys, monkeypatch):
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(doctor, "find_spec", lambda name: None)
+
+    def raise_docker():
+        raise HarnessError("SECRET_DOCKER_STDERR")
+
+    monkeypatch.setattr(doctor, "docker_available", raise_docker)
+    results = run_checks(project)
+    assert _by_id(results)["docker"].status == WARN
+    assert "SECRET_DOCKER_STDERR" not in render_text(results)
+    assert "SECRET_DOCKER_STDERR" not in json.dumps(to_json(results))
+
+
+def test_docker_probe_skipped_when_docker_host_set(monkeypatch):
+    monkeypatch.setenv("DOCKER_HOST", "tcp://example:2375")
+
+    def boom(*args, **kwargs):
+        raise AssertionError("docker must not be probed when DOCKER_HOST is set")
+
+    monkeypatch.setattr(doctor, "docker_available", boom)
+    monkeypatch.setattr(doctor, "image_exists", boom)
+    assert doctor._check_docker().status == WARN
+
+
+def test_doctor_does_not_follow_gotiq_symlink(project, no_keys, offline):
+    # A linked .gotiq must be refused, and the linked case content must not leak.
+    secret = "SECRET_CASE_CONTENTS_123"
+    sibling = project / "real_state"
+    cases = sibling / "cases"
+    cases.mkdir(parents=True)
+    (sibling / "config.json").write_text('{"active_case": "case-1"}', encoding="utf-8")
+    (cases / "case-1.json").write_text(
+        '{"id": "case-1", "title": "' + secret + '"}', encoding="utf-8"
+    )
+    link = project / ".gotiq"
+    try:
+        link.symlink_to(sibling, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available on this platform")
+    results = run_checks(project)
+    assert _by_id(results)["case"].status != PASS
+    assert secret not in render_text(results)
+    assert secret not in json.dumps(to_json(results))

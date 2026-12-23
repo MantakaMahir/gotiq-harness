@@ -22,7 +22,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from gotiq.errors import HarnessError
-from gotiq.install import HOST_NAMES, SKILL_PATHS
+from gotiq.install import HOST_NAMES, configured_hosts
 from gotiq.sandbox import DEFAULT_IMAGE, docker_available, image_exists
 from gotiq.service import Harness
 from gotiq.store import Store
@@ -94,11 +94,12 @@ def _check_case(root: Path) -> CheckResult:
                 "Restore the file from version control or remove it, then re-run.",
             )
         status = Harness(root).status()
-    except HarnessError as exc:
+    except HarnessError:
+        # Never echo the exception text: it can carry a raw state value.
         return CheckResult(
             "case",
             FAIL,
-            f"Gotiq state is unreadable: {exc}",
+            "Gotiq state is unreadable (a case file under .gotiq is corrupt or invalid).",
             "Fix or remove the broken file under .gotiq/, then run `gotiq setup`.",
         )
     detail = (
@@ -130,15 +131,25 @@ def _check_provider() -> CheckResult:
 
 
 def _check_docker() -> CheckResult:
-    try:
-        ok, detail = docker_available()
-    except HarnessError as exc:
-        ok, detail = False, str(exc)
-    if not ok:
+    # Stay strictly offline: DOCKER_HOST/DOCKER_CONTEXT can select a remote
+    # daemon, so never run a docker subprocess when either is set.
+    if os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT"):
         return CheckResult(
             "docker",
             WARN,
-            f"Docker sandbox unavailable: {detail}",
+            "Skipped Docker probe: DOCKER_HOST/DOCKER_CONTEXT is set (doctor stays offline).",
+            "Unset DOCKER_HOST/DOCKER_CONTEXT and re-run doctor, or check the sandbox manually.",
+        )
+    try:
+        ok, _ = docker_available()
+    except HarnessError:
+        ok = False
+    if not ok:
+        # Never echo docker stderr or the exception text: use a fixed message.
+        return CheckResult(
+            "docker",
+            WARN,
+            "Docker sandbox unavailable (Docker not running or not installed).",
             "Install/start Docker for sandboxed tools, or scan with --no-sandbox.",
         )
     if not image_exists(DEFAULT_IMAGE):
@@ -168,29 +179,18 @@ def _check_browser() -> CheckResult:
 
 
 def _check_hosts(root: Path) -> CheckResult:
-    # Reuse install.py's skill registry. Several hosts share the universal
-    # .agents skill path; label that path as the universal host.
-    label_by_path: dict[str, str] = {SKILL_PATHS["agents"].as_posix(): "agents"}
-    for host, rel in SKILL_PATHS.items():
-        label_by_path.setdefault(rel.as_posix(), host)
-
-    found: list[str] = []
-    for rel_posix, host in label_by_path.items():
-        try:
-            exists = (root / rel_posix).is_file()
-        except OSError:
-            exists = False
-        if exists:
-            found.append(HOST_NAMES.get(host, host))
-    if found:
+    # Config-based: only a host wired to the gotiq server through its OWN config
+    # counts, so a shared `.agents` skill never yields a false pass.
+    hosts = configured_hosts(root)
+    if hosts:
         return CheckResult(
             "host_setup",
             PASS,
-            "Gotiq skill installed for: " + ", ".join(found) + ".",
+            "Gotiq server connected for: " + ", ".join(HOST_NAMES[h] for h in hosts) + ".",
         )
     return CheckResult(
         "host_setup",
-        PASS,
+        WARN,
         "No coding-agent host is connected to Gotiq yet.",
         "Connect one with `gotiq setup` or `gotiq install claude`.",
     )
