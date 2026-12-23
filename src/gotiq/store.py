@@ -51,6 +51,16 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def duration_seconds(started_at: str, finished_at: str) -> int | None:
+    """Whole seconds between two ISO timestamps, or None if either is unusable."""
+    try:
+        start = datetime.fromisoformat(started_at)
+        end = datetime.fromisoformat(finished_at)
+    except (ValueError, TypeError):
+        return None
+    return max(0, round((end - start).total_seconds()))
+
+
 def _private_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
