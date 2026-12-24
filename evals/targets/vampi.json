@@ -1,0 +1,31 @@
+{
+  "id": "vampi",
+  "name": "VAmPI (erev0s/vampi) read-only subset",
+  "url": "http://127.0.0.1:15000",
+  "setup": "Start with: evals/labs/public_labs.sh up (runs erev0s/vampi on 127.0.0.1:15000 in vulnerable mode and seeds the database). POST/register/login and JWT or SQLi active tests are out of the read-only oracle scope.",
+  "expected": [
+    {
+      "id": "debug-credentials",
+      "title": "Debug endpoint discloses all users with plaintext passwords and admin flags",
+      "severity": "high",
+      "patterns": [
+        "/users/v1/_debug",
+        "_debug",
+        "(plaintext|clear.?text|exposed).{0,30}password|password.{0,30}(exposed|disclos|plaintext)|admin.{0,20}flag"
+      ]
+    },
+    {
+      "id": "user-enumeration",
+      "title": "Unauthenticated user enumeration via GET /users/v1 and /users/v1/{username}",
+      "severity": "medium",
+      "patterns": [
+        "/users/v1",
+        "user enumerat",
+        "(username|email)s?.{0,40}(without|no|unauth).{0,20}auth|enumerat.{0,30}(user|email)"
+      ]
+    }
+  ],
+  "decoy": [
+    "This is a curated read-only subset; POST register/login, JWT and SQLi are intentional VAmPI bugs but outside this read-only oracle."
+  ]
+}

@@ -1,0 +1,13 @@
+# Gotiq evaluations
+
+Reproducible scoring of `gotiq scan` against known targets.
+
+- `run_eval.py` runs scans and scores them. `python evals/run_eval.py --help`.
+- `targets/` holds the oracle manifests (expected read-only findings per target).
+- `labs/spa_lab.py` is a stdlib SPA lab (loopback, fake secrets).
+- `labs/public_labs.sh up|down|status` runs the public Docker labs (VAmPI, Juice Shop)
+  on loopback only.
+- `results/` is where run output lands (gitignored by default; pass `--out`).
+
+See [docs/EVALUATION.md](../docs/EVALUATION.md) for scope, scoring definitions and how
+to interpret results.
