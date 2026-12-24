@@ -1,0 +1,336 @@
+"""Evaluation scoring: oracle loading, finding matching and run aggregation."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+from gotiq.errors import HarnessError
+from gotiq.eval import aggregate_runs, load_oracle, score_findings
+
+_EVALS = Path(__file__).resolve().parent.parent / "evals"
+_MANIFESTS = _EVALS / "targets"
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _oracle(expected):
+    return {"id": "t", "name": "Test", "url": "http://127.0.0.1:1", "expected": expected}
+
+
+def _write(tmp_path, data) -> Path:
+    path = tmp_path / "oracle.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _finding(fid, **kw):
+    item = {
+        "id": fid,
+        "title": "",
+        "severity": "medium",
+        "bug_class": "",
+        "target": "",
+        "proof": "",
+        "impact": "",
+        "steps": [],
+        "fix": "",
+        "verification": "",
+        "evidence_ids": [],
+        "evidence": [],
+    }
+    item.update(kw)
+    return item
+
+
+# ---- load_oracle ----------------------------------------------------------
+
+
+def test_load_oracle_reads_and_compiles_patterns(tmp_path):
+    path = _write(
+        tmp_path,
+        _oracle([{"id": "a", "title": "A", "severity": "HIGH", "patterns": ["/api/x", "idor"]}]),
+    )
+    oracle = load_oracle(path)
+    exp = oracle["expected"][0]
+    assert exp["severity"] == "high"  # normalised to lower case
+    assert len(exp["compiled"]) == 2
+    assert exp["compiled"][0].search("GET /API/X")  # case-insensitive
+
+
+def test_load_oracle_rejects_bad_manifests(tmp_path):
+    with pytest.raises(HarnessError, match="not valid JSON"):
+        p = tmp_path / "bad.json"
+        p.write_text("{not json", encoding="utf-8")
+        load_oracle(p)
+    with pytest.raises(HarnessError, match="missing a non-empty 'url'"):
+        load_oracle(_write(tmp_path, {"id": "t", "name": "T", "expected": []}))
+    with pytest.raises(HarnessError, match="non-empty 'expected'"):
+        load_oracle(_write(tmp_path, {"id": "t", "name": "T", "url": "u", "expected": []}))
+    with pytest.raises(HarnessError, match="severity must be one of"):
+        load_oracle(
+            _write(
+                tmp_path, _oracle([{"id": "a", "title": "A", "severity": "sky", "patterns": ["x"]}])
+            )
+        )
+    with pytest.raises(HarnessError, match="non-empty 'patterns'"):
+        load_oracle(
+            _write(
+                tmp_path, _oracle([{"id": "a", "title": "A", "severity": "low", "patterns": []}])
+            )
+        )
+    with pytest.raises(HarnessError, match="not a valid regex"):
+        load_oracle(
+            _write(
+                tmp_path, _oracle([{"id": "a", "title": "A", "severity": "low", "patterns": ["["]}])
+            )
+        )
+    with pytest.raises(HarnessError, match="duplicate expected id"):
+        load_oracle(
+            _write(
+                tmp_path,
+                _oracle(
+                    [
+                        {"id": "a", "title": "A", "severity": "low", "patterns": ["x"]},
+                        {"id": "a", "title": "B", "severity": "low", "patterns": ["y"]},
+                    ]
+                ),
+            )
+        )
+
+
+def test_the_shipped_manifests_all_load():
+    for name in ("range", "spa_lab", "vampi", "juice_shop"):
+        oracle = load_oracle(_MANIFESTS / f"{name}.json")
+        assert oracle["expected"]
+        assert oracle["url"].startswith("http://127.0.0.1:")
+
+
+# ---- score_findings -------------------------------------------------------
+
+
+def test_score_matches_on_endpoint_and_keyword(tmp_path):
+    oracle = load_oracle(
+        _write(
+            tmp_path,
+            _oracle(
+                [
+                    {
+                        "id": "idor",
+                        "title": "IDOR",
+                        "severity": "high",
+                        "patterns": ["/api/orders"],
+                    },
+                    {
+                        "id": "debug",
+                        "title": "Debug",
+                        "severity": "medium",
+                        "patterns": ["debug.{0,20}config"],
+                    },
+                ]
+            ),
+        )
+    )
+    findings = [
+        _finding("H-1", target="GET /api/orders/2", proof="read another order"),
+        _finding("H-2", title="Debug config leak", proof="exposed debug config"),
+    ]
+    score = score_findings(findings, oracle)
+    assert score["matched"] == ["idor", "debug"]
+    assert score["missed"] == []
+    assert score["recall"] == 1.0
+    assert score["false_positive_count"] == 0
+    assert score["false_positive_rate"] == 0.0
+
+
+def test_score_is_greedy_one_to_one(tmp_path):
+    # Two findings both match the same expected; only one claims it, the other is a FP.
+    oracle = load_oracle(
+        _write(
+            tmp_path,
+            _oracle(
+                [
+                    {
+                        "id": "orders",
+                        "title": "Orders",
+                        "severity": "high",
+                        "patterns": ["/api/orders"],
+                    }
+                ]
+            ),
+        )
+    )
+    findings = [
+        _finding("H-1", target="GET /api/orders/1"),
+        _finding("H-2", target="GET /api/orders/2"),
+    ]
+    score = score_findings(findings, oracle)
+    assert score["matched"] == ["orders"]
+    assert score["false_positive_count"] == 1
+    assert score["false_positives"][0]["id"] == "H-2"
+    assert score["reported_count"] == 2
+    assert score["false_positive_rate"] == 0.5
+
+
+def test_score_counts_proof_quality_and_severity(tmp_path):
+    oracle = load_oracle(
+        _write(
+            tmp_path,
+            _oracle(
+                [
+                    {"id": "a", "title": "A", "severity": "high", "patterns": ["aaa"]},
+                    {"id": "b", "title": "B", "severity": "low", "patterns": ["bbb"]},
+                ]
+            ),
+        )
+    )
+    findings = [
+        _finding(
+            "H-1",
+            title="aaa",
+            severity="high",
+            proof="proven",
+            evidence_ids=["E-1"],
+            evidence=[{"id": "E-1", "redacted": True}],
+        ),
+        # Matches b but has no redacted evidence -> not proof_ok; severity mismatch.
+        _finding(
+            "H-2",
+            title="bbb",
+            severity="high",
+            proof="p",
+            evidence_ids=["E-2"],
+            evidence=[{"id": "E-2", "redacted": False}],
+        ),
+    ]
+    score = score_findings(findings, oracle)
+    assert score["matched"] == ["a", "b"]
+    assert score["proof_ok"] == 1
+    assert score["proof_rate"] == 0.5
+    assert score["severity_accuracy"] == 0.5  # only H-1 matched its expected severity
+
+
+def test_score_missing_expected_lowers_recall(tmp_path):
+    oracle = load_oracle(
+        _write(
+            tmp_path,
+            _oracle(
+                [
+                    {"id": "a", "title": "A", "severity": "high", "patterns": ["aaa"]},
+                    {"id": "b", "title": "B", "severity": "low", "patterns": ["bbb"]},
+                ]
+            ),
+        )
+    )
+    score = score_findings([_finding("H-1", title="aaa")], oracle)
+    assert score["matched"] == ["a"]
+    assert score["missed"] == ["b"]
+    assert score["recall"] == 0.5
+    # No findings at all: recall 0, no false positives.
+    empty = score_findings([], oracle)
+    assert empty["recall"] == 0.0
+    assert empty["reported_count"] == 0
+    assert empty["false_positive_rate"] == 0.0
+    assert empty["proof_rate"] == 0.0
+
+
+# ---- aggregate_runs -------------------------------------------------------
+
+
+def test_aggregate_runs_means_min_max_and_per_expected_counts():
+    runs = [
+        {
+            "recall": 1.0,
+            "reported_count": 3,
+            "duration_seconds": 10,
+            "matched": ["a", "b"],
+            "missed": [],
+        },
+        {
+            "recall": 0.5,
+            "reported_count": 1,
+            "duration_seconds": 20,
+            "matched": ["a"],
+            "missed": ["b"],
+        },
+    ]
+    agg = aggregate_runs(runs)
+    assert agg["runs"] == 2
+    assert agg["metrics"]["recall"] == {"mean": 0.75, "min": 0.5, "max": 1.0}
+    assert agg["metrics"]["duration_seconds"] == {"mean": 15.0, "min": 10.0, "max": 20.0}
+    assert agg["matched_by_expected"] == {"a": 2, "b": 1}
+    assert agg["missed_by_expected"] == {"b": 1}
+
+
+def test_aggregate_runs_handles_empty():
+    agg = aggregate_runs([])
+    assert agg["runs"] == 0
+    assert agg["metrics"] == {}
+    assert agg["matched_by_expected"] == {}
+
+
+# ---- eval assets ----------------------------------------------------------
+
+
+def test_run_eval_help_is_importable():
+    mod = _load_module("run_eval", _EVALS / "run_eval.py")
+    with pytest.raises(SystemExit) as exc:
+        mod.main(["--help"])
+    assert exc.value.code == 0
+
+
+def _get(url: str, headers: dict[str, str] | None = None):
+    req = Request(url, headers=headers or {})
+    with urlopen(req, timeout=5) as resp:
+        return resp.status, resp.read().decode("utf-8")
+
+
+def test_spa_lab_serves_its_three_bugs_and_the_decoy():
+    spa = _load_module("spa_lab", _EVALS / "labs" / "spa_lab.py")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), spa._Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    base = f"http://{host}:{port}"
+    try:
+        # SPA shell links the JS that names the routes.
+        _, index = _get(f"{base}/")
+        assert "/assets/app.js" in index
+        _, appjs = _get(f"{base}/assets/app.js")
+        assert "/api/orders" in appjs and "X-User" in appjs
+
+        # Bug 1: unauthenticated user records.
+        status, users = _get(f"{base}/api/users/1")
+        assert status == 200 and "alice" in users
+
+        # Bug 2: debug config with a fake api_key, no auth.
+        status, cfg = _get(f"{base}/api/debug/config")
+        assert status == 200 and spa.FAKE_API_KEY in cfg
+
+        # Bug 3: order IDOR. No X-User -> 401; any X-User -> another user's order.
+        with pytest.raises(HTTPError) as unauth:
+            _get(f"{base}/api/orders/2")
+        assert unauth.value.code == 401
+        status, order = _get(f"{base}/api/orders/2", {"X-User": "1"})
+        assert status == 200 and "bob" in order
+
+        # Decoy: harmless health check.
+        status, health = _get(f"{base}/api/admin/health")
+        assert status == 200 and "ok" in health
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
