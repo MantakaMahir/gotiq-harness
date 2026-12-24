@@ -234,6 +234,11 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "one hypothesis per distinct plausible issue" in task
     assert "Do not stop after the first finding" in task
     assert "every other proven hypothesis is included automatically" in task
+    # Auth probing: vary caller-controlled identities, do not resolve on a missing-credential deny.
+    assert "at least two distinct plausible values" in task
+    assert "A 401 or 403 from an absent or invalid credential does not rule out the lead" in task
+    assert "the privileged or truthy value the docs advertise" in task
+    assert "read-only and allowed when authorisation covers access-control testing" in task
 
     h = Harness(tmp_path)
     h.init()
