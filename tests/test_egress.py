@@ -442,7 +442,8 @@ def test_proxy_checks_the_full_url_of_plain_http(proxy, http_server):
 def test_proxy_refuses_writes_until_they_are_approved(proxy, http_server):
     policy = Policy(urls=[http_server.url])
     side = proxy(policy)
-    assert _via(side, "POST", http_server.url + "/api/orders", body="a=1")[0] == 403
+    for body in ("a=1", "x" * 500_000):  # The answer survives an unread body.
+        assert _via(side, "POST", http_server.url + "/api/orders", body=body)[0] == 403
     assert http_server.records == []
     policy.writes = True
     status, body = _via(side, "POST", http_server.url + "/api/orders", body="a=1")

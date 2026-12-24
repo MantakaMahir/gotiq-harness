@@ -350,13 +350,15 @@ class ScopeProxy:
                 if self.on_block is not None:
                     where = f"connection to {host}:{port}" if method == "CONNECT" else target
                     self.on_block(f"{where} (stopped by the scope proxy)")
-                await _refuse(writer, "403 Forbidden", "outside recorded scope or not approved")
+                await _refuse(
+                    reader, writer, "403 Forbidden", "outside recorded scope or not approved"
+                )
                 return
             try:
                 up_reader, upstream = await _dial(host, port)
             except (TimeoutError, OSError):
                 self.log.add(host, port, failed=1)
-                await _refuse(writer, "502 Bad Gateway", "the target did not answer")
+                await _refuse(reader, writer, "502 Bad Gateway", "the target did not answer")
                 return
             self.log.add(host, port, allowed=1)
             if method == "CONNECT":
@@ -408,7 +410,9 @@ def _parse_head(head: bytes) -> tuple[str, str, list[tuple[str, str]]]:
     return method.upper(), target, headers
 
 
-async def _refuse(writer: asyncio.StreamWriter, status: str, reason: str) -> None:
+async def _refuse(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, status: str, reason: str
+) -> None:
     body = f"Gotiq blocked this request: {reason}.\n".encode()
     writer.write(
         f"HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n"
@@ -416,6 +420,17 @@ async def _refuse(writer: asyncio.StreamWriter, status: str, reason: str) -> Non
         + body
     )
     await writer.drain()
+    # Closing with an unread request body resets the connection, and the client
+    # could lose this answer. Read the rest first, for a moment.
+    with contextlib.suppress(OSError):
+        writer.write_eof()
+
+    async def discard() -> None:
+        while await reader.read(65_536):
+            pass
+
+    with contextlib.suppress(TimeoutError, OSError):
+        await asyncio.wait_for(discard(), 1)
 
 
 async def _copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
