@@ -1,0 +1,526 @@
+{
+  "session": {
+    "id": "vampi-eval",
+    "webUrl": "http://gotiq-eval-vampi:5000",
+    "status": "completed",
+    "createdAt": "2026-12-24T03:55:42.903Z",
+    "resumeAttempts": [],
+    "originalWorkflowId": "vampi-eval_shannon-1798084537496",
+    "repoPath": "/repos/VAmPI",
+    "completedAt": "2026-12-24T04:29:12.615Z"
+  },
+  "metrics": {
+    "total_duration_ms": 2009839,
+    "total_agent_duration_ms": 2580765,
+    "total_operational_duration_ms": 6657,
+    "total_cost_usd": 0,
+    "total_turns": 190,
+    "usage_accounting_complete": true,
+    "phases": {
+      "pre-recon": {
+        "duration_ms": 350382,
+        "duration_percentage": 13.541741548151018,
+        "cost_usd": 0,
+        "agent_count": 1
+      },
+      "recon": {
+        "duration_ms": 787915,
+        "duration_percentage": 30.45173922151083,
+        "cost_usd": 0,
+        "agent_count": 1
+      },
+      "vulnerability-analysis": {
+        "duration_ms": 480767,
+        "duration_percentage": 18.580927270464578,
+        "cost_usd": 0,
+        "agent_count": 5
+      },
+      "exploitation": {
+        "duration_ms": 863751,
+        "duration_percentage": 33.38268747811528,
+        "cost_usd": 0,
+        "agent_count": 3
+      },
+      "reporting": {
+        "duration_ms": 97950,
+        "duration_percentage": 3.7856213636584988,
+        "cost_usd": 0,
+        "agent_count": 1
+      },
+      "background": {
+        "duration_ms": 6657,
+        "duration_percentage": 0.257283118099792,
+        "cost_usd": 0,
+        "agent_count": 10
+      }
+    },
+    "agents": {
+      "pre-recon": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 350382,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:01:35.285Z",
+            "input_tokens": 624968,
+            "output_tokens": 13151,
+            "cache_read_tokens": 108160,
+            "cache_write_tokens": 0,
+            "turns": 21,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 350382,
+        "total_cost_usd": 0,
+        "total_input_tokens": 624968,
+        "total_output_tokens": 13151,
+        "total_cache_read_tokens": 108160,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "835281e5fc4af9d31fdcce8e51fae6a4e433b6e8"
+      },
+      "recon": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 787915,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:14:43.564Z",
+            "input_tokens": 1086579,
+            "output_tokens": 34700,
+            "cache_read_tokens": 163712,
+            "cache_write_tokens": 0,
+            "turns": 35,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 787915,
+        "total_cost_usd": 0,
+        "total_input_tokens": 1086579,
+        "total_output_tokens": 34700,
+        "total_cache_read_tokens": 163712,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "8f5113865ea355aeb60ebf7b61736e0c2e52ccef"
+      },
+      "xss-vuln": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 68002,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:15:51.864Z",
+            "input_tokens": 251610,
+            "output_tokens": 2021,
+            "cache_read_tokens": 17920,
+            "cache_write_tokens": 0,
+            "turns": 12,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 68002,
+        "total_cost_usd": 0,
+        "total_input_tokens": 251610,
+        "total_output_tokens": 2021,
+        "total_cache_read_tokens": 17920,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "15f0c074810a7f65aa5e4f70c90686fc988754e0"
+      },
+      "injection-vuln": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 76698,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:16:00.570Z",
+            "input_tokens": 187699,
+            "output_tokens": 3252,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "turns": 9,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 76698,
+        "total_cost_usd": 0,
+        "total_input_tokens": 187699,
+        "total_output_tokens": 3252,
+        "total_cache_read_tokens": 0,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "ed8a9b9b7bc4cefcc24d8a80a863bfcfdf6ec8a6"
+      },
+      "injection-exploit": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 76269,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:17:17.421Z",
+            "input_tokens": 261276,
+            "output_tokens": 2736,
+            "cache_read_tokens": 14848,
+            "cache_write_tokens": 0,
+            "turns": 14,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 76269,
+        "total_cost_usd": 0,
+        "total_input_tokens": 261276,
+        "total_output_tokens": 2736,
+        "total_cache_read_tokens": 14848,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "5f8cc9750fa1af02fcdf8506d39cf5a48f7b7479"
+      },
+      "auth-vuln": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 158144,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:18:30.715Z",
+            "input_tokens": 338100,
+            "output_tokens": 6364,
+            "cache_read_tokens": 70144,
+            "cache_write_tokens": 0,
+            "turns": 11,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 158144,
+        "total_cost_usd": 0,
+        "total_input_tokens": 338100,
+        "total_output_tokens": 6364,
+        "total_cache_read_tokens": 70144,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "e586eafe545bd612d518e06bc271a937b8adf5a6"
+      },
+      "authz-vuln": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 114235,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:19:11.769Z",
+            "input_tokens": 202358,
+            "output_tokens": 4746,
+            "cache_read_tokens": 43392,
+            "cache_write_tokens": 0,
+            "turns": 9,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 114235,
+        "total_cost_usd": 0,
+        "total_input_tokens": 202358,
+        "total_output_tokens": 4746,
+        "total_cache_read_tokens": 43392,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "125c6034936070e0cb9c0224926779fe6e2f85da"
+      },
+      "authz-exploit": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 249117,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:23:23.107Z",
+            "input_tokens": 552709,
+            "output_tokens": 10840,
+            "cache_read_tokens": 132224,
+            "cache_write_tokens": 0,
+            "turns": 26,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 249117,
+        "total_cost_usd": 0,
+        "total_input_tokens": 552709,
+        "total_output_tokens": 10840,
+        "total_cache_read_tokens": 132224,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "5cf5cb8dab0dddb6982837125ae7df826e49d7f1"
+      },
+      "ssrf-vuln": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 63688,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:24:26.926Z",
+            "input_tokens": 288137,
+            "output_tokens": 1986,
+            "cache_read_tokens": 27776,
+            "cache_write_tokens": 0,
+            "turns": 10,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 63688,
+        "total_cost_usd": 0,
+        "total_input_tokens": 288137,
+        "total_output_tokens": 1986,
+        "total_cache_read_tokens": 27776,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "a5db32e8e70717d235653a5762bc46bfce362875"
+      },
+      "auth-exploit": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 538365,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:27:32.648Z",
+            "input_tokens": 503715,
+            "output_tokens": 27030,
+            "cache_read_tokens": 164608,
+            "cache_write_tokens": 0,
+            "turns": 27,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 538365,
+        "total_cost_usd": 0,
+        "total_input_tokens": 503715,
+        "total_output_tokens": 27030,
+        "total_cache_read_tokens": 164608,
+        "total_cache_write_tokens": 0,
+        "model": "gpt-6-luna",
+        "checkpoint": "ae715307593a060ef01661d450c57aa917d0d6d4"
+      },
+      "report": {
+        "status": "success",
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "duration_ms": 97950,
+            "cost_usd": 0,
+            "success": true,
+            "timestamp": "2026-12-24T04:29:11.503Z",
+            "input_tokens": 237909,
+            "output_tokens": 4540,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "turns": 14,
+            "model": "gpt-6-luna"
+          }
+        ],
+        "final_duration_ms": 97950,
+        "total_cost_usd": 0,
+        "total_input_tokens": 237909,
+        "total_output_tokens": 4540,
+        "total_cache_read_tokens": 0,
+        "total_cache_write_tokens": 0,
+        "checkpoint": "0694c41cc940f63cd5636e61e90bde2f28f5ae28",
+        "model": "gpt-6-luna"
+      }
+    },
+    "operational": {
+      "vampi-eval_shannon-1798084537496": {
+        "reconciliation:xss:enrich": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        },
+        "reconciliation:xss:form": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        },
+        "reconciliation:injection:enrich": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        },
+        "reconciliation:injection:form": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        },
+        "reconciliation:auth:enrich": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        },
+        "reconciliation:auth:form": {
+          "duration_ms": 0,
+          "input_tokens": 6484,
+          "output_tokens": 41,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 1,
+          "usage_complete": true
+        },
+        "reconciliation:authz:enrich": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        },
+        "reconciliation:authz:form": {
+          "duration_ms": 0,
+          "input_tokens": 2215,
+          "output_tokens": 17,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 1,
+          "usage_complete": true
+        },
+        "reconciliation:ssrf:enrich": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        },
+        "reconciliation:ssrf:form": {
+          "duration_ms": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0,
+          "turns": 0,
+          "usage_complete": true
+        }
+      }
+    },
+    "stages": {
+      "vampi-eval_shannon-1798084537496": {
+        "reconciliation:xss": {
+          "started_at_ms": 1798085751889,
+          "duration_ms": 503
+        },
+        "reconciliation:injection": {
+          "started_at_ms": 1798085760588,
+          "duration_ms": 366
+        },
+        "reconciliation:auth": {
+          "started_at_ms": 1798085910739,
+          "duration_ms": 3395
+        },
+        "reconciliation:authz": {
+          "started_at_ms": 1798085951789,
+          "duration_ms": 2063
+        },
+        "reconciliation:ssrf": {
+          "started_at_ms": 1798086266947,
+          "duration_ms": 330
+        }
+      }
+    },
+    "runs": {
+      "vampi-eval_shannon-1798084537496": {
+        "status": "completed",
+        "started_at": "2026-12-24T03:55:42.776Z",
+        "ended_at": "2026-12-24T04:29:12.615Z",
+        "wall_duration_ms": 2009839,
+        "usage_accounting_complete": true,
+        "usage_accounting_warnings": []
+      }
+    }
+  },
+  "durableScanState": {
+    "schema_version": 1,
+    "exploit": true,
+    "participating_classes": [
+      "injection",
+      "xss",
+      "auth",
+      "authz",
+      "ssrf"
+    ],
+    "expected_agents": [
+      "pre-recon",
+      "recon",
+      "injection-vuln",
+      "xss-vuln",
+      "auth-vuln",
+      "authz-vuln",
+      "ssrf-vuln",
+      "injection-exploit",
+      "xss-exploit",
+      "auth-exploit",
+      "authz-exploit",
+      "ssrf-exploit",
+      "report"
+    ],
+    "report": {
+      "stage": "finalized",
+      "renumber_failed_classes": [],
+      "partial_reasons": [],
+      "model_checkpoint": "f6c2295898ff530b6672b9d7671dfc145fff78d7",
+      "canonical_checkpoint": "46e1c5a4491ed5a70e2bc745e801aa877ac6d9ec",
+      "final_checkpoint": "0694c41cc940f63cd5636e61e90bde2f28f5ae28",
+      "finalization_manifest_sha256": "54f7e8bf504733e7e7834b0a471db03172b763346160c9ecfa0c2cdf17fa6eb3",
+      "sarif_disposition": "committed",
+      "pdf_provenance": {
+        "pdf_sha256": "03952fbbe84aa5ed50625034e38afc069ba757a85138d04fc9ed770c3da4a283",
+        "canonical_report_sha256": "5fc7fa4b8f7171cf030dde679ca10d47118b2fc2e297c0b9eee5edaf9aad11fa",
+        "renderer_version": "1",
+        "template_version": "d517f738b7ca6d2b2ed9a3e80f71d93ea3d0ff396621a0589536115ebb1f5b29"
+      }
+    }
+  }
+}

@@ -34,6 +34,9 @@ Depth and release hygiene.
   Shop. `evals/run_eval.py` starts the local labs, runs scans, scores recall,
   false-positive rate and proof rate, and writes `summary.json` and `summary.md`;
   `evals/labs/public_labs.sh` runs the Docker labs on loopback. See docs/EVALUATION.md.
+- Benchmark report (`docs/BENCHMARK.md`) and raw run artifacts under
+  `docs/benchmarks/v0.4.0/`: Gotiq 0.4.0, three runs per target, versus Strix,
+  PentestGPT and Shannon on VAmPI, same local model.
 
 ### Changed
 

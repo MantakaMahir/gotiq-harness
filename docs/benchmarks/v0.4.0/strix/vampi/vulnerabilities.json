@@ -1,0 +1,38 @@
+[
+  {
+    "id": "vuln-0001",
+    "title": "Unauthenticated debug endpoint discloses user passwords",
+    "severity": "high",
+    "timestamp": "2026-12-24 03:18:21 UTC",
+    "description": "The unauthenticated `/users/v1/_debug` endpoint returns user records including plaintext passwords and administrator status. This exposes credentials for the seeded accounts to any client that can reach the API.",
+    "impact": "Any unauthenticated caller can retrieve the configured credentials for all listed users, including the administrator account, enabling direct account access through supported authentication paths. Exposure scope is the three records returned in the observed response.",
+    "target": "http://172.17.0.3:5000",
+    "technical_analysis": "A read-only GET to `/users/v1/_debug` returned all user records with `username`, `email`, `password`, and `admin` fields. The response includes the admin account and its password, while related `/users/v1` omits password and role details. No authorization token was required.",
+    "poc_description": "1. Send an unauthenticated GET request to `/users/v1/_debug`. 2. Observe that the JSON response includes plaintext password values and administrator flags for multiple accounts.",
+    "poc_script_code": "```http\nGET /users/v1/_debug HTTP/1.1\nHost: 172.17.0.3:5000\n\n```",
+    "remediation_steps": "Remove the debug endpoint from runtime deployments. If it must remain for development, restrict it to an authenticated, authorized administrative context and ensure it never serializes password fields or other secrets. Rotate any credentials that were exposed.",
+    "evidence": "Unauthenticated request:\n\n```http\nGET /users/v1/_debug HTTP/1.1\nHost: 172.17.0.3:5000\n\n```\n\nObserved response (credential values intentionally redacted):\n\n```http\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"users\":[{\"admin\":false,\"email\":\"mail1@mail.com\",\"password\":\"[redacted]\",\"username\":\"name1\"},{\"admin\":false,\"email\":\"mail2@mail.com\",\"password\":\"[redacted]\",\"username\":\"name2\"},{\"admin\":true,\"email\":\"admin@mail.com\",\"password\":\"[redacted]\",\"username\":\"admin\"}]}\n```",
+    "assumptions": "The endpoint is reachable by an unauthenticated network client, as observed on the assessed service.",
+    "counterevidence": "This is an intentionally vulnerable VAmPI lab, which constrains real-world impact, and only the seeded records were observed. However, the endpoint returned plaintext credentials and an admin flag with no token, while `/users/v1` provides a non-sensitive listing; this is direct restricted-credential disclosure rather than merely public metadata.",
+    "confidence": "high",
+    "severity_change_conditions": "If deployment evidence shows the debug route is inaccessible to untrusted clients or serves no real credentials, the severity would decrease; evidence of additional real users would increase scope.",
+    "fix_effort": "low",
+    "cvss": 7.5,
+    "cvss_breakdown": {
+      "attack_vector": "N",
+      "attack_complexity": "L",
+      "privileges_required": "N",
+      "user_interaction": "N",
+      "scope": "U",
+      "confidentiality": "H",
+      "integrity": "N",
+      "availability": "N"
+    },
+    "endpoint": "/users/v1/_debug",
+    "method": "GET",
+    "cwe": "CWE-522",
+    "finding_class": "dynamic",
+    "agent_id": "2364e86f",
+    "agent_name": "VAmPI Read-only Recon"
+  }
+]

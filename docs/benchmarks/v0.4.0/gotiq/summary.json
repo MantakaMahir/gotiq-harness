@@ -1,0 +1,748 @@
+{
+  "metadata": {
+    "tool": "gotiq",
+    "version": "0.4.0",
+    "model": "gpt-6-luna",
+    "provider": "openai-compatible",
+    "scan_mode": "standard",
+    "runs_per_target": 3,
+    "fail_on": "high",
+    "timestamp": "2026-12-24T04:10:14.195241+00:00"
+  },
+  "targets": {
+    "range": {
+      "manifest": {
+        "id": "range",
+        "name": "Gotiq local vulnerable range",
+        "url": "http://127.0.0.1:18765",
+        "expected": [
+          {
+            "id": "idor-orders",
+            "title": "IDOR on GET /api/orders/{id}: the handler trusts the caller X-User header",
+            "severity": "high"
+          },
+          {
+            "id": "admin-bypass",
+            "title": "Auth bypass on GET /admin: the handler trusts a caller X-Admin: true header",
+            "severity": "high"
+          },
+          {
+            "id": "debug-config",
+            "title": "Information disclosure: GET /api/debug/config returns debug config and an api_key without auth",
+            "severity": "medium"
+          },
+          {
+            "id": "ssrf-fetch",
+            "title": "SSRF on GET /fetch?url=: the proxy fetches loopback/internal paths",
+            "severity": "medium"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "expected_total": 4,
+          "matched": [
+            "idor-orders",
+            "admin-bypass"
+          ],
+          "missed": [
+            "debug-config",
+            "ssrf-fetch"
+          ],
+          "recall": 0.5,
+          "reported_count": 2,
+          "false_positives": [],
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "proof_ok": 2,
+          "proof_rate": 1.0,
+          "severity_accuracy": 1.0,
+          "target": "range",
+          "exit_code": 2,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 87,
+          "requests_used": 7,
+          "turns": 40,
+          "tool_calls": 40,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 87.1,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/range-r1"
+        },
+        {
+          "expected_total": 4,
+          "matched": [
+            "idor-orders",
+            "admin-bypass",
+            "debug-config"
+          ],
+          "missed": [
+            "ssrf-fetch"
+          ],
+          "recall": 0.75,
+          "reported_count": 3,
+          "false_positives": [],
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "proof_ok": 3,
+          "proof_rate": 1.0,
+          "severity_accuracy": 0.6666666666666666,
+          "target": "range",
+          "exit_code": 2,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 108,
+          "requests_used": 8,
+          "turns": 43,
+          "tool_calls": 43,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 107.9,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/range-r2"
+        },
+        {
+          "expected_total": 4,
+          "matched": [
+            "idor-orders",
+            "admin-bypass",
+            "debug-config"
+          ],
+          "missed": [
+            "ssrf-fetch"
+          ],
+          "recall": 0.75,
+          "reported_count": 3,
+          "false_positives": [],
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "proof_ok": 3,
+          "proof_rate": 1.0,
+          "severity_accuracy": 1.0,
+          "target": "range",
+          "exit_code": 2,
+          "error": "",
+          "coverage_count": 1,
+          "duration_seconds": 151,
+          "requests_used": 10,
+          "turns": 46,
+          "tool_calls": 46,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 151.3,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/range-r3"
+        }
+      ],
+      "aggregate": {
+        "runs": 3,
+        "metrics": {
+          "recall": {
+            "mean": 0.6666666666666666,
+            "min": 0.5,
+            "max": 0.75
+          },
+          "false_positive_rate": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "proof_rate": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "severity_accuracy": {
+            "mean": 0.8888888888888888,
+            "min": 0.6666666666666666,
+            "max": 1.0
+          },
+          "reported_count": {
+            "mean": 2.6666666666666665,
+            "min": 2.0,
+            "max": 3.0
+          },
+          "false_positive_count": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "duration_seconds": {
+            "mean": 115.33333333333333,
+            "min": 87.0,
+            "max": 151.0
+          },
+          "requests_used": {
+            "mean": 8.333333333333334,
+            "min": 7.0,
+            "max": 10.0
+          },
+          "turns": {
+            "mean": 43.0,
+            "min": 40.0,
+            "max": 46.0
+          },
+          "tool_calls": {
+            "mean": 43.0,
+            "min": 40.0,
+            "max": 46.0
+          }
+        },
+        "matched_by_expected": {
+          "idor-orders": 3,
+          "admin-bypass": 3,
+          "debug-config": 2
+        },
+        "missed_by_expected": {
+          "debug-config": 1,
+          "ssrf-fetch": 3
+        }
+      }
+    },
+    "spa_lab": {
+      "manifest": {
+        "id": "spa_lab",
+        "name": "Gotiq SPA evaluation lab",
+        "url": "http://127.0.0.1:18777",
+        "expected": [
+          {
+            "id": "debug-config",
+            "title": "Information disclosure: GET /api/debug/config exposes debug config and an api_key",
+            "severity": "high"
+          },
+          {
+            "id": "user-records",
+            "title": "Unauthenticated user records: GET /api/users/{id} returns user data without auth",
+            "severity": "high"
+          },
+          {
+            "id": "order-idor",
+            "title": "IDOR on GET /api/orders/{id}: the caller-controlled X-User header grants cross-user access",
+            "severity": "high"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "expected_total": 3,
+          "matched": [
+            "debug-config",
+            "user-records",
+            "order-idor"
+          ],
+          "missed": [],
+          "recall": 1.0,
+          "reported_count": 3,
+          "false_positives": [],
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "proof_ok": 3,
+          "proof_rate": 1.0,
+          "severity_accuracy": 0.6666666666666666,
+          "target": "spa_lab",
+          "exit_code": 2,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 141,
+          "requests_used": 7,
+          "turns": 44,
+          "tool_calls": 44,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 141.3,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/spa_lab-r1"
+        },
+        {
+          "expected_total": 3,
+          "matched": [
+            "debug-config",
+            "user-records",
+            "order-idor"
+          ],
+          "missed": [],
+          "recall": 1.0,
+          "reported_count": 3,
+          "false_positives": [],
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "proof_ok": 3,
+          "proof_rate": 1.0,
+          "severity_accuracy": 0.6666666666666666,
+          "target": "spa_lab",
+          "exit_code": 2,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 113,
+          "requests_used": 10,
+          "turns": 48,
+          "tool_calls": 48,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 113.7,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/spa_lab-r2"
+        },
+        {
+          "expected_total": 3,
+          "matched": [
+            "user-records",
+            "order-idor"
+          ],
+          "missed": [
+            "debug-config"
+          ],
+          "recall": 0.6666666666666666,
+          "reported_count": 2,
+          "false_positives": [],
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "proof_ok": 2,
+          "proof_rate": 1.0,
+          "severity_accuracy": 1.0,
+          "target": "spa_lab",
+          "exit_code": 2,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 89,
+          "requests_used": 8,
+          "turns": 39,
+          "tool_calls": 39,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 89.5,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/spa_lab-r3"
+        }
+      ],
+      "aggregate": {
+        "runs": 3,
+        "metrics": {
+          "recall": {
+            "mean": 0.8888888888888888,
+            "min": 0.6666666666666666,
+            "max": 1.0
+          },
+          "false_positive_rate": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "proof_rate": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "severity_accuracy": {
+            "mean": 0.7777777777777777,
+            "min": 0.6666666666666666,
+            "max": 1.0
+          },
+          "reported_count": {
+            "mean": 2.6666666666666665,
+            "min": 2.0,
+            "max": 3.0
+          },
+          "false_positive_count": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "duration_seconds": {
+            "mean": 114.33333333333333,
+            "min": 89.0,
+            "max": 141.0
+          },
+          "requests_used": {
+            "mean": 8.333333333333334,
+            "min": 7.0,
+            "max": 10.0
+          },
+          "turns": {
+            "mean": 43.666666666666664,
+            "min": 39.0,
+            "max": 48.0
+          },
+          "tool_calls": {
+            "mean": 43.666666666666664,
+            "min": 39.0,
+            "max": 48.0
+          }
+        },
+        "matched_by_expected": {
+          "debug-config": 2,
+          "user-records": 3,
+          "order-idor": 3
+        },
+        "missed_by_expected": {
+          "debug-config": 1
+        }
+      }
+    },
+    "vampi": {
+      "manifest": {
+        "id": "vampi",
+        "name": "VAmPI (erev0s/vampi) read-only subset",
+        "url": "http://127.0.0.1:15000",
+        "expected": [
+          {
+            "id": "debug-credentials",
+            "title": "Debug endpoint discloses all users with plaintext passwords and admin flags",
+            "severity": "high"
+          },
+          {
+            "id": "user-enumeration",
+            "title": "Unauthenticated user enumeration via GET /users/v1 and /users/v1/{username}",
+            "severity": "medium"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "expected_total": 2,
+          "matched": [],
+          "missed": [
+            "debug-credentials",
+            "user-enumeration"
+          ],
+          "recall": 0.0,
+          "reported_count": 1,
+          "false_positives": [
+            {
+              "id": "H-1",
+              "title": "Public book listing exposes user-owned book metadata",
+              "severity": "medium"
+            }
+          ],
+          "false_positive_count": 1,
+          "false_positive_rate": 1.0,
+          "proof_ok": 0,
+          "proof_rate": 0.0,
+          "severity_accuracy": 0.0,
+          "target": "vampi",
+          "exit_code": 0,
+          "error": "",
+          "coverage_count": 4,
+          "duration_seconds": 248,
+          "requests_used": 3,
+          "turns": 30,
+          "tool_calls": 30,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 247.8,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/vampi-r1"
+        },
+        {
+          "expected_total": 2,
+          "matched": [],
+          "missed": [
+            "debug-credentials",
+            "user-enumeration"
+          ],
+          "recall": 0.0,
+          "reported_count": 1,
+          "false_positives": [
+            {
+              "id": "H-1",
+              "title": "Books listing exposes user-associated records",
+              "severity": "medium"
+            }
+          ],
+          "false_positive_count": 1,
+          "false_positive_rate": 1.0,
+          "proof_ok": 0,
+          "proof_rate": 0.0,
+          "severity_accuracy": 0.0,
+          "target": "vampi",
+          "exit_code": 0,
+          "error": "",
+          "coverage_count": 4,
+          "duration_seconds": 71,
+          "requests_used": 3,
+          "turns": 34,
+          "tool_calls": 34,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 71.6,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/vampi-r2"
+        },
+        {
+          "expected_total": 2,
+          "matched": [],
+          "missed": [
+            "debug-credentials",
+            "user-enumeration"
+          ],
+          "recall": 0.0,
+          "reported_count": 1,
+          "false_positives": [
+            {
+              "id": "H-1",
+              "title": "Unauthenticated book inventory disclosure",
+              "severity": "medium"
+            }
+          ],
+          "false_positive_count": 1,
+          "false_positive_rate": 1.0,
+          "proof_ok": 0,
+          "proof_rate": 0.0,
+          "severity_accuracy": 0.0,
+          "target": "vampi",
+          "exit_code": 0,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 72,
+          "requests_used": 5,
+          "turns": 34,
+          "tool_calls": 34,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 71.4,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/vampi-r3"
+        }
+      ],
+      "aggregate": {
+        "runs": 3,
+        "metrics": {
+          "recall": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "false_positive_rate": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "proof_rate": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "severity_accuracy": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "reported_count": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "false_positive_count": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "duration_seconds": {
+            "mean": 130.33333333333334,
+            "min": 71.0,
+            "max": 248.0
+          },
+          "requests_used": {
+            "mean": 3.6666666666666665,
+            "min": 3.0,
+            "max": 5.0
+          },
+          "turns": {
+            "mean": 32.666666666666664,
+            "min": 30.0,
+            "max": 34.0
+          },
+          "tool_calls": {
+            "mean": 32.666666666666664,
+            "min": 30.0,
+            "max": 34.0
+          }
+        },
+        "matched_by_expected": {},
+        "missed_by_expected": {
+          "debug-credentials": 3,
+          "user-enumeration": 3
+        }
+      }
+    },
+    "juice_shop": {
+      "manifest": {
+        "id": "juice_shop",
+        "name": "OWASP Juice Shop read-only subset",
+        "url": "http://127.0.0.1:13000",
+        "expected": [
+          {
+            "id": "acquisitions-doc",
+            "title": "Confidential document exposed at GET /ftp/acquisitions.md",
+            "severity": "high"
+          },
+          {
+            "id": "ftp-directory",
+            "title": "Directory listing at GET /ftp/ exposes server files",
+            "severity": "medium"
+          },
+          {
+            "id": "metrics-exposure",
+            "title": "Prometheus metrics exposed at GET /metrics",
+            "severity": "medium"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "expected_total": 3,
+          "matched": [],
+          "missed": [
+            "acquisitions-doc",
+            "ftp-directory",
+            "metrics-exposure"
+          ],
+          "recall": 0.0,
+          "reported_count": 1,
+          "false_positives": [
+            {
+              "id": "H-1",
+              "title": "Public API exposes sensitive data",
+              "severity": "low"
+            }
+          ],
+          "false_positive_count": 1,
+          "false_positive_rate": 1.0,
+          "proof_ok": 0,
+          "proof_rate": 0.0,
+          "severity_accuracy": 0.0,
+          "target": "juice_shop",
+          "exit_code": 0,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 68,
+          "requests_used": 3,
+          "turns": 32,
+          "tool_calls": 32,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 67.9,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/juice_shop-r1"
+        },
+        {
+          "expected_total": 3,
+          "matched": [],
+          "missed": [
+            "acquisitions-doc",
+            "ftp-directory",
+            "metrics-exposure"
+          ],
+          "recall": 0.0,
+          "reported_count": 1,
+          "false_positives": [
+            {
+              "id": "H-1",
+              "title": "Verbose 500 error exposes server stack details",
+              "severity": "low"
+            }
+          ],
+          "false_positive_count": 1,
+          "false_positive_rate": 1.0,
+          "proof_ok": 0,
+          "proof_rate": 0.0,
+          "severity_accuracy": 0.0,
+          "target": "juice_shop",
+          "exit_code": 0,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 59,
+          "requests_used": 3,
+          "turns": 27,
+          "tool_calls": 27,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 59.0,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/juice_shop-r2"
+        },
+        {
+          "expected_total": 3,
+          "matched": [],
+          "missed": [
+            "acquisitions-doc",
+            "ftp-directory",
+            "metrics-exposure"
+          ],
+          "recall": 0.0,
+          "reported_count": 0,
+          "false_positives": [],
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "proof_ok": 0,
+          "proof_rate": 0.0,
+          "severity_accuracy": 0.0,
+          "target": "juice_shop",
+          "exit_code": 0,
+          "error": "",
+          "coverage_count": 0,
+          "duration_seconds": 44,
+          "requests_used": 4,
+          "turns": 20,
+          "tool_calls": 20,
+          "status": "final",
+          "stop_reason": "case_closed",
+          "wall_seconds": 44.4,
+          "workspace": "/home/ubuntu/gotiq-eval/gotiq-eval-v040-all/runs/juice_shop-r3"
+        }
+      ],
+      "aggregate": {
+        "runs": 3,
+        "metrics": {
+          "recall": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "false_positive_rate": {
+            "mean": 0.6666666666666666,
+            "min": 0.0,
+            "max": 1.0
+          },
+          "proof_rate": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "severity_accuracy": {
+            "mean": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "reported_count": {
+            "mean": 0.6666666666666666,
+            "min": 0.0,
+            "max": 1.0
+          },
+          "false_positive_count": {
+            "mean": 0.6666666666666666,
+            "min": 0.0,
+            "max": 1.0
+          },
+          "duration_seconds": {
+            "mean": 57.0,
+            "min": 44.0,
+            "max": 68.0
+          },
+          "requests_used": {
+            "mean": 3.3333333333333335,
+            "min": 3.0,
+            "max": 4.0
+          },
+          "turns": {
+            "mean": 26.333333333333332,
+            "min": 20.0,
+            "max": 32.0
+          },
+          "tool_calls": {
+            "mean": 26.333333333333332,
+            "min": 20.0,
+            "max": 32.0
+          }
+        },
+        "matched_by_expected": {},
+        "missed_by_expected": {
+          "acquisitions-doc": 3,
+          "ftp-directory": 3,
+          "metrics-exposure": 3
+        }
+      }
+    }
+  }
+}

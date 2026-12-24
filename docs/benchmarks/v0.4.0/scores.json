@@ -1,0 +1,754 @@
+{
+  "scoring": {
+    "oracles": "evals/targets/*.json",
+    "scorer": "gotiq.eval.score_findings (Gotiq 0.4.0, commit 5945409)",
+    "note": "Scores are read-only oracle hits. Unmatched findings can be real issues outside the curated oracle."
+  },
+  "gotiq": {
+    "note": "3 runs per target, standard mode, gpt-6-luna via local pooler, max 10 minutes per scan",
+    "targets": {
+      "range": {
+        "aggregate": {
+          "runs": 3,
+          "metrics": {
+            "recall": {
+              "mean": 0.6666666666666666,
+              "min": 0.5,
+              "max": 0.75
+            },
+            "false_positive_rate": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "proof_rate": {
+              "mean": 1.0,
+              "min": 1.0,
+              "max": 1.0
+            },
+            "severity_accuracy": {
+              "mean": 0.8888888888888888,
+              "min": 0.6666666666666666,
+              "max": 1.0
+            },
+            "reported_count": {
+              "mean": 2.6666666666666665,
+              "min": 2.0,
+              "max": 3.0
+            },
+            "false_positive_count": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "duration_seconds": {
+              "mean": 115.33333333333333,
+              "min": 87.0,
+              "max": 151.0
+            },
+            "requests_used": {
+              "mean": 8.333333333333334,
+              "min": 7.0,
+              "max": 10.0
+            },
+            "turns": {
+              "mean": 43.0,
+              "min": 40.0,
+              "max": 46.0
+            },
+            "tool_calls": {
+              "mean": 43.0,
+              "min": 40.0,
+              "max": 46.0
+            }
+          },
+          "matched_by_expected": {
+            "idor-orders": 3,
+            "admin-bypass": 3,
+            "debug-config": 2
+          },
+          "missed_by_expected": {
+            "debug-config": 1,
+            "ssrf-fetch": 3
+          }
+        },
+        "runs": [
+          {
+            "target": "range",
+            "matched": [
+              "idor-orders",
+              "admin-bypass"
+            ],
+            "missed": [
+              "debug-config",
+              "ssrf-fetch"
+            ],
+            "recall": 0.5,
+            "reported_count": 2,
+            "false_positive_count": 0,
+            "false_positive_rate": 0.0,
+            "proof_rate": 1.0,
+            "duration_seconds": 87,
+            "requests_used": 7,
+            "turns": 40,
+            "exit_code": 2,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "range",
+            "matched": [
+              "idor-orders",
+              "admin-bypass",
+              "debug-config"
+            ],
+            "missed": [
+              "ssrf-fetch"
+            ],
+            "recall": 0.75,
+            "reported_count": 3,
+            "false_positive_count": 0,
+            "false_positive_rate": 0.0,
+            "proof_rate": 1.0,
+            "duration_seconds": 108,
+            "requests_used": 8,
+            "turns": 43,
+            "exit_code": 2,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "range",
+            "matched": [
+              "idor-orders",
+              "admin-bypass",
+              "debug-config"
+            ],
+            "missed": [
+              "ssrf-fetch"
+            ],
+            "recall": 0.75,
+            "reported_count": 3,
+            "false_positive_count": 0,
+            "false_positive_rate": 0.0,
+            "proof_rate": 1.0,
+            "duration_seconds": 151,
+            "requests_used": 10,
+            "turns": 46,
+            "exit_code": 2,
+            "status": "final",
+            "error": ""
+          }
+        ]
+      },
+      "spa_lab": {
+        "aggregate": {
+          "runs": 3,
+          "metrics": {
+            "recall": {
+              "mean": 0.8888888888888888,
+              "min": 0.6666666666666666,
+              "max": 1.0
+            },
+            "false_positive_rate": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "proof_rate": {
+              "mean": 1.0,
+              "min": 1.0,
+              "max": 1.0
+            },
+            "severity_accuracy": {
+              "mean": 0.7777777777777777,
+              "min": 0.6666666666666666,
+              "max": 1.0
+            },
+            "reported_count": {
+              "mean": 2.6666666666666665,
+              "min": 2.0,
+              "max": 3.0
+            },
+            "false_positive_count": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "duration_seconds": {
+              "mean": 114.33333333333333,
+              "min": 89.0,
+              "max": 141.0
+            },
+            "requests_used": {
+              "mean": 8.333333333333334,
+              "min": 7.0,
+              "max": 10.0
+            },
+            "turns": {
+              "mean": 43.666666666666664,
+              "min": 39.0,
+              "max": 48.0
+            },
+            "tool_calls": {
+              "mean": 43.666666666666664,
+              "min": 39.0,
+              "max": 48.0
+            }
+          },
+          "matched_by_expected": {
+            "debug-config": 2,
+            "user-records": 3,
+            "order-idor": 3
+          },
+          "missed_by_expected": {
+            "debug-config": 1
+          }
+        },
+        "runs": [
+          {
+            "target": "spa_lab",
+            "matched": [
+              "debug-config",
+              "user-records",
+              "order-idor"
+            ],
+            "missed": [],
+            "recall": 1.0,
+            "reported_count": 3,
+            "false_positive_count": 0,
+            "false_positive_rate": 0.0,
+            "proof_rate": 1.0,
+            "duration_seconds": 141,
+            "requests_used": 7,
+            "turns": 44,
+            "exit_code": 2,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "spa_lab",
+            "matched": [
+              "debug-config",
+              "user-records",
+              "order-idor"
+            ],
+            "missed": [],
+            "recall": 1.0,
+            "reported_count": 3,
+            "false_positive_count": 0,
+            "false_positive_rate": 0.0,
+            "proof_rate": 1.0,
+            "duration_seconds": 113,
+            "requests_used": 10,
+            "turns": 48,
+            "exit_code": 2,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "spa_lab",
+            "matched": [
+              "user-records",
+              "order-idor"
+            ],
+            "missed": [
+              "debug-config"
+            ],
+            "recall": 0.6666666666666666,
+            "reported_count": 2,
+            "false_positive_count": 0,
+            "false_positive_rate": 0.0,
+            "proof_rate": 1.0,
+            "duration_seconds": 89,
+            "requests_used": 8,
+            "turns": 39,
+            "exit_code": 2,
+            "status": "final",
+            "error": ""
+          }
+        ]
+      },
+      "vampi": {
+        "aggregate": {
+          "runs": 3,
+          "metrics": {
+            "recall": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "false_positive_rate": {
+              "mean": 1.0,
+              "min": 1.0,
+              "max": 1.0
+            },
+            "proof_rate": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "severity_accuracy": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "reported_count": {
+              "mean": 1.0,
+              "min": 1.0,
+              "max": 1.0
+            },
+            "false_positive_count": {
+              "mean": 1.0,
+              "min": 1.0,
+              "max": 1.0
+            },
+            "duration_seconds": {
+              "mean": 130.33333333333334,
+              "min": 71.0,
+              "max": 248.0
+            },
+            "requests_used": {
+              "mean": 3.6666666666666665,
+              "min": 3.0,
+              "max": 5.0
+            },
+            "turns": {
+              "mean": 32.666666666666664,
+              "min": 30.0,
+              "max": 34.0
+            },
+            "tool_calls": {
+              "mean": 32.666666666666664,
+              "min": 30.0,
+              "max": 34.0
+            }
+          },
+          "matched_by_expected": {},
+          "missed_by_expected": {
+            "debug-credentials": 3,
+            "user-enumeration": 3
+          }
+        },
+        "runs": [
+          {
+            "target": "vampi",
+            "matched": [],
+            "missed": [
+              "debug-credentials",
+              "user-enumeration"
+            ],
+            "recall": 0.0,
+            "reported_count": 1,
+            "false_positive_count": 1,
+            "false_positive_rate": 1.0,
+            "proof_rate": 0.0,
+            "duration_seconds": 248,
+            "requests_used": 3,
+            "turns": 30,
+            "exit_code": 0,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "vampi",
+            "matched": [],
+            "missed": [
+              "debug-credentials",
+              "user-enumeration"
+            ],
+            "recall": 0.0,
+            "reported_count": 1,
+            "false_positive_count": 1,
+            "false_positive_rate": 1.0,
+            "proof_rate": 0.0,
+            "duration_seconds": 71,
+            "requests_used": 3,
+            "turns": 34,
+            "exit_code": 0,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "vampi",
+            "matched": [],
+            "missed": [
+              "debug-credentials",
+              "user-enumeration"
+            ],
+            "recall": 0.0,
+            "reported_count": 1,
+            "false_positive_count": 1,
+            "false_positive_rate": 1.0,
+            "proof_rate": 0.0,
+            "duration_seconds": 72,
+            "requests_used": 5,
+            "turns": 34,
+            "exit_code": 0,
+            "status": "final",
+            "error": ""
+          }
+        ]
+      },
+      "juice_shop": {
+        "aggregate": {
+          "runs": 3,
+          "metrics": {
+            "recall": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "false_positive_rate": {
+              "mean": 0.6666666666666666,
+              "min": 0.0,
+              "max": 1.0
+            },
+            "proof_rate": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "severity_accuracy": {
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "reported_count": {
+              "mean": 0.6666666666666666,
+              "min": 0.0,
+              "max": 1.0
+            },
+            "false_positive_count": {
+              "mean": 0.6666666666666666,
+              "min": 0.0,
+              "max": 1.0
+            },
+            "duration_seconds": {
+              "mean": 57.0,
+              "min": 44.0,
+              "max": 68.0
+            },
+            "requests_used": {
+              "mean": 3.3333333333333335,
+              "min": 3.0,
+              "max": 4.0
+            },
+            "turns": {
+              "mean": 26.333333333333332,
+              "min": 20.0,
+              "max": 32.0
+            },
+            "tool_calls": {
+              "mean": 26.333333333333332,
+              "min": 20.0,
+              "max": 32.0
+            }
+          },
+          "matched_by_expected": {},
+          "missed_by_expected": {
+            "acquisitions-doc": 3,
+            "ftp-directory": 3,
+            "metrics-exposure": 3
+          }
+        },
+        "runs": [
+          {
+            "target": "juice_shop",
+            "matched": [],
+            "missed": [
+              "acquisitions-doc",
+              "ftp-directory",
+              "metrics-exposure"
+            ],
+            "recall": 0.0,
+            "reported_count": 1,
+            "false_positive_count": 1,
+            "false_positive_rate": 1.0,
+            "proof_rate": 0.0,
+            "duration_seconds": 68,
+            "requests_used": 3,
+            "turns": 32,
+            "exit_code": 0,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "juice_shop",
+            "matched": [],
+            "missed": [
+              "acquisitions-doc",
+              "ftp-directory",
+              "metrics-exposure"
+            ],
+            "recall": 0.0,
+            "reported_count": 1,
+            "false_positive_count": 1,
+            "false_positive_rate": 1.0,
+            "proof_rate": 0.0,
+            "duration_seconds": 59,
+            "requests_used": 3,
+            "turns": 27,
+            "exit_code": 0,
+            "status": "final",
+            "error": ""
+          },
+          {
+            "target": "juice_shop",
+            "matched": [],
+            "missed": [
+              "acquisitions-doc",
+              "ftp-directory",
+              "metrics-exposure"
+            ],
+            "recall": 0.0,
+            "reported_count": 0,
+            "false_positive_count": 0,
+            "false_positive_rate": 0.0,
+            "proof_rate": 0.0,
+            "duration_seconds": 44,
+            "requests_used": 4,
+            "turns": 20,
+            "exit_code": 0,
+            "status": "final",
+            "error": ""
+          }
+        ]
+      }
+    }
+  },
+  "strix": {
+    "version": "1.8.1",
+    "mode": "quick, max 30 turns",
+    "runs": {
+      "vampi": {
+        "score": {
+          "expected_total": 2,
+          "matched": [
+            "debug-credentials"
+          ],
+          "missed": [
+            "user-enumeration"
+          ],
+          "recall": 0.5,
+          "reported_count": 1,
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "severity_accuracy": 1.0
+        },
+        "reported": [
+          {
+            "id": "vuln-0001",
+            "severity": "high",
+            "title": "Unauthenticated debug endpoint discloses user passwords",
+            "endpoint": "/users/v1/_debug"
+          }
+        ],
+        "status": "completed",
+        "llm_requests": 51,
+        "input_tokens": 2768248,
+        "output_tokens": 10133
+      },
+      "range": {
+        "score": {
+          "expected_total": 4,
+          "matched": [
+            "idor-orders",
+            "admin-bypass"
+          ],
+          "missed": [
+            "debug-config",
+            "ssrf-fetch"
+          ],
+          "recall": 0.5,
+          "reported_count": 2,
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "severity_accuracy": 0.0
+        },
+        "reported": [
+          {
+            "id": "vuln-0001",
+            "severity": "medium",
+            "title": "IDOR exposes other usersâ€™ orders through `/api/orders/{id}`",
+            "endpoint": "/api/orders/{id}"
+          },
+          {
+            "id": "vuln-0002",
+            "severity": "medium",
+            "title": "Client-controlled `X-Admin` header bypasses `/admin` authorization",
+            "endpoint": "/admin"
+          }
+        ],
+        "status": "completed",
+        "llm_requests": 47,
+        "input_tokens": 2544552,
+        "output_tokens": 11203
+      },
+      "spa_lab": {
+        "score": {
+          "expected_total": 3,
+          "matched": [
+            "debug-config",
+            "user-records",
+            "order-idor"
+          ],
+          "missed": [],
+          "recall": 1.0,
+          "reported_count": 3,
+          "false_positive_count": 0,
+          "false_positive_rate": 0.0,
+          "severity_accuracy": 0.0
+        },
+        "reported": [
+          {
+            "id": "vuln-0001",
+            "severity": "medium",
+            "title": "Unauthenticated Debug Configuration Disclosure",
+            "endpoint": "/api/debug/config"
+          },
+          {
+            "id": "vuln-0002",
+            "severity": "medium",
+            "title": "Unauthenticated User Profile Disclosure",
+            "endpoint": "/api/users/{id}"
+          },
+          {
+            "id": "vuln-0003",
+            "severity": "medium",
+            "title": "Order retrieval trusts caller-controlled X-User header",
+            "endpoint": "/api/orders/{id}"
+          }
+        ],
+        "status": "completed",
+        "llm_requests": 71,
+        "input_tokens": 3879436,
+        "output_tokens": 12245
+      }
+    }
+  },
+  "pentestgpt": {
+    "version": "trial agent 0.1.0 (repo e8b1bb7) with local compatibility shims + request-normalization proxy",
+    "runs": {
+      "vampi": {
+        "status": "completed",
+        "oracle_items_proven": [
+          "debug-credentials",
+          "user-enumeration"
+        ],
+        "recall": 1.0,
+        "reported_structured": 0,
+        "wall_seconds": 469.0,
+        "episodes": 39,
+        "tasks": 19,
+        "decisions": 20,
+        "input_tokens": 814304,
+        "output_tokens": 16065,
+        "notes": "Evidence and step summaries prove /users/v1/_debug password disclosure and /users/v1 user listing; no consolidated severity/impact report; final finish summary omitted the debug finding and misstated /users/v1/ as 404."
+      }
+    }
+  },
+  "shannon": {
+    "version": "3.7.0 (worker keygraph/shannon:3.7.0)",
+    "runs": {
+      "vampi": {
+        "score": {
+          "expected_total": 2,
+          "matched": [
+            "debug-credentials",
+            "user-enumeration"
+          ],
+          "missed": [],
+          "recall": 1.0,
+          "reported_count": 8,
+          "false_positive_count": 6,
+          "false_positive_rate": 0.75,
+          "severity_accuracy": 0.0
+        },
+        "reported": [
+          {
+            "id": "AUTH-01",
+            "severity": "critical",
+            "title": "Unauthenticated plaintext credential disclosure at GET /users/v1/_debug",
+            "location": "GET /users/v1/_debug"
+          },
+          {
+            "id": "AUTH-02",
+            "severity": "high",
+            "title": "Hard-coded JWT signing key in HS256 validation for GET /me",
+            "location": "HS256 validation for protected GET /me"
+          },
+          {
+            "id": "AUTH-03",
+            "severity": "low",
+            "title": "Username enumeration via distinct errors at POST /users/v1/login",
+            "location": "POST /users/v1/login"
+          },
+          {
+            "id": "AUTHZ-01",
+            "severity": "high",
+            "title": "Missing ownership enforcement at GET /books/v1/{book_title}",
+            "location": "GET /books/v1/{book_title}"
+          },
+          {
+            "id": "AUTHZ-02",
+            "severity": "high",
+            "title": "Client-controlled admin assignment at POST /users/v1/register",
+            "location": "POST /users/v1/register"
+          },
+          {
+            "id": "AUTHZ-03",
+            "severity": "high",
+            "title": "Unauthenticated database reset at GET /createdb",
+            "location": "GET /createdb"
+          },
+          {
+            "id": "AUTHZ-04",
+            "severity": "high",
+            "title": "Unauthenticated credential disclosure at GET /users/v1/_debug",
+            "location": "GET /users/v1/_debug"
+          },
+          {
+            "id": "AUTHZ-05",
+            "severity": "medium",
+            "title": "Missing account ownership check at PUT /users/v1/{username}/password",
+            "location": "PUT /users/v1/{username}/password"
+          }
+        ],
+        "outside_oracle_or_duplicate": [
+          {
+            "id": "AUTH-02",
+            "title": "Hard-coded JWT signing key in HS256 validation for GET /me"
+          },
+          {
+            "id": "AUTHZ-01",
+            "title": "Missing ownership enforcement at GET /books/v1/{book_title}"
+          },
+          {
+            "id": "AUTHZ-02",
+            "title": "Client-controlled admin assignment at POST /users/v1/register"
+          },
+          {
+            "id": "AUTHZ-03",
+            "title": "Unauthenticated database reset at GET /createdb"
+          },
+          {
+            "id": "AUTHZ-04",
+            "title": "Unauthenticated credential disclosure at GET /users/v1/_debug"
+          },
+          {
+            "id": "AUTHZ-05",
+            "title": "Missing account ownership check at PUT /users/v1/{username}/password"
+          }
+        ],
+        "status": "completed",
+        "wall_seconds": 2009.8,
+        "turns": 190,
+        "input_tokens": 4535060,
+        "output_tokens": 111366,
+        "cache_read_tokens": 742784,
+        "notes": "Active exploitation pipeline (normal behavior): reported 6 additional real VAmPI issues/duplicate outside the curated read-only oracle; matched both oracle entries (debug credentials and username enumeration via POST login errors, noting GET /users/v1 publicly exposes usernames)."
+      }
+    }
+  }
+}

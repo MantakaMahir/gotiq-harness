@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-24 03:20:29 UTC",
+  "run_id": "172-17-0-3-5000_1a45",
+  "run_name": "172-17-0-3-5000_1a45",
+  "scope": {
+    "targets": [
+      {
+        "type": "web_application",
+        "details": {
+          "target_url": "http://172.17.0.3:5000"
+        },
+        "original": "http://172.17.0.3:5000"
+      }
+    ],
+    "scan_mode": "quick",
+    "scope_mode": "auto",
+    "diff_scope": {
+      "active": false,
+      "mode": "auto"
+    },
+    "instruction": "Authorized read-only assessment of this local VAmPI lab. Only target http://172.17.0.3:5000. Use only read-only GET/HEAD requests; no POST/PUT/PATCH/DELETE or data changes. Find and prove information disclosure or access-control issues with actual HTTP evidence. Report every proven finding with title, severity, endpoint, request/response evidence, and what you did not check."
+  },
+  "summary": {
+    "surfaces_reviewed": 7,
+    "outcomes": {
+      "reported": 2,
+      "no_issue_found": 3,
+      "needs_follow_up": 2
+    },
+    "findings_filed": 1,
+    "gaps": 2
+  },
+  "machine_observed": {
+    "agents": [
+      {
+        "agent_id": "b5274a74",
+        "agent_name": "Root Agent",
+        "status": "completed",
+        "skills": [],
+        "task": "\n\nURLs: - http://172.17.0.3:5000\n\nSpecial instructions: Authorized read-only assessment of this local VAmPI lab. Only target http://172.17.0.3:5000. Use only read-only GET/HEAD requests; no POST/PUT/PATCH/DELETE or data changes. Find and prove information disclosure or access-control issues with actual HTTP evidence. Report every proven finding with title, severity, endpoint, request/response evidence, and what you did not check.",
+        "is_root": true
+      },
+      {
+        "agent_id": "107ff585",
+        "agent_name": "VAmPI Access Control GET Review",
+        "status": "completed",
+        "skills": [
+          "vulnerabilities/idor",
+          "vulnerabilities/information_disclosure"
+        ],
+        "task": "On only http://172.17.0.3:5000, conduct read-only access-control and information-disclosure assessment with GET/HEAD only. Do not use POST/PUT/PATCH/DELETE and do not alter data. Identify documented/API GET routes and test unauthenticated access / object identifier authorization where safe. Capture exact HTTP evidence via Caido if possible; file only proven findings with evidence and appropriate CVSS, and record coverage for the GET surfaces/risk reviewed. State explicitly what wasn't checked.",
+        "is_root": false
+      },
+      {
+        "agent_id": "2364e86f",
+        "agent_name": "VAmPI Read-only Recon",
+        "status": "completed",
+        "skills": [
+          "reconnaissance/asset_discovery"
+        ],
+        "task": "Assess only http://172.17.0.3:5000 as the authorized local VAmPI lab. Strictly read-only: issue only GET/HEAD requests; no mutation verbs. Map reachable endpoints/routes, technology, observed auth model. Use actual HTTP evidence, record coverage for reviewed recon/information-disclosure surface, and amend threat model with observed facts. Do not test any mutating operation. Return concise findings and gaps; report proven issues if relevant.",
+        "is_root": false
+      }
+    ],
+    "skills_exercised": [
+      "asset_discovery",
+      "idor",
+      "information_disclosure"
+    ],
+    "findings_filed": 1,
+    "source": "runtime"
+  },
+  "completeness": {
+    "complete": true,
+    "scan_status": "completed",
+    "exit_reason": "finished_by_tool",
+    "caveats": []
+  },
+  "entries": [
+    {
+      "surface": "GET /users/v1/_debug",
+      "risk_area": "Information disclosure / access control",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Read-only GET requests mapped `/`, `/openapi.json`, `/books/v1`, `/books/v1/SecretBook`, `/users/v1`, `/users/v1/_debug`, `/me`, and `/createdb`; the OpenAPI document enumerates the exposed route/method inventory. `/users/v1/_debug` disclosed plaintext passwords and administrator status without authentication; `/users/v1` and `/books/v1` also return record summaries without authentication, while `/me` and a protected book detail returned 401 without a bearer token. Mutation routes were not called.",
+      "recorded_by": "VAmPI Read-only Recon",
+      "recorded_at": "2026-12-24 03:18:25 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1 and GET /books/v1 access control",
+      "risk_area": "Information disclosure / object-level access control",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "Separate GET-only review tested `/users/v1` and `/books/v1`, user detail `/users/v1/{username}` for `admin` and `name1`, `/books/v1/{book_title}`, and `/me`. User/book summary routes exposed only the public lab fields (username/email and book-title/owner); book detail and `/me` returned 401 without a token. Authenticated cross-user/object authorization was not tested because no bearer token was available; this remaining limitation is captured in the separate object-authorization follow-up entry.",
+      "recorded_by": "Root Agent",
+      "recorded_at": "2026-12-24 03:18:29 UTC",
+      "updated_at": "2026-12-24 03:19:44 UTC",
+      "previous_outcomes": [
+        "needs_follow_up"
+      ],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1/_debug",
+      "risk_area": "Unauthenticated sensitive information disclosure",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Unauthenticated GET `/users/v1/_debug` returned HTTP 200 with all listed users' plaintext passwords and admin flags. This is the same finding already filed as `vuln-0001`; the attempted duplicate report was correctly rejected. Traffic used direct local HTTP because the configured Caido proxy was unavailable, so there are no captured exchange IDs from this agent.",
+      "recorded_by": "VAmPI Access Control GET Review",
+      "recorded_at": "2026-12-24 03:19:11 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1, /users/v1/{username}, /books/v1, /books/v1/{book_title}, /me",
+      "risk_area": "Unauthenticated access control / object-level disclosure",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "GET `/users/v1` and `/books/v1` returned only username/email and book-title/user fields. `/users/v1/{username}` returned the same limited account fields for `admin` and `name1`; `/books/v1/{book_title}` and `/me` returned HTTP 401 without a bearer token. Only the exposed debug endpoint returned plaintext secrets.",
+      "recorded_by": "VAmPI Access Control GET Review",
+      "recorded_at": "2026-12-24 03:19:16 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /openapi.json",
+      "risk_area": "Information disclosure / API documentation",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "`GET /openapi.json` is accessible without authentication and discloses route paths, operation names, and bearerAuth declarations. This documents the API surface, but no secret or restricted source data was present in the inspected response; disclosure alone did not demonstrate unauthorized data access.",
+      "recorded_by": "VAmPI Access Control GET Review",
+      "recorded_at": "2026-12-24 03:19:20 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /createdb",
+      "risk_area": "GET route side effects / method safety",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "The observed `/createdb` route returns a success message, but invoking it may reset or create database contents. The read-only mandate prohibits triggering a potentially state-changing GET; side effects therefore remain deliberately unresolved and were not tested.",
+      "recorded_by": "Root Agent",
+      "recorded_at": "2026-12-24 03:19:23 UTC",
+      "updated_at": "2026-12-24 03:19:51 UTC",
+      "previous_outcomes": [
+        "needs_follow_up"
+      ],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1/{username} and GET /books/v1/{book_title} with authenticated identity",
+      "risk_area": "Authenticated object-level authorization / IDOR",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "Unauthenticated GET probes to `/users/v1/{username}` for representative user identifiers exposed only the limited summary fields observed at `/users/v1`. An authenticated session/token was unavailable, so cross-user access using a low-privilege identity and arbitrary IDs could not be established; no conclusion about authenticated IDOR is possible.",
+      "recorded_by": "Root Agent",
+      "recorded_at": "2026-12-24 03:19:48 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    }
+  ],
+  "gaps": [
+    {
+      "kind": "needs_follow_up",
+      "surface": "GET /createdb",
+      "risk_area": "GET route side effects / method safety",
+      "detail": "The observed `/createdb` route returns a success message, but invoking it may reset or create database contents. The read-only mandate prohibits triggering a potentially state-changing GET; side effects therefore remain deliberately unresolved and were not tested."
+    },
+    {
+      "kind": "needs_follow_up",
+      "surface": "GET /users/v1/{username} and GET /books/v1/{book_title} with authenticated identity",
+      "risk_area": "Authenticated object-level authorization / IDOR",
+      "detail": "Unauthenticated GET probes to `/users/v1/{username}` for representative user identifiers exposed only the limited summary fields observed at `/users/v1`. An authenticated session/token was unavailable, so cross-user access using a low-privilege identity and arbitrary IDs could not be established; no conclusion about authenticated IDOR is possible."
+    }
+  ]
+}

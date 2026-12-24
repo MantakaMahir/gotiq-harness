@@ -173,8 +173,8 @@ range, the end-to-end scan test and the doctor git-ignore check. Still open:
 - Evaluation harness: local lab plus public vulnerable apps or CTF-style
   targets, scoring recall, false-positive rate, proof rate and effort per run.
   Publish the task set, model settings and raw runs. **Shipped in 0.4.0** (see
-  `evals/` and docs/EVALUATION.md); retest-correctness scoring and more targets
-  remain.
+  `evals/` and docs/EVALUATION.md; first benchmark in docs/BENCHMARK.md).
+  Retest-correctness scoring and more targets remain.
 - Plugin API for host-provided tools with the same scope, approval and logging
   rules as `http_request`.
 - Stream and step-limit control for subagents, plus optional child write access

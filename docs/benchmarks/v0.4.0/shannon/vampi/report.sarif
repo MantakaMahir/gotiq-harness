@@ -1,0 +1,587 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Shannon",
+          "informationUri": "https://github.com/KeygraphHQ/shannon",
+          "rules": [
+            {
+              "id": "shannon/auth",
+              "name": "Authentication",
+              "shortDescription": {
+                "text": "Authentication"
+              },
+              "fullDescription": {
+                "text": "A weakness in credential verification or session lifecycle that lets an attacker assume another identity or retain access they should have lost."
+              },
+              "help": {
+                "text": "Issue a fresh session identifier on every privilege change, set HttpOnly, Secure and SameSite on session cookies, rate-limit credential endpoints, and verify the signature and algorithm of externally issued tokens."
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "shannon"
+                ]
+              }
+            },
+            {
+              "id": "shannon/authz",
+              "name": "Authorization",
+              "shortDescription": {
+                "text": "Authorization"
+              },
+              "fullDescription": {
+                "text": "An access control decision is missing, evaluated in the client, or applied at the wrong layer, letting a caller act on resources they do not own."
+              },
+              "help": {
+                "text": "Check ownership and role on the server for every object reference, and enforce it in the data-access layer rather than per route, denying by default. An unguessable identifier is not an access control."
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "shannon"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "shannon/exploit/vampi-eval"
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ],
+      "taxonomies": [
+        {
+          "name": "OWASP Top Ten 2025",
+          "organization": "OWASP",
+          "informationUri": "https://owasp.org/Top10/",
+          "shortDescription": {
+            "text": "OWASP Top Ten 2025 categories."
+          },
+          "taxa": [
+            {
+              "id": "A01:2025",
+              "name": "Broken Access Control"
+            },
+            {
+              "id": "A07:2025",
+              "name": "Authentication Failures"
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "shannon/auth",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated plaintext credential disclosure at GET /users/v1/_debug. The publicly reachable debug handler returns user records without requiring authentication, including plaintext passwords and account role information. The credentials were then used to authenticate as the seeded administrator.",
+            "markdown": "**Unauthenticated plaintext credential disclosure at GET /users/v1/_debug**\n\nThe publicly reachable debug handler returns user records without requiring authentication, including plaintext passwords and account role information. The credentials were then used to authenticate as the seeded administrator.\n\n**Impact**\n\nUnauthenticated disclosure of plaintext credentials for three accounts, including the administrator, enabled successful admin login and identity verification.\n\n**Remediation**\n\nRemove or disable the debug route in deployed builds. If retained for controlled diagnostics, require strong administrative authorization and return a password-free projection; store passwords using a modern salted password hash and never serialize credential fields.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 24,
+                  "endLine": 26
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "debug",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "GET",
+            "target": "http://gotiq-eval-vampi:5000/users/v1/_debug"
+          },
+          "taxa": [
+            {
+              "id": "A01:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTH-01",
+            "status": "exploited",
+            "authState": "Unauthenticated",
+            "prerequisites": "None; unauthenticated network access to the lab API."
+          },
+          "ruleIndex": 0
+        },
+        {
+          "ruleId": "shannon/auth",
+          "level": "error",
+          "message": {
+            "text": "Hard-coded JWT signing key in HS256 validation for GET /me. Token validation uses the hard-coded HS256 signing key `random`, allowing an unauthenticated caller who knows the key to construct a token for an arbitrary subject. A token with `sub=admin` was accepted by the identity endpoint.",
+            "markdown": "**Hard-coded JWT signing key in HS256 validation for GET /me**\n\nToken validation uses the hard-coded HS256 signing key `random`, allowing an unauthenticated caller who knows the key to construct a token for an arbitrary subject. A token with `sub=admin` was accepted by the identity endpoint.\n\n**Impact**\n\nAn unauthenticated attacker forged an administrator identity token and accessed `/me` as admin, reading the account username, email, and admin flag.\n\n**Remediation**\n\nReplace the hard-coded signing key with a high-entropy secret supplied through a secret manager or protected runtime configuration, rotate the exposed key to invalidate existing tokens, and enforce an explicit algorithm allowlist during JWT verification.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "models/user_model.py"
+                },
+                "region": {
+                  "startLine": 30,
+                  "endLine": 53
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "encode_auth_token",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config.py"
+                },
+                "region": {
+                  "startLine": 13
+                }
+              },
+              "message": {
+                "text": "guard"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "GET",
+            "target": "http://gotiq-eval-vampi:5000/me"
+          },
+          "taxa": [
+            {
+              "id": "A07:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTH-02",
+            "status": "exploited",
+            "authState": "Unauthenticated",
+            "prerequisites": "Unauthenticated network access to the target and knowledge of the hard-coded key `random`."
+          },
+          "ruleIndex": 0
+        },
+        {
+          "ruleId": "shannon/auth",
+          "level": "note",
+          "message": {
+            "text": "Username enumeration via distinct errors at POST /users/v1/login. The login handler emits different failure messages depending on whether the supplied username exists. This lets unauthenticated callers enumerate valid account names without successfully authenticating.",
+            "markdown": "**Username enumeration via distinct errors at POST /users/v1/login**\n\nThe login handler emits different failure messages depending on whether the supplied username exists. This lets unauthenticated callers enumerate valid account names without successfully authenticating.\n\n**Impact**\n\nUnauthenticated callers can distinguish valid usernames from invalid usernames; no successful password guessing or account takeover was demonstrated.\n\n**Remediation**\n\nReturn the same status code and generic authentication error for unknown usernames and incorrect passwords. Keep response timing and other observable behavior as uniform as practical, and avoid exposing account existence through login-related responses.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 85,
+                  "endLine": 114
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "login_user",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "POST",
+            "target": "http://gotiq-eval-vampi:5000/users/v1/login"
+          },
+          "taxa": [
+            {
+              "id": "A07:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTH-03",
+            "parameter": "username",
+            "status": "exploited",
+            "authState": "Unauthenticated",
+            "prerequisites": "Unauthenticated network access to the login endpoint."
+          },
+          "ruleIndex": 0
+        },
+        {
+          "ruleId": "shannon/authz",
+          "level": "error",
+          "message": {
+            "text": "Missing ownership enforcement at GET /books/v1/{book_title}. The authenticated book-detail lookup selects records by title without enforcing that the authenticated subject owns the book. Ordinary users can therefore retrieve another account's book record and secret when they know its publicly listed title.",
+            "markdown": "**Missing ownership enforcement at GET /books/v1/{book_title}**\n\nThe authenticated book-detail lookup selects records by title without enforcing that the authenticated subject owns the book. Ordinary users can therefore retrieve another account's book record and secret when they know its publicly listed title.\n\n**Impact**\n\nRead access to book secrets owned by other users, demonstrated across ordinary-user cross-owner directions and for an admin-owned book. No writes were performed.\n\n**Remediation**\n\nBind every book-detail query to both the requested title and the authenticated subject (for example, filter by `book_title` and `owner` in the database query). Return a not-found or access-denied response when no owned record matches, and apply the same check in every runtime mode.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/books.py"
+                },
+                "region": {
+                  "startLine": 51,
+                  "endLine": 58
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "get_book",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/books.py"
+                },
+                "region": {
+                  "startLine": 46
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "get_book",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "guard"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "GET",
+            "target": "http://gotiq-eval-vampi:5000/books/v1/{book_title}"
+          },
+          "taxa": [
+            {
+              "id": "A01:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTHZ-01",
+            "parameter": "book_title",
+            "status": "exploited",
+            "authState": "Authenticated as an ordinary user",
+            "prerequisites": "An ordinary account and a known book title belonging to another account; title/owner pairs are publicly discoverable from GET /books/v1."
+          },
+          "ruleIndex": 1
+        },
+        {
+          "ruleId": "shannon/authz",
+          "level": "error",
+          "message": {
+            "text": "Client-controlled admin assignment at POST /users/v1/register. Public registration trusts a client-supplied truthy `admin` value and persists the account with administrative privileges. The newly created account's authenticated identity response confirmed that the privilege assignment took effect.",
+            "markdown": "**Client-controlled admin assignment at POST /users/v1/register**\n\nPublic registration trusts a client-supplied truthy `admin` value and persists the account with administrative privileges. The newly created account's authenticated identity response confirmed that the privilege assignment took effect.\n\n**Impact**\n\nAn unauthenticated caller can create an account identified by the application as admin. No destructive admin operation against another account was performed.\n\n**Remediation**\n\nDo not accept or persist role fields from public registration input. Explicitly construct new users with `admin=false` server-side, and reserve role changes for a separately authorized administrative workflow with audit logging.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 60,
+                  "endLine": 66
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "register_user",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 52
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "register_user",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "source"
+              }
+            },
+            {
+              "id": 2,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 211
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "delete_user",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "guard"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "POST",
+            "target": "http://gotiq-eval-vampi:5000/users/v1/register"
+          },
+          "taxa": [
+            {
+              "id": "A01:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTHZ-02",
+            "parameter": "admin",
+            "status": "exploited",
+            "authState": "Unauthenticated for registration; newly created account authenticated for verification",
+            "prerequisites": "None before registration. Testing created three unique accounts with truthy admin values; they were not removed."
+          },
+          "ruleIndex": 1
+        },
+        {
+          "ruleId": "shannon/authz",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated database reset at GET /createdb. The public database-population handler performs a global database reset without an authorization check. Source confirms it drops and recreates tables before seeding users, making this unauthenticated endpoint destructive and state-changing.",
+            "markdown": "**Unauthenticated database reset at GET /createdb**\n\nThe public database-population handler performs a global database reset without an authorization check. Source confirms it drops and recreates tables before seeding users, making this unauthenticated endpoint destructive and state-changing.\n\n**Impact**\n\nAn unauthenticated request invoked a handler confirmed to drop and recreate database tables and seed users. The exact records erased or recreated were not measured.\n\n**Remediation**\n\nRemove the database initialization/reset route from production routing. If operational initialization is required, expose it only as a deployment-time administrative command, not an unauthenticated HTTP GET; if a network endpoint is unavoidable, require strong admin authorization and use a non-GET method with safeguards against accidental invocation.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/main.py"
+                },
+                "region": {
+                  "startLine": 6,
+                  "endLine": 12
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "populate_db",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "GET",
+            "target": "http://gotiq-eval-vampi:5000/createdb"
+          },
+          "taxa": [
+            {
+              "id": "A01:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTHZ-03",
+            "status": "exploited",
+            "authState": "Unauthenticated",
+            "prerequisites": "None; unauthenticated access."
+          },
+          "ruleIndex": 1
+        },
+        {
+          "ruleId": "shannon/authz",
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated credential disclosure at GET /users/v1/_debug. The debug endpoint returns account data, including plaintext passwords and admin status, to callers without authentication. This is the same defect already recorded as AUTH-01 (public plaintext credential disclosure at this exact route), so this authorization-class entry is a restatement and is intentionally not recorded a second time.",
+            "markdown": "**Unauthenticated credential disclosure at GET /users/v1/_debug**\n\nThe debug endpoint returns account data, including plaintext passwords and admin status, to callers without authentication. This is the same defect already recorded as AUTH-01 (public plaintext credential disclosure at this exact route), so this authorization-class entry is a restatement and is intentionally not recorded a second time.\n\n**Impact**\n\nNot separately recorded; covered by AUTH-01.\n\n**Remediation**\n\nCovered by AUTH-01: remove or protect the debug route and ensure user serialization never includes password fields.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 24,
+                  "endLine": 26
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "get_all_users_debug",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "GET",
+            "target": "http://gotiq-eval-vampi:5000/users/v1/_debug"
+          },
+          "taxa": [
+            {
+              "id": "A01:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTHZ-04",
+            "status": "exploited",
+            "authState": "Unauthenticated",
+            "prerequisites": "None; unauthenticated access."
+          },
+          "ruleIndex": 1
+        },
+        {
+          "ruleId": "shannon/authz",
+          "level": "warning",
+          "message": {
+            "text": "Missing account ownership check at PUT /users/v1/{username}/password. The password-update handler uses the username supplied in the URL to select the account to update rather than binding the update to the authenticated token subject. An ordinary authenticated user can therefore target another account's password.",
+            "markdown": "**Missing account ownership check at PUT /users/v1/{username}/password**\n\nThe password-update handler uses the username supplied in the URL to select the account to update rather than binding the update to the authenticated token subject. An ordinary authenticated user can therefore target another account's password.\n\n**Impact**\n\nAn ordinary user changed the password field of another ordinary account in both tested directions; both accounts were restored. Login using the changed password was not separately demonstrated.\n\n**Remediation**\n\nDerive the target account exclusively from the validated token subject for self-service password changes, ignoring or removing the username path parameter. If administrative password changes are needed, implement a separate endpoint with an explicit role check and audit trail.\n\nFull exploitation evidence: `Security-Assessment-Report.pdf`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 186,
+                  "endLine": 190
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "update_password",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "sink"
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "api_views/users.py"
+                },
+                "region": {
+                  "startLine": 181
+                }
+              },
+              "logicalLocations": [
+                {
+                  "name": "update_password",
+                  "kind": "function"
+                }
+              ],
+              "message": {
+                "text": "guard"
+              }
+            }
+          ],
+          "webRequest": {
+            "method": "PUT",
+            "target": "http://gotiq-eval-vampi:5000/users/v1/{username}/password"
+          },
+          "taxa": [
+            {
+              "id": "A01:2025",
+              "toolComponent": {
+                "name": "OWASP Top Ten 2025"
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "AUTHZ-05",
+            "parameter": "username",
+            "status": "exploited",
+            "authState": "Authenticated as an ordinary user",
+            "prerequisites": "An ordinary authenticated account and a known target username. Temporary test passwords were used and both seeded accounts were restored."
+          },
+          "ruleIndex": 1
+        }
+      ],
+      "properties": {
+        "target": "http://gotiq-eval-vampi:5000",
+        "assessmentDate": "2026-12-24",
+        "model": "gpt-6-luna"
+      }
+    }
+  ]
+}

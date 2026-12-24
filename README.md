@@ -201,6 +201,7 @@ Gotiq is a workflow harness with an optional Docker sandbox for its own loop. It
 - [docs/STAGES.md](docs/STAGES.md): field reference, retest truth table and examples.
 - [docs/LIVE_SCAN_RUNBOOK.md](docs/LIVE_SCAN_RUNBOOK.md): checklist for running a scan against a live target.
 - [docs/EVALUATION.md](docs/EVALUATION.md): the evaluation harness, its targets, oracles and scoring.
+- [docs/BENCHMARK.md](docs/BENCHMARK.md): the 0.4.0 benchmark against similar tools on local labs.
 - [CONTRIBUTING.md](CONTRIBUTING.md): dev setup and how to add a gate.
 - [SECURITY.md](SECURITY.md): reporting a problem in Gotiq itself.
 
