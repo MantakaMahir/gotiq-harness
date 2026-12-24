@@ -56,6 +56,10 @@ description: "Load when closing a lead, weighing evidence against a finding, or 
 - `medium`: real harm with a clear limit. It needs user action, a less common setting or a higher role, or it affects only a small amount of data.
 - `low`: small effect or a hard set of conditions. Examples: internal paths in errors, or a weak check with another working control behind it.
 - `info`: a useful fact or hardening note with no shown security effect.
+- Leaked credentials rate as the access you proved with them. Seen but not used is `high`. `critical` needs proof that they give control, with approval to try them.
+- A public list is not a finding by itself. If the proof says no private data was exposed, `high` is wrong: use `low` or `info`, or drop the lead.
+- An internal note, version, path or fake key in debug output is `medium` at most until it gives access to something.
+- Set `severity_reason` for `high` and `critical`: what was proven, and why it is not one level lower.
 - Bug class does not set severity. SQL injection in a rarely used admin tool can rate below an IDOR on customer invoices.
 - Lab or demo data limits real impact. Say so, and describe what the same flaw would mean with real data as a separate statement.
 
