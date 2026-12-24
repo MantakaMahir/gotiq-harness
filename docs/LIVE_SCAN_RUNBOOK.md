@@ -142,9 +142,10 @@ uv run gotiq export --path $eng --out ./report-after-stop.md
 ## 8. Review before anyone else sees it
 
 ```
-uv run gotiq runs   --path $eng
-uv run gotiq status --path $eng
-uv run gotiq case   --path $eng
+uv run gotiq runs    --path $eng
+uv run gotiq status  --path $eng
+uv run gotiq case    --path $eng
+uv run gotiq surface --path $eng
 ```
 
 - **DRAFT banner.** If `report.md` starts with a DRAFT banner, the report gate
@@ -155,6 +156,10 @@ uv run gotiq case   --path $eng
   masks common secret headers, but bodies and custom headers may hold tokens,
   cookies or personal data. Only the case owner marks evidence redacted. Share
   the reviewed report only, not the raw `.gotiq` folder.
+- **Surface coverage.** `gotiq surface` and `coverage.json` list the read-only
+  API endpoints found in API docs, `robots.txt` and sitemaps. Untested endpoints
+  block the report gate. Read every skip reason and confirm it is honest; a
+  tested endpoint is not automatically a safe one.
 - **Coverage honesty.** Keep the "not checked" list from the report. Do not
   upgrade it to a clean bill of health.
 
