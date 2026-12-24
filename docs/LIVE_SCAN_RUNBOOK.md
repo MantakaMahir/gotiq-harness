@@ -12,10 +12,9 @@ commands, files or chat. Never commit `.gotiq/`.
 
 ## 1. Safety first: sandbox egress
 
-In v0.2 and v0.3 the Docker sandbox shell is not limited to recorded scope.
-Shell commands in it can reach other hosts. For a live scan use `--no-sandbox`.
-Then only the scope-checked HTTP tool and the scope-checked browser touch the
-site.
+The Docker sandbox shell is not limited to recorded scope. Shell commands in it
+can reach other hosts. For a live scan use `--no-sandbox`. Then only the
+scope-checked HTTP tool and the scope-checked browser touch the site.
 
 Exact warning, from `gotiq scan --help` and `gotiq run --help`:
 
@@ -158,7 +157,10 @@ uv run gotiq surface --path $eng
   the reviewed report only, not the raw `.gotiq` folder.
 - **Surface coverage.** `gotiq surface` and `coverage.json` list the read-only
   API endpoints found in API docs, `robots.txt` and sitemaps. Untested endpoints
-  block the report gate. Read every skip reason and confirm it is honest; a
+  block the report gate. The scan sweeps them with `surface_sweep` (or
+  `gotiq_surface_sweep` over MCP); replay a request id for any endpoint whose
+  line shows sensitive field names, and confirm each finding has its own
+  hypothesis and proof. Read every skip reason and confirm it is honest; a
   tested endpoint is not automatically a safe one.
 - **Coverage honesty.** Keep the "not checked" list from the report. Do not
   upgrade it to a clean bill of health.

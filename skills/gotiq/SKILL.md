@@ -53,6 +53,7 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 | Compare two recorded requests | `gotiq_http_diff` | - |
 | Show API endpoint coverage | `gotiq_surface` | `gotiq surface` |
 | Import endpoints from doc text you fetched | `gotiq_surface_import` | - |
+| Sweep untested read-only endpoints in one batch | `gotiq_surface_sweep` | - |
 | Mark an endpoint tested after your own request | `gotiq_surface_test` | - |
 | Skip one untested endpoint with a reason | `gotiq_surface_skip` | `gotiq surface --skip EP-1 --reason "..."` |
 | Summarize coverage for the case | `gotiq_coverage` | `gotiq export --format coverage` |
@@ -70,8 +71,9 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
    Every read-only API endpoint discovered from API docs, `robots.txt` or a
-   sitemap must be tested with one `http_request` or skipped with a written
-   reason (`gotiq_surface` shows the list, `gotiq_surface_skip` skips one).
+   sitemap must be tested (one `http_request` each, or one `surface_sweep` /
+   `gotiq_surface_sweep` batch) or skipped with a written reason
+   (`gotiq_surface` shows the list, `gotiq_surface_skip` skips one).
 6. **fix**: proposal and owner. Optional for bounty.
 7. **retest**: run the old proof of concept and the security property check. Optional for bounty.
 8. **retro**: one learning and one reusable pattern, then close.
@@ -181,8 +183,9 @@ The own loop uses the same tools and gates plus:
   listener used by blind SSRF, XSS, XXE and command-injection probes
 - `gotiq_surface`, `gotiq_surface_skip` and `surface_sweep` for the discovered
   read-only endpoint ledger. `surface_sweep` probes every untested read-only
-  endpoint in one compact logged batch and reports status, size and sensitive
-  field names (never values).
+  endpoint in one compact logged batch and reports status, size, content type,
+  record count and sensitive field names (never values). Replay a returned
+  request id to inspect a suspect body.
 - `terminal` and `python_exec` in the Docker sandbox at `/workspace`
 - `browser` for headless Playwright checks with per-request scope blocking
 - `load_skill` for built-in skill packs such as `expert-methodology`, `sql-injection` or `access-control-idor` (29 packs; load only the ones that fit)

@@ -51,8 +51,9 @@ These exist now and are tested. This is the whole list.
 - Run metrics: each run records its duration and is listed by `gotiq runs`.
 - `--header-env` auth headers from environment variables, never written to the
   case, logs or output.
-- Evaluation harness (`evals/`, `gotiq.eval`) and the 0.4.0 benchmark report in
-  `docs/BENCHMARK.md` with raw artifacts.
+- Evaluation harness (`evals/`, `gotiq.eval`) and the benchmark report in
+  `docs/BENCHMARK.md` with the 0.4.0 comparison, later 0.6.x reruns and raw
+  artifacts.
 - API surface coverage ledger from OpenAPI/Swagger, `robots.txt` and sitemaps,
   with a `report.surface` gate that blocks the report until every discovered
   read-only endpoint is tested or skipped with a reason.
@@ -85,7 +86,6 @@ Everything below is direction, not shipped. Do not treat any of it as present.
 - GitHub Action and CI scan: PR summary and SARIF upload, read-only by default.
 - Plugin API for host tools under the same scope, approval, budget and logging
   rules.
-- A fresh model benchmark of 0.5; the pooler returned `503 quota_exhausted`.
 - More labs and retest-correctness scoring in the evaluation harness.
 
 ### v0.6+ "Security engineer workflows" (not built yet)
@@ -131,6 +131,7 @@ numbers from memory.
 | Coverage honesty | Tested categories vs recorded not-tested categories | No hidden gaps |
 | Resume success | Interrupted runs continued to a valid stop without duplicate work | Higher |
 
-The evaluation harness exists since v0.4 and the first controlled comparison is
-published in `docs/BENCHMARK.md`. The other metrics above are still targets, not
+The evaluation harness exists since v0.4, the 0.4.0 comparison is published in
+`docs/BENCHMARK.md`, and later 0.6.x reruns on the same VAmPI lab are recorded
+there with raw artifacts. The other metrics above are still targets, not
 results.

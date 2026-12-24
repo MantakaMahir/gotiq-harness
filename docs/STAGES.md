@@ -299,8 +299,9 @@ The own loop calls the same operations as tools. These differences matter:
   send bounded parameter probes through the same HTTP checks, each with its own
   request id. `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` run a local
   callback listener (loopback by default) for blind probes. `gotiq_surface`
-  shows the API surface ledger and `gotiq_surface_skip` skips one endpoint with
-  a reason.
+  shows the API surface ledger, `surface_sweep` probes the untested read-only
+  endpoints in one compact logged batch, and `gotiq_surface_skip` skips one
+  endpoint with a reason.
 - `terminal` and `python_exec` use the Docker sandbox. The project mounts at
   `/workspace` read-only unless `--workspace-write` is passed. `--no-sandbox`
   disables them.

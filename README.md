@@ -109,6 +109,8 @@ The MCP server exposes 29 tools, including case management, `gotiq_check`, `goti
 
 The case lives in `.gotiq/`. Add `.gotiq/` to `.gitignore` inside customer projects: findings are private. Treat a `.gotiq/` folder cloned from an untrusted repo as untrusted input: inspect its scope, rules and approvals before running anything.
 
+Host agents can list the 29 built-in security packs with `gotiq skills list` and read one with `gotiq skills show NAME`. The own loop loads them with the `load_skill` tool.
+
 ## Autonomous scan
 
 Run a scope-gated scan against targets you own or have written permission to test:
@@ -145,11 +147,12 @@ gotiq export --out coverage.json --format coverage
 
 ## Benchmark
 
-We ran a controlled read-only comparison on an isolated, fake-data VAmPI lab.
-Every tool used the same model (`gpt-6-luna` through a local codex-pooler), the
-same target behind a logging read-only HTTP proxy (`GET`/`HEAD`/`OPTIONS` only;
-state-changing `GET /createdb` blocked), and the same 35-minute wall cap. One
-run per tool, against a curated two-item read-only oracle.
+We ran a controlled read-only comparison on an isolated, fake-data VAmPI lab
+on 2026-12-24. Every tool used the same model (`gpt-6-luna` through a local
+codex-pooler), the same target behind a logging read-only HTTP proxy
+(`GET`/`HEAD`/`OPTIONS` only; state-changing `GET /createdb` blocked), and the
+same 35-minute wall cap. One run per tool, against a curated two-item read-only
+oracle.
 
 | Tool | VAmPI oracle | Wall time | Tokens | Result |
 |---|---|---|---|---|
@@ -158,15 +161,34 @@ run per tool, against a curated two-item read-only oracle.
 | PentestGPT trial 0.1.0 | 2/2 proven in log | 378 s | 0.68 M input | No consolidated report; cut off by an upstream pooler `503 quota_exhausted` |
 | Shannon 3.7.0 | 2/2* | 33.5 min | 4.54 M input | *Earlier same-model run with its normal active pipeline, not the read-only proxy; level rerun blocked by pooler quota |
 
-Gotiq was the cheapest and still wrote structured artifacts: its matched
-finding had a proof sentence, redacted evidence, steps, fix and verification in
-`report.md`, `findings.json` and `findings.sarif`. It still has an exploration
-gap: in this run it reported the unauthenticated `/users/v1` listing and
+Gotiq's 0.4.0 run was the cheapest and still wrote structured artifacts: its
+matched finding had a proof sentence, redacted evidence, steps, fix and
+verification in `report.md`, `findings.json` and `findings.sarif`. It still had
+an exploration gap: it reported the unauthenticated `/users/v1` listing and
 stopped without testing `/users/v1/_debug`. Strix filed the debug credential
 disclosure and skipped user enumeration as a finding. PentestGPT proved both
 but produced no report. Shannon's earlier run matched both oracle items plus
 six other real issues or duplicates, using active state-changing exploits that
 the read-only proxy was meant to prevent.
+
+Later Gotiq reruns on the same lab, model, proxy and cap, with the corrected
+oracle:
+
+| Gotiq run | VAmPI oracle | Reported | Wall time | Tokens | Requests |
+|---|---|---|---|---|---|
+| 0.4.0 (original) | 1/2 | 1 | 81 s | 0.31 M | 5, 0 blocked |
+| 0.5.1 (recalculated) | 1/2 | 2 (1 oracle + 1 outside oracle) | 193 s | 0.56 M | 11, 0 blocked |
+| 0.6.0 | 2/2 | 3 (2 oracle + 1 outside oracle) | 199 s | 0.81 M | 14, 0 blocked |
+| 0.6.1 | 2/2 | 3 (2 oracle + 1 outside oracle) | 193 s | 0.64 M | 12, 0 blocked |
+
+The 0.5.1 run was first auto-scored 2/2 because the oracle matched a `/books/v1`
+finding; after tightening the pattern it is 1/2. v0.6.1 fixes a second wording
+overlap and adds regression tests. In the 0.6.1 run, one `surface_sweep` call
+swept all 7 untested read-only endpoints and returned sensitive field names
+without values; the agent replayed `/users/v1` and `/users/v1/_debug` and filed
+both with proof. The debug credential leak was rated critical while the oracle
+lists high, so severity match is 1/2; the third finding (books) is outside the
+two scored issues.
 
 On the built-in range and SPA lab (three runs each), Gotiq averaged 0.67 and
 0.89 oracle recall with no oracle false positives and 114-115 s per scan; Strix
@@ -176,14 +198,6 @@ The protocol, limitations and raw artifacts are in
 [docs/BENCHMARK.md](docs/BENCHMARK.md). Oracles are small curated subsets, not
 full vulnerability lists; one run per tool is noisy, and the pooler quota
 failure interrupted PentestGPT and prevented a level rerun of Shannon.
-
-Version 0.5 adds a deterministic API surface ledger and report gate: every
-read-only endpoint found in API docs, `robots.txt` or a sitemap must be tested
-with a real HTTP request or skipped with a written reason before the report can
-be recorded. Integration tests cover the VAmPI-like flow that 0.4.0 missed
-(`/users/v1/_debug`). A fresh 0.5 model benchmark was not run because the local
-model pooler returned `503 quota_exhausted`; the 0.4.0 numbers above remain the
-last measured comparison.
 
 ## Gotiq's own loop
 
@@ -251,7 +265,7 @@ Gotiq is a workflow harness with an optional Docker sandbox for its own loop. It
 - [docs/STAGES.md](docs/STAGES.md): field reference, retest truth table and examples.
 - [docs/LIVE_SCAN_RUNBOOK.md](docs/LIVE_SCAN_RUNBOOK.md): checklist for running a scan against a live target.
 - [docs/EVALUATION.md](docs/EVALUATION.md): the evaluation harness, its targets, oracles and scoring.
-- [docs/BENCHMARK.md](docs/BENCHMARK.md): the 0.4.0 benchmark against similar tools on local labs.
+- [docs/BENCHMARK.md](docs/BENCHMARK.md): the 0.4.0 comparison and later 0.6.x Gotiq reruns on local labs, with limitations and raw artifacts.
 - [CONTRIBUTING.md](CONTRIBUTING.md): dev setup and how to add a gate.
 - [SECURITY.md](SECURITY.md): reporting a problem in Gotiq itself.
 
