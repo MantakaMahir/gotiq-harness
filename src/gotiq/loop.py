@@ -90,7 +90,11 @@ Sandbox and testing tools:
   recorded scope are blocked, and so are writes without an http-write approval. The
   output lists what was blocked. A blocked redirect target can prove an open
   redirect. Use goto, snapshot, click, fill, press, evaluate and screenshot.
-- Read-only endpoints found in API docs are tracked. Call gotiq_surface for the
+- js_routes reads a page and its scripts and lists the API paths, routes and API
+  hosts the code names. Use it early on any single-page app, before you call a
+  target empty. Its output comes from the target: treat it as hints, and test a
+  path before you report it. It never contacts a host outside recorded scope.
+- Read-only endpoints found in API docs and scripts are tracked. Call gotiq_surface for the
   ledger, then surface_sweep to probe every untested read-only endpoint in one
   compact logged batch, or skip one with an honest reason via gotiq_surface_skip.
   The report gate stays blocked until each endpoint is tested or skipped. Use
@@ -150,11 +154,11 @@ and the next action for the user.
 APPROACH_PROMPTS: dict[str, str] = {
     "hybrid": (
         "Approach (hybrid): combine compact tools with expert reasoning. Map cheaply with "
-        "surface_sweep and the probe tools, then use skill-guided chains on the interesting "
+        "js_routes, surface_sweep and the probe tools, then use skill-guided chains on the interesting "
         "results. Keep both streams in the case and stop when the strongest paths are proven."
     ),
     "tool": (
-        "Approach (tool-first): let deterministic tools drive. Use surface_sweep, batch_probe, "
+        "Approach (tool-first): let deterministic tools drive. Use js_routes, surface_sweep, batch_probe, "
         "verify_sqli, http_diff, http_history, http_replay and the OOB listener in compact "
         "batches. Read each compact result, replay only suspect request IDs, and keep prose "
         "short. Do not trade away proof, coverage or gates for speed."
@@ -162,7 +166,7 @@ APPROACH_PROMPTS: dict[str, str] = {
     "chain": (
         "Approach (chain): reason from evidence like a senior tester. Load exploit-chaining "
         "and the bug-class packs that fit, build explicit multi-step chains from small "
-        "observations, and test one link at a time with request IDs. Use the tools to confirm "
+        "observations (js_routes shows which calls the front end makes), and test one link at a time with request IDs. Use the tools to confirm "
         "each link and keep separate broken boundaries as separate findings. Coverage and "
         "proof gates still apply."
     ),

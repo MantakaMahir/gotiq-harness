@@ -19,6 +19,7 @@ description: "Load when mapping a new web or API target, a single-page app, or b
 
 ## Script and SPA mapping
 - For an HTML shell, fetch the script and asset URLs it references with `http_request` and read them for API bases, fetch or axios calls, route tables, feature flags and hidden endpoints.
+- Run `js_routes` (MCP: `gotiq_js_routes`) on a single-page app before reading bundles by hand. It lists API paths, routes, other API hosts and source maps.
 - Try `.map` next to a `.js` bundle for a source map. Source maps can expose routes, internal hosts and comments.
 - Use the scope-checked browser to load client-side routes, inspect the rendered DOM and network calls, and read local storage keys without exporting secrets.
 - Do not follow third-party analytics or external scripts into out-of-scope hosts. Read them only from the target origin.

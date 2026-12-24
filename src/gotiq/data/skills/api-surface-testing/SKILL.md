@@ -14,7 +14,7 @@ description: "Load when an API has many endpoints and you need a full inventory,
 
 ## Understand the surface
 - Read the spec first: OpenAPI or Swagger JSON, Postman collections, GraphQL schema or introspection.
-- Read JS bundles for paths, base URLs and route names the spec leaves out. Compare the two lists.
+- Read JS bundles (`js_routes` does this in one call) for paths, base URLs and route names the spec leaves out. Compare the two lists.
 - Write one entry per method and path. `GET /orders/{id}` and `DELETE /orders/{id}` are two entries.
 - For GraphQL, list each query and mutation as its own entry. They share one URL but not one permission check.
 - Note for each entry: parameters, body fields, expected role, and whether it reads or changes state.

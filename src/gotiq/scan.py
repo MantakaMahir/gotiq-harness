@@ -293,11 +293,11 @@ def build_scan_plan(
 
 APPROACH_TASK_LINES: dict[str, str] = {
     "hybrid": (
-        "Approach: hybrid. Use compact tools to map cheaply, then apply expert reasoning and "
+        "Approach: hybrid. Use compact tools such as js_routes and surface_sweep to map cheaply, then apply expert reasoning and "
         "chaining to the interesting results. Keep both streams in the case."
     ),
     "tool": (
-        "Approach: tool-first. Let the deterministic tools drive: surface_sweep, batch_probe, "
+        "Approach: tool-first. Let the deterministic tools drive: js_routes, surface_sweep, batch_probe, "
         "verify_sqli, http_diff, http_replay, http_history and the OOB listener in compact "
         "batches. Replay only the request IDs whose compact result suggests sensitive data or "
         "unusual behavior, and keep reasoning concise. Proof, coverage and gates still apply."
@@ -305,7 +305,8 @@ APPROACH_TASK_LINES: dict[str, str] = {
     "chain": (
         "Approach: prompt-chaining. Reason from evidence like a senior tester: load "
         "exploit-chaining and the bug-class packs that fit, build explicit multi-step chains "
-        "from small observations, and test one link at a time with request IDs. Use the tools "
+        "from small observations (js_routes shows which calls the front end makes), and test "
+        "one link at a time with request IDs. Use the tools "
         "to confirm each link. Keep each broken boundary as its own finding. Proof, coverage "
         "and gates still apply."
     ),
