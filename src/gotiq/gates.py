@@ -15,12 +15,14 @@ from typing import Any
 from gotiq.errors import HarnessError
 from gotiq.playbook import stage_by_id
 from gotiq.secretscan import find_secret_patterns
+from gotiq.surface import label, ledger, untested
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 RISKS = ("read_only", "active", "write")
 HYPOTHESIS_STATUSES = ("open", "proven", "not_reproduced", "inconclusive", "dropped")
 TERMINAL_HYPOTHESIS_STATUSES = ("proven", "not_reproduced", "inconclusive", "dropped")
 RETEST_OUTCOMES = ("reproduced", "partially_reproduced", "not_reproduced", "inconclusive")
+MAX_LISTED_ENDPOINTS = 12
 
 
 @dataclass
@@ -485,13 +487,43 @@ def report_private(case: dict[str, Any]) -> CheckResult:
     )
 
 
+def report_surface(case: dict[str, Any]) -> CheckResult:
+    remaining = untested(case)
+    if not remaining:
+        total = len(ledger(case))
+        return CheckResult(
+            "report.surface",
+            True,
+            f"All {total} discovered read-only endpoint(s) are tested or skipped."
+            if total
+            else "No API endpoints were discovered from API docs.",
+        )
+    listed = ", ".join(label(ep) for ep in remaining[:MAX_LISTED_ENDPOINTS])
+    extra = len(remaining) - MAX_LISTED_ENDPOINTS
+    more = f", ... and {extra} more" if extra > 0 else ""
+    return CheckResult(
+        "report.surface",
+        False,
+        f"{len(remaining)} read-only endpoint(s) from the API docs are untested: {listed}{more}. "
+        "Probe each with a read-only http_request (gotiq_surface shows the list; use a benign "
+        "concrete segment in place of {...}), or skip it with a reason via gotiq_surface_skip.",
+    )
+
+
 def report_recorded(case: dict[str, Any]) -> bool:
     """True once a report is fully recorded: the fields, a proven hypothesis with
-    linked redacted evidence, and report.private. Stage-independent, so it is the
-    signal for stopping an autonomous scan once the report gate passes."""
+    linked redacted evidence, report.private, and every discovered endpoint tested or
+    skipped. Stage-independent, so it is the signal for stopping an autonomous scan
+    once the report gate passes."""
     return all(
         check(case).ok
-        for check in (report_fields, report_hypothesis, report_evidence, report_private)
+        for check in (
+            report_fields,
+            report_hypothesis,
+            report_evidence,
+            report_private,
+            report_surface,
+        )
     )
 
 
@@ -652,6 +684,7 @@ CHECKERS: dict[str, Callable[[dict[str, Any]], CheckResult]] = {
     "report.hypothesis": report_hypothesis,
     "report.evidence": report_evidence,
     "report.private": report_private,
+    "report.surface": report_surface,
     "fix.proposal": fix_proposal,
     "fix.approval": fix_approval,
     "retest.fields": retest_fields,

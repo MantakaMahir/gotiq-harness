@@ -1306,7 +1306,7 @@ def test_export_formats_json_csv_sarif(tmp_path, capsys):
     assert sarif["version"] == "2.1.0"
     driver = sarif["runs"][0]["tool"]["driver"]
     assert driver["name"] == "Gotiq"
-    assert driver["version"] == __version__ == "0.4.0"
+    assert driver["version"] == __version__ == "0.5.0"
     assert driver["informationUri"] == "https://github.com/MantakaMahir/gotiq-harness"
     assert [rule["id"] for rule in driver["rules"]] == [
         "broken access control",

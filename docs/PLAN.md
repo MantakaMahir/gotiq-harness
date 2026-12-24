@@ -1,11 +1,12 @@
 # Product plan
 
-Status: v0.3.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
+Status: v0.5.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan, Docker sandbox, optional browser,
 built-in skill packs, read-only subagents, one-command setup, an offline doctor
 check, run metrics, context compaction, resume, request pacing, a local
-vulnerable range, reports and tests are in this repo. See [VISION.md](VISION.md)
-for direction.
+vulnerable range, evaluation harness, the API surface coverage ledger, probe and
+traffic diff tools, an out-of-band callback listener, coverage exports and tests
+are in this repo. See [VISION.md](VISION.md) for direction.
 
 ## Problem
 
@@ -55,7 +56,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 ## What v0.1 shipped
 
 - Pure-stdlib Python package `gotiq` with a `gotiq` CLI.
-- 8-stage playbook with 26 gate checks in code, two tracks, two modes.
+- 8-stage playbook with 27 gate checks in code, two tracks, two modes.
 - Private case store under `.gotiq/` with atomic writes, cross-thread and
   cross-process edit locks, audit trail, symlink and junction refusal, corrupt
   case skipping and reserved harness fields.
@@ -144,6 +145,54 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Docs refresh:** README, this plan and `AGENTS.md` brought up to v0.3.
 - 328 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
 
+## What v0.4 shipped
+
+- **Header injection from env:** `gotiq scan --header-env HEADER=ENV_VAR`
+  attaches an auth header to in-scope requests without writing its value to the
+  case, logs or output.
+- **Richer findings:** optional `report.coverage` (rendered as "Coverage and
+  limits"), per-hypothesis `steps`, `fix` and `verification`, and read-only SSRF
+  lead guidance.
+- **Evaluation harness and benchmark:** `evals/` with curated oracles for the
+  local range, SPA lab, VAmPI and Juice Shop, `docs/EVALUATION.md`, and the
+  0.4.0 benchmark in `docs/BENCHMARK.md` with raw artifacts.
+- **Scan and README polish:** the read-only VAmPI run exposed the
+  `/users/v1/_debug` exploration gap that 0.5 closes.
+
+## What v0.5 adds
+
+- **API surface coverage ledger:** `surface.py` parses OpenAPI 3 and Swagger 2
+  JSON, `robots.txt` Allow/Disallow literal prefixes and same-origin sitemap
+  `<loc>` URLs. Read-only endpoints are stored in the case under
+  `surface.endpoints` with `EP-n` ids, matched against real requests (exact path
+  or template) and marked tested only by a completed HTTP response (a failed
+  connection does not count). Obviously state-changing path segments such as
+  `createdb` are skipped automatically with a reason. The new `report.surface`
+  gate blocks the report and the deterministic scan stop until every endpoint is
+  tested or skipped with a written reason. Surfaces: `gotiq surface`,
+  `gotiq_surface` / `gotiq_surface_skip` own-loop tools and MCP tools.
+- **Deterministic probe tools:** `verify_sqli` runs a bounded baseline and
+  repair check on one parameter and returns a verdict with every step's request
+  ID; `batch_probe` sends up to 25 values, removes reflected input and clusters
+  the answers with SQL error signatures. Both go through the same scope, budget,
+  approval, default-header and logging path as `http_request`.
+- **Traffic diff:** `http_diff` compares two recorded exchanges from different
+  sessions or identities and reports status/body changes, changed JSON fields,
+  credential class and request match without exposing header values.
+- **Out-of-band callback listener:** `oob_start`, `oob_new_url`, `oob_poll` and
+  `oob_stop` (loopback by default, optional public URL with `{port}`, per-URL
+  tokens, redacted sensitive headers, bounded callbacks). The loop stops the
+  listener in its cleanup block.
+- **Coverage export:** `coverage.json` in scan artifacts,
+  `gotiq export --format coverage`, `gotiq_coverage` MCP tool.
+- **Two more skill packs:** `api-surface-testing` and
+  `counterevidence-and-severity` (14 total).
+- **Counts:** 27 gates, 31 own-loop tools (15-tool read-only subagent belt),
+  22 MCP tools, 541 tests.
+- **Honest limit:** the VAmPI gap is now covered deterministically by tests. A
+  fresh 0.5 model benchmark was not run because the local model pooler returned
+  `503 quota_exhausted`.
+
 ## What Gotiq is not
 
 - Not a scanner engine bundle. It does not ship SAST, dependency or network
@@ -179,7 +228,8 @@ range, the end-to-end scan test and the doctor git-ignore check. Still open:
   rules as `http_request`.
 - Stream and step-limit control for subagents, plus optional child write access
   granted by the root agent only inside a recorded approval.
-- Request/response diffing and search in the captured traffic log.
+- Request/response diffing and search in the captured traffic log. **Diffing
+  shipped in 0.5** (`http_diff`); search stays in `http_history` filters.
 - Independent model reviews of the harness design and code before a 1.0 tag.
 
 ### Research questions

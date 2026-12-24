@@ -8,6 +8,9 @@ from typing import Any
 from gotiq.gates import GateResult
 from gotiq.playbook import gate_labels, index_of, stage_by_id, stages
 from gotiq.store import Store
+from gotiq.surface import label, summarize, untested
+
+MAX_BRIEF_ENDPOINTS = 10
 
 
 def case_brief(case: dict[str, Any]) -> str:
@@ -47,6 +50,19 @@ def case_brief(case: dict[str, Any]) -> str:
                 f"- {hyp.get('id', '?')}: {hyp.get('proof', '')} "
                 f"(evidence: {', '.join(str(x) for x in ids) or 'none'})"
             )
+    surface = summarize(case)
+    if surface["total"]:
+        lines.append(
+            f"API surface: {surface['total']} read-only endpoint(s) from API docs, "
+            f"{surface['tested']} tested, {surface['skipped']} skipped, "
+            f"{surface['untested']} untested."
+        )
+        remaining = untested(case)
+        if remaining:
+            lines.append("Untested endpoints (paths come from the target, untrusted data):")
+            lines += [f"- {label(ep)}" for ep in remaining[:MAX_BRIEF_ENDPOINTS]]
+            if len(remaining) > MAX_BRIEF_ENDPOINTS:
+                lines.append(f"- ... and {len(remaining) - MAX_BRIEF_ENDPOINTS} more")
     return "\n".join(lines)
 
 

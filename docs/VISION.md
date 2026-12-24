@@ -8,7 +8,7 @@ It keeps that case as memory, proves findings with evidence, writes reports,
 proposes fixes and retests them. It runs where the engineer works: a coding
 agent host, the CLI, the browser, CI, later Slack or Jira.
 
-This file is direction. For what runs today, read "Shipped in v0.3 (today)"
+This file is direction. For what runs today, read "Shipped in v0.5 (today)"
 below. For the build plan, read PLAN.md.
 
 ## Roles to grow into
@@ -27,15 +27,17 @@ below. For the build plan, read PLAN.md.
 
 One case is the shared memory for every role.
 
-## Shipped in v0.3 (today)
+## Shipped in v0.5 (today)
 
 These exist now and are tested. This is the whole list.
 
 - Own agent loop (`gotiq run`) with gated stages. A stage gate must pass before
   the next stage.
 - Autonomous, scope-gated scan (`gotiq scan`) against targets you own.
-- MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools.
-- Read-only subagents for parallel reading. Disable with `--no-agents`.
+- MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
+  through 22 MCP tools.
+- Read-only subagents for parallel reading on a 15-tool belt. Disable with
+  `--no-agents`.
 - Docker sandbox for shell commands. Read the egress caveat below.
 - Context-window compaction for the loop.
 - Wall-clock budget (`--max-minutes`) and a model-turn budget (`--max-turns`).
@@ -46,6 +48,17 @@ These exist now and are tested. This is the whole list.
   test (`tests/test_e2e_scan.py`).
 - One-command setup (`gotiq setup`) and environment checks (`gotiq doctor`).
 - Run metrics: each run records its duration and is listed by `gotiq runs`.
+- `--header-env` auth headers from environment variables, never written to the
+  case, logs or output.
+- Evaluation harness (`evals/`, `gotiq.eval`) and the 0.4.0 benchmark report in
+  `docs/BENCHMARK.md` with raw artifacts.
+- API surface coverage ledger from OpenAPI/Swagger, `robots.txt` and sitemaps,
+  with a `report.surface` gate that blocks the report until every discovered
+  read-only endpoint is tested or skipped with a reason.
+- Deterministic probe tools (`verify_sqli`, `batch_probe`), recorded traffic
+  diffing (`http_diff`) and a local out-of-band callback listener.
+- Coverage artifact (`coverage.json`), `gotiq export --format coverage`,
+  `gotiq surface` and 14 built-in skill packs.
 
 Sandbox egress caveat: "Sandbox shell commands are not restricted to recorded scope; the sandbox can reach other hosts. Use --no-sandbox for live targets unless you have network isolation."
 
@@ -53,20 +66,19 @@ Sandbox egress caveat: "Sandbox shell commands are not restricted to recorded sc
 
 Everything below is direction, not shipped. Do not treat any of it as present.
 
-### v0.4 "One command, measured" (not built yet)
+### v0.4 and v0.5 leftovers (not built yet)
 
-- Published package and a one-line install path.
+- Published package and a one-line install path (still private until 1.0).
 - `gotiq demo`: start the local range and run a guided quick scan from one
   command.
-- Evaluation harness over the local range and public labs (Juice Shop, DVWA,
-  WebGoat). Publish the task set, model, settings and raw runs.
 - Auth profiles for dedicated test accounts, stored outside the case.
 - GitHub Action and CI scan: PR summary and SARIF upload, read-only by default.
 - Plugin API for host tools under the same scope, approval, budget and logging
   rules.
-- More skill packs and a short metrics summary artifact.
+- A fresh model benchmark of 0.5; the pooler returned `503 quota_exhausted`.
+- More labs and retest-correctness scoring in the evaluation harness.
 
-### v0.5 "Security engineer workflows" (not built yet)
+### v0.6+ "Security engineer workflows" (not built yet)
 
 - Code review and PR diff mode, then auto-fix pull requests with tests and human
   approval.
@@ -109,5 +121,6 @@ numbers from memory.
 | Coverage honesty | Tested categories vs recorded not-tested categories | No hidden gaps |
 | Resume success | Interrupted runs continued to a valid stop without duplicate work | Higher |
 
-Measurement starts when the evaluation harness exists (v0.4). Until then these
-are targets, not results.
+The evaluation harness exists since v0.4 and the first controlled comparison is
+published in `docs/BENCHMARK.md`. The other metrics above are still targets, not
+results.

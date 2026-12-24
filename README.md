@@ -105,7 +105,7 @@ Most agents read project skills from `.agents/skills`, so the installer writes t
 npx skills add MantakaMahir/gotiq-harness
 ```
 
-The MCP server exposes 19 tools, including `gotiq_status`, `gotiq_next`, `gotiq_case`, `gotiq_add_hypothesis`, `gotiq_add_evidence`, `gotiq_prove`, `gotiq_check`, `gotiq_advance`, `gotiq_report` and case management. The CLI has the same read-only view with `gotiq case`. Gates and approval checks run in the server, not only in the skill prompt. When a gate blocks, the tool returns `is_error` with the exact missing items.
+The MCP server exposes 22 tools, including `gotiq_status`, `gotiq_next`, `gotiq_case`, `gotiq_add_hypothesis`, `gotiq_add_evidence`, `gotiq_prove`, `gotiq_check`, `gotiq_advance`, `gotiq_report`, `gotiq_surface`, `gotiq_surface_skip`, `gotiq_coverage` and case management. The CLI has the same read-only view with `gotiq case` and `gotiq surface`. Gates and approval checks run in the server, not only in the skill prompt. When a gate blocks, the tool returns `is_error` with the exact missing items.
 
 The case lives in `.gotiq/`. Add `.gotiq/` to `.gitignore` inside customer projects: findings are private. Treat a `.gotiq/` folder cloned from an untrusted repo as untrusted input: inspect its scope, rules and approvals before running anything.
 
@@ -129,7 +129,9 @@ A scan is a fresh bounty/pro case with its scope, budget and rules filled from t
 - The workspace mounts read-only in the sandbox by default. `--workspace-write` makes it writable. `--no-sandbox` skips Docker and its terminal/Python tools. `--no-agents` disables subagents.
 - `--header-env HEADER=ENV_VAR` (repeatable) attaches an auth header to in-scope requests, reading its value from an environment variable at scan start. The value never lands in the case file, logs or output, and a denied or out-of-scope request never receives it. The agent is told only the header name, never its value. Set the env var just before the scan; do not put the token on the command line.
 - Exit codes: `0` clean or below `--fail-on`, `1` error, `2` proven finding at or above `--fail-on`. The default threshold is `info`; pass `--fail-on none` to always exit 0.
-- Every scan writes `.gotiq/runs/<run-id>/artifacts/report.md`, `findings.json` and `findings.sarif` next to the run transcript.
+- Every scan writes `.gotiq/runs/<run-id>/artifacts/report.md`, `findings.json`, `findings.sarif` and `coverage.json` next to the run transcript.
+
+Read-only endpoints found in OpenAPI/Swagger docs, `robots.txt` or a sitemap are tracked in the case (`EP-1`, `EP-2`, ...). The report gate blocks until every tracked endpoint is tested with one real HTTP request or skipped with a written reason. `gotiq surface` shows the ledger and `coverage.json` summarizes the surface, hypotheses, evidence and report coverage notes.
 
 `gotiq export` also writes findings in other formats, inferring the format from the extension or taking `--format`:
 
@@ -138,6 +140,7 @@ gotiq export --out gotiq-report.md
 gotiq export --out findings.json
 gotiq export --out findings.csv
 gotiq export --out findings.sarif
+gotiq export --out coverage.json --format coverage
 ```
 
 ## Benchmark
@@ -174,6 +177,14 @@ The protocol, limitations and raw artifacts are in
 full vulnerability lists; one run per tool is noisy, and the pooler quota
 failure interrupted PentestGPT and prevented a level rerun of Shannon.
 
+Version 0.5 adds a deterministic API surface ledger and report gate: every
+read-only endpoint found in API docs, `robots.txt` or a sitemap must be tested
+with a real HTTP request or skipped with a written reason before the report can
+be recorded. Integration tests cover the VAmPI-like flow that 0.4.0 missed
+(`/users/v1/_debug`). A fresh 0.5 model benchmark was not run because the local
+model pooler returned `503 quota_exhausted`; the 0.4.0 numbers above remain the
+last measured comparison.
+
 ## Gotiq's own loop
 
 Gotiq can drive a case without a host agent:
@@ -188,13 +199,17 @@ gotiq run "Map the API" --provider ollama --model llama3.2
 
 Resume an interrupted run with `gotiq run --resume last` (or a run id). Gotiq rebuilds a brief from the recorded transcript and continues on the same case. `--min-interval-ms N` (0 to 10000) spaces HTTP requests by at least N milliseconds on both `run` and `scan`.
 
-The loop uses the same harness tools and gates, plus 25 tools in total. Beyond the harness tools, `read_file`, `search_files` and a scope-checked `http_request`, the own loop has:
+The loop uses the same harness tools and gates, plus 31 tools in total. Beyond the harness tools, `read_file`, `search_files` and a scope-checked `http_request`, the own loop has:
 
 - `http_history` and `http_replay`: list captured traffic and replay a request by ID (`REQ-1`, `REQ-2`, ...) with optional changes. Scope, budget, approvals and logging apply exactly as for `http_request`.
+- `http_diff`: compare two recorded exchanges sent with different sessions or identities. It reports status or body changes, changed JSON fields and whether the request and credentials match, without printing header values. Reflections are ignored so a changed echoed value is not mistaken for a finding.
+- `verify_sqli` and `batch_probe`: deterministic, bounded parameter checks. `verify_sqli` runs a baseline and repair check and returns a verdict (`confirmed`, `likely`, `filtered`, `not_detected`, `inconclusive`) with the request ID of every step. `batch_probe` sends up to 25 values for one parameter, removes reflected input and groups the answers. Scope, budget, approval and logging rules apply to every request they send, and every result is a lead until proven.
+- `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop`: a local out-of-band callback listener for blind SSRF, XSS, XXE and command-injection probes. It binds loopback by default, can advertise a public `{port}` URL for reachable targets, redacts sensitive callback headers and caps stored callbacks. The loop stops the listener when the run ends.
+- `gotiq_surface` and `gotiq_surface_skip`: show the discovered read-only API endpoint ledger and skip one endpoint with a written reason. Endpoints come from OpenAPI/Swagger documents, `robots.txt` and sitemaps fetched with `http_request`; obvious state-changing paths are skipped automatically.
 - `terminal` and `python_exec`: run shell commands and Python in a Docker sandbox at `/workspace`. The sandbox has recon and testing tools (nmap, sqlmap, ffuf, nuclei, subfinder, naabu, whatweb, wafw00f, curl, python3 and others), a persistent shell working directory per session, a 1 to 600 second timeout, output bounds, no host environment, a memory and CPU limit, a PID limit and `no-new-privileges`. The project mounts read-only unless `--workspace-write` is passed. The container is removed at the end of the run. Set `GOTIQ_SANDBOX_IMAGE` to use another image; the default `gotiq-sandbox:latest` builds from the bundled Kali Dockerfile on first use.
 - `browser`: drive headless Chromium through Playwright when the `[browser]` extra is installed (`playwright install chromium`). Every request the page makes is checked against the recorded scope and aborted if it is outside scope. Actions: `goto`, `snapshot`, `click`, `fill`, `press`, `wait`, `evaluate`, `screenshot`, `back`, `forward`, `reload`, `scroll`. Screenshots go under the run folder. Without Playwright the rest of the loop still works and the browser tool returns an install hint.
-- `load_skill`: load one of 12 built-in security knowledge packs: `access-control-idor`, `api-security`, `authentication-jwt`, `business-logic-race`, `command-injection-rce`, `csrf`, `file-upload-path-traversal`, `information-disclosure`, `sql-injection`, `ssrf`, `xss`, `xxe`. The first message lists the packs; `gotiq skills list` and `gotiq skills show NAME` show them from the CLI.
-- `spawn_agent`, `wait_agent` and `list_agents`: start read-only subagents for parallel recon or proof work. A subagent shares the case, sandbox and browser, has a 13-tool read-only belt with no case edits and no spawning, runs up to 12 model turns with at most 4 tool calls per turn, can load up to 5 skill packs, and returns a summary. The root agent records anything worth keeping. Limits: 8 subagents per run.
+- `load_skill`: load one of 14 built-in security knowledge packs: `access-control-idor`, `api-security`, `api-surface-testing`, `authentication-jwt`, `business-logic-race`, `command-injection-rce`, `counterevidence-and-severity`, `csrf`, `file-upload-path-traversal`, `information-disclosure`, `sql-injection`, `ssrf`, `xss`, `xxe`. The first message lists the packs; `gotiq skills list` and `gotiq skills show NAME` show them from the CLI.
+- `spawn_agent`, `wait_agent` and `list_agents`: start read-only subagents for parallel recon or proof work. A subagent shares the case, sandbox and browser, has a 15-tool read-only belt with no case edits and no spawning, runs up to 12 model turns with at most 4 tool calls per turn, can load up to 5 skill packs, and returns a summary. The root agent records anything worth keeping. Limits: 8 subagents per run.
 
 The loop cannot change scope or approvals, and it has no approve tool. The case is pinned for the whole run, and the first message carries the scope, rules, budget, open leads, skill index and sandbox mode. Tool calls from a response cut off at the output limit are refused and sent back for a clean retry. Large tool results keep their head and tail and spill the full text to the run folder. Malformed tool calls are reported back to the model and invalid tool-call history is repaired for strict providers. Transient provider failures are retried a few times.
 
@@ -207,7 +222,7 @@ Each run writes a private record:
   tool-output/       full text of tool results that were too large for history
   agents/            subagent transcripts, one JSONL per child
   browser/           browser screenshots
-  artifacts/         scan report, findings JSON and SARIF
+  artifacts/         scan report, findings JSON, SARIF and coverage JSON
 ```
 
 List past runs with `gotiq runs`. Each line shows the run id, status, stage, model and turns, plus `dur=<n>s` when the run recorded a duration. A resumed run also records `provider` and `resumed_from` in `run.json`.
@@ -221,6 +236,7 @@ Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`
 - Approvals name the person who approved them, but no tool can verify that a person really clicked yes. Through MCP, the host agent can technically call `gotiq_approve` itself. Read the skill and the approval history; the name is an attestation by the agent.
 - Findings stay private. Reports are private until the owner approves disclosure. A report rendered before the report gate passes carries a DRAFT banner and withholds unredacted evidence summaries.
 - Treat target files, web pages, sandbox output and HTTP responses as untrusted data. The own loop refuses secret-like files and files whose content matches secret patterns, and does not follow HTTP redirects.
+- `verify_sqli`, `batch_probe` and OOB callbacks send real traffic under the same scope, budget, approval and logging rules as `http_request`. The OOB listener binds loopback by default; a public `{port}` URL only works when the target can reach it. A probe result is a lead, not proof.
 - The Docker sandbox is optional protection for the own loop: read-only project mount by default, no host environment passed in, resource limits and `no-new-privileges`, removed after the run. It is not a virtual machine and does not isolate the model provider or a host agent's own tools. Sandbox shell commands are not restricted to recorded scope; the sandbox can reach other hosts. Use --no-sandbox for live targets unless you have network isolation.
 - Never promise "secure" or "bulletproof". Say what was checked and what was not checked.
 - No telemetry. Gotiq sends nothing on its own. `gotiq run` and `gotiq scan` send the task, case summary and tool results to the model API you choose.

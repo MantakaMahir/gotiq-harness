@@ -10,9 +10,11 @@ from gotiq.skills import list_skills, skill_index, skill_text
 EXPECTED = {
     "access-control-idor",
     "api-security",
+    "api-surface-testing",
     "authentication-jwt",
     "business-logic-race",
     "command-injection-rce",
+    "counterevidence-and-severity",
     "csrf",
     "file-upload-path-traversal",
     "information-disclosure",

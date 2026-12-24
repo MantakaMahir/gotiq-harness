@@ -1,7 +1,63 @@
 # Changelog
 
 All notable changes to Gotiq are recorded here. Versions follow the project's
-own alpha track; the package stays private (not for public upload) until a 1.0.
+own alpha track.
+
+## 0.5.0
+
+Depth from existing open-source pentest tools, deterministic coverage and a
+reproducible surface gate.
+
+### Added
+
+- API surface coverage ledger (`surface.py`): read-only endpoints from OpenAPI 3
+  and Swagger 2 JSON documents, `robots.txt` Allow/Disallow literal prefixes and
+  same-origin sitemap `<loc>` URLs are stored in the case under
+  `surface.endpoints` (`EP-1`, `EP-2`, ...). Path matching prefers exact paths
+  then templates. Obviously state-changing segments such as `createdb`, `logout`
+  and `setup` are skipped automatically with a reason. Destinations outside scope
+  or under a deny rule are dropped.
+- `report.surface` gate: the report gate (and the scan stop rule through
+  `report_recorded`) blocks until every tracked endpoint is `tested` by one
+  completed HTTP response (a failed connection does not count) or `skipped` with
+  a written reason. This closes the 0.4.0 VAmPI gap (`/users/v1/_debug`) by
+  construction.
+- `gotiq_surface` and `gotiq_surface_skip` own-loop tools, `gotiq surface` CLI
+  command (with `--json`), and MCP `gotiq_surface`, `gotiq_surface_skip` and
+  `gotiq_coverage` tools.
+- Deterministic probe tools: `verify_sqli` runs a bounded baseline and repair
+  check on one parameter (query, form, JSON, path, cookie or header, dotted JSON
+  paths supported), compares responses with reflections removed and returns a
+  verdict (`confirmed`, `likely`, `filtered`, `not_detected`, `inconclusive`) with
+  a request id per step (16-request cap). `batch_probe` tries up to 25 values,
+  removes reflected input, clusters answers and recognizes SQL error signatures
+  (stops early on HTTP 429 or two transport errors).
+- `http_diff`: compares two recorded exchanges and reports credential class,
+  request match, status/body change, changed JSON fields and a lead sentence
+  without printing header values.
+- Local out-of-band callback listener (`oob.py`): `oob_start`, `oob_new_url`,
+  `oob_poll` and `oob_stop` own-loop tools. Binds loopback by default, supports
+  a public `{port}` URL, issues a token per URL, redacts sensitive callback
+  headers and caps callbacks. The loop stops the listener in its `finally`
+  block.
+- Coverage report and artifact: `coverage.json` in scan artifacts,
+  `gotiq export --format coverage`, `coverage_report` / `export_coverage` API.
+- Two skill packs: `api-surface-testing` and `counterevidence-and-severity`
+  (14 total).
+- Tool/harness tests for the surface ledger, probes, diff, OOB listener,
+  coverage export, CLI and MCP tools against local HTTP servers.
+
+### Changed
+
+- Version bumped to 0.5.0. The package no longer carries the
+  `Private :: Do Not Upload` classifier.
+- Own-loop tool count is 31; the read-only subagent belt has 15 tools (adds
+  `http_diff` and `gotiq_surface`); MCP exposes 22 tools; gates total 27.
+- Scan artifacts now include `coverage.json` alongside `report.md`,
+  `findings.json` and `findings.sarif`.
+- README, AGENTS.md, PLAN.md, STAGES.md, ARCHITECTURE.md, VISION.md and the
+  bundled skill file updated for the new tools, counts, limits and gates.
+- Test suite grown to 541 tests.
 
 ## 0.4.0
 

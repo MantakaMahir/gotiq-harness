@@ -330,6 +330,26 @@ def plan_task(plan: ScanPlan) -> str:
         "any docs it advertises."
     )
     lines.append(
+        "After you fetch API docs, call gotiq_surface. It lists every read-only endpoint the "
+        "docs describe. Fetch /robots.txt and /sitemap.xml early when they are in scope too; "
+        "their paths are tracked the same way. Probe every untested GET endpoint with one "
+        "http_request each, using a benign literal in place of a templated {param}. Never probe "
+        "a GET path that clearly changes state, such as a database reset; the obvious ones are "
+        "already skipped for you. Use gotiq_surface_skip with an honest reason only when an "
+        "endpoint cannot be tested safely. The report gate blocks until every endpoint is "
+        "tested or skipped."
+    )
+    lines.append(
+        "Use the deterministic probe tools instead of eyeballing pages. batch_probe tries up to "
+        "25 values for one parameter of a request and groups the answers after removing "
+        "reflected input; use it to find which values change behavior and what error text "
+        "appears. verify_sqli gives a bounded verdict on a suspected SQL injection parameter "
+        "with the request IDs of its steps. http_diff compares two recorded requests sent with "
+        "different sessions, identities or roles and reports status changes, body changes and "
+        "changed JSON fields. Each tool's result is a lead until you record a hypothesis, the "
+        "evidence and a written proof that names the observed effect and the request IDs."
+    )
+    lines.append(
         "Enumerate the read-only endpoints and leads you discover, and add one hypothesis "
         "per distinct plausible issue (up to three per playbook) with its own severity. Test "
         "all of them: prove every finding that holds up with evidence, and resolve the weak "
@@ -365,7 +385,10 @@ def plan_task(plan: ScanPlan) -> str:
         "Point one such parameter at a single in-scope or loopback target URL with GET through "
         "the handler and check whether it fetches internal paths or returns data it should not. "
         "Never send traffic to an out-of-scope host, never use write verbs, and note the lead if "
-        "you skip it."
+        "you skip it. For blind SSRF, XSS, XXE or command-injection leads, use oob_start, then "
+        "oob_new_url, put that unique callback URL in the parameter or payload, and call "
+        "oob_poll. A callback that carries your issued token is strong evidence; no callback "
+        "does not prove the input is safe. The target must be able to reach the advertised URL."
     )
     lines.append(
         "When you prove a lead, include concise steps to reproduce, a fix and a verification "

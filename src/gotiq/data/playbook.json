@@ -150,7 +150,8 @@
         {"id": "report.fields", "label": "Title, severity, summary, steps, impact, fix and verification are filled"},
         {"id": "report.hypothesis", "label": "The report points to a proven hypothesis"},
         {"id": "report.evidence", "label": "The report links evidence and every item is marked redacted"},
-        {"id": "report.private", "label": "The report is private"}
+        {"id": "report.private", "label": "The report is private"},
+        {"id": "report.surface", "label": "Every read-only endpoint discovered from API docs is tested or explicitly skipped"}
       ],
       "coach": {
         "why": "A report is a product. A fix only happens when the reader can reproduce the issue and see why it matters.",

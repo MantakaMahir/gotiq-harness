@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from gotiq import __version__
+from gotiq.coverage import coverage_report
 from gotiq.errors import HarnessError
 from gotiq.service import Harness
 
@@ -249,5 +250,23 @@ def build_server(root: Path | str = "."):
     def gotiq_report() -> str:
         """Render the case as a Markdown report."""
         return run(harness.report_markdown)
+
+    @mcp.tool(annotations=reads)
+    def gotiq_surface() -> str:
+        """Show API endpoint coverage as JSON: counts and every read-only endpoint
+        discovered from API docs with its status (untested, tested or skipped)."""
+        return run(lambda: _json(harness.surface_summary()))
+
+    @mcp.tool(annotations=records)
+    def gotiq_surface_skip(endpoint_id: str, reason: str) -> str:
+        """Skip one untested API endpoint with an honest reason. Use only when the
+        endpoint cannot be tested safely. The reason is shown in the report."""
+        return run(lambda: harness.skip_surface_endpoint(endpoint_id, reason))
+
+    @mcp.tool(annotations=reads)
+    def gotiq_coverage() -> str:
+        """Summarize coverage as JSON: API surface, hypotheses, evidence, report
+        coverage notes and whether the case is complete."""
+        return run(lambda: _json(coverage_report(harness.case())))
 
     return mcp

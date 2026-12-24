@@ -1,0 +1,343 @@
+"""API surface ledger: which read-only endpoints were discovered, tested or skipped.
+
+Pure helpers over plain dicts. Specs come from the target, so every value is
+untrusted: sizes are capped, odd paths are dropped and no regex is ever built
+from a spec.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+from typing import Any
+from urllib.parse import SplitResult, unquote, urljoin, urlsplit
+
+COVERAGE_METHODS = ("GET", "HEAD", "OPTIONS")
+MAX_ENDPOINTS = 300
+MAX_PATH_CHARS = 200
+MAX_REASON_CHARS = 300
+
+STATE_CHANGING_SEGMENTS = {
+    "createdb",
+    "create-db",
+    "create_db",
+    "reset",
+    "reseed",
+    "seed",
+    "delete",
+    "drop",
+    "logout",
+    "shutdown",
+    "restart",
+    "migrate",
+    "purge",
+    "flush",
+    "reindex",
+    "install",
+    "uninstall",
+    "setup",
+}
+
+_PLACEHOLDER = re.compile(r"\{[^/{}]+\}")
+# Never valid in a URL path. "?" and "#" would end it and hide the rest.
+_BAD_PATH_CHARS = set('\\?#<>"`')
+
+
+# ---- parsing ---------------------------------------------------------------
+
+
+def normalize_path(raw: Any) -> str:
+    """Clean an endpoint path, or return "" when it is unusable."""
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > MAX_PATH_CHARS:
+        return ""
+    if any(ch.isspace() or not ch.isprintable() or ch in _BAD_PATH_CHARS for ch in raw):
+        return ""
+    path = re.sub(r"/{2,}", "/", raw)
+    if any(segment in (".", "..") for segment in path.split("/")):
+        return ""
+    return path.rstrip("/") or "/"
+
+
+def is_template(path: str) -> bool:
+    return bool(_PLACEHOLDER.search(path))
+
+
+def _split(url: str) -> SplitResult | None:
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises ValueError when the port is invalid
+    except ValueError:
+        return None
+    return parts if parts.scheme.lower() in ("http", "https") and parts.hostname else None
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    parts = _split(url)
+    if parts is None:
+        return None
+    scheme = parts.scheme.lower()
+    port = parts.port or (443 if scheme == "https" else 80)
+    return scheme, (parts.hostname or "").rstrip("."), port
+
+
+def _base_path(spec: dict[str, Any], document_url: str) -> str | None:
+    """Base path on the document's origin, or None when the API lives elsewhere."""
+    if "openapi" not in spec:
+        raw = spec.get("basePath")
+        text = raw.strip("/") if isinstance(raw, str) else ""
+        return f"/{text}" if text else ""
+    servers = spec.get("servers")
+    if not isinstance(servers, list) or not servers:
+        return ""
+    for server in servers:
+        url = server.get("url") if isinstance(server, dict) else None
+        if not isinstance(url, str):
+            continue
+        if not url.strip():
+            return ""
+        try:
+            resolved = urljoin(document_url, url.strip())
+        except ValueError:
+            continue
+        # The origin check also stops "//other.host/x", which starts with "/".
+        parts = _split(resolved)
+        if parts is not None and _origin(resolved) == _origin(document_url):
+            return parts.path.rstrip("/")
+    return None
+
+
+def parse_openapi(text: str, document_url: str) -> list[dict[str, Any]]:
+    """Read-only endpoints from an OpenAPI 3 or Swagger 2 JSON document.
+
+    Returns an empty list for anything that is not a usable spec. The path and url
+    include the base path and keep placeholders such as {id}.
+    """
+    body = text.lstrip("\ufeff \t\r\n")
+    document = _split(document_url)
+    if not body.startswith("{") or document is None:
+        return []
+    try:
+        spec = json.loads(body)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(spec, dict) or not ("openapi" in spec or "swagger" in spec):
+        return []
+    paths = spec.get("paths")
+    if not isinstance(paths, dict):
+        return []
+    base = _base_path(spec, document_url)
+    if base is None:
+        return []
+    origin = f"{document.scheme.lower()}://{document.netloc}"
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for raw_path, operations in paths.items():
+        # Checked before joining, so a path without its leading "/" is refused.
+        own_path = normalize_path(raw_path)
+        path = normalize_path(base + own_path) if own_path else ""
+        if not path or not isinstance(operations, dict):
+            continue
+        for key, operation in operations.items():
+            method = key.upper()
+            if method not in COVERAGE_METHODS or not isinstance(operation, dict):
+                continue
+            found.setdefault(
+                (method, path),
+                {
+                    "method": method,
+                    "path": path,
+                    "url": origin + path,
+                    "template": is_template(path),
+                },
+            )
+            if len(found) >= MAX_ENDPOINTS:
+                return list(found.values())
+    return list(found.values())
+
+
+def _read_only(method: str, path: str, origin: str) -> dict[str, Any]:
+    return {
+        "method": method,
+        "path": path,
+        "url": origin + path,
+        "template": is_template(path),
+    }
+
+
+def _document_origin(document_url: str) -> tuple[SplitResult, str] | None:
+    document = _split(document_url)
+    if document is None:
+        return None
+    return document, f"{document.scheme.lower()}://{document.netloc}"
+
+
+def parse_robots(text: str, document_url: str) -> list[dict[str, Any]]:
+    """GET paths named in a robots.txt Allow or Disallow directive.
+
+    Wildcards and anchors end the literal prefix; the prefix is what can be
+    requested. Only the document's own origin is used.
+    """
+    parsed = _document_origin(document_url)
+    if parsed is None or not isinstance(text, str):
+        return []
+    _, origin = parsed
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for line in text.splitlines():
+        prefix, sep, value = line.partition(":")
+        if not sep or prefix.strip().lower() not in ("allow", "disallow"):
+            continue
+        raw = value.strip()
+        for marker in ("*", "$"):
+            if marker in raw:
+                raw = raw.split(marker, 1)[0]
+        if not raw.startswith("/"):
+            continue
+        path = normalize_path(raw)
+        if not path or ("GET", path) in found:
+            continue
+        found[("GET", path)] = _read_only("GET", path, origin)
+        if len(found) >= MAX_ENDPOINTS:
+            break
+    return list(found.values())
+
+
+_SITEMAP_LOC = re.compile(r"<loc>\s*(.*?)\s*</loc>", re.IGNORECASE | re.DOTALL)
+
+
+def parse_sitemap(text: str, document_url: str) -> list[dict[str, Any]]:
+    """GET paths from a sitemap XML document on the same origin."""
+    parsed = _document_origin(document_url)
+    if parsed is None or not isinstance(text, str):
+        return []
+    document, origin = parsed
+    document_origin = _origin(document_url)
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for match in _SITEMAP_LOC.finditer(text):
+        raw = html.unescape(match.group(1)).strip()
+        if not raw:
+            continue
+        try:
+            resolved = urljoin(document.geturl(), raw)
+        except ValueError:
+            continue
+        parts = _split(resolved)
+        if parts is None or _origin(resolved) != document_origin:
+            continue
+        path = normalize_path(parts.path)
+        if not path or ("GET", path) in found:
+            continue
+        found[("GET", path)] = _read_only("GET", path, origin)
+        if len(found) >= MAX_ENDPOINTS:
+            break
+    return list(found.values())
+
+
+def doc_source(kind: str, document_url: str) -> str:
+    """Short source label stored with discovered endpoints."""
+    parts = _split(document_url)
+    label = "openapi" if kind not in ("robots", "sitemap") else kind
+    return f"{label}:" + ((parts.path if parts else "") or "/")[:MAX_PATH_CHARS]
+
+
+def spec_source(document_url: str) -> str:
+    return doc_source("openapi", document_url)
+
+
+def auto_skip_reason(path: str) -> str:
+    """Why automation must not probe this path, or "" when it looks safe."""
+    for segment in path.split("/"):
+        if unquote(segment).lower() in STATE_CHANGING_SEGMENTS:
+            return f"state-changing path segment '{segment}'; not probed automatically"
+    return ""
+
+
+# ---- matching --------------------------------------------------------------
+
+
+def _request_path(raw: str) -> str:
+    path = re.sub(r"/{2,}", "/", "/" + unquote(raw.split("?", 1)[0]))
+    return path.rstrip("/") or "/"
+
+
+def _segment_matches(pattern: str, segment: str) -> bool:
+    holes = list(_PLACEHOLDER.finditer(pattern))
+    if not holes:
+        return unquote(pattern) == segment
+    prefix, suffix = unquote(pattern[: holes[0].start()]), unquote(pattern[holes[-1].end() :])
+    return (
+        len(segment) > len(prefix) + len(suffix)
+        and segment.startswith(prefix)
+        and segment.endswith(suffix)
+    )
+
+
+def _template_matches(template: str, path: str) -> bool:
+    patterns, segments = template.split("/"), path.split("/")
+    return len(patterns) == len(segments) and all(
+        _segment_matches(p, s) for p, s in zip(patterns, segments, strict=True)
+    )
+
+
+def match_endpoints(endpoints: list[dict[str, Any]], method: str, url: str) -> list[dict[str, Any]]:
+    """Tracked endpoints that a concrete request covers.
+
+    url is a full URL or a bare path. A full URL only covers endpoints on its own
+    origin. Templates are tried only when no exact endpoint has the same path, so
+    /users/_debug never counts as a test of /users/{name}.
+    """
+    parts = _split(url)
+    origin = _origin(url)
+    path = _request_path(parts.path if parts is not None else url)
+    candidates = [
+        ep for ep in endpoints if origin is None or _origin(str(ep.get("url", ""))) == origin
+    ]
+    exact = [
+        ep
+        for ep in candidates
+        if not ep.get("template") and _request_path(str(ep.get("path", ""))) == path
+    ]
+    matched = exact or [
+        ep
+        for ep in candidates
+        if ep.get("template") and _template_matches(str(ep.get("path", "")), path)
+    ]
+    return [ep for ep in matched if ep.get("method") == method.upper()]
+
+
+# ---- ledger ----------------------------------------------------------------
+
+
+def ledger(case: dict[str, Any]) -> list[dict[str, Any]]:
+    """Tracked endpoints. Empty for old cases that have no surface field."""
+    surface = case.get("surface")
+    items = surface.get("endpoints") if isinstance(surface, dict) else None
+    return [ep for ep in items if isinstance(ep, dict)] if isinstance(items, list) else []
+
+
+def is_covered(endpoint: dict[str, Any]) -> bool:
+    """True when the endpoint was tested, or skipped with a reason."""
+    if endpoint.get("status") == "tested":
+        return True
+    reason = endpoint.get("skip_reason")
+    return endpoint.get("status") == "skipped" and isinstance(reason, str) and bool(reason.strip())
+
+
+def untested(case: dict[str, Any]) -> list[dict[str, Any]]:
+    return [ep for ep in ledger(case) if not is_covered(ep)]
+
+
+def label(endpoint: dict[str, Any]) -> str:
+    return f"{endpoint.get('id', '?')} {endpoint.get('method', '?')} {endpoint.get('path', '?')}"
+
+
+def summarize(case: dict[str, Any]) -> dict[str, Any]:
+    endpoints = ledger(case)
+    tested = sum(1 for ep in endpoints if ep.get("status") == "tested")
+    open_count = len(untested(case))
+    return {
+        "total": len(endpoints),
+        "tested": tested,
+        "skipped": len(endpoints) - tested - open_count,
+        "untested": open_count,
+        "endpoints": endpoints,
+    }

@@ -490,11 +490,13 @@ def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
         "gotiq_next",
         "gotiq_case",
         "gotiq_check",
+        "gotiq_surface",
         "read_file",
         "search_files",
         "http_request",
         "http_history",
         "http_replay",
+        "http_diff",
         "terminal",
         "python_exec",
         "browser",
@@ -510,6 +512,7 @@ def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
         "gotiq_approve",
         "gotiq_advance",
         "gotiq_close",
+        "gotiq_surface_skip",
         "spawn_agent",
     ):
         assert forbidden not in readonly_names
@@ -819,4 +822,5 @@ def test_pacing_runs_outside_the_store_edit_lock(tmp_path, http_server, monkeypa
 
     out = _http_request(h, url="/api/orders?id=1", pacer=OrderPacer())
     assert out.startswith("HTTP 200")
-    assert order == ["lock_enter", "lock_exit", "wait"]
+    # The second lock records API surface coverage after the response.
+    assert order == ["lock_enter", "lock_exit", "wait", "lock_enter", "lock_exit"]

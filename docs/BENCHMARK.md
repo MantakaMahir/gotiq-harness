@@ -13,6 +13,12 @@ tools, on isolated local labs with the same model for every LLM tool.
   controlled VAmPI test below (normalized scores, proxy logs, Gotiq's raw run,
   and the external tools' reports).
 
+**Version 0.5 status (2026-12-24):** the numbers below were measured on 0.4.0
+and are kept unchanged. Version 0.5 adds the deterministic API surface ledger
+and `report.surface` gate, covered by tests against a VAmPI-like API
+(`tests/test_surface.py`). A fresh model benchmark of 0.5 was not run because
+the local model pooler returned `503 quota_exhausted`.
+
 ## Controlled VAmPI test (same model, read-only proxy)
 
 After the multi-target run, a smaller controlled test put Gotiq, Strix and

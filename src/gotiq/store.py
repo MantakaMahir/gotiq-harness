@@ -44,6 +44,7 @@ RESERVED_FIELDS = {
     "approvals",
     "skipped",
     "usage",
+    "surface",
 }
 
 
@@ -130,6 +131,7 @@ def new_case(title: str, track: str, mode: str, case_id: str) -> dict[str, Any]:
         "approvals": [],
         "skipped": [],
         "usage": {"http_requests": 0},
+        "surface": {"endpoints": []},
         "audit": [{"ts": stamp, "action": "created", "detail": f"{track} track, {mode} mode"}],
     }
 
@@ -173,6 +175,8 @@ def _prepare_item(path: str, item: Any, existing: list[Any]) -> Any:
     elif list_name == "approvals":
         item.setdefault("id", _next_id("A", existing))
         item.setdefault("created_at", now_iso())
+    elif path == "surface.endpoints":
+        item = {"id": _next_id("EP", existing), **item}
     return item
 
 

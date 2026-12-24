@@ -48,6 +48,11 @@ uv run gotiq skills list
 | `src/gotiq/gates.py` | one checker per gate id, approval scope matching |
 | `src/gotiq/service.py` | `Harness` facade used by CLI, MCP and the own loop |
 | `src/gotiq/tools.py` | own-loop tools and their policies |
+| `src/gotiq/surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, endpoint matching and surface summary |
+| `src/gotiq/probe.py` | deterministic parameter mutation, `verify_sqli` and `batch_probe` |
+| `src/gotiq/trafficdiff.py` | recorded exchange comparison for `http_diff` |
+| `src/gotiq/oob.py` | local out-of-band callback listener |
+| `src/gotiq/coverage.py` | coverage report for `coverage.json` and MCP `gotiq_coverage` |
 | `src/gotiq/secretscan.py` | shared secret-pattern checks |
 | `src/gotiq/providers.py` | Anthropic and OpenAI-compatible adapters, aliases, malformed-call repair, retries, fork |
 | `src/gotiq/loop.py` | own agent loop, run recorder and manager lifecycle |
@@ -56,7 +61,7 @@ uv run gotiq skills list
 | `src/gotiq/skills.py` | built-in knowledge pack loader and index |
 | `src/gotiq/agents.py` | read-only subagent pool |
 | `src/gotiq/scan.py` | autonomous scan planning, case setup and thresholds |
-| `src/gotiq/report.py` | Markdown, JSON, CSV and SARIF exports |
+| `src/gotiq/report.py` | Markdown, JSON, CSV, SARIF and coverage exports |
 | `src/gotiq/mcp_server.py` | MCP server |
 | `src/gotiq/install.py` | skill and project-scoped MCP config writers |
 | `src/gotiq/data/skill/SKILL.md` | host skill copied by `gotiq install` |
@@ -120,8 +125,16 @@ a note instead of a guessed config file.
 - `tests/test_agents.py`: read-only child belt, transcripts, limits and timeouts.
 - `tests/test_scan.py`: plan validation, fresh case setup, CLI scan, artifacts,
   exit codes, `sandbox` and `skills` commands.
+- `tests/test_surface.py`: spec, robots.txt and sitemap parsing, endpoint
+  matching, the surface ledger, `report.surface`, tools and the scan stop rule.
+- `tests/test_probe.py` and `tests/test_probe_tools.py`: parameter mutation,
+  reflection-aware comparison, `verify_sqli`, `batch_probe` and the probe/diff/OOB
+  tools through local servers.
+- `tests/test_trafficdiff.py`: recorded exchange comparison.
+- `tests/test_oob.py`: callback listener lifecycle, redaction and caps.
+- `tests/test_coverage.py`: coverage report, CLI surface/export and MCP tools.
 
-The suite has 114 tests. Tests must not reach the public internet. Use the
+The suite has 541 tests. Tests must not reach the public internet. Use the
 `http_server` and `model_server` fixtures and fake sandbox or browser backends;
 the suite needs neither Docker nor Playwright binaries. Real Docker and browser
 checks are manual smoke tests before a release.

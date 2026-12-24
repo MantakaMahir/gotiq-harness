@@ -18,7 +18,7 @@ Run from the repo root:
 
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
-uv run pytest                       # full suite, no internet, 328 tests
+uv run pytest                       # full suite, no internet, 541 tests
 uv run ruff check src tests
 uv run ruff format --check src tests
 uv run mypy
@@ -58,6 +58,11 @@ a test checks they match.
 - `src/gotiq/store.py`: `.gotiq/` store, case edits, run records, artifacts,
   child logs, private atomic writes.
 - `src/gotiq/tools.py`: own-loop tools and safety checks.
+- `src/gotiq/surface.py`: OpenAPI, robots.txt and sitemap parsing, endpoint matching and the API surface ledger summary.
+- `src/gotiq/probe.py`: deterministic request mutation, reflection-aware comparison, `verify_sqli` and `batch_probe`.
+- `src/gotiq/trafficdiff.py`: recorded exchange comparison for `http_diff`.
+- `src/gotiq/oob.py`: local out-of-band callback listener.
+- `src/gotiq/coverage.py`: coverage report used by `coverage.json`, `gotiq export --format coverage` and MCP `gotiq_coverage`.
 - `src/gotiq/sandbox.py`: Docker sandbox lifecycle and command execution.
 - `src/gotiq/browser.py`: optional Playwright browser with scope blocking.
 - `src/gotiq/skills.py` + `src/gotiq/data/skills/`: built-in skill packs.

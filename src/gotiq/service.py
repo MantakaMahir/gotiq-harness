@@ -20,7 +20,17 @@ from gotiq.playbook import (
     validate_mode,
 )
 from gotiq.report import render_report
+from gotiq.secretscan import find_secret_patterns
 from gotiq.store import RESERVED_FIELDS, Store, now_iso, parse_value, path_parts
+from gotiq.surface import (
+    MAX_ENDPOINTS,
+    MAX_REASON_CHARS,
+    auto_skip_reason,
+    ledger,
+    match_endpoints,
+    summarize,
+    untested,
+)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -434,6 +444,101 @@ class Harness:
             hyp["note"] = note.strip()
         self.store.append_audit(case, "resolved", f"{hypothesis_id}: {status}")
         return self._edit_result(case, f"Marked {hyp['id']} as {status}.")
+
+    # ---- API surface ---------------------------------------------------
+
+    def surface_summary(self) -> dict[str, Any]:
+        """Endpoint coverage counts plus the tracked endpoints."""
+        return summarize(self.case())
+
+    def _add_endpoints(
+        self, case: dict[str, Any], discovered: list[dict[str, Any]], source: str
+    ) -> int:
+        known = {(ep.get("method"), ep.get("path")) for ep in ledger(case)}
+        added = 0
+        for found in discovered:
+            key = (found["method"], found["path"])
+            # The cap covers the whole case, so many hostile specs cannot bloat it either.
+            if key in known or len(known) >= MAX_ENDPOINTS:
+                continue
+            reason = auto_skip_reason(found["path"])
+            self.store.add_item(
+                case,
+                "surface.endpoints",
+                {
+                    "method": found["method"],
+                    "path": found["path"],
+                    "url": found["url"],
+                    "template": found["template"],
+                    "status": "skipped" if reason else "untested",
+                    "request_ids": [],
+                    "skip_reason": reason,
+                    "source": source,
+                },
+                allow_reserved=True,
+            )
+            known.add(key)
+            added += 1
+        return added
+
+    @staticmethod
+    def _mark_probed(case: dict[str, Any], method: str, url: str, request_id: str) -> int:
+        updated = 0
+        for endpoint in match_endpoints(ledger(case), method, url):
+            raw_ids = endpoint.get("request_ids")
+            ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
+            if endpoint.get("status") == "tested" and request_id in ids:
+                continue
+            if request_id not in ids:
+                ids.append(request_id)
+            endpoint.update(status="tested", request_ids=ids, skip_reason="")
+            updated += 1
+        return updated
+
+    @_locked
+    def record_surface(
+        self,
+        *,
+        discovered: list[dict[str, Any]] | None = None,
+        source: str = "",
+        method: str = "",
+        url: str = "",
+        request_id: str = "",
+    ) -> dict[str, int]:
+        """Record endpoints from an API spec, a completed request, or both in one save.
+
+        Known endpoints keep their status. A completed request marks every matching
+        endpoint tested, even a skipped one, because a real test is stronger.
+        """
+        case = self.case()
+        added = updated = 0
+        # A request that was in flight when the case closed must not edit it.
+        if case.get("status") != "closed":
+            added = self._add_endpoints(case, discovered or [], source)
+            if request_id:
+                updated = self._mark_probed(case, method, url, request_id)
+            if added or updated:
+                self.store.save_case(case)
+        return {"added": added, "updated": updated, "untested": len(untested(case))}
+
+    @_locked
+    def skip_surface_endpoint(self, endpoint_id: str, reason: str) -> str:
+        case = self._editable_case()
+        # One line, because the reason is shown in the report.
+        text = " ".join(self._require_text(reason, "reason").split())
+        if len(text) > MAX_REASON_CHARS:
+            raise HarnessError(f"reason must be at most {MAX_REASON_CHARS} characters.")
+        if find_secret_patterns(text):
+            raise HarnessError("reason looks like it contains a secret. Remove it first.")
+        wanted = endpoint_id.strip() if isinstance(endpoint_id, str) else ""
+        endpoint = next((ep for ep in ledger(case) if ep.get("id") == wanted), None)
+        if endpoint is None:
+            raise HarnessError(f"no endpoint {endpoint_id!r}. Use gotiq_surface for the list.")
+        if endpoint.get("status") in ("tested", "skipped"):
+            raise HarnessError(f"{wanted} is already {endpoint['status']}.")
+        endpoint.update(status="skipped", skip_reason=text)
+        self.store.append_audit(case, "skip_surface", f"{wanted}: {text[:120]}")
+        return self._edit_result(case, f"Skipped {wanted}.")
 
     @_locked
     def approve(self, scope: str, reason: str, approved_by: str = "") -> str:

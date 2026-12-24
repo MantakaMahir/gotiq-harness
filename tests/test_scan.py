@@ -573,11 +573,15 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
         (run_dir / "artifacts" / "findings.json").read_text(encoding="utf-8")
     )
     sarif = json.loads((run_dir / "artifacts" / "findings.sarif").read_text(encoding="utf-8"))
+    coverage = json.loads((run_dir / "artifacts" / "coverage.json").read_text(encoding="utf-8"))
     assert "# " in report
     assert findings_data["case_id"] == case["id"]
     assert findings_data["findings"] == []
     assert sarif["version"] == "2.1.0"
     assert sarif["runs"][0]["results"] == []
+    assert coverage["case_id"] == case["id"]
+    assert coverage["surface"]["total"] == 0
+    assert coverage["hypotheses"]["counts"]["open"] == 0
 
 
 def test_cli_scan_returns_findings_exit_code_and_writes_exports(tmp_path, capsys, monkeypatch):

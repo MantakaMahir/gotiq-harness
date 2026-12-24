@@ -192,14 +192,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report", help="print the Markdown report")
     _add_path(p)
 
+    p = sub.add_parser("surface", help="show API endpoint coverage for the active case")
+    _add_path(p)
+    p.add_argument("--json", action="store_true", help="print the full summary as JSON")
+
     p = sub.add_parser(
-        "export", help="write the report or findings (md, json, sarif or csv) to a file"
+        "export", help="write the report or findings (md, json, sarif, csv or coverage) to a file"
     )
     _add_path(p)
     p.add_argument("--out", default="gotiq-report.md")
     p.add_argument(
         "--format",
-        choices=["md", "json", "sarif", "csv"],
+        choices=["md", "json", "sarif", "csv", "coverage"],
         default=None,
         help="output format (default: inferred from the file extension, otherwise md)",
     )
@@ -504,6 +508,30 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_surface(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    summary = harness.surface_summary()
+    if getattr(args, "json", False):
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    if not summary["total"]:
+        print("No read-only API endpoints discovered from API docs.")
+        return EXIT_OK
+    print(
+        f"API surface: {summary['total']} endpoint(s), {summary['tested']} tested, "
+        f"{summary['skipped']} skipped, {summary['untested']} untested."
+    )
+    for ep in summary["endpoints"]:
+        line = f"{ep.get('id', '?')}  {ep.get('status', '?'):8}  {ep.get('method', '?')} {ep.get('path', '?')}"
+        if ep.get("skip_reason"):
+            line += f"  reason={ep['skip_reason']}"
+        ids = ep.get("request_ids")
+        if isinstance(ids, list) and ids:
+            line += "  requests=" + ",".join(str(item) for item in ids)
+        print(line)
+    return EXIT_OK
+
+
 def _cmd_export(args: argparse.Namespace) -> int:
     fmt = args.format
     if not fmt:
@@ -747,7 +775,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     )
     final_case = scoped.case()
     artifacts: list[str] = []
-    for name, fmt in (("report.md", "md"), ("findings.json", "json"), ("findings.sarif", "sarif")):
+    for name, fmt in (
+        ("report.md", "md"),
+        ("findings.json", "json"),
+        ("findings.sarif", "sarif"),
+        ("coverage.json", "coverage"),
+    ):
         text = export_content(final_case, fmt)
         artifacts.append(scoped.store.save_run_artifact(result.run_id, name, text))
     if result.final_text:
@@ -877,6 +910,7 @@ def main(argv: list[str] | None = None) -> int:
         "advance": _cmd_advance,
         "close": _cmd_close,
         "report": _cmd_report,
+        "surface": _cmd_surface,
         "export": _cmd_export,
         "setup": _cmd_setup,
         "doctor": _cmd_doctor,

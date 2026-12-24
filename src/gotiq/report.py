@@ -11,6 +11,7 @@ from gotiq import __version__
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, report_recorded
 from gotiq.store import duration_seconds
+from gotiq.surface import ledger, summarize
 
 
 def _text(value: Any) -> str:
@@ -49,6 +50,32 @@ def _count(value: Any) -> str:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return "not recorded"
     return str(int(value))
+
+
+def _surface_lines(case: dict[str, Any]) -> list[str]:
+    """Compact API coverage section. Empty when no API docs were found."""
+    summary = summarize(case)
+    if not summary["total"]:
+        return []
+    lines = [
+        "## API surface coverage",
+        "",
+        (
+            "Read-only endpoints found in the target's API docs. Tested means a request "
+            "completed, not that the endpoint is safe."
+        ),
+        "",
+        f"- Tested: {summary['tested']}",
+        f"- Skipped: {summary['skipped']}",
+        f"- Untested: {summary['untested']}",
+    ]
+    for ep in ledger(case):
+        if ep.get("status") == "skipped":
+            lines.append(
+                f"- Skipped `{ep.get('method')} {ep.get('path')}`: "
+                f"{_text(ep.get('skip_reason')) or 'no reason recorded'}"
+            )
+    return [*lines, ""]
 
 
 def _closed_without_finding(case: dict[str, Any]) -> bool:
@@ -122,6 +149,8 @@ def _render_closed_report(case: dict[str, Any]) -> str:
         ),
         "",
     ]
+
+    lines += _surface_lines(case)
 
     lines += ["## Effort and scope", ""]
     lines.append(f"- HTTP requests: {_count(usage.get('http_requests'))}")
@@ -313,6 +342,8 @@ def render_report(case: dict[str, Any]) -> str:
         lines += [f"- {_text(x)}" for x in coverage if _text(x)]
         lines.append("")
 
+    lines += _surface_lines(case)
+
     lines += ["## Scope", ""]
     allow = scope.get("allow") if isinstance(scope.get("allow"), list) else []
     lines.append(f"- In scope: {', '.join(str(x) for x in allow) if allow else 'not recorded'}")
@@ -402,6 +433,7 @@ def findings_json(case: dict[str, Any]) -> str:
                 "status": case.get("status", ""),
                 "stage": case.get("stage", ""),
                 "coverage": coverage,
+                "surface": summarize(case),
                 "findings": findings(case),
             },
             indent=2,
@@ -517,4 +549,8 @@ def export_content(case: dict[str, Any], fmt: str = "md") -> str:
         return sarif_report(case)
     if clean == "csv":
         return findings_csv(case)
-    raise HarnessError(f"unknown export format {fmt!r}. Use md, json, sarif or csv.")
+    if clean == "coverage":
+        from gotiq.coverage import export_coverage
+
+        return export_coverage(case)
+    raise HarnessError(f"unknown export format {fmt!r}. Use md, json, sarif, csv or coverage.")

@@ -47,7 +47,10 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 | Move to the next stage | `gotiq_advance` | `gotiq advance` |
 | Close with an honest negative result | `gotiq_close` | `gotiq close --reason "..."` |
 | Render the report | `gotiq_report` | `gotiq report` |
-| Export md, json, csv or sarif | - | `gotiq export --out findings.sarif` |
+| Show API endpoint coverage | `gotiq_surface` | `gotiq surface` |
+| Skip one untested endpoint with a reason | `gotiq_surface_skip` | - |
+| Summarize coverage for the case | `gotiq_coverage` | `gotiq export --format coverage` |
+| Export md, json, csv, sarif or coverage | - | `gotiq export --out findings.sarif` |
 | List built-in skill packs | - | `gotiq skills list` |
 | Show one skill pack | - | `gotiq skills show NAME` |
 | Check the Docker sandbox | - | `gotiq sandbox status` |
@@ -60,6 +63,9 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 3. **pick**: one to three hypotheses with target, bug class, why, impact, plan, risk.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
+   Every read-only API endpoint discovered from API docs, `robots.txt` or a
+   sitemap must be tested with one `http_request` or skipped with a written
+   reason (`gotiq_surface` shows the list, `gotiq_surface_skip` skips one).
 6. **fix**: proposal and owner. Optional for bounty.
 7. **retest**: run the old proof of concept and the security property check. Optional for bounty.
 8. **retro**: one learning and one reusable pattern, then close.
@@ -145,7 +151,7 @@ gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
 - Exit codes: `0` clean or below `--fail-on`, `1` error, `2` proven finding at or
   above `--fail-on` (default `info`; pass `--fail-on none` to always exit 0).
 - Every scan creates a fresh case and writes `.gotiq/runs/<run-id>/artifacts/report.md`,
-  `findings.json` and `findings.sarif` next to the run transcript.
+  `findings.json`, `findings.sarif` and `coverage.json` next to the run transcript.
 
 ## Gotiq's own loop
 
@@ -161,6 +167,14 @@ The own loop uses the same tools and gates plus:
 - `read_file`, `search_files`
 - `http_request` with scope, budget, approval and traffic logging
 - `http_history` and `http_replay` with request IDs (`REQ-1`, `REQ-2`, ...)
+- `http_diff` to compare two recorded requests sent with different sessions or
+  identities and list status, body and JSON field changes
+- `verify_sqli` and `batch_probe` for bounded, reflection-aware parameter checks
+  that return leads with their request IDs
+- `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` for a local callback
+  listener used by blind SSRF, XSS, XXE and command-injection probes
+- `gotiq_surface` and `gotiq_surface_skip` for the discovered read-only endpoint
+  ledger
 - `terminal` and `python_exec` in the Docker sandbox at `/workspace`
 - `browser` for headless Playwright checks with per-request scope blocking
 - `load_skill` for built-in skill packs such as `sql-injection` or `access-control-idor`
@@ -207,7 +221,8 @@ gotiq install all
    `scope.allow`. Never test any system without permission. A bug bounty program
    policy is permission only for what it covers.
 2. **No proof, no report.** A report must point to a proven hypothesis with
-   linked evidence. Do not invent evidence, results or impact.
+   linked evidence, and every discovered read-only API endpoint must be tested
+   or skipped with a reason. Do not invent evidence, results or impact.
 3. **Read-only by default.** Active or write tests need a recorded approval for
    that hypothesis before you run them. Ask the user, then record their name with
    `gotiq_approve` / `gotiq approve ... --by NAME`. Never approve on your own.

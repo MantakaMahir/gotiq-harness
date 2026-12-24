@@ -11,7 +11,7 @@ through `Harness`; the gates decide when the case can move on.
 | 2 | `map` | engineer, bounty | `map.assets`, `map.entrypoints`, `map.trust_boundaries` each have at least one item. `map.summary` is recommended but not gated. |
 | 3 | `pick` | engineer, bounty | At least one hypothesis (`pick.hypotheses`). Every hypothesis has `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk` (`read_only`, `active` or `write`) and a valid status (`pick.complete`). Every non-dropped hypothesis with risk `active` or `write` has an approval whose `scope` is its id, e.g. `H-1`, with a fingerprint of the current hypothesis fields (`pick.approval`). |
 | 4 | `prove` | engineer, bounty | At least one hypothesis is `proven` (`prove.proven`). Every proven hypothesis has a proof sentence and `evidence_ids` that exist (`prove.evidence`), each linked evidence item has a summary (`prove.evidence_summary`), proven active or write tests have a current approval (`prove.approval`). Open leads left when all leads are resolved give a warning (`prove.open_leads`). |
-| 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`). |
+| 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`); every read-only endpoint in the API surface ledger is `tested` or `skipped` with a reason (`report.surface`). |
 | 6 | `fix` | engineer (optional for bounty) | `fix.proposal` and `fix.owner` are text (`fix.proposal`). If `fix.applied` is true (strict boolean), an approval with `scope: "fix"` exists (`fix.approval`). |
 | 7 | `retest` | engineer (optional for bounty) | `retest.security_property`, `retest.revision`, valid `outcome`, boolean `poc_passed`, boolean `property_passed`, and `evidence_ids` that exist and include fresh retest evidence, not only the report evidence (`retest.fields`); the outcome matches the booleans (`retest.consistency`); a contradiction warns (`retest.weak_property`). |
 | 8 | `retro` | engineer, bounty | `retro.learned` has text (`retro.learned`). `retro.pattern` is a warning when missing (`retro.pattern`). Passing the gate and running `advance` closes the case. An engineer case whose retest was not skipped closes only when `retest.outcome` is `not_reproduced`; otherwise use `gotiq close --reason "..."`. |
@@ -168,6 +168,29 @@ Per-hypothesis approvals are tied to the hypothesis fields. Scope-wide grants
 have no hypothesis fingerprint because the person who authorised the scan
 granted the risk class for the whole case. The own loop cannot add any approval.
 
+### API surface ledger
+
+The harness keeps `surface.endpoints` in the case. Entries get `EP-1`, `EP-2`,
+... ids. Each endpoint has `method`, `path`, `url`, `template`, `source`,
+`status` (`untested`, `tested` or `skipped`), `request_ids` and `skip_reason`.
+
+Endpoints are discovered when `http_request` or `http_replay` fetches an
+OpenAPI 3 or Swagger 2 JSON document, `/robots.txt` or a sitemap XML document.
+Only read-only methods are tracked. Paths outside the recorded scope or under a
+deny rule are dropped. Paths whose segment looks state-changing (for example
+`createdb`, `logout`, `setup`) are skipped automatically with a reason.
+
+- A completed HTTP response (including 4xx and 5xx) for a matching path or
+  template marks the endpoint `tested` with the request id. A failed connection
+  does not.
+- `gotiq surface` prints the ledger; `gotiq surface --json` prints the summary.
+  MCP: `gotiq_surface`. Own loop: `gotiq_surface`.
+- `gotiq_surface_skip(endpoint_id, reason)` records an honest reason for an
+  endpoint that cannot be tested safely. The own loop and MCP both expose it;
+  `gotiq_surface_skip` is not in the read-only subagent belt.
+- The report gate (`report.surface`) blocks while any endpoint is `untested`.
+  `gotiq export --format coverage` and scan `coverage.json` include the counts.
+
 ## Worked example (CLI)
 
 ```bash
@@ -228,8 +251,9 @@ gotiq export --out findings.sarif
 ```
 
 Add `--path <project>` to any command to work in another folder. Use
-`gotiq mode pro` to hide coaching text. `gotiq export` infers JSON, CSV or SARIF
-from the file extension or takes `--format md|json|csv|sarif`.
+`gotiq mode pro` to hide coaching text. `gotiq export` infers JSON, CSV, SARIF or
+coverage from the file extension or takes
+`--format md|json|csv|sarif|coverage`.
 
 ## Own-loop checks
 
@@ -250,12 +274,18 @@ The own loop calls the same operations as tools. These differences matter:
   `REQ-1`; `http_history` lists traffic and `http_replay` repeats a request with
   changes under the same checks. The run pins its case id and puts scope, rules,
   budget, open leads, the skill index and the sandbox mode in the first message.
+- `http_diff` compares two recorded requests, and `verify_sqli` / `batch_probe`
+  send bounded parameter probes through the same HTTP checks, each with its own
+  request id. `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` run a local
+  callback listener (loopback by default) for blind probes. `gotiq_surface`
+  shows the API surface ledger and `gotiq_surface_skip` skips one endpoint with
+  a reason.
 - `terminal` and `python_exec` use the Docker sandbox. The project mounts at
   `/workspace` read-only unless `--workspace-write` is passed. `--no-sandbox`
   disables them.
 - `browser` uses the optional Playwright extra and blocks every request outside
   the recorded scope.
-- `load_skill` loads one of the 12 built-in security packs. `gotiq skills list`
+- `load_skill` loads one of the 14 built-in security packs. `gotiq skills list`
   shows them.
 - `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers. They
   share the case, sandbox and browser, cannot edit the case, and return a
@@ -284,7 +314,7 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 - Exit codes: 0 clean or below `--fail-on`, 1 error, 2 proven finding at or
   above `--fail-on` (default `info`; `--fail-on none` disables).
 - Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`: `report.md`,
-  `findings.json`, `findings.sarif`.
+  `findings.json`, `findings.sarif`, `coverage.json`.
 
 Example tasks:
 

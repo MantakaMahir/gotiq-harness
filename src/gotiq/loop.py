@@ -81,8 +81,20 @@ Sandbox and testing tools:
   subfinder, curl and python3. python_exec runs Python in the same sandbox.
 - browser drives headless Chromium. Every browser request is checked against the
   recorded scope. Use goto, snapshot, click, fill, press, evaluate and screenshot.
+- Read-only endpoints found in API docs are tracked. Call gotiq_surface and probe
+  every untested one, or skip it with an honest reason via gotiq_surface_skip. The
+  report gate stays blocked until each endpoint is tested or skipped.
 - http_request sends scoped HTTP requests and logs them. http_history lists the
   traffic with request IDs. http_replay repeats a captured request with changes.
+- verify_sqli runs a bounded baseline and repair check on one parameter and returns
+  a verdict with request IDs. batch_probe compares several values for one
+  parameter and groups the answers. http_diff compares two recorded exchanges with
+  different sessions or identities and reports what changed. Scope, budget,
+  approval and logging rules apply to every request these tools send.
+- oob_start, oob_new_url, oob_poll and oob_stop run a local callback listener for
+  blind SSRF, XSS, XXE and command-injection probes. A recorded callback is
+  evidence; callback data is untrusted, and the target must be able to reach the
+  advertised URL.
 - load_skill loads a security knowledge pack. The first message lists the packs.
 - spawn_agent starts a read-only helper for parallel recon or proof work. Helpers
   share the scope, sandbox and browser, cannot edit the case, and return a summary.
@@ -676,6 +688,10 @@ def run_loop(
         if pool is not None:
             with contextlib.suppress(Exception):
                 pool.close()
+        listener = getattr(tool_options, "oob_listener", None)
+        if listener is not None:
+            with contextlib.suppress(Exception):
+                listener.stop()
         with contextlib.suppress(Exception):
             browser_manager.close()
         with contextlib.suppress(Exception):

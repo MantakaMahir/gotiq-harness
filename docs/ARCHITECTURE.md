@@ -24,15 +24,20 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `playbook.py` + `data/playbook.json` | The 8 stages, checklists, coaching and gate ids. Data, not code. |
 | `gates.py` | One pure checker function per gate id. Decides pass, blocker or warning from the case alone. |
 | `coach.py` | Plain-text status, next-step checklist, stage explanations and the shared `case_brief` used by the loop and subagents. |
-| `report.py` | Renders the Markdown report, findings JSON, CSV and SARIF 2.1.0. Draft banner and redaction withholding before the report gate passes. |
-| `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals. Case pinning and approval fingerprints. |
+| `report.py` | Renders the Markdown report, findings JSON, CSV, SARIF 2.1.0 and coverage export. Draft banner and redaction withholding before the report gate passes. |
+| `coverage.py` | Coverage report over the case: API surface counts, hypotheses, evidence, report coverage notes and completeness. |
+| `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
-| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `mcp`. |
-| `mcp_server.py` | MCP server with 19 tools for host agents. |
+| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `mcp`. |
+| `mcp_server.py` | MCP server with 22 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, Docker, browser, host configs and git hygiene. Returns pass, warn or fail with fix hints. |
-| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history and replay, harness edits, sandbox, browser, skills, subagents. |
+| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, bounded probe tools, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
+| `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
+| `probe.py` | Deterministic request mutation for query, form, JSON, path, cookie and header parameters; reflection-aware comparison; `verify_sqli` and `batch_probe`. |
+| `trafficdiff.py` | Compares two recorded exchanges and reports credential class, request match, body/status change and changed JSON fields. |
+| `oob.py` | Loopback-first out-of-band callback listener with per-URL tokens, header redaction and callback caps. |
 | `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries and `fork()`. |
 | `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
 | `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, keeps the preamble and the newest turns, drops the oldest first, and notes that earlier turns were compacted. Pure, no mutation. |
@@ -65,7 +70,7 @@ Everything for a project sits under `.gotiq/`:
     tool-output/*.txt         full text for truncated tool results
     agents/agent-<n>.jsonl    subagent turns, tool results and finish state
     browser/shot-<nnn>.png    browser screenshots
-    artifacts/*               scan report.md, findings.json and findings.sarif
+    artifacts/*               scan report.md, findings.json, findings.sarif and coverage.json
 ```
 
 Case files and exported reports are written atomically with a unique temp name,
@@ -130,10 +135,12 @@ the scan CLI does, from its flags.
 `advance` re-checks every earlier stage gate before moving on, so a later edit
 cannot leave a case past a failed gate. The report gates scan text and cited
 evidence for secret patterns and require cited evidence to belong to the
-reported hypothesis. A retest must cite at least one piece of evidence that is
-not only the original report evidence. An engineer case reaches `closed` only
-when the retest outcome is `not_reproduced` (or retest was skipped with a
-reason); otherwise close it honestly with a reason.
+reported hypothesis. `report.surface` requires every read-only endpoint in the
+API surface ledger to be tested or skipped with a reason. A retest must cite at
+least one piece of evidence that is not only the original report evidence. An
+engineer case reaches `closed` only when the retest outcome is
+`not_reproduced` (or retest was skipped with a reason); otherwise close it
+honestly with a reason.
 
 Reports rendered before the report gate passes carry a DRAFT banner, withhold
 unredacted evidence summaries and references, list only the reported
@@ -151,8 +158,8 @@ tool belt and asks the provider for a turn. The first user message includes the
 scope, rules, budget, open or proven hypotheses, the skill index and the sandbox
 mode, so the model sees the rules from turn one. A turn with no tool calls ends
 the run. A turn with tool calls executes them in order, appends tool results and
-asks for the next turn. In `finally`, the pool, browser manager and sandbox
-manager are closed, removing the container.
+asks for the next turn. In `finally`, the pool, the OOB listener (when started),
+the browser manager and the sandbox manager are closed, removing the container.
 
 Root run options:
 
@@ -249,9 +256,9 @@ timeout up to 600 seconds and returns status and output; `list_agents` returns a
 snapshot. A child runs its own provider from `provider.fork()` against the same
 pinned case, sandbox manager and browser manager. Its tool options set
 `readonly=True`, `agents=None` and `include_agent_tools=False`, leaving a
-13-tool belt: harness read tools, file tools, HTTP tools (including history and
-replay), sandbox, browser and `load_skill`. It cannot edit the case, approve,
-advance, close or spawn another child.
+15-tool belt: harness read tools, file tools, HTTP tools (including history,
+replay and diff), sandbox, browser, `load_skill` and `gotiq_surface`. It cannot
+edit the case, approve, advance, close or spawn another child.
 
 Child limits: 12 turns by default, 4 tool calls per turn, output bounded to 150
 lines and 16 KB, up to 5 skill packs loaded into its first message. Child
@@ -313,8 +320,9 @@ Each pack is `data/skills/<slug>/SKILL.md` with YAML-style frontmatter (`name`,
 `description`). `skills.py` lists valid directories, parses the description,
 validates names against `^[a-z0-9][a-z0-9-]{0,63}$`, and returns the raw markdown
 through `load_skill`. `skill_index()` is included in the first message of the
-root loop. Twelve packs ship in the wheel: access-control-idor, api-security,
-authentication-jwt, business-logic-race, command-injection-rce, csrf,
+root loop. Fourteen packs ship in the wheel: access-control-idor, api-security,
+api-surface-testing, authentication-jwt, business-logic-race,
+command-injection-rce, counterevidence-and-severity, csrf,
 file-upload-path-traversal, information-disclosure, sql-injection, ssrf, xss and
 xxe.
 
@@ -331,9 +339,13 @@ needed), writes `scope.authorization`, `scope.allow`, `scope.deny` (when
 non-empty), `scope.budget` and `scope.rules` through `Harness`, and records the
 requested scope-wide approvals with the authorising person's name. The CLI then
 runs the own loop with the plan's turn cap and flags. After the loop it writes
-`report.md`, `findings.json` and `findings.sarif` as run artifacts under
-`.gotiq/runs/<run-id>/artifacts/` and returns exit code 2 when a proven finding
-reaches `--fail-on`.
+`report.md`, `findings.json`, `findings.sarif` and `coverage.json` as run
+artifacts under `.gotiq/runs/<run-id>/artifacts/` and returns exit code 2 when a
+proven finding reaches `--fail-on`. The deterministic stop rule runs after each
+turn: once the report gate is recorded (including `report.surface`) or the case
+is closed the loop stops before another model call. Untested surface endpoints
+therefore block a normal scan finish; closing the case with a reason still ends
+the run and stays in the record.
 
 ## Local range
 
@@ -407,6 +419,37 @@ request by id (case-insensitive), merges optional header, body, method and URL
 changes and calls `http_request`, so every scope, budget, approval and logging
 rule applies again.
 
+`verify_sqli` and `batch_probe` reuse the same `_http_exchange` path as
+`http_request`: every request they send goes through the scope check, budget
+counter, approval check, pacer, default-header injection, secret scrubbing and
+traffic log, and gets its own `REQ-n` id. `verify_sqli` is capped at 16 requests
+per call and returns a verdict (`confirmed`, `likely`, `filtered`,
+`not_detected`, `inconclusive`) with the request id of every step.
+`batch_probe` is capped at 25 probes and stops early on HTTP 429 or two
+transport errors. Both remove reflected input before comparing responses and
+return leads, not security verdicts. Recorded requests that carry a redacted
+header placeholder are refused unless a default header supplies the value.
+
+`http_diff` reads two traffic log entries, checks whether the request matched,
+classifies the credentials without printing header values, diffs status, body
+and JSON fields, and ignores reflected values so an echoed input does not look
+like a change.
+
+The OOB tools share one `OutOfBandListener` per run through
+`ToolOptions.oob_listener`. It binds loopback by default, can advertise a public
+URL with a `{port}` placeholder, issues a token per URL, redacts sensitive
+callback headers, caps stored callbacks and is stopped in the loop `finally`
+block.
+
+`_track_surface` runs after each completed `http_request` or `http_replay`
+response. It parses OpenAPI/Swagger JSON, `robots.txt` or sitemap XML depending
+on the path and content, filters discovered endpoints through the current scope
+and deny rules so an unreachable path can never block the report, and records
+the request id. A completed response for a matching path marks the endpoint
+tested; a failed connection does not. `gotiq_surface` shows the ledger and
+`gotiq_surface_skip` records a written reason for an endpoint that cannot be
+tested safely.
+
 Every HTTP response, sandbox output and browser page text is labelled untrusted
 data in the tool result and prompt.
 
@@ -459,6 +502,10 @@ Gotiq is original code, built with lessons from public agent projects:
 - **SWE-agent** (`SWE-agent/SWE-agent`): the agent-computer interface idea,
   trajectory records for every run, hooks/events around the loop, bounded
   requery after format errors.
+- **ARTEX** (`baarai/artex`): the API surface coverage ledger idea, identity
+  diffing, deterministic SQL injection verification and batched probes, and a
+  local out-of-band callback listener. Rebuilt in stdlib Python with Gotiq's
+  scope, budget, approval, redaction and logging rules.
 - **MCP Python SDK**: tool annotations and `ToolError` as the way to return a
   deliberate `is_error=True` result with a useful message.
 
@@ -509,4 +556,16 @@ patterns, then rewritten for a stdlib-only harness with a much smaller surface.
   forms, including the `/*` wildcard spellings (`.gotiq`, `.gotiq/`, `/.gotiq`,
   `.gotiq/*` and their `!` negations). An unusual spelling may read as not
   ignored.
+- The API surface ledger only sees read-only endpoints in OpenAPI 3 or Swagger 2
+  JSON, `robots.txt` literal prefixes and same-origin sitemap `<loc>` URLs.
+  YAML specs, HTML forms, SPA JavaScript bundles and hidden endpoints are not
+  parsed. A `robots.txt` Disallow prefix is a candidate, not proof of a route.
+- `verify_sqli` and `batch_probe` produce leads, not proof. Error strings, timing
+  and WAF behavior vary by target; `not_detected` does not prove an input is
+  safe. Confirming a finding still needs recorded evidence and a written proof.
+- The OOB listener binds loopback by default. A public URL works only when the
+  target can reach it, and a missing callback does not prove an input is safe.
+  Callback headers and queries are untrusted data.
+- `http_diff` reflection detection is heuristic, so a field whose value echoes
+  caller input may be hidden from the changed-field list.
 - No hosted service, telemetry or bundled scanner engines.
