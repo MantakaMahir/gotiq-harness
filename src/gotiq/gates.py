@@ -246,6 +246,9 @@ def pick_complete(case: dict[str, Any]) -> CheckResult:
         risk = _text(hyp.get("risk"))
         if risk and risk not in RISKS:
             problems.append(f"{label} risk must be one of {', '.join(RISKS)}")
+        severity = _text(hyp.get("severity")).lower()
+        if severity and severity not in SEVERITIES:
+            problems.append(f"{label} severity must be one of {', '.join(SEVERITIES)}")
         status = _text(hyp.get("status")) or "open"
         if status not in HYPOTHESIS_STATUSES:
             problems.append(f"{label} status must be one of {', '.join(HYPOTHESIS_STATUSES)}")

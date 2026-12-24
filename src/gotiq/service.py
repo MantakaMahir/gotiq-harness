@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 
 from gotiq.coach import render_explain, render_next, render_status
 from gotiq.errors import HarnessError
-from gotiq.gates import RISKS, GateResult, evaluate_stage, hypothesis_fingerprint
+from gotiq.gates import RISKS, SEVERITIES, GateResult, evaluate_stage, hypothesis_fingerprint
 from gotiq.playbook import (
     index_of,
     is_optional_for,
@@ -305,11 +305,15 @@ class Harness:
         impact: str,
         test_plan: str,
         risk: str = "read_only",
+        severity: str = "",
     ) -> str:
         case = self._editable_case()
         risk_text = self._require_text(risk, "risk")
         if risk_text not in RISKS:
             raise HarnessError(f"risk must be one of: {', '.join(RISKS)}")
+        severity_text = severity.strip().lower() if isinstance(severity, str) else ""
+        if severity_text and severity_text not in SEVERITIES:
+            raise HarnessError(f"severity must be one of: {', '.join(SEVERITIES)}")
         item = {
             "title": self._require_text(title, "title"),
             "bug_class": self._require_text(bug_class, "bug_class"),
@@ -319,6 +323,8 @@ class Harness:
             "test_plan": self._require_text(test_plan, "test_plan"),
             "risk": risk_text,
         }
+        if severity_text:
+            item["severity"] = severity_text
         added = self.store.add_item(case, "hypotheses", item)
         self.store.append_audit(case, "add", f"hypothesis {added['id']}")
         return self._edit_result(case, f"Added hypothesis {added['id']}.")

@@ -125,6 +125,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--impact", required=True)
     p.add_argument("--test-plan", required=True)
     p.add_argument("--risk", choices=["read_only", "active", "write"], default="read_only")
+    p.add_argument(
+        "--severity",
+        choices=["critical", "high", "medium", "low", "info"],
+        default="",
+        help="severity if this lead proves out (optional)",
+    )
 
     ev = sub.add_parser("evidence", help="manage evidence")
     ev_sub = ev.add_subparsers(dest="ev_command", required=True)
@@ -416,6 +422,7 @@ def _cmd_hypothesis_add(args: argparse.Namespace) -> int:
             impact=args.impact,
             test_plan=args.test_plan,
             risk=args.risk,
+            severity=args.severity,
         )
     )
     return EXIT_OK

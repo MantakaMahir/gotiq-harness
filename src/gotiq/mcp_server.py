@@ -102,8 +102,12 @@ def build_server(root: Path | str = "."):
         impact: str,
         test_plan: str,
         risk: Literal["read_only", "active", "write"] = "read_only",
+        severity: str = "",
     ) -> str:
-        """Add a test hypothesis. risk active or write needs a recorded approval for its id."""
+        """Add a test hypothesis. risk active or write needs a recorded approval for its id.
+
+        Set severity to the severity this lead would carry if proven; each proven finding
+        is reported with its own severity."""
         return run(
             lambda: harness.add_hypothesis(
                 title=title,
@@ -113,6 +117,7 @@ def build_server(root: Path | str = "."):
                 impact=impact,
                 test_plan=test_plan,
                 risk=risk,
+                severity=severity,
             )
         )
 

@@ -1129,6 +1129,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         impact: str,
         test_plan: str,
         risk: str = "read_only",
+        severity: str = "",
     ) -> str:
         return harness.add_hypothesis(
             title=title,
@@ -1138,6 +1139,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             impact=impact,
             test_plan=test_plan,
             risk=risk,
+            severity=severity,
         )
 
     def check() -> str:
@@ -1194,7 +1196,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "gotiq_add_hypothesis",
-            "Add a test hypothesis with a clear target, bug class, reason, impact, test plan and risk level.",
+            "Add a test hypothesis with a clear target, bug class, reason, impact, test plan "
+            "and risk level. Set severity to the severity this lead would carry if proven; "
+            "each proven finding is reported with its own severity.",
             _object_schema(
                 {
                     "title": {"type": "string"},
@@ -1204,6 +1208,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "impact": {"type": "string"},
                     "test_plan": {"type": "string"},
                     "risk": {"type": "string", "enum": ["read_only", "active", "write"]},
+                    "severity": {
+                        "type": "string",
+                        "enum": ["critical", "high", "medium", "low", "info"],
+                    },
                 },
                 ["title", "bug_class", "target", "why", "impact", "test_plan"],
             ),
