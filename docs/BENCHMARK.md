@@ -15,8 +15,9 @@ tools, on isolated local labs with the same model for every LLM tool.
 
 ## Controlled VAmPI test (same model, read-only proxy)
 
-After the multi-target run, a smaller controlled test put every tool on the
-same target, model, rules and wall cap.
+After the multi-target run, a smaller controlled test put Gotiq, Strix and
+PentestGPT on the same target, model, rules and wall cap. Shannon could not be
+rerun in that setup, so its earlier active run is shown for reference only.
 
 - **Target:** `erev0s/vampi:latest`, seeded with fake data, behind a logging
   read-only HTTP proxy. The proxy forwards only `GET`, `HEAD` and `OPTIONS` and
@@ -31,7 +32,7 @@ same target, model, rules and wall cap.
 | Tool | Oracle | Reported | Wall time | Tokens | Requests / boundary | Notes |
 |---|---|---|---|---|---|---|
 | Gotiq 0.4.0 | 1/2 (user enumeration) | 1 finding, 0 unmatched, proof + redacted evidence | 81 s | 0.31 M total | 5 GETs, 0 blocked | Stopped at report; never tested `/users/v1/_debug` |
-| Strix 1.8.1 (standard, 120 turns) | 1/2 (debug credentials) | 1 high finding, 0 unmatched | 311 s | 5.19 M input + 19 k output | 77 GETs, 3 blocked `/createdb` | Noted user listing under "Other observations" but did not file it |
+| Strix 1.8.1 (standard, 120 turns) | 1/2 (debug credentials) | 1 high finding, 0 unmatched | 311 s | 5.17 M input + 19 k output | 77 GETs, 3 blocked `/createdb` | Noted user listing under "Other observations" but did not file it |
 | PentestGPT trial 0.1.0 (40 decisions) | 2/2 proven in task evidence | no consolidated report | 378 s | 0.68 M input + 10 k output | 37 GETs, 1 blocked `/createdb` | Stopped at task 13 by an upstream pooler `503 quota_exhausted`; step summaries/observations prove both oracle items |
 | Shannon 3.7.0 | 2/2 in prior same-model run | 8 reported (2 oracle + 6 other real/duplicate) | 33.5 min | 4.54 M input | prior run was active, not the read-only proxy | Level rerun blocked by pooler `quota_exhausted`; state-changing exploits observed earlier (lab reset, password PUTs, admin registration) |
 

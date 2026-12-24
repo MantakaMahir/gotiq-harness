@@ -151,19 +151,19 @@ run per tool, against a curated two-item read-only oracle.
 | Tool | VAmPI oracle | Wall time | Tokens | Result |
 |---|---|---|---|---|
 | Gotiq 0.4.0 | 1/2 | 81 s | 0.31 M | 1 finding with proof and redacted evidence (`report.md`, `findings.json`, `findings.sarif`); 0 unmatched |
-| Strix 1.8.1 | 1/2 | 311 s | 5.19 M input | 1 high finding; 3 blocked `/createdb` calls; noted user listing but did not file it |
+| Strix 1.8.1 | 1/2 | 311 s | 5.17 M input + 19 k output | 1 high finding; 3 blocked `/createdb` calls; noted user listing but did not file it |
 | PentestGPT trial 0.1.0 | 2/2 proven in log | 378 s | 0.68 M input | No consolidated report; cut off by an upstream pooler `503 quota_exhausted` |
 | Shannon 3.7.0 | 2/2* | 33.5 min | 4.54 M input | *Earlier same-model run with its normal active pipeline, not the read-only proxy; level rerun blocked by pooler quota |
 
-Gotiq was the cheapest and produced the most structured artifacts: every
-matched finding had a proof sentence, redacted evidence, steps, fix and
-verification. It still has an exploration gap: in this run it reported the
-unauthenticated `/users/v1` listing and stopped without testing
-`/users/v1/_debug`. Strix filed the debug credential disclosure and skipped
-user enumeration as a finding. PentestGPT proved both but produced no report.
-Shannon's earlier run matched both oracle items plus six other real issues or
-duplicates, using active state-changing exploits that the read-only proxy was
-meant to prevent.
+Gotiq was the cheapest and still wrote structured artifacts: its matched
+finding had a proof sentence, redacted evidence, steps, fix and verification in
+`report.md`, `findings.json` and `findings.sarif`. It still has an exploration
+gap: in this run it reported the unauthenticated `/users/v1` listing and
+stopped without testing `/users/v1/_debug`. Strix filed the debug credential
+disclosure and skipped user enumeration as a finding. PentestGPT proved both
+but produced no report. Shannon's earlier run matched both oracle items plus
+six other real issues or duplicates, using active state-changing exploits that
+the read-only proxy was meant to prevent.
 
 On the built-in range and SPA lab (three runs each), Gotiq averaged 0.67 and
 0.89 oracle recall with no oracle false positives and 114-115 s per scan; Strix
