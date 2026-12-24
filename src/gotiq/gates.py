@@ -410,7 +410,35 @@ def report_fields(case: dict[str, Any]) -> CheckResult:
             + ", ".join(found)
             + "). Remove it first.",
         )
+    leaks = _secrets_in_findings(case)
+    if leaks:
+        return CheckResult(
+            "report.fields",
+            False,
+            "; ".join(leaks)
+            + ". Prove it again with clean text and evidence, or resolve it as dropped.",
+        )
     return CheckResult("report.fields", True, "Report fields are complete.")
+
+
+def _secrets_in_findings(case: dict[str, Any]) -> list[str]:
+    """Every proven lead is written to the report files, not only the reported one."""
+    shown = ("title", "target", "why", "impact", "proof", "fix", "verification", "severity_reason")
+    evidence = _evidence_by_id(case)
+    problems: list[str] = []
+    for hyp in _hypotheses(case):
+        if _text(hyp.get("status")) != "proven":
+            continue
+        texts = [str(hyp.get(key) or "") for key in shown]
+        texts += [str(step) for step in _list(hyp.get("steps"))]
+        for eid in _list(hyp.get("evidence_ids")):
+            item = evidence.get(str(eid), {})
+            if item.get("redacted") is True:  # Other evidence is withheld from the files.
+                texts += [str(item.get("summary") or ""), str(item.get("reference") or "")]
+        found = sorted({name for text in texts for name in find_secret_patterns(text)})
+        if found:
+            problems.append(f"{hyp.get('id')} looks like it contains a secret ({', '.join(found)})")
+    return problems
 
 
 def report_hypothesis(case: dict[str, Any]) -> CheckResult:
