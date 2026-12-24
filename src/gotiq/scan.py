@@ -272,6 +272,16 @@ def plan_task(plan: ScanPlan) -> str:
         "its own severity, proof and evidence, so prove them all before you write the report."
     )
     lines.append(
+        "Keep one distinct issue per hypothesis. Do not bundle separate endpoints or bug "
+        "classes (for example unauthenticated user or object exposure and cross-user order or "
+        "object access) into a single lead. Every issue you claim as proven needs its own "
+        "hypothesis, its own proof sentence, and its own redacted evidence from the request or "
+        "requests that show it. If you probe several endpoints and find more than one issue, "
+        "record evidence for each distinct issue, up to three proven hypotheses, and resolve or "
+        "note the rest honestly. Do not leave an issue you observed unevidenced or folded into "
+        "another lead."
+    )
+    lines.append(
         "For access-control leads, probe the identity itself, not just its absence. When an "
         "endpoint trusts a caller-controlled identity, id, role or header (for example a "
         "documented X-User identity or an X-Admin or role flag), send read-only requests with "
