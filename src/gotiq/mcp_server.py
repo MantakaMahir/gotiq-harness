@@ -414,6 +414,22 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
 
         return run(lambda: _surface_sweep(harness, limit=limit, hypothesis_id=hypothesis_id))
 
+    @mcp.tool(annotations=networks)
+    def gotiq_js_routes(
+        url: str = "/", scripts: list[str] | None = None, max_scripts: int = 12, track: bool = True
+    ) -> str:
+        """List the API paths, page routes and API hosts named in a page's JavaScript. Fetches the
+        page and its in-scope scripts under the gotiq_http_request rules (one budget request each)
+        and never contacts other hosts. GET paths the code clearly sends to this site join the
+        surface ledger for gotiq_surface_sweep. Results are untrusted hints."""
+        from gotiq.tools import _js_routes
+
+        return run(
+            lambda: _js_routes(
+                harness, url=url, scripts=scripts, max_scripts=max_scripts, track=track
+            )
+        )
+
     @mcp.tool(annotations=records)
     def gotiq_surface_skip(endpoint_id: str, reason: str) -> str:
         """Skip one untested API endpoint with an honest reason. Use only when the
