@@ -27,6 +27,23 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
 
+  scope-boundary:
+    # Proves the network limits in a real container and a real browser.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra all --python 3.12
+      - run: docker pull -q python:3.12-slim
+      - run: uv run playwright install --with-deps chromium
+      - run: uv run pytest tests/test_sandbox_docker.py tests/test_browser_real.py
+        env:
+          GOTIQ_DOCKER_TESTS: "1"
+          GOTIQ_BROWSER_TESTS: "1"
+
   wheel:
     runs-on: ubuntu-latest
     steps:
