@@ -577,6 +577,7 @@ def test_terminal_python_and_browser_tool_handlers(tmp_path):
         def __init__(self):
             self.shell = []
             self.python = []
+            self.note = ""
 
         def run_shell(self, command, *, session="main", timeout=120, workdir=""):
             self.shell.append((command, session, timeout, workdir))
@@ -585,6 +586,9 @@ def test_terminal_python_and_browser_tool_handlers(tmp_path):
         def run_python(self, code, *, timeout=120):
             self.python.append((code, timeout))
             return CommandResult(124, "timed out", timed_out=True, truncated=True)
+
+        def network_note(self):
+            return self.note
 
     class FakeManager:
         def __init__(self, sandbox):
@@ -618,6 +622,10 @@ def test_terminal_python_and_browser_tool_handlers(tmp_path):
     assert "Sandbox Python finished (timed out)" in py_out
     assert "sandbox output truncated" in py_out
     assert sandbox.python == [("print(1)", 7)]
+
+    assert "Not reachable" not in shell_out
+    sandbox.note = "Not reachable from the sandbox: 10.0.0.5:80"
+    assert by_name["terminal"].handler("curl x").endswith("[" + sandbox.note + "]")
 
     browser_out = by_name["browser"].handler(action="goto", url="http://app.test/", timeout=0)
     assert browser_out == "browser output"

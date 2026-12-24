@@ -14,7 +14,7 @@ from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
 from gotiq.install import HOSTS, install
-from gotiq.loop import SANDBOX_SCOPE_WARNING, run_loop
+from gotiq.loop import SANDBOX_EGRESS_NOTE, run_loop
 from gotiq.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
 from gotiq.providers import Provider, resolve_provider
 from gotiq.report import export_content, findings
@@ -26,10 +26,12 @@ from gotiq.resume import (
 )
 from gotiq.sandbox import (
     DEFAULT_IMAGE,
+    OUTDATED_NOTE,
     SandboxManager,
     build_sandbox_image,
     docker_available,
     image_exists,
+    image_is_outdated,
 )
 from gotiq.scan import (
     build_scan_plan,
@@ -53,6 +55,15 @@ FAIL_ON_CHOICES = ("none", "info", "low", "medium", "high", "critical")
 def _add_path(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--path", "-p", default=".", help="project folder (default: current folder)"
+    )
+
+
+def _add_open_egress(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--open-egress",
+        action="store_true",
+        help="let sandbox commands reach hosts outside recorded scope (default: blocked). "
+        "Use it only on an isolated network",
     )
 
 
@@ -230,7 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "run",
         help="run Gotiq's own agent loop on the active case",
-        epilog=SANDBOX_SCOPE_WARNING,
+        epilog=SANDBOX_EGRESS_NOTE,
     )
     _add_path(p)
     p.add_argument(
@@ -264,6 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="disable the Docker sandbox tools for this run",
     )
+    _add_open_egress(p)
     p.add_argument(
         "--no-agents", action="store_true", help="disable read-only subagents for this run"
     )
@@ -272,7 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "scan",
         help="run an autonomous, scope-gated security scan against targets you own",
-        epilog=SANDBOX_SCOPE_WARNING,
+        epilog=SANDBOX_EGRESS_NOTE,
     )
     _add_path(p)
     p.add_argument(
@@ -325,6 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-sandbox", action="store_true", help="do not use the Docker sandbox for this scan"
     )
+    _add_open_egress(p)
     p.add_argument("--no-agents", action="store_true", help="disable read-only subagents")
     p.add_argument(
         "--header-env",
@@ -712,6 +725,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             on_event=_event_printer(args.quiet),
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
+            open_egress=args.open_egress,
             allow_agents=not args.no_agents,
             approach=args.approach,
         )
@@ -726,6 +740,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             on_event=_event_printer(args.quiet),
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
+            open_egress=args.open_egress,
             allow_agents=not args.no_agents,
             approach=args.approach,
         )
@@ -786,8 +801,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         f"max_minutes={plan.max_minutes}",
         file=sys.stderr,
     )
+    sandbox = "off" if not plan.sandbox_enabled else "open" if args.open_egress else "scoped"
     print(
-        f"[Gotiq scan] sandbox={'on' if plan.sandbox_enabled else 'off'} "
+        f"[Gotiq scan] sandbox={sandbox} "
         f"min_interval_ms={plan.min_interval_ms} "
         f"allow_active={plan.allow_active} allow_write={plan.allow_write}",
         file=sys.stderr,
@@ -802,6 +818,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         on_event=_event_printer(args.quiet),
         workspace_write=plan.workspace_write,
         sandbox_enabled=plan.sandbox_enabled,
+        open_egress=args.open_egress,
         allow_agents=not args.no_agents,
         default_headers=default_headers,
         secret_header_names=secret_header_names,
@@ -842,10 +859,14 @@ def _cmd_sandbox(args: argparse.Namespace) -> int:
         print(f"Docker: {'available' if ok else 'unavailable'} ({detail})")
         if not ok:
             return EXIT_ERROR
-        state = "built" if image_exists(image) else "missing, run `gotiq sandbox build`"
+        present = image_exists(image)
+        state = "built" if present else "missing, run `gotiq sandbox build`"
         print(f"Sandbox image: {image} ({state})")
+        if present and image_is_outdated(image):
+            print(OUTDATED_NOTE)
         root = Path(args.path).resolve()
         print(f"Project mount: {root} -> /workspace (read-only unless --workspace-write)")
+        print("Network: recorded scope hosts and ports only (unless --open-egress)")
         return EXIT_OK
     if args.sandbox_command == "build":
         built = build_sandbox_image(image=image, dockerfile=args.dockerfile or "")

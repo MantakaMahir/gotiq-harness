@@ -9,7 +9,7 @@ import pytest
 
 from gotiq.cli import EXIT_OK, _print_run_footer, _resolve_run_provider, build_parser, main
 from gotiq.errors import HarnessError
-from gotiq.loop import SANDBOX_SCOPE_WARNING
+from gotiq.loop import SANDBOX_EGRESS_NOTE
 from gotiq.providers import ModelTurn, Provider
 from gotiq.scan import build_scan_plan
 from gotiq.service import Harness
@@ -267,7 +267,7 @@ def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch):
     assert "allow_write=" in err
 
 
-# ---- run/scan help carry the sandbox scope warning (D3) ---------------------
+# ---- run/scan help explain what the sandbox can reach ------------------------
 
 
 def _subcommand_help(capsys, name):
@@ -276,10 +276,11 @@ def _subcommand_help(capsys, name):
     return " ".join(capsys.readouterr().out.split())  # collapse argparse wrapping
 
 
-def test_run_and_scan_help_carry_the_sandbox_warning(capsys):
-    warning = " ".join(SANDBOX_SCOPE_WARNING.split())
-    assert warning in _subcommand_help(capsys, "run")
-    assert warning in _subcommand_help(capsys, "scan")
+def test_run_and_scan_help_explain_sandbox_egress(capsys):
+    for name in ("run", "scan"):
+        text = _subcommand_help(capsys, name)
+        assert SANDBOX_EGRESS_NOTE in text
+        assert "--open-egress let sandbox commands reach hosts outside recorded scope" in text
 
 
 # ---- resume provider/model fallback: CLI > env > prior run (D2) -------------

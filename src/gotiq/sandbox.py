@@ -3,6 +3,10 @@
 The project is mounted at /workspace. It is read-only unless the operator
 explicitly asks for a writable workspace. Commands run in a throwaway container
 with no host environment passed in, a memory limit and no-new-privileges.
+
+The container has no network of its own. In-scope hosts and ports are reachable
+through the relay in egress.py, which checks recorded scope for every connection.
+Only the operator can opt out, with --open-egress.
 """
 
 from __future__ import annotations
@@ -19,73 +23,26 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
+from gotiq.egress import (
+    LOOPBACK_NAMES,
+    Policy,
+    RoutePlan,
+    SandboxEgress,
+    TrafficLog,
+    plan_routes,
+    relay_command,
+)
 from gotiq.errors import HarnessError
 
 DEFAULT_IMAGE = "gotiq-sandbox:latest"
+IMAGE_VERSION = "2"  # must match the label in data/sandbox/Dockerfile
+OUTDATED_NOTE = (
+    "The image was built by an older Gotiq. Run `gotiq sandbox build` to add offline nuclei "
+    "templates, because sandbox commands cannot download them."
+)
 MAX_OUTPUT_CHARS = 200_000
 SESSION_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-HOST_GATEWAY = "host.docker.internal"
-MAX_FORWARDED_PORTS = 10
-LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
-
-# Runs inside the container. It listens on 127.0.0.1:<port> and relays each
-# connection to the same port on the host, so a target on the host's localhost
-# keeps its URL inside the sandbox.
-_FORWARDER = """
-import socket, sys, threading
-port, host = int(sys.argv[1]), sys.argv[2]
-def pipe(src, dst):
-    try:
-        while True:
-            data = src.recv(65536)
-            if not data:
-                break
-            dst.sendall(data)
-    except OSError:
-        pass
-    try:
-        dst.shutdown(socket.SHUT_WR)
-    except OSError:
-        pass
-def serve(conn):
-    try:
-        up = socket.create_connection((host, port), timeout=10)
-    except OSError:
-        conn.close()
-        return
-    up.settimeout(None)
-    back = threading.Thread(target=pipe, args=(up, conn), daemon=True)
-    back.start()
-    pipe(conn, up)
-    back.join()
-    conn.close()
-    up.close()
-srv = socket.socket()
-srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-srv.bind(("127.0.0.1", port))
-srv.listen(64)
-while True:
-    conn, _ = srv.accept()
-    threading.Thread(target=serve, args=(conn,), daemon=True).start()
-"""
-
-
-def loopback_ports(entries: Any) -> list[int]:
-    """Ports of in-scope targets that live on this computer's localhost."""
-    ports: list[int] = []
-    for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, str) or not entry.startswith(("http://", "https://")):
-            continue
-        try:
-            parsed = urlsplit(entry)
-            port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        except ValueError:
-            continue
-        if (parsed.hostname or "").lower() in LOOPBACK_HOSTS and port not in ports:
-            ports.append(port)
-    return ports[:MAX_FORWARDED_PORTS]
 
 
 @dataclass
@@ -150,6 +107,15 @@ def image_exists(image: str) -> bool:
     return result.returncode == 0
 
 
+def image_is_outdated(image: str) -> bool:
+    """True when the bundled image was built from an older Dockerfile. Custom images never are."""
+    if image != DEFAULT_IMAGE:
+        return False
+    label = '{{index .Config.Labels "co.gotiq.sandbox.version"}}'
+    result = _call(["docker", "image", "inspect", "--format", label, image], timeout=20)
+    return result.returncode == 0 and result.stdout.strip() != IMAGE_VERSION
+
+
 def build_sandbox_image(image: str = DEFAULT_IMAGE, dockerfile: str = "") -> str:
     source = Path(dockerfile) if dockerfile else Path(_sandbox_dockerfile())
     if not source.is_file():
@@ -175,18 +141,21 @@ class DockerSandbox:
         writable: bool = False,
         memory: str = "2g",
         cpus: str = "2",
-        network: bool = True,
-        local_ports: list[int] | None = None,
+        policy: Policy | None = None,
+        open_egress: bool = False,
+        log: TrafficLog | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.image = image or os.environ.get("GOTIQ_SANDBOX_IMAGE") or DEFAULT_IMAGE
         self.writable = writable
         self.memory = memory
         self.cpus = cpus
-        self.network = network
-        self.local_ports = list(local_ports or []) if network else []
+        self.policy = policy
+        self.open_egress = open_egress
+        self.log = log or TrafficLog()
         self.container_id = ""
         self.container_name = ""
+        self._egress: SandboxEgress | None = None
 
     # ---- lifecycle -----------------------------------------------------
 
@@ -210,6 +179,7 @@ class DockerSandbox:
                 "or disable sandbox tools with --no-sandbox."
             )
         self.ensure_image()
+        plan = self._route_plan()
         self.container_name = f"gotiq-sandbox-{uuid.uuid4().hex[:12]}"
         mount = f"{self.root}:/workspace:{'rw' if self.writable else 'ro'}"
         args = [
@@ -233,10 +203,10 @@ class DockerSandbox:
             "-w",
             "/workspace",
         ]
-        if not self.network:
+        if not self.open_egress:
             args += ["--network", "none"]
-        if self.local_ports:
-            args += ["--add-host", f"{HOST_GATEWAY}:host-gateway"]
+        for name, address in plan.hosts.items():
+            args += ["--add-host", f"{name}:{address}"]
         args += [self.image, "sleep", "infinity"]
         result = _call(args, timeout=60)
         if result.returncode != 0:
@@ -245,43 +215,54 @@ class DockerSandbox:
         self.container_id = result.stdout.strip()
         if not self.container_id:
             raise HarnessError("docker run did not return a container id")
-        self._forward_local_ports()
+        if plan.routes:
+            try:
+                self._start_egress(plan)
+            except BaseException:
+                self.close()
+                raise
 
-    def _forward_local_ports(self) -> None:
-        """Relay in-scope localhost ports to the host. Without this, a target on
-        127.0.0.1 is unreachable from the container and commands fail silently."""
-        for port in self.local_ports:
+    def _route_plan(self) -> RoutePlan:
+        """Hosts and ports the relay offers inside the container.
+
+        With open egress only localhost targets need it: they live on this
+        computer, so the container cannot reach them by itself.
+        """
+        endpoints = self.policy.endpoints() if self.policy is not None else []
+        if self.open_egress:
+            endpoints = [(host, port) for host, port in endpoints if host in LOOPBACK_NAMES]
+        return plan_routes(endpoints)
+
+    def _start_egress(self, plan: RoutePlan) -> None:
+        assert self.policy is not None
+        for address in plan.aliases:
+            # An IP literal target needs its address on the loopback interface. Only
+            # this one command is privileged; the sandbox shell never is.
+            size = 128 if ":" in address else 32
+            alias = ["ip", "address", "add", f"{address}/{size}", "dev", "lo"]
             _call(
-                [
-                    "docker",
-                    "exec",
-                    "-d",
-                    self.container_id,
-                    "python3",
-                    "-c",
-                    _FORWARDER,
-                    str(port),
-                    HOST_GATEWAY,
-                ],
+                ["docker", "exec", "--privileged", "-u", "0", self.container_id, *alias],
                 timeout=20,
             )
-        if self.local_ports:
-            wait = (
-                "import socket,sys,time\n"
-                "for p in map(int, sys.argv[1:]):\n"
-                "    for _ in range(40):\n"
-                "        try:\n"
-                "            socket.create_connection(('127.0.0.1', p), 0.25).close(); break\n"
-                "        except OSError:\n"
-                "            time.sleep(0.05)\n"
-            )
-            _call(
-                ["docker", "exec", self.container_id, "python3", "-c", wait]
-                + [str(port) for port in self.local_ports],
-                timeout=20,
-            )
+        # Root inside the container, so sandbox commands cannot stop the relay.
+        python = ["docker", "exec", "-i", "-u", "0", "-w", "/", self.container_id, "python3", "-u"]
+        self._egress = SandboxEgress(relay_command(python, plan), self.policy, self.log)
+        self._egress.start()
+
+    def network_note(self) -> str:
+        """One line for the model when an in-scope target cannot be reached, or ""."""
+        if self._egress is None:
+            return ""
+        if not self._egress.running:
+            return "The sandbox network relay stopped. Use http_request for target traffic."
+        if self._egress.unreachable:
+            return "Not reachable from the sandbox: " + "; ".join(self._egress.unreachable)
+        return ""
 
     def close(self) -> None:
+        egress, self._egress = self._egress, None
+        if egress is not None:
+            egress.close()
         container = self.container_id or self.container_name
         if container:
             with contextlib.suppress(Exception):
@@ -400,10 +381,13 @@ class SandboxManager:
         writable: bool = False,
         image: str = "",
         enabled: bool = True,
-        local_ports: list[int] | None = None,
+        policy: Policy | None = None,
+        open_egress: bool = False,
     ) -> None:
         self.root = Path(root)
-        self.local_ports = list(local_ports or [])
+        self.policy = policy
+        self.open_egress = open_egress
+        self.log = TrafficLog()
         self.writable = writable
         self.image = image
         self.enabled = enabled
@@ -419,7 +403,9 @@ class SandboxManager:
                     self.root,
                     writable=self.writable,
                     image=self.image,
-                    local_ports=self.local_ports,
+                    policy=self.policy,
+                    open_egress=self.open_egress,
+                    log=self.log,
                 )
                 sandbox.start()
                 self._sandbox = sandbox
@@ -437,7 +423,8 @@ class SandboxManager:
             )
         sandbox = DockerSandbox(self.root, writable=self.writable, image=self.image)
         sandbox.ensure_image()
-        return f"Sandbox ready: image {sandbox.image} (Docker {detail.removeprefix('Docker ')})"
+        ready = f"Sandbox ready: image {sandbox.image} (Docker {detail.removeprefix('Docker ')})"
+        return f"{ready}. {OUTDATED_NOTE}" if image_is_outdated(sandbox.image) else ready
 
     def preflight(self) -> str:
         """Check Docker and start the sandbox before a scan spends model calls."""
@@ -462,4 +449,6 @@ class SandboxManager:
                 "container": sandbox.container_name if sandbox else "",
                 "image": sandbox.image if sandbox else (self.image or DEFAULT_IMAGE),
                 "writable": self.writable,
+                "egress": "open" if self.open_egress else "scoped",
+                "connections": self.log.snapshot(),
             }

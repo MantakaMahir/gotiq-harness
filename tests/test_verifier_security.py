@@ -16,7 +16,7 @@ import pytest
 from gotiq import doctor
 from gotiq.cli import EXIT_OK, build_parser, main
 from gotiq.errors import HarnessError
-from gotiq.loop import SANDBOX_SCOPE_WARNING, run_loop
+from gotiq.loop import OPEN_EGRESS_WARNING, SANDBOX_EGRESS_NOTE, run_loop
 from gotiq.providers import ModelTurn, Provider
 from gotiq.resume import remaining_minutes
 from gotiq.service import Harness
@@ -231,24 +231,40 @@ def test_evidence_is_private_and_withheld_until_marked_redacted(tmp_path):
     assert "summary withheld until redacted" not in h.report_markdown()
 
 
-# ---- Invariant 6: the sandbox note is honest about leaving scope ------------
+# ---- Invariant 6: sandbox egress is scoped unless the operator opens it -----
 
 
-def test_sandbox_warning_is_honest_in_run_message_and_cli_help(tmp_path, capsys):
-    # The shared constant plainly states the sandbox is not scope-limited.
-    assert "not restricted to recorded scope" in SANDBOX_SCOPE_WARNING
+def test_sandbox_egress_is_scoped_by_default_and_open_only_on_request(tmp_path, monkeypatch):
+    managers = []
 
+    class RecordingManager:
+        def __init__(self, root, **options):
+            managers.append(options)
+
+        def describe(self):
+            return {}
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("gotiq.loop.SandboxManager", RecordingManager)
     h = Harness(tmp_path)
     h.init()
-    provider = _CapturingProvider()
-    # A sandbox-enabled run (the default) carries the warning in the first user message.
-    run_loop(h, provider, "Look around", allow_agents=False, browser_enabled=False)
-    assert SANDBOX_SCOPE_WARNING in provider.users[0]
+    h.set_field("scope.allow", ["https://shop.test", "http://127.0.0.1:3000"])
 
-    # The run and scan CLI help both carry the same warning (no claim of scope limiting).
-    warning = " ".join(SANDBOX_SCOPE_WARNING.split())
-    assert warning in _help_text(capsys, "run")
-    assert warning in _help_text(capsys, "scan")
+    scoped = _CapturingProvider()
+    run_loop(h, scoped, "Look around", allow_agents=False, browser_enabled=False)
+    assert managers[0]["open_egress"] is False
+    assert managers[0]["policy"].endpoints() == [("shop.test", 443), ("127.0.0.1", 3000)]
+    assert SANDBOX_EGRESS_NOTE in scoped.users[0]
+    assert "scope for sandbox commands: shop.test:443, 127.0.0.1:3000." in scoped.users[0]
+
+    opened = _CapturingProvider()
+    run_loop(h, opened, "Again", allow_agents=False, browser_enabled=False, open_egress=True)
+    assert managers[1]["open_egress"] is True
+    # An open sandbox is never described as scope-limited.
+    assert OPEN_EGRESS_WARNING in opened.users[0]
+    assert SANDBOX_EGRESS_NOTE not in opened.users[0]
 
 
 # ---- Invariant 7: a time budget fails closed on resume ----------------------

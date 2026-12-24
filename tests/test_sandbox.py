@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -64,6 +67,8 @@ def test_docker_sandbox_starts_once_and_runs_shell(tmp_path, monkeypatch):
     assert "512" in run_args
     assert f"{tmp_path.resolve()}:/workspace:ro" in run_args
     assert run_args[-3:] == ["gotiq-sandbox:latest", "sleep", "infinity"]
+    # No policy means nothing is in scope, so the container has no network at all.
+    assert run_args[run_args.index("--network") + 1] == "none"
     # No host environment variables are passed into the container.
     assert not any(arg.startswith("GOTIQ") or arg.startswith("ANTHROPIC") for arg in run_args)
 
@@ -94,12 +99,11 @@ def test_docker_sandbox_starts_once_and_runs_shell(tmp_path, monkeypatch):
 def test_docker_sandbox_rw_mount_workdir_and_python(tmp_path, monkeypatch):
     docker = FakeDocker(tmp_path, writable=True)
     docker.install(monkeypatch)
-    sandbox = sb.DockerSandbox(tmp_path, writable=True, network=False)
+    sandbox = sb.DockerSandbox(tmp_path, writable=True)
     out = sandbox.run_shell("ls", workdir="sub/dir", timeout=15)
     assert out.output == "hello"
     run_args = docker.calls[0]
     assert f"{tmp_path.resolve()}:/workspace:rw" in run_args
-    assert "--network" in run_args and "none" in run_args
     script = docker.execs[0][0][10]
     assert "cd /workspace/sub/dir" in script
 
@@ -208,11 +212,11 @@ def test_sandbox_manager_lazy_start_ready_and_close(tmp_path, monkeypatch):
     events: list[str] = []
 
     class FakeSandbox:
-        def __init__(self, root, *, writable=False, image="", local_ports=None):
+        def __init__(self, root, *, writable=False, image="", **options):
             self.root = root
             self.writable = writable
             self.image = image or sb.DEFAULT_IMAGE
-            self.local_ports = list(local_ports or [])
+            self.options = options
             self.container_name = "gotiq-sandbox-fake"
             events.append("new")
 
@@ -261,9 +265,24 @@ def test_sandbox_manager_lazy_start_ready_and_close(tmp_path, monkeypatch):
     assert events == ["new", "ensure_image"]
 
 
-def test_bundled_dockerfile_exists_and_lists_tools():
-    from pathlib import Path
+def test_outdated_bundled_image_is_reported(tmp_path, monkeypatch):
+    label = {"value": ""}
 
+    def inspect(args, *, input_text=None, timeout=30):
+        return subprocess.CompletedProcess(args, 0, label["value"] + "\n", "")
+
+    monkeypatch.setattr(sb, "_call", inspect)
+    assert sb.image_is_outdated(sb.DEFAULT_IMAGE) is True
+    assert "gotiq sandbox build" in sb.SandboxManager(tmp_path).ensure_ready()
+    label["value"] = sb.IMAGE_VERSION
+    assert sb.image_is_outdated(sb.DEFAULT_IMAGE) is False
+    label["value"] = ""
+    assert sb.image_is_outdated("python:3.12-slim") is False
+    dockerfile = Path(sb._sandbox_dockerfile()).read_text(encoding="utf-8")
+    assert f'LABEL co.gotiq.sandbox.version="{sb.IMAGE_VERSION}"' in dockerfile
+
+
+def test_bundled_dockerfile_exists_and_lists_tools():
     dockerfile = Path(sb._sandbox_dockerfile())
     assert dockerfile.is_file()
     text = dockerfile.read_text(encoding="utf-8")
@@ -271,45 +290,126 @@ def test_bundled_dockerfile_exists_and_lists_tools():
     for tool in ("curl", "nmap", "sqlmap", "ffuf", "nuclei", "python3"):
         assert tool in text
     assert "USER pentester" in text
+    # A scoped sandbox cannot download templates, so the image must carry them.
+    assert "RUN nuclei -update-templates" in text
     assert 'CMD ["sleep", "infinity"]' in text
 
 
-def test_loopback_ports_reads_only_local_http_targets():
-    entries = [
-        "http://127.0.0.1:3000",
-        "http://localhost:8080/api",
-        "https://localhost",
-        "http://127.0.0.1:3000/admin",
-        "https://example.com:8443",
-        "src/app",
-        42,
-    ]
-    assert sb.loopback_ports(entries) == [3000, 8080, 443]
-    assert sb.loopback_ports(None) == []
-    assert sb.loopback_ports(["http://localhost:99999"]) == []
+class ScopePolicy:
+    def __init__(self, endpoints):
+        self._endpoints = endpoints
+
+    def endpoints(self):
+        return self._endpoints
 
 
-def test_docker_sandbox_forwards_in_scope_localhost_ports(tmp_path, monkeypatch):
+class FakeEgress:
+    """Stands in for the relay process and records how it was started."""
+
+    started: ClassVar[list] = []
+    fail = False
+
+    def __init__(self, command, policy, log):
+        self.command = command
+        self.policy = policy
+        self.log = log
+        self.running = False
+        self.unreachable: list[str] = []
+
+    def start(self):
+        if FakeEgress.fail:
+            raise HarnessError("relay needs python3")
+        self.running = True
+        FakeEgress.started.append(self)
+
+    def close(self):
+        self.running = False
+
+
+@pytest.fixture
+def fake_egress(monkeypatch):
+    FakeEgress.started = []
+    FakeEgress.fail = False
+    monkeypatch.setattr(sb, "SandboxEgress", FakeEgress)
+    return FakeEgress
+
+
+SCOPE = [("shop.test", 443), ("127.0.0.1", 3000), ("10.0.0.5", 8080), ("fd00::5", 80)]
+
+
+def test_scoped_sandbox_has_no_network_and_a_relay_for_scope(tmp_path, monkeypatch, fake_egress):
     docker = FakeDocker(tmp_path)
     docker.install(monkeypatch)
-    sandbox = sb.DockerSandbox(tmp_path, local_ports=[3000, 8080])
+    policy = ScopePolicy(SCOPE)
+    sandbox = sb.DockerSandbox(tmp_path, policy=policy)
     sandbox.start()
+
     run_args = docker.calls[0]
-    assert run_args[run_args.index("--add-host") + 1] == "host.docker.internal:host-gateway"
-    forwards = [c for c in docker.calls if c[:3] == ["docker", "exec", "-d"]]
-    assert [c[-2:] for c in forwards] == [
-        ["3000", "host.docker.internal"],
-        ["8080", "host.docker.internal"],
+    assert run_args[run_args.index("--network") + 1] == "none"
+    assert run_args[run_args.index("--add-host") + 1] == "shop.test:127.77.0.1"
+    assert "--privileged" not in run_args
+    # Only the loopback alias commands are privileged, never the sandbox shell.
+    aliases = [c for c in docker.calls if "--privileged" in c]
+    assert [c[-5:] for c in aliases] == [
+        ["address", "add", "10.0.0.5/32", "dev", "lo"],
+        ["address", "add", "fd00::5/128", "dev", "lo"],
     ]
-    assert all(c[3] == "cid123" and c[4] == "python3" for c in forwards)
 
-    plain = FakeDocker(tmp_path)
-    plain.install(monkeypatch)
-    sb.DockerSandbox(tmp_path).start()
-    assert "--add-host" not in plain.calls[0]
-    assert len(plain.calls) == 1
+    relay = fake_egress.started[0]
+    assert relay.policy is policy
+    assert relay.command[:9] == [
+        *("docker", "exec", "-i", "-u", "0", "-w", "/", "cid123", "python3"),
+    ]
+    assert json.loads(relay.command[-1]) == [
+        ["127.77.0.1", "shop.test", 443],
+        ["127.0.0.1", "127.0.0.1", 3000],
+        ["10.0.0.5", "10.0.0.5", 8080],
+        ["fd00::5", "fd00::5", 80],
+    ]
+    sandbox.run_shell("id")
+    assert "--privileged" not in docker.execs[0][0] and "-u" not in docker.execs[0][0]
 
-    manager = sb.SandboxManager(tmp_path, local_ports=[3000])
+    assert sandbox.network_note() == ""
+    relay.unreachable = ["10.0.0.5:8080 (no address)"]
+    assert sandbox.network_note() == "Not reachable from the sandbox: 10.0.0.5:8080 (no address)"
+    relay.running = False
+    assert "relay stopped" in sandbox.network_note()
+    sandbox.close()
+    assert sandbox.network_note() == ""
+
+
+def test_open_egress_uses_the_relay_only_for_localhost(tmp_path, monkeypatch, fake_egress):
+    docker = FakeDocker(tmp_path)
+    docker.install(monkeypatch)
+    sb.DockerSandbox(tmp_path, policy=ScopePolicy(SCOPE), open_egress=True).start()
+    assert "--network" not in docker.calls[0] and "--add-host" not in docker.calls[0]
+    assert json.loads(fake_egress.started[0].command[-1]) == [["127.0.0.1", "127.0.0.1", 3000]]
+
+    remote = ScopePolicy([("shop.test", 443)])
+    sb.DockerSandbox(tmp_path, policy=remote, open_egress=True).start()
+    assert len(fake_egress.started) == 1
+
+
+def test_a_failed_relay_removes_the_container(tmp_path, monkeypatch, fake_egress):
+    docker = FakeDocker(tmp_path)
+    docker.install(monkeypatch)
+    fake_egress.fail = True
+    sandbox = sb.DockerSandbox(tmp_path, policy=ScopePolicy(SCOPE))
+    with pytest.raises(HarnessError, match="needs python3"):
+        sandbox.start()
+    assert ["docker", "rm", "-f", "cid123"] in docker.calls
+    assert sandbox.container_id == ""
+
+
+def test_manager_passes_scope_to_the_sandbox_and_reports_it(tmp_path, monkeypatch, fake_egress):
+    docker = FakeDocker(tmp_path)
+    docker.install(monkeypatch)
+    manager = sb.SandboxManager(tmp_path, policy=ScopePolicy(SCOPE))
     started = manager.get()
-    assert started is not None and started.local_ports == [3000]
+    assert started is not None and started.log is manager.log
+    manager.log.add("shop.test", 443, allowed=2)
+    described = manager.describe()
+    assert described["egress"] == "scoped"
+    assert described["connections"][0]["allowed"] == 2
     manager.close()
+    assert sb.SandboxManager(tmp_path, open_egress=True).describe()["egress"] == "open"

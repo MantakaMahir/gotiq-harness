@@ -25,8 +25,8 @@ from gotiq.gates import report_recorded
 from gotiq.pacing import RequestPacer
 from gotiq.playbook import validate_approach
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
-from gotiq.sandbox import SandboxManager, loopback_ports
-from gotiq.scope import url_in_scope
+from gotiq.sandbox import SandboxManager
+from gotiq.scope import ScopePolicy, url_in_scope
 from gotiq.service import Harness
 from gotiq.skills import skill_index
 from gotiq.store import duration_seconds, now_iso
@@ -39,10 +39,13 @@ EVENT_OUTPUT_PREVIEW_CHARS = 6_000
 SUMMARY_TEXT_CHARS = 4_000
 
 # Shared between the own-loop sandbox note and the run/scan CLI help epilogs.
-SANDBOX_SCOPE_WARNING = (
-    "Sandbox shell commands are not restricted to recorded scope; the sandbox "
-    "can reach other hosts. Use --no-sandbox for live targets unless you have "
-    "network isolation."
+SANDBOX_EGRESS_NOTE = (
+    "Sandbox commands can only connect to the hosts and ports in recorded scope. "
+    "Everything else is blocked, including DNS, package installs and downloads."
+)
+OPEN_EGRESS_WARNING = (
+    "Open egress: sandbox commands are not restricted to recorded scope and can "
+    "reach other hosts. Stay inside the recorded scope."
 )
 
 SANDBOX_OFF_NOTE = (
@@ -80,7 +83,9 @@ How to work:
 Sandbox and testing tools:
 - terminal runs commands in a Docker sandbox at /workspace. The project is mounted
   there. It has recon and testing tools such as nmap, sqlmap, ffuf, nuclei,
-  subfinder, curl and python3. python_exec runs Python in the same sandbox.
+  curl and python3. python_exec runs Python in the same sandbox. The sandbox note
+  in the first message lists the hosts and ports it can reach. A name that does
+  not resolve or a refused connection usually means the host is out of scope.
 - browser drives headless Chromium. Every browser request is checked against the
   recorded scope. Use goto, snapshot, click, fill, press, evaluate and screenshot.
 - Read-only endpoints found in API docs are tracked. Call gotiq_surface for the
@@ -389,6 +394,7 @@ def run_loop(
     on_event: EventFn | None = None,
     workspace_write: bool = False,
     sandbox_enabled: bool = True,
+    open_egress: bool = False,
     browser_enabled: bool = True,
     allow_agents: bool = True,
     max_agents: int = MAX_AGENTS,
@@ -444,14 +450,14 @@ def run_loop(
     if resumed_from:
         recorder.event("run_resumed", prior_run_id=resumed_from)
     run_dir = pinned.store.run_path(recorder.run_id)
-    scope = case.get("scope")
-    local_ports = loopback_ports(scope.get("allow") if isinstance(scope, dict) else [])
+    policy = ScopePolicy(pinned)
     sandbox_manager = SandboxManager(
         pinned.store.root,
         writable=workspace_write,
         image=sandbox_image,
         enabled=sandbox_enabled,
-        local_ports=local_ports,
+        policy=policy,
+        open_egress=open_egress,
     )
     browser_manager = BrowserManager(
         run_dir / "browser",
@@ -485,13 +491,13 @@ def run_loop(
     status_text = pinned.status_text()
     if sandbox_enabled:
         mount = "read-write" if workspace_write else "read-only"
-        sandbox_note = f"Sandbox: /workspace mounts this project {mount}. {SANDBOX_SCOPE_WARNING}"
-        if local_ports:
-            sandbox_note += (
-                " In-scope localhost ports ("
-                + ", ".join(str(port) for port in local_ports)
-                + ") are forwarded into the sandbox, so use the same localhost URLs there."
-            )
+        reachable = ", ".join(f"{host}:{port}" for host, port in policy.endpoints())
+        sandbox_note = (
+            f"Sandbox: /workspace mounts this project {mount}. "
+            f"{OPEN_EGRESS_WARNING if open_egress else SANDBOX_EGRESS_NOTE} "
+            f"Recorded scope for sandbox commands: {reachable or 'no network targets'}. "
+            "Use the same URLs there, including localhost ones."
+        )
     else:
         sandbox_note = SANDBOX_OFF_NOTE
     user_text = (
