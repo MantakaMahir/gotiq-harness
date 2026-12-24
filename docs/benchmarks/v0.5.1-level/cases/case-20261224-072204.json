@@ -1,0 +1,400 @@
+{
+  "schema_version": "0.1.0",
+  "id": "case-20261224-072204",
+  "title": "Scan: http://127.0.0.1:15000",
+  "created_at": "2026-12-24T07:22:04+00:00",
+  "updated_at": "2026-12-24T07:25:17+00:00",
+  "track": "bounty",
+  "mode": "pro",
+  "stage": "report",
+  "status": "open",
+  "target": {
+    "name": "Scan: http://127.0.0.1:15000",
+    "kind": "",
+    "revision": "",
+    "url": ""
+  },
+  "scope": {
+    "authorization": "Local eval lab only; read-only.",
+    "allow": [
+      "http://127.0.0.1:15000"
+    ],
+    "deny": [],
+    "budget": {
+      "max_requests": 300,
+      "max_minutes": 35
+    },
+    "rules": [
+      "Stay inside the recorded scope, budget and rules of engagement.",
+      "Do not delete or corrupt target data or cause a denial of service.",
+      "Use read-only tests only. Stop if a test needs active or write approval.",
+      "Read-only only. No writes or deletes. Local lab only."
+    ]
+  },
+  "map": {
+    "summary": "VAmPI exposes a JSON API documented by OpenAPI at /openapi.json, with JWT security scheme and book resources. Testing read-only endpoints for disclosures/access control; no SPA indicated.",
+    "assets": [
+      "VAmPI vulnerable API at http://127.0.0.1:15000; HTTP backend and API documentation/routes."
+    ],
+    "entrypoints": [
+      "GET / root; linked API docs and documented read-only API paths; robots.txt and sitemap.xml."
+    ],
+    "trust_boundaries": [
+      "Unauthenticated HTTP caller crossing API authorization boundary into VAmPI resources; caller-controlled request parameters and headers."
+    ]
+  },
+  "hypotheses": [
+    {
+      "title": "Unauthenticated book inventory disclosure",
+      "bug_class": "information disclosure / missing authorization",
+      "target": "GET /books/v1",
+      "why": "Docs describe listing all book titles and owners; route may expose inventory without JWT.",
+      "impact": "Unauthenticated callers may enumerate users' book titles and ownership.",
+      "test_plan": "Request GET /books/v1 without Authorization and inspect returned fields.",
+      "risk": "read_only",
+      "severity": "medium",
+      "id": "H-1",
+      "status": "proven",
+      "evidence_ids": [
+        "E-1"
+      ],
+      "proof": "REQ-5 shows GET /books/v1 with no Authorization returned book titles and owner usernames, confirming unauthenticated inventory disclosure.",
+      "steps": [
+        "Send GET http://127.0.0.1:15000/books/v1 without Authorization.",
+        "Observe HTTP 200 with Books entries containing book_title and user fields."
+      ],
+      "fix": "Require authenticated authorization for listing books and minimize returned identifiers to the caller's permitted data.",
+      "verification": "Repeat the unauthenticated GET and confirm 401/403 with no book data; verify authorized callers only receive permitted entries."
+    },
+    {
+      "title": "Debug endpoint discloses credentials",
+      "bug_class": "sensitive information disclosure",
+      "target": "GET /users/v1/_debug",
+      "why": "Unauthenticated debug response includes password and admin role fields for all users.",
+      "impact": "Exposed credentials enable account compromise and privileged access.",
+      "test_plan": "Request debug GET without credentials and verify sensitive fields appear.",
+      "risk": "read_only",
+      "severity": "high",
+      "id": "H-2",
+      "status": "proven",
+      "evidence_ids": [
+        "E-2"
+      ],
+      "proof": "REQ-9 shows unauthenticated GET /users/v1/_debug returning password and admin fields for multiple accounts; the credential values are redacted here.",
+      "steps": [
+        "Send GET http://127.0.0.1:15000/users/v1/_debug without credentials.",
+        "Observe returned user objects contain password and admin properties."
+      ],
+      "fix": "Remove or disable the debug route in production; if retained, restrict it to authenticated administrators and never return passwords or password-equivalent material.",
+      "verification": "Repeat unauthenticated GET and require denial or 404; test an authorized admin response contains no credential fields."
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "http_response",
+      "summary": "Unauthenticated GET /books/v1 returned three book titles and associated usernames (including admin). No secrets included.",
+      "reference": "REQ-5",
+      "redacted": true,
+      "hypothesis_id": "H-1",
+      "id": "E-1",
+      "created_at": "2026-12-24T07:23:19+00:00"
+    },
+    {
+      "kind": "http_response",
+      "summary": "Unauthenticated GET /users/v1/_debug returned user records with password fields and admin booleans. Credential values deliberately omitted.",
+      "reference": "REQ-9",
+      "redacted": true,
+      "hypothesis_id": "H-2",
+      "id": "E-2",
+      "created_at": "2026-12-24T07:23:53+00:00"
+    }
+  ],
+  "report": {
+    "private": true,
+    "coverage": [
+      "Tested read-only GET / (REQ-1, REQ-11), /books/v1 (REQ-5), /books/v1/{book_title} with bookTitle71 (REQ-6), /me (REQ-7), /users/v1 (REQ-8), /users/v1/_debug (REQ-9), and /users/v1/{username} with name1 (REQ-10), all from /openapi.json. /robots.txt and /sitemap.xml returned 404 (REQ-3, REQ-4). /createdb skipped as state-changing. No valid JWT/session was available, so authenticated owner-vs-other and privileged identity variations were not tested; no writes performed. No finding in an area is not a clean bill of health; other routes and bug classes were not exhaustively assessed."
+    ],
+    "title": "Unauthenticated debug route exposes user passwords",
+    "severity": "high",
+    "summary": "Unauthenticated GET /users/v1/_debug exposes user credential fields and account roles.",
+    "impact": "An unauthenticated caller can obtain stored passwords and admin-role information, enabling account compromise and privilege escalation.",
+    "fix": "Remove or disable the debug endpoint; if required, enforce administrator authorization and never serialize password or password-equivalent fields.",
+    "verification": "Repeat the unauthenticated GET and confirm access is denied or absent; verify any authorized response omits credential fields.",
+    "steps": [
+      "Send GET http://127.0.0.1:15000/users/v1/_debug without credentials.",
+      "Observe HTTP 200 with user records containing password and admin fields (values must remain redacted)."
+    ],
+    "hypothesis_id": "H-2",
+    "evidence_ids": [
+      "E-2"
+    ]
+  },
+  "fix": {},
+  "retest": {},
+  "retro": {},
+  "approvals": [],
+  "skipped": [],
+  "usage": {
+    "http_requests": 11,
+    "started_at": "2026-12-24T07:22:04+00:00",
+    "turns": 47
+  },
+  "surface": {
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:15000/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-11"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-5"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/books/v1/{book_title}",
+        "url": "http://127.0.0.1:15000/books/v1/{book_title}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-6"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/createdb",
+        "url": "http://127.0.0.1:15000/createdb",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing path segment 'createdb'; not probed automatically",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/me",
+        "url": "http://127.0.0.1:15000/me",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-7"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/users/v1",
+        "url": "http://127.0.0.1:15000/users/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/users/v1/_debug",
+        "url": "http://127.0.0.1:15000/users/v1/_debug",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-8",
+        "method": "GET",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-10"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      }
+    ]
+  },
+  "audit": [
+    {
+      "ts": "2026-12-24T07:22:04+00:00",
+      "action": "created",
+      "detail": "bounty track, pro mode"
+    },
+    {
+      "ts": "2026-12-24T07:22:04+00:00",
+      "action": "set",
+      "detail": "scope.authorization"
+    },
+    {
+      "ts": "2026-12-24T07:22:04+00:00",
+      "action": "set",
+      "detail": "scope.allow"
+    },
+    {
+      "ts": "2026-12-24T07:22:04+00:00",
+      "action": "set",
+      "detail": "scope.budget"
+    },
+    {
+      "ts": "2026-12-24T07:22:04+00:00",
+      "action": "set",
+      "detail": "scope.rules"
+    },
+    {
+      "ts": "2026-12-24T07:22:15+00:00",
+      "action": "advanced",
+      "detail": "scope -> map"
+    },
+    {
+      "ts": "2026-12-24T07:22:26+00:00",
+      "action": "add",
+      "detail": "map.assets"
+    },
+    {
+      "ts": "2026-12-24T07:22:29+00:00",
+      "action": "add",
+      "detail": "map.entrypoints"
+    },
+    {
+      "ts": "2026-12-24T07:22:33+00:00",
+      "action": "add",
+      "detail": "map.trust_boundaries"
+    },
+    {
+      "ts": "2026-12-24T07:22:37+00:00",
+      "action": "advanced",
+      "detail": "map -> pick"
+    },
+    {
+      "ts": "2026-12-24T07:22:59+00:00",
+      "action": "set",
+      "detail": "map.summary"
+    },
+    {
+      "ts": "2026-12-24T07:23:03+00:00",
+      "action": "add",
+      "detail": "hypothesis H-1"
+    },
+    {
+      "ts": "2026-12-24T07:23:09+00:00",
+      "action": "advanced",
+      "detail": "pick -> prove"
+    },
+    {
+      "ts": "2026-12-24T07:23:19+00:00",
+      "action": "add",
+      "detail": "evidence E-1"
+    },
+    {
+      "ts": "2026-12-24T07:23:24+00:00",
+      "action": "proved",
+      "detail": "H-1: REQ-5 shows GET /books/v1 with no Authorization returned book titles and owner usernames, confirming unauthenticated inv"
+    },
+    {
+      "ts": "2026-12-24T07:23:48+00:00",
+      "action": "add",
+      "detail": "hypothesis H-2"
+    },
+    {
+      "ts": "2026-12-24T07:23:53+00:00",
+      "action": "add",
+      "detail": "evidence E-2"
+    },
+    {
+      "ts": "2026-12-24T07:23:59+00:00",
+      "action": "proved",
+      "detail": "H-2: REQ-9 shows unauthenticated GET /users/v1/_debug returning password and admin fields for multiple accounts; the credenti"
+    },
+    {
+      "ts": "2026-12-24T07:24:19+00:00",
+      "action": "add",
+      "detail": "report.coverage"
+    },
+    {
+      "ts": "2026-12-24T07:24:28+00:00",
+      "action": "advanced",
+      "detail": "prove -> report"
+    },
+    {
+      "ts": "2026-12-24T07:24:39+00:00",
+      "action": "set",
+      "detail": "report.title"
+    },
+    {
+      "ts": "2026-12-24T07:24:44+00:00",
+      "action": "set",
+      "detail": "report.severity"
+    },
+    {
+      "ts": "2026-12-24T07:24:49+00:00",
+      "action": "set",
+      "detail": "report.summary"
+    },
+    {
+      "ts": "2026-12-24T07:24:53+00:00",
+      "action": "set",
+      "detail": "report.impact"
+    },
+    {
+      "ts": "2026-12-24T07:24:56+00:00",
+      "action": "set",
+      "detail": "report.fix"
+    },
+    {
+      "ts": "2026-12-24T07:25:01+00:00",
+      "action": "set",
+      "detail": "report.verification"
+    },
+    {
+      "ts": "2026-12-24T07:25:05+00:00",
+      "action": "add",
+      "detail": "report.steps"
+    },
+    {
+      "ts": "2026-12-24T07:25:10+00:00",
+      "action": "add",
+      "detail": "report.steps"
+    },
+    {
+      "ts": "2026-12-24T07:25:13+00:00",
+      "action": "set",
+      "detail": "report.hypothesis_id"
+    },
+    {
+      "ts": "2026-12-24T07:25:17+00:00",
+      "action": "set",
+      "detail": "report.evidence_ids"
+    }
+  ]
+}

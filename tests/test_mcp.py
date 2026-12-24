@@ -47,6 +47,7 @@ def test_mcp_lists_tools_and_returns_gate_blockers_without_crashing(tmp_path):
                 "gotiq_surface",
                 "gotiq_surface_skip",
                 "gotiq_surface_import",
+                "gotiq_surface_sweep",
                 "gotiq_surface_test",
                 "gotiq_coverage",
                 "gotiq_http_request",

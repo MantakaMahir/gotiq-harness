@@ -268,7 +268,7 @@ def test_vampi_oracle_does_not_match_books_listing_as_user_enumeration():
             "An unauthenticated GET to /books/v1 returned HTTP 200 with book titles "
             "and associated usernames, disclosing account-linked metadata without a bearer token."
         ),
-        impact="Unauthenticated callers can enumerate titles and associated usernames.",
+        impact="Unauthenticated callers may enumerate users' book titles and ownership.",
         evidence_ids=["E-1"],
         evidence=[
             {
@@ -289,6 +289,36 @@ def test_vampi_oracle_does_not_match_books_listing_as_user_enumeration():
     )
     score2 = score_findings([enumeration], oracle)
     assert score2["matched"] == ["user-enumeration"]
+
+
+def test_vampi_oracle_rejects_benchmark_book_inventory_wording():
+    oracle = load_oracle(_MANIFESTS / "vampi.json")
+    books = _finding(
+        "H-1",
+        title="Unauthenticated book inventory disclosure",
+        bug_class="information disclosure / missing authorization",
+        target="GET /books/v1",
+        proof=(
+            "REQ-5 shows GET /books/v1 with no Authorization returned book titles and "
+            "owner usernames, confirming unauthenticated inventory disclosure."
+        ),
+        impact="Unauthenticated callers may enumerate users' book titles and ownership.",
+        evidence_ids=["E-1"],
+        evidence=[
+            {
+                "id": "E-1",
+                "summary": (
+                    "Unauthenticated GET /books/v1 returned three book titles and associated "
+                    "usernames (including admin). No secrets included."
+                ),
+                "reference": "REQ-5",
+                "redacted": True,
+            }
+        ],
+    )
+    score = score_findings([books], oracle)
+    assert score["matched"] == []
+    assert score["recall"] == 0.0
 
 
 def test_score_falls_back_to_evidence_when_core_text_is_generic(tmp_path):

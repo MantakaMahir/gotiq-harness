@@ -179,16 +179,20 @@ The own loop uses the same tools and gates plus:
   that return leads with their request IDs
 - `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` for a local callback
   listener used by blind SSRF, XSS, XXE and command-injection probes
-- `gotiq_surface` and `gotiq_surface_skip` for the discovered read-only endpoint
-  ledger
+- `gotiq_surface`, `gotiq_surface_skip` and `surface_sweep` for the discovered
+  read-only endpoint ledger. `surface_sweep` probes every untested read-only
+  endpoint in one compact logged batch and reports status, size and sensitive
+  field names (never values).
 - `terminal` and `python_exec` in the Docker sandbox at `/workspace`
 - `browser` for headless Playwright checks with per-request scope blocking
-- `load_skill` for built-in skill packs such as `sql-injection` or `access-control-idor`
+- `load_skill` for built-in skill packs such as `expert-methodology`, `sql-injection` or `access-control-idor` (29 packs; load only the ones that fit)
 - `spawn_agent`, `wait_agent` and `list_agents` for read-only parallel helpers
 
 Host agents connected over MCP should send target HTTP through
 `gotiq_http_request` or `gotiq_http_replay` so scope, budget, approval, logging
-and surface tracking apply. If you must use your own HTTP tool, pass fetched API
+and surface tracking apply, and use `gotiq_surface_sweep` to probe the untested
+read-only surface in one compact logged batch. Host agents can read any skill
+pack with `gotiq skills show NAME`. If you must use your own HTTP tool, pass fetched API
 docs, `robots.txt` or sitemap text to `gotiq_surface_import` and mark each
 requested endpoint with `gotiq_surface_test(endpoint_id, reference)`. A host
 agent's own record is an attestation; Gotiq cannot verify a request it did not

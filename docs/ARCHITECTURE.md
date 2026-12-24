@@ -29,7 +29,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `mcp`. |
-| `mcp_server.py` | MCP server with 28 tools for host agents. |
+| `mcp_server.py` | MCP server with 29 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, Docker, browser, host configs and git hygiene. Returns pass, warn or fail with fix hints. |
@@ -320,11 +320,18 @@ Each pack is `data/skills/<slug>/SKILL.md` with YAML-style frontmatter (`name`,
 `description`). `skills.py` lists valid directories, parses the description,
 validates names against `^[a-z0-9][a-z0-9-]{0,63}$`, and returns the raw markdown
 through `load_skill`. `skill_index()` is included in the first message of the
-root loop. Fourteen packs ship in the wheel: access-control-idor, api-security,
-api-surface-testing, authentication-jwt, business-logic-race,
-command-injection-rce, counterevidence-and-severity, csrf,
-file-upload-path-traversal, information-disclosure, sql-injection, ssrf, xss and
-xxe.
+root loop, and scan and loop prompts tell the model to load only the matching
+packs, not all of them. Twenty-nine packs ship in the wheel:
+access-control-idor, api-security, api-surface-testing, authentication-jwt,
+business-logic-race, cache-host-header-redirect, cloud-and-secrets,
+command-injection-rce, counterevidence-and-severity, csrf, expert-methodology,
+file-upload-path-traversal, frameworks-and-source-review, graphql-and-websockets,
+http-request-smuggling, information-disclosure, llm-and-ai-apps, mass-assignment,
+nosql-injection, oauth-sso-saml, prototype-pollution, recon-and-attack-surface,
+session-mfa-ato, sql-injection, ssti-and-deserialization, ssrf,
+subdomain-takeover, xss and xxe.
+Host agents that cannot call `load_skill` can read a pack with
+`gotiq skills show NAME`.
 
 ## Scan
 
@@ -450,6 +457,17 @@ A completed response for a matching path marks the endpoint tested; a failed
 connection does not. `gotiq_surface` shows the ledger and
 `gotiq_surface_skip` records a written reason for an endpoint that cannot be
 tested safely.
+
+`surface_sweep` (own loop) and `gotiq_surface_sweep` (MCP) probe untested
+read-only ledger endpoints in one call, capped at 25 per call. Each endpoint
+goes through `_http_exchange` with a benign `1` substituted for every
+`{placeholder}` segment, so scope, deny rules, budget, approvals, pacing,
+default-header injection, secret redaction and traffic logging all apply. The
+returned summary has one compact line per endpoint: request id, method and path,
+status, byte size, content type, record count and sensitive field names from a
+bounded JSON or text scan. Field values are never returned; a suspect body is
+inspected later with `http_replay` of its request id. A budget or scope error
+stops the batch and reports how many endpoints remain untested.
 
 The MCP server exposes the same HTTP engine through `gotiq_http_request`,
 `gotiq_http_replay`, `gotiq_http_history` and `gotiq_http_diff`. They call the

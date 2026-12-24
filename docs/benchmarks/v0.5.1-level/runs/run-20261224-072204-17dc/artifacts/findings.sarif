@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Gotiq",
+          "version": "0.5.1",
+          "informationUri": "https://github.com/MantakaMahir/gotiq-harness",
+          "rules": [
+            {
+              "id": "information disclosure / missing authorization",
+              "name": "information disclosure / missing authorization",
+              "shortDescription": {
+                "text": "information disclosure / missing authorization"
+              }
+            },
+            {
+              "id": "sensitive information disclosure",
+              "name": "sensitive information disclosure",
+              "shortDescription": {
+                "text": "sensitive information disclosure"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "information disclosure / missing authorization",
+          "level": "warning",
+          "message": {
+            "text": "Unauthenticated book inventory disclosure: REQ-5 shows GET /books/v1 with no Authorization returned book titles and owner usernames, confirming unauthenticated inventory disclosure."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /books/v1"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "case_id": "case-20261224-072204",
+            "hypothesis_id": "H-1",
+            "severity": "medium",
+            "reported": false,
+            "evidence_ids": [
+              "E-1"
+            ]
+          }
+        },
+        {
+          "ruleId": "sensitive information disclosure",
+          "level": "error",
+          "message": {
+            "text": "Debug endpoint discloses credentials: REQ-9 shows unauthenticated GET /users/v1/_debug returning password and admin fields for multiple accounts; the credential values are redacted here."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /users/v1/_debug"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "case_id": "case-20261224-072204",
+            "hypothesis_id": "H-2",
+            "severity": "high",
+            "reported": true,
+            "evidence_ids": [
+              "E-2"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

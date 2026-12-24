@@ -33,8 +33,10 @@ from gotiq.surface import (
 )
 from gotiq.tools import (
     MAX_SURFACE_DOC_BYTES,
+    MAX_SWEEP_ENDPOINTS,
     ToolOptions,
     _http_request,
+    _surface_sweep,
     build_tools,
     record_surface_document,
 )
@@ -296,13 +298,13 @@ def test_a_hostile_template_cannot_stall_matching():
 # ---- harness, gate and report ----------------------------------------------
 
 
-def _harness(tmp_path, url: str = ORIGIN, **scope) -> Harness:
+def _harness(tmp_path, url: str = ORIGIN, budget: int = 30, **scope) -> Harness:
     h = Harness(tmp_path)
     h.init(name="Shop", track="bounty", mode="pro")
     h.set_field("scope.authorization", "Self-owned local test range")
     h.set_field("scope.allow", json.dumps(scope.get("allow", [url])))
     h.set_field("scope.deny", json.dumps(scope.get("deny", [])))
-    h.set_field("scope.budget", json.dumps({"max_requests": 30}))
+    h.set_field("scope.budget", json.dumps({"max_requests": budget}))
     h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
     return h
 
@@ -529,6 +531,7 @@ def test_prompts_state_the_coverage_rule():
     task = plan_task(build_scan_plan(targets=[ORIGIN], authorized_by="Lab owner"))
     for text in (SYSTEM_PROMPT, task):
         assert "gotiq_surface" in text and "gotiq_surface_skip" in text
+        assert "surface_sweep" in text
 
 
 # ---- tools against a live local API ----------------------------------------
@@ -542,6 +545,7 @@ class _ApiHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        self.server.requests.append(path)  # type: ignore[attr-defined]
         host = self.headers.get("Host") or "127.0.0.1"
         if path == "/openapi.json":
             status, text = 200, self.server.spec  # type: ignore[attr-defined]
@@ -589,6 +593,7 @@ VAMPI_LIKE = _spec(
 def api():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _ApiHandler)
     server.spec = VAMPI_LIKE  # type: ignore[attr-defined]
+    server.requests = []  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
     thread.start()
     try:
@@ -698,6 +703,63 @@ def test_a_ledger_failure_still_returns_the_response(tmp_path, api, monkeypatch)
     assert "API surface ledger was not updated: timed out" in out
 
 
+def test_surface_sweep_probes_in_one_batch_and_reports_signals(tmp_path, api):
+    h = _harness(tmp_path, api.url)
+    _http_request(h, url="/openapi.json")
+    api.server.requests.clear()
+    out = _surface_sweep(h, limit=MAX_SWEEP_ENDPOINTS)
+    assert "Swept 3 of 3 untested endpoint(s); 0 still untested." in out
+    assert "Every request used the normal scope, budget and logging rules." in out
+    assert "REQ-2  GET /users/v1 -> 200" in out
+    assert "sensitive fields: username" in out
+    assert "records=1" in out
+    assert "REQ-4  GET /users/v1/{username} -> 404" in out
+    assert "Sensitive field names are hints, not findings." in out
+    assert "name1" not in out  # values never leave the HTTP log
+    assert "/createdb" not in api.server.requests
+    assert sorted(api.server.requests) == ["/users/v1", "/users/v1/1", "/users/v1/_debug"]
+    endpoints = _endpoints(h)
+    assert endpoints["/users/v1"]["request_ids"] == ["REQ-2"]
+    assert endpoints["/users/v1/_debug"]["request_ids"] == ["REQ-3"]
+    assert endpoints["/users/v1/{username}"]["request_ids"] == ["REQ-4"]
+    assert report_surface(h.case()).ok
+    assert (
+        _surface_sweep(h)
+        == "No untested read-only API endpoints. Use gotiq_surface for the ledger."
+    )
+
+
+def test_surface_sweep_respects_budget_limit_and_validation(tmp_path, api):
+    h = _harness(tmp_path, api.url, budget=1)
+    _http_request(h, url="/users/v1")  # uses the only allowed request, not part of the ledger
+    h.record_surface(
+        discovered=[
+            {
+                "method": "GET",
+                "path": "/users/v1",
+                "url": f"{api.url}/users/v1",
+                "template": False,
+            },
+            {
+                "method": "GET",
+                "path": "/users/v1/_debug",
+                "url": f"{api.url}/users/v1/_debug",
+                "template": False,
+            },
+        ],
+        source="openapi:/openapi.json",
+    )
+    out = _surface_sweep(h, limit=5)
+    assert "Swept 0 of 2 untested endpoint(s); 2 still untested." in out
+    assert "Stopped early:" in out and "request budget reached (1)" in out
+    assert [p for p in api.server.requests if p.endswith("_debug")] == []
+
+    with pytest.raises(HarnessError, match=f"between 1 and {MAX_SWEEP_ENDPOINTS}"):
+        _surface_sweep(h, limit=0)
+    with pytest.raises(HarnessError, match="between 1 and"):
+        _surface_sweep(h, limit="2")  # type: ignore[arg-type]
+
+
 def test_surface_tools_and_the_readonly_belt(tmp_path, api):
     h = _harness(tmp_path, api.url)
     root = {tool.name: tool for tool in build_tools(h, ToolOptions())}
@@ -706,6 +768,7 @@ def test_surface_tools_and_the_readonly_belt(tmp_path, api):
         for tool in build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
     }
     assert "gotiq_surface" in readonly and "gotiq_surface_skip" not in readonly
+    assert "surface_sweep" in root and "surface_sweep" not in readonly
 
     # Discovery by a read-only subagent lands in the shared ledger.
     readonly["http_request"].handler(url="/openapi.json")

@@ -505,8 +505,9 @@ def report_surface(case: dict[str, Any]) -> CheckResult:
         "report.surface",
         False,
         f"{len(remaining)} read-only endpoint(s) from the API docs are untested: {listed}{more}. "
-        "Probe each with a read-only http_request (gotiq_surface shows the list; use a benign "
-        "concrete segment in place of {...}), or skip it with a reason via gotiq_surface_skip.",
+        "Probe them with surface_sweep (one compact logged batch) or one read-only http_request "
+        "each (gotiq_surface shows the list; use a benign concrete segment in place of {...}), "
+        "or skip one with a reason via gotiq_surface_skip.",
     )
 
 

@@ -301,6 +301,41 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
     asyncio.run(scenario())
 
 
+def test_mcp_surface_sweep_probes_in_one_batch(tmp_path, lab):
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            assert (await _call(client, "gotiq_init", {"name": "Sweep"}))[0] is False
+            await _set_scope(client, lab.url, deny=[lab.url + "/private"])
+            spec_text = json.dumps(
+                {"openapi": "3.0.3", "paths": SPEC_PATHS, "servers": [{"url": ""}]}
+            )
+            is_error, text = await _call(
+                client,
+                "gotiq_surface_import",
+                {"document_url": lab.url + "/openapi.json", "text": spec_text},
+            )
+            assert is_error is False, text
+
+            is_error, text = await _call(client, "gotiq_surface_sweep", {"limit": 5})
+            assert is_error is False, text
+            assert "Swept 2 of 2 untested endpoint(s); 0 still untested." in text
+            assert "REQ-1  GET /users/v1 -> 200" in text
+            assert "REQ-2  GET /users/v1/_debug -> 200" in text
+
+            is_error, text = await _call(client, "gotiq_surface")
+            summary = json.loads(text)
+            assert summary["tested"] == 2 and summary["untested"] == 0
+            by_path = {ep["path"]: ep for ep in summary["endpoints"]}
+            assert by_path["/users/v1"]["request_ids"] == ["REQ-1"]
+            assert by_path["/users/v1/_debug"]["request_ids"] == ["REQ-2"]
+
+            is_error, text = await _call(client, "gotiq_surface_sweep")
+            assert is_error is False
+            assert text == "No untested read-only API endpoints. Use gotiq_surface for the ledger."
+
+    asyncio.run(scenario())
+
+
 _OUT_OF_SCOPE_SPEC = json.dumps(
     {
         "openapi": "3.0.3",

@@ -29,13 +29,14 @@ description: "Load when an API has many endpoints and you need a full inventory,
 - Without a baseline, a later difference means nothing.
 
 ## Coverage rules
-- Probe every discovered read-only GET endpoint. If you do not, skip it with `gotiq_surface_skip` and a reason.
+- Probe every discovered read-only GET endpoint. Use `surface_sweep` to send them in one logged batch and get one compact line per route: status, size, record count and sensitive field names. Replay a request id to inspect a suspect body. If you do not probe a route, skip it with `gotiq_surface_skip` and a reason.
 - A good reason is specific: out of scope, needs a role you do not have, or changes state. "Not interesting" is not a reason.
 - Never probe a GET path that changes state. Watch for words like `delete`, `reset`, `logout`, `send`, `approve`, `run` and `unsubscribe`.
 - If you cannot tell whether a GET changes state, treat it as if it does. Skip it and say why.
 - Do not send POST, PUT, PATCH or DELETE to fill coverage. Those need a hypothesis with the right risk level and recorded approval.
 - Stay inside the request budget. If it runs low, test the high-priority routes first and record what is left.
 - The report surface gate checks for discovered routes that were neither probed nor skipped. Clear it with real probes or honest skips.
+- Testing a route is not the same as assessing it. If a tested route returns account data, credentials or private records without authorization, prove a separate hypothesis for that route with its own evidence.
 
 ## What to test first
 - Debug, admin and internal routes: `/debug`, `/admin`, `/internal`, `/metrics`, `/actuator`.
@@ -60,7 +61,7 @@ description: "Load when an API has many endpoints and you need a full inventory,
 - Repeat the request once to rule out caching or a one-time error.
 - A 200 status alone is not proof. Read the body and confirm it holds data the caller should not have.
 - A route being listed in a spec, or reachable without login, is not a finding unless it exposes something that matters.
-- If one missing check affects many routes, prove it on one or two and list the rest as likely affected.
+- If one missing check affects many routes that return the same data, prove it on one or two and list the rest as likely affected. Routes that return different sensitive data are separate findings: a credential dump, a user directory and an inventory listing each get their own hypothesis and proof.
 
 ## Retest property
 - Every route in the affected group enforces the same check, for every method and version, while permitted callers still succeed. The old request fails.

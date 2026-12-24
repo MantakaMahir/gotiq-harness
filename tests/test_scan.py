@@ -231,6 +231,14 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     # Read API docs the target links before closing.
     assert "OpenAPI or Swagger" in task
     assert "Do not close a target as empty without reading any docs it advertises" in task
+    # Sweep the discovered surface in one compact batch instead of one turn per endpoint.
+    assert "call gotiq_surface for the ledger and then surface_sweep" in task
+    assert "one compact line per endpoint" in task
+    assert "never values" in task
+    # Load the matching expert skill packs before probing.
+    assert "call load_skill for the packs that fit" in task
+    assert "expert-methodology" in task
+    assert "Load only a few relevant packs" in task
     # Multi-finding: enumerate leads, one hypothesis each, prove all, do not stop at the first.
     assert "one hypothesis per distinct plausible issue" in task
     assert "Do not stop after the first finding" in task
@@ -239,7 +247,11 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "Keep one distinct issue per hypothesis" in task
     assert "Do not bundle separate endpoints or bug classes" in task
     assert "its own redacted evidence" in task
+    assert "Different endpoints that expose different data sets are separate findings" in task
     assert "Do not leave an issue you observed unevidenced or folded into another lead" in task
+    # A tested endpoint that returned sensitive data still needs its own hypothesis.
+    assert "review every tested endpoint that returned HTTP 2xx" in task
+    assert "unrecorded finding, not coverage" in task
     # SSRF: URL/fetch/proxy/webhook/callback/link params are read-only SSRF leads.
     assert "read-only SSRF lead" in task
     assert "single in-scope or loopback target URL" in task

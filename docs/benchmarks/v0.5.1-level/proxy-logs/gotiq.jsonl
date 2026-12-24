@@ -1,0 +1,12 @@
+{"ts":1798096924.705,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":3.0}
+{"ts":1798096942.785,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":3.2}
+{"ts":1798096963.98,"method":"GET","path":"/openapi.json","status":200,"blocked":false,"bytes":29537,"duration_ms":29.1}
+{"ts":1798096971.714,"method":"GET","path":"/robots.txt","status":404,"blocked":false,"bytes":205,"duration_ms":3.3}
+{"ts":1798096975.429,"method":"GET","path":"/sitemap.xml","status":404,"blocked":false,"bytes":205,"duration_ms":3.8}
+{"ts":1798096995.674,"method":"GET","path":"/books/v1","status":200,"blocked":false,"bytes":230,"duration_ms":12.1}
+{"ts":1798097008.278,"method":"GET","path":"/books/v1/bookTitle71","status":401,"blocked":false,"bytes":119,"duration_ms":3.2}
+{"ts":1798097011.853,"method":"GET","path":"/me","status":401,"blocked":false,"bytes":119,"duration_ms":2.7}
+{"ts":1798097015.155,"method":"GET","path":"/users/v1","status":200,"blocked":false,"bytes":236,"duration_ms":4.2}
+{"ts":1798097018.803,"method":"GET","path":"/users/v1/_debug","status":200,"blocked":false,"bytes":382,"duration_ms":4.0}
+{"ts":1798097021.941,"method":"GET","path":"/users/v1/name1","status":200,"blocked":false,"bytes":48,"duration_ms":10.3}
+{"ts":1798097044.681,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":5.2}

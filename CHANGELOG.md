@@ -3,6 +3,55 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
+## 0.6.0
+
+Faster, token-efficient endpoint triage and a wider expert skill library.
+
+### Added
+
+- `surface_sweep` own-loop tool and MCP `gotiq_surface_sweep`: probe untested
+  read-only API endpoints in one logged batch (up to 25 per call) using a benign
+  literal for templated `{param}` values and the same scope, deny, budget,
+  approval, pacing, redaction and surface-tracking rules as `http_request`. Each
+  returns one compact line per endpoint with request id, status, size, content
+  type, record count and sensitive field names, never field values. Full bodies
+  stay in the traffic log for `http_replay`.
+- Fifteen built-in skill packs (29 total): `expert-methodology`,
+  `recon-and-attack-surface`, `graphql-and-websockets`, `oauth-sso-saml`,
+  `cache-host-header-redirect`, `ssti-and-deserialization`, `cloud-and-secrets`,
+  `http-request-smuggling`, `session-mfa-ato`, `llm-and-ai-apps`,
+  `nosql-injection`, `mass-assignment`, `prototype-pollution`,
+  `subdomain-takeover` and `frameworks-and-source-review`. The
+  `api-surface-testing` pack now covers `surface_sweep`.
+- Scan and loop guidance now tells the model to load only the matching skill
+  packs before probing, sweep the endpoint ledger in one call, replay only
+  suspect bodies, and file a separate proven hypothesis for every tested
+  endpoint that exposes credentials, user account data or private records.
+
+### Fixed
+
+- The VAmPI `user-enumeration` oracle regex no longer matches a `/books/v1`
+  book-inventory finding that mentions "enumerate users' book titles".
+  Regression tests cover the wrong match and a real `/users/v1` enumeration
+  finding.
+- Provider API keys are stripped of surrounding whitespace at construction, and
+  an invalid header `ValueError` is sanitized so an API key cannot be echoed in
+  CLI or harness error output.
+
+### Changed
+
+- MCP server exposes 29 tools (was 28). Own loop has 32 tools (35 with the three
+  subagent tools); read-only subagent belt stays at 15 tools. Gates stay at 27.
+- Methodology review of public pentest agents (Strix, PentestGPT, Shannon,
+  ARTEMIS, ARTEX) shaped original notes and prompts: load-on-demand skill packs,
+  expert planning loop, closure states and severity calibration, evidence-bound
+  findings, compact batch endpoint triage and source-aware review. No competitor
+  code or text was copied.
+- Prompt, gate message, README, AGENTS.md, CONTRIBUTING.md, PLAN.md, STAGES.md,
+  ARCHITECTURE.md, VISION.md, BENCHMARK.md and bundled skill updated for the
+  new tool, skill packs and counts.
+- Version bumped to 0.6.0. Test suite grown to 555 tests.
+
 ## 0.5.1
 
 Host-agent parity for HTTP traffic and API surface coverage.

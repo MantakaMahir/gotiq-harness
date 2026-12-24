@@ -8,7 +8,7 @@ It keeps that case as memory, proves findings with evidence, writes reports,
 proposes fixes and retests them. It runs where the engineer works: a coding
 agent host, the CLI, the browser, CI, later Slack or Jira.
 
-This file is direction. For what runs today, read "Shipped in v0.5.1 (today)"
+This file is direction. For what runs today, read "Shipped in v0.6.0 (today)"
 below. For the build plan, read PLAN.md.
 
 ## Roles to grow into
@@ -27,7 +27,7 @@ below. For the build plan, read PLAN.md.
 
 One case is the shared memory for every role.
 
-## Shipped in v0.5.1 (today)
+## Shipped in v0.6.0 (today)
 
 These exist now and are tested. This is the whole list.
 
@@ -35,8 +35,8 @@ These exist now and are tested. This is the whole list.
   the next stage.
 - Autonomous, scope-gated scan (`gotiq scan`) against targets you own.
 - MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
-  through 28 MCP tools, including scope-checked HTTP tools and surface
-  import/test tools for host agents.
+  through 29 MCP tools, including scope-checked HTTP tools, compact surface
+  sweep and surface import/test tools for host agents.
 - Read-only subagents for parallel reading on a 15-tool belt. Disable with
   `--no-agents`.
 - Docker sandbox for shell commands. Read the egress caveat below.
@@ -59,7 +59,12 @@ These exist now and are tested. This is the whole list.
 - Deterministic probe tools (`verify_sqli`, `batch_probe`), recorded traffic
   diffing (`http_diff`) and a local out-of-band callback listener.
 - Coverage artifact (`coverage.json`), `gotiq export --format coverage`,
-  `gotiq surface` (with `--skip`), 14 built-in skill packs.
+  `gotiq surface` (with `--skip`), compact `surface_sweep` /
+  `gotiq_surface_sweep` batch triage, 29 built-in skill packs including
+  `expert-methodology`, recon, GraphQL and WebSockets, OAuth and SAML, cache and
+  host headers, SSTI and deserialization, cloud and secrets, request smuggling,
+  session/MFA takeover, LLM and agentic apps, NoSQL injection, mass assignment,
+  prototype pollution, subdomain takeover and framework/source review.
 - Host-agent HTTP parity: MCP `gotiq_http_request`, `gotiq_http_replay`,
   `gotiq_http_history` and `gotiq_http_diff` run through the same scope, budget,
   approval, logging and surface rules; `gotiq_surface_import` and

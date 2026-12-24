@@ -193,6 +193,13 @@ Paths whose segment looks state-changing (for example `createdb`, `logout`,
 - `gotiq_surface_skip(endpoint_id, reason)` records an honest reason for an
   endpoint that cannot be tested safely. The own loop, CLI, and MCP all expose
   it; `gotiq_surface_skip` is not in the read-only subagent belt.
+- `surface_sweep` (own loop) and MCP `gotiq_surface_sweep` probe untested
+  read-only endpoints in one logged batch of up to 25 calls. Each endpoint runs
+  through the same scope, deny, budget, approval, pacing and logging checks as
+  `http_request`, with a benign `1` for templated parameters. The result is one
+  compact line per endpoint: request id, status, size, content type, record
+  count and sensitive field names (never values). Replay a request id with
+  `http_replay` to inspect a suspect body.
 - MCP `gotiq_surface_test(endpoint_id, reference)` marks an endpoint tested
   with a short reference when a host agent used its own HTTP tool, for example
   `GET /users/v1/_debug -> 200, evidence E-3`. It can upgrade an untested or
@@ -299,8 +306,9 @@ The own loop calls the same operations as tools. These differences matter:
   disables them.
 - `browser` uses the optional Playwright extra and blocks every request outside
   the recorded scope.
-- `load_skill` loads one of the 14 built-in security packs. `gotiq skills list`
-  shows them.
+- `load_skill` loads one of the 29 built-in security packs. `gotiq skills list`
+  shows them and `gotiq skills show NAME` prints one for host agents that do not
+  have the own-loop tool.
 - `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers. They
   share the case, sandbox and browser, cannot edit the case, and return a
   summary for the root agent to record.

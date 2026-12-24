@@ -164,11 +164,17 @@ def _post_json(
         headers["User-Agent"] = USER_AGENT
     last_error: Exception | None = None
     for attempt in range(1, RETRY_ATTEMPTS + 1):
-        request = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
+            request = urllib.request.Request(url, data=data, headers=headers, method="POST")
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 raw = response.read().decode("utf-8", errors="replace")
             break
+        except ValueError:
+            # http.client puts the offending header value in the error text. Do not
+            # echo it: that value can be an API key with stray whitespace.
+            raise ProviderError(
+                "model API request is invalid: check the API key and header values"
+            ) from None
         except urllib.error.HTTPError as exc:
             detail = _error_detail(exc)
             last_error = exc
@@ -358,7 +364,7 @@ class AnthropicProvider(Provider):
         max_tokens: int = 4096,
     ):
         super().__init__(model)
-        key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+        key = (api_key or os.environ.get("ANTHROPIC_API_KEY") or "").strip()
         if not key:
             raise ProviderError("ANTHROPIC_API_KEY is not set")
         self.api_key: str = key
@@ -448,7 +454,9 @@ class OpenAIProvider(Provider):
         extra_headers: dict[str, str] | None = None,
     ):
         super().__init__(model)
-        key = api_key or os.environ.get(api_key_env) or os.environ.get("GOTIQ_API_KEY")
+        key = (
+            api_key or os.environ.get(api_key_env) or os.environ.get("GOTIQ_API_KEY") or ""
+        ).strip()
         if not key:
             raise ProviderError(f"{api_key_env} (or GOTIQ_API_KEY) is not set")
         self.api_key: str = key

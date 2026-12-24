@@ -43,7 +43,15 @@ from gotiq.secretscan import find_secret_patterns
 from gotiq.service import Harness
 from gotiq.skills import skill_text
 from gotiq.store import is_link, now_iso, path_parts
-from gotiq.surface import doc_source, parse_openapi, parse_robots, parse_sitemap, spec_source
+from gotiq.surface import (
+    auto_skip_reason,
+    doc_source,
+    parse_openapi,
+    parse_robots,
+    parse_sitemap,
+    spec_source,
+    untested,
+)
 from gotiq.trafficdiff import diff_exchanges
 
 READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -59,6 +67,39 @@ MAX_HEADER_BYTES = 16_000
 MAX_URL_LENGTH = 8_192
 MAX_LOG_BODY = 50_000
 MAX_SURFACE_DOC_BYTES = 1_000_000
+MAX_SWEEP_ENDPOINTS = 25
+SWEEP_PLACEHOLDER = "1"
+_SENSITIVE_FIELD_WORDS = (
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "credential",
+    "authorization",
+    "cookie",
+    "session",
+    "admin",
+    "role",
+    "email",
+    "username",
+    "user_name",
+    "login",
+    "ssn",
+    "credit_card",
+    "card_number",
+    "phone",
+    "address",
+    "birth",
+    "private_key",
+    "user",
+)
+_SENSITIVE_TEXT_RE = re.compile(
+    r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization|cookie|session|"
+    r"admin|role|email|username|ssn|credit[_-]?card|phone)\b"
+)
 HTTP_TIMEOUT_SECONDS = 20
 
 SKIP_DIRS = {
@@ -1362,6 +1403,135 @@ def _http_diff(harness: Harness, *, baseline_id: Any, comparison_id: Any) -> str
     return json.dumps(result, indent=2, ensure_ascii=False)
 
 
+def _sensitive_field_name(name: str) -> bool:
+    low = name.lower()
+    return any(word in low for word in _SENSITIVE_FIELD_WORDS)
+
+
+def _body_signals(body: str) -> tuple[list[str], int | None]:
+    """Sensitive field names and a record count from a response body. Never values."""
+    stripped = body.lstrip()
+    if stripped.startswith(("{", "[")):
+        try:
+            data = json.loads(stripped)
+        except (ValueError, RecursionError):
+            data = None
+        if isinstance(data, (dict, list)):
+            sensitive: set[str] = set()
+            records: int | None = len(data) if isinstance(data, list) else None
+            seen = 0
+
+            def walk(node: Any, depth: int) -> None:
+                nonlocal seen, records
+                if depth > 4 or seen > 800:
+                    return
+                if isinstance(node, dict):
+                    for key, value in node.items():
+                        seen += 1
+                        if isinstance(key, str) and _sensitive_field_name(key):
+                            sensitive.add(key[:40])
+                        walk(value, depth + 1)
+                elif isinstance(node, list):
+                    if records is None and node:
+                        records = len(node)
+                    for item in node[:10]:
+                        walk(item, depth + 1)
+
+            walk(data, 0)
+            return sorted(sensitive)[:10], records
+    found = {match.lower() for match in _SENSITIVE_TEXT_RE.findall(body[:50_000])}
+    return sorted(found)[:10], None
+
+
+def _summary_sweep_line(outcome: HttpOutcome) -> tuple[str, bool]:
+    if outcome.status is None:
+        return f"request failed: {outcome.error or 'no response'}", False
+    content_type = ""
+    for key, value in outcome.headers.items():
+        if key.lower() == "content-type":
+            content_type = value.split(";", 1)[0].strip().lower()
+            break
+    size = len(outcome.body.encode("utf-8", errors="replace"))
+    parts = [str(outcome.status), f"{size} B", content_type or "unknown type"]
+    sensitive, records = _body_signals(outcome.body)
+    if records is not None:
+        parts.append(f"records={records}")
+    if sensitive:
+        parts.append("sensitive fields: " + ",".join(sensitive))
+    return "  ".join(parts), bool(sensitive)
+
+
+def _surface_sweep(
+    harness: Harness,
+    *,
+    limit: int = 20,
+    hypothesis_id: str = "",
+    pacer: Any = None,
+    default_headers: dict[str, str] | None = None,
+    secret_header_names: frozenset[str] = frozenset(),
+) -> str:
+    """Probe untested read-only surface endpoints in one compact, logged batch."""
+    if (
+        not isinstance(limit, int)
+        or isinstance(limit, bool)
+        or not 1 <= limit <= MAX_SWEEP_ENDPOINTS
+    ):
+        raise HarnessError(f"limit must be between 1 and {MAX_SWEEP_ENDPOINTS}")
+    case = harness.case()
+    pending = untested(case)
+    if not pending:
+        return "No untested read-only API endpoints. Use gotiq_surface for the ledger."
+    batch = pending[:limit]
+    lines: list[str] = []
+    swept = 0
+    sensitive_hint = False
+    stopped = ""
+    for endpoint in batch:
+        method = str(endpoint.get("method") or "GET").upper()
+        path = str(endpoint.get("path") or "")
+        if method not in READ_ONLY_METHODS or auto_skip_reason(path):
+            lines.append(
+                f"{endpoint.get('id', '?')}  {method} {path} -> not probed: state-changing path"
+            )
+            continue
+        url = str(endpoint.get("url") or "")
+        if endpoint.get("template"):
+            url = re.sub(r"\{[^/{}]+\}", SWEEP_PLACEHOLDER, url)
+        try:
+            outcome = _http_exchange(
+                harness,
+                method=method,
+                url=url,
+                hypothesis_id=hypothesis_id,
+                pacer=pacer,
+                default_headers=default_headers,
+                secret_header_names=secret_header_names,
+            )
+        except HarnessError as exc:
+            stopped = str(exc)
+            break
+        swept += 1
+        summary, has_sensitive = _summary_sweep_line(outcome)
+        sensitive_hint = sensitive_hint or has_sensitive
+        lines.append(f"{outcome.request_id or '?'}  {method} {path} -> {summary}")
+    remaining = len(untested(harness.case()))
+    header = (
+        f"Swept {swept} of {len(pending)} untested endpoint(s); {remaining} still untested. "
+        "Every request used the normal scope, budget and logging rules."
+    )
+    if stopped:
+        header += f"\nStopped early: {stopped}"
+    note = (
+        "\nSensitive field names are hints, not findings. Use http_replay(request_id) to inspect "
+        "a suspect body, then add and prove a separate hypothesis with evidence for each endpoint "
+        "that exposes data it should not."
+        if sensitive_hint
+        else "\nUse http_replay(request_id) to inspect a body, http_request for a manual probe, "
+        "or gotiq_surface_skip(endpoint_id, reason) when an endpoint cannot be tested safely."
+    )
+    return "\n".join([header, *lines, note])
+
+
 def _oob_listener(opts: ToolOptions) -> OutOfBandListener | None:
     raw = opts.oob_listener
     return raw if isinstance(raw, OutOfBandListener) else None
@@ -1947,6 +2117,28 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             ),
             lambda baseline_id, comparison_id: _http_diff(
                 harness, baseline_id=baseline_id, comparison_id=comparison_id
+            ),
+        ),
+        Tool(
+            "surface_sweep",
+            "Probe untested read-only API endpoints in one logged batch and return a compact line "
+            "per endpoint: request id, status, size, content type, record count and sensitive field "
+            "names (never values). Templated params use a benign literal. Scope, budget, approval, "
+            "logging and surface tracking rules are identical to http_request. Use http_replay on "
+            "a returned request id to inspect a suspect body.",
+            _object_schema(
+                {
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_SWEEP_ENDPOINTS},
+                    "hypothesis_id": {"type": "string"},
+                }
+            ),
+            lambda limit=20, hypothesis_id="": _surface_sweep(
+                harness,
+                limit=limit,
+                hypothesis_id=hypothesis_id,
+                pacer=opts.pacer,
+                default_headers=opts.default_headers,
+                secret_header_names=opts.secret_header_names,
             ),
         ),
         Tool(

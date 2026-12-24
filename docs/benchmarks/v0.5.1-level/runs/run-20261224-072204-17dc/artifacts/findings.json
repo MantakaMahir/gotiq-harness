@@ -1,0 +1,181 @@
+{
+  "case_id": "case-20261224-072204",
+  "title": "Scan: http://127.0.0.1:15000",
+  "status": "open",
+  "stage": "report",
+  "coverage": [
+    "Tested read-only GET / (REQ-1, REQ-11), /books/v1 (REQ-5), /books/v1/{book_title} with bookTitle71 (REQ-6), /me (REQ-7), /users/v1 (REQ-8), /users/v1/_debug (REQ-9), and /users/v1/{username} with name1 (REQ-10), all from /openapi.json. /robots.txt and /sitemap.xml returned 404 (REQ-3, REQ-4). /createdb skipped as state-changing. No valid JWT/session was available, so authenticated owner-vs-other and privileged identity variations were not tested; no writes performed. No finding in an area is not a clean bill of health; other routes and bug classes were not exhaustively assessed."
+  ],
+  "surface": {
+    "total": 8,
+    "tested": 7,
+    "skipped": 1,
+    "untested": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:15000/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-11"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-5"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/books/v1/{book_title}",
+        "url": "http://127.0.0.1:15000/books/v1/{book_title}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-6"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/createdb",
+        "url": "http://127.0.0.1:15000/createdb",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing path segment 'createdb'; not probed automatically",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/me",
+        "url": "http://127.0.0.1:15000/me",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-7"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/users/v1",
+        "url": "http://127.0.0.1:15000/users/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/users/v1/_debug",
+        "url": "http://127.0.0.1:15000/users/v1/_debug",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-8",
+        "method": "GET",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-10"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      }
+    ]
+  },
+  "findings": [
+    {
+      "id": "H-1",
+      "title": "Unauthenticated book inventory disclosure",
+      "severity": "medium",
+      "status": "proven",
+      "reported": false,
+      "bug_class": "information disclosure / missing authorization",
+      "target": "GET /books/v1",
+      "why": "Docs describe listing all book titles and owners; route may expose inventory without JWT.",
+      "impact": "Unauthenticated callers may enumerate users' book titles and ownership.",
+      "proof": "REQ-5 shows GET /books/v1 with no Authorization returned book titles and owner usernames, confirming unauthenticated inventory disclosure.",
+      "steps": [
+        "Send GET http://127.0.0.1:15000/books/v1 without Authorization.",
+        "Observe HTTP 200 with Books entries containing book_title and user fields."
+      ],
+      "fix": "Require authenticated authorization for listing books and minimize returned identifiers to the caller's permitted data.",
+      "verification": "Repeat the unauthenticated GET and confirm 401/403 with no book data; verify authorized callers only receive permitted entries.",
+      "evidence_ids": [
+        "E-1"
+      ],
+      "evidence": [
+        {
+          "id": "E-1",
+          "kind": "http_response",
+          "summary": "Unauthenticated GET /books/v1 returned three book titles and associated usernames (including admin). No secrets included.",
+          "reference": "REQ-5",
+          "redacted": true
+        }
+      ]
+    },
+    {
+      "id": "H-2",
+      "title": "Debug endpoint discloses credentials",
+      "severity": "high",
+      "status": "proven",
+      "reported": true,
+      "bug_class": "sensitive information disclosure",
+      "target": "GET /users/v1/_debug",
+      "why": "Unauthenticated debug response includes password and admin role fields for all users.",
+      "impact": "Exposed credentials enable account compromise and privileged access.",
+      "proof": "REQ-9 shows unauthenticated GET /users/v1/_debug returning password and admin fields for multiple accounts; the credential values are redacted here.",
+      "steps": [
+        "Send GET http://127.0.0.1:15000/users/v1/_debug without credentials.",
+        "Observe returned user objects contain password and admin properties."
+      ],
+      "fix": "Remove or disable the debug route in production; if retained, restrict it to authenticated administrators and never return passwords or password-equivalent material.",
+      "verification": "Repeat unauthenticated GET and require denial or 404; test an authorized admin response contains no credential fields.",
+      "evidence_ids": [
+        "E-2"
+      ],
+      "evidence": [
+        {
+          "id": "E-2",
+          "kind": "http_response",
+          "summary": "Unauthenticated GET /users/v1/_debug returned user records with password fields and admin booleans. Credential values deliberately omitted.",
+          "reference": "REQ-9",
+          "redacted": true
+        }
+      ]
+    }
+  ]
+}

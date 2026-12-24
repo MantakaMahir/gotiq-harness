@@ -1,13 +1,13 @@
 # Product plan
 
-Status: v0.5.1 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
+Status: v0.6.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan, Docker sandbox, optional browser,
-built-in skill packs, read-only subagents, one-command setup, an offline doctor
-check, run metrics, context compaction, resume, request pacing, a local
-vulnerable range, evaluation harness, the API surface coverage ledger, probe and
-traffic diff tools, an out-of-band callback listener, coverage exports, MCP HTTP
-and surface tools and tests are in this repo. See [VISION.md](VISION.md) for
-direction.
+29 built-in skill packs, read-only subagents, one-command setup, an offline
+doctor check, run metrics, context compaction, resume, request pacing, a local
+vulnerable range, evaluation harness, the API surface coverage ledger, compact
+surface sweep triage, probe and traffic diff tools, an out-of-band callback
+listener, coverage exports, MCP HTTP and surface tools and tests are in this
+repo. See [VISION.md](VISION.md) for direction.
 
 ## Problem
 
@@ -193,6 +193,34 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Honest limit:** the VAmPI gap is now covered deterministically by tests. A
   fresh 0.5 model benchmark was not run because the local model pooler returned
   `503 quota_exhausted`.
+
+## What v0.6.0 adds
+
+- **Compact surface sweep:** `surface_sweep` (own loop) and
+  `gotiq_surface_sweep` (MCP) probe every untested read-only endpoint in one
+  logged batch, up to 25 per call. Each line has request id, status, size,
+  content type, record count and sensitive field names, never values; full
+  bodies stay in the traffic log for `http_replay`. This removes one model turn
+  per endpoint and keeps exploration token-efficient.
+- **Expert skill library:** 29 built-in packs, adding `expert-methodology`,
+  `recon-and-attack-surface`, `graphql-and-websockets`, `oauth-sso-saml`,
+  `cache-host-header-redirect`, `ssti-and-deserialization`, `cloud-and-secrets`,
+  `http-request-smuggling`, `session-mfa-ato`, `llm-and-ai-apps`,
+  `nosql-injection`, `mass-assignment`, `prototype-pollution`,
+  `subdomain-takeover` and `frameworks-and-source-review`. Scan and loop prompts
+  tell the model to load only the few packs that fit the target and bug classes.
+- **Sharper findings guidance:** reviewed 2xx endpoints that expose account
+  data, credentials or private records need their own proven hypothesis even
+  when another finding exists; different endpoints with different data sets are
+  separate findings.
+- **Benchmark integrity:** the VAmPI `user-enumeration` oracle pattern no
+  longer matches a `/books/v1` book-inventory finding that mentions
+  "enumerate users' book titles". The controlled VAmPI rerun is recorded in
+  BENCHMARK.md with raw artifacts.
+- **Provider hardening:** API keys are stripped of stray whitespace and invalid
+  header errors no longer echo secret values.
+- **Counts:** 29 MCP tools, 32 own-loop tools plus 3 subagent tools (15-tool
+  read-only belt), 27 gates, 29 skill packs, 555 tests.
 
 ## What v0.5.1 adds
 

@@ -314,6 +314,14 @@ def plan_task(plan: ScanPlan) -> str:
             "are sent only on in-scope requests, so use them to test authenticated surface."
         )
     lines.append(
+        "Before you pick leads, call load_skill for the packs that fit the target and the bug "
+        "classes you plan to probe. Start a broad target with expert-methodology, use "
+        "recon-and-attack-surface when mapping a web or API target, api-surface-testing after "
+        "reading API docs, and the matching vulnerability pack when you plan a probe. The first "
+        "message lists every pack. Load only a few relevant packs, not all of them, to save "
+        "tokens."
+    )
+    lines.append(
         "If a target returns a near-empty HTML shell (a single-page app), do not stop "
         "there. Fetch the same-origin script and asset URLs it references with "
         "http_request and read them for routes and backend endpoints. Use the "
@@ -330,14 +338,24 @@ def plan_task(plan: ScanPlan) -> str:
         "any docs it advertises."
     )
     lines.append(
-        "After you fetch API docs, call gotiq_surface. It lists every read-only endpoint the "
-        "docs describe. Fetch /robots.txt and /sitemap.xml early when they are in scope too; "
-        "their paths are tracked the same way. Probe every untested GET endpoint with one "
-        "http_request each, using a benign literal in place of a templated {param}. Never probe "
-        "a GET path that clearly changes state, such as a database reset; the obvious ones are "
-        "already skipped for you. Use gotiq_surface_skip with an honest reason only when an "
-        "endpoint cannot be tested safely. The report gate blocks until every endpoint is "
-        "tested or skipped."
+        "After you fetch API docs, call gotiq_surface for the ledger and then surface_sweep. "
+        "surface_sweep probes the untested read-only endpoints in one call with a benign literal "
+        "in place of templated {param} values, logs each request and returns one compact line "
+        "per endpoint with status, size, record count and sensitive field names (never values). "
+        "Fetch /robots.txt and /sitemap.xml early when they are in scope too; their paths are "
+        "tracked the same way. Use http_replay on a returned request id to read a suspect body, "
+        "or http_request for a manual probe. Never probe a GET path that clearly changes state, "
+        "such as a database reset; the obvious ones are already skipped for you. Use "
+        "gotiq_surface_skip with an honest reason only when an endpoint cannot be tested safely. "
+        "The report gate blocks until every endpoint is tested or skipped."
+    )
+    lines.append(
+        "After you probe the surface, review every tested endpoint that returned HTTP 2xx. If "
+        "it exposes user account data (usernames, emails, user ids, roles or admin flags) or "
+        "other private records without authentication, add and prove its own hypothesis for that "
+        "endpoint. A sweep line that lists sensitive field names is a hint: replay the request "
+        "id to confirm and redact, then record the finding. A tested endpoint that returned "
+        "sensitive data with no hypothesis is an unrecorded finding, not coverage."
     )
     lines.append(
         "Use the deterministic probe tools instead of eyeballing pages. batch_probe tries up to "
@@ -364,7 +382,10 @@ def plan_task(plan: ScanPlan) -> str:
         "hypothesis, its own proof sentence, and its own redacted evidence from the request or "
         "requests that show it. If you probe several endpoints and find more than one issue, "
         "record evidence for each distinct issue, up to three proven hypotheses, and resolve or "
-        "note the rest honestly. Do not leave an issue you observed unevidenced or folded into "
+        "note the rest honestly. Different endpoints that expose different data sets are "
+        "separate findings, even when they share a root cause such as missing authorization; a "
+        "credential dump, a user directory and an inventory listing each need their own "
+        "hypothesis and proof. Do not leave an issue you observed unevidenced or folded into "
         "another lead."
     )
     lines.append(

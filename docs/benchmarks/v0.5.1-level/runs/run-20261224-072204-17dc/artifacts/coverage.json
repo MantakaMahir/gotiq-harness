@@ -1,0 +1,165 @@
+{
+  "version": "0.5.1",
+  "generated_at": "2026-12-24T07:25:17+00:00",
+  "case_id": "case-20261224-072204",
+  "title": "Scan: http://127.0.0.1:15000",
+  "status": "open",
+  "stage": "report",
+  "complete": true,
+  "report_recorded": true,
+  "closed": false,
+  "surface": {
+    "total": 8,
+    "tested": 7,
+    "skipped": 1,
+    "untested": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:15000/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-11"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-5"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/books/v1/{book_title}",
+        "url": "http://127.0.0.1:15000/books/v1/{book_title}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-6"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/createdb",
+        "url": "http://127.0.0.1:15000/createdb",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing path segment 'createdb'; not probed automatically",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/me",
+        "url": "http://127.0.0.1:15000/me",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-7"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/users/v1",
+        "url": "http://127.0.0.1:15000/users/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/users/v1/_debug",
+        "url": "http://127.0.0.1:15000/users/v1/_debug",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-8",
+        "method": "GET",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-10"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      }
+    ]
+  },
+  "hypotheses": {
+    "counts": {
+      "open": 0,
+      "proven": 2,
+      "not_reproduced": 0,
+      "inconclusive": 0,
+      "dropped": 0
+    },
+    "entries": [
+      {
+        "id": "H-1",
+        "title": "Unauthenticated book inventory disclosure",
+        "bug_class": "information disclosure / missing authorization",
+        "status": "proven",
+        "severity": "medium",
+        "evidence_ids": [
+          "E-1"
+        ],
+        "has_proof": true
+      },
+      {
+        "id": "H-2",
+        "title": "Debug endpoint discloses credentials",
+        "bug_class": "sensitive information disclosure",
+        "status": "proven",
+        "severity": "high",
+        "evidence_ids": [
+          "E-2"
+        ],
+        "has_proof": true
+      }
+    ]
+  },
+  "evidence": {
+    "total": 2,
+    "redacted": 2
+  },
+  "report_coverage": [
+    "Tested read-only GET / (REQ-1, REQ-11), /books/v1 (REQ-5), /books/v1/{book_title} with bookTitle71 (REQ-6), /me (REQ-7), /users/v1 (REQ-8), /users/v1/_debug (REQ-9), and /users/v1/{username} with name1 (REQ-10), all from /openapi.json. /robots.txt and /sitemap.xml returned 404 (REQ-3, REQ-4). /createdb skipped as state-changing. No valid JWT/session was available, so authenticated owner-vs-other and privileged identity variations were not tested; no writes performed. No finding in an area is not a clean bill of health; other routes and bug classes were not exhaustively assessed."
+  ],
+  "usage": {
+    "http_requests": 11,
+    "turns": 47
+  }
+}

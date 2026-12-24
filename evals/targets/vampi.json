@@ -20,9 +20,9 @@
       "severity": "medium",
       "patterns": [
         "/users/v1(?!/_debug)",
-        "user enumeration|username enumeration|user listing",
-        "enumerat\\w* (users?|usernames?|accounts?|emails?)",
-        "(username|email)s?.{0,40}(without|no|unauth).{0,20}auth"
+        "user enumeration|username enumeration|user listing|account enumeration|user account enumeration",
+        "enumerat\\w* (user accounts?|accounts?|emails?)(?!['\u2019\\w])",
+        "unauth\\w*.{0,30}(user (list|listing|records?|accounts?|directory)|usernames? and emails?)"
       ]
     }
   ],

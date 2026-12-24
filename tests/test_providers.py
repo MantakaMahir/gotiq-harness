@@ -413,6 +413,29 @@ def test_post_json_reports_error_object_inside_200(model_server):
     assert len(server.requests) == 1
 
 
+def test_provider_strips_stray_whitespace_from_api_keys(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "  secret-key\r\n")
+    monkeypatch.delenv("GOTIQ_API_KEY", raising=False)
+    assert OpenAIProvider("m").api_key == "secret-key"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", " secret-key\r")
+    assert AnthropicProvider("m").api_key == "secret-key"
+
+
+def test_post_json_does_not_echo_an_invalid_header_value(monkeypatch):
+    def fake_urlopen(request, timeout=0):
+        raise ValueError("Invalid header value b'Bearer sk-secret\\r'")
+
+    monkeypatch.setattr(providers.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(ProviderError) as exc:
+        _post_json(
+            "http://example.test/v1/messages",
+            {"authorization": "Bearer sk-secret\r"},
+            {},
+        )
+    assert "sk-secret" not in str(exc.value)
+    assert "invalid" in str(exc.value)
+
+
 # ---- resolve_provider ------------------------------------------------------
 
 
