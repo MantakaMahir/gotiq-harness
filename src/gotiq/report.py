@@ -9,7 +9,7 @@ from typing import Any
 
 from gotiq import __version__
 from gotiq.errors import HarnessError
-from gotiq.gates import SEVERITIES, report_recorded
+from gotiq.gates import SEVERITIES, hypothesis_fingerprint, report_recorded
 from gotiq.store import duration_seconds
 from gotiq.surface import ledger, summarize
 
@@ -165,6 +165,8 @@ def _render_closed_report(case: dict[str, Any]) -> str:
     lines.append(f"- Authorisation: {_text(scope.get('authorization')) or 'not recorded'}")
     lines.append("")
 
+    lines += _approval_lines(case)
+
     lines += [
         "---",
         "",
@@ -172,6 +174,36 @@ def _render_closed_report(case: dict[str, Any]) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+APPROVAL_METHODS = {
+    "terminal": "confirmed at a terminal",
+    "scan-flag": "given by a scan command flag",
+    "lab": "recorded by the agent in lab mode, NOT verified by a person",
+    "api": "recorded through the Python API",
+}
+
+
+def _approval_lines(case: dict[str, Any]) -> list[str]:
+    """List approvals and how each one was given, so a reader can judge them."""
+    raw = case.get("approvals")
+    approvals = [a for a in raw if isinstance(a, dict)] if isinstance(raw, list) else []
+    if not approvals:
+        return []
+    raw_hyps = case.get("hypotheses")
+    hyps = raw_hyps if isinstance(raw_hyps, list) else []
+    current = {str(h.get("id")): hypothesis_fingerprint(h) for h in hyps if isinstance(h, dict)}
+    lines = ["## Approvals", ""]
+    for item in approvals:
+        wanted = _text(item.get("scope"))
+        how = APPROVAL_METHODS.get(_text(item.get("method")), "method not recorded")
+        stale = wanted in current and item.get("hypothesis_fingerprint") != current[wanted]
+        lines.append(
+            f"- **{wanted}** by {_text(item.get('approved_by')) or 'unknown'} on "
+            f"{_text(item.get('created_at')) or 'unknown date'} ({how})"
+            + (". No longer valid: the hypothesis changed afterwards" if stale else "")
+        )
+    return [*lines, ""]
 
 
 def render_report(case: dict[str, Any]) -> str:
@@ -349,6 +381,8 @@ def render_report(case: dict[str, Any]) -> str:
     lines.append(f"- In scope: {', '.join(str(x) for x in allow) if allow else 'not recorded'}")
     lines.append(f"- Authorisation: {_text(scope.get('authorization')) or 'not recorded'}")
     lines.append("")
+
+    lines += _approval_lines(case)
 
     lines += [
         "---",

@@ -680,7 +680,7 @@ def _http_exchange(
             if str(hyp.get("risk", "")) in ("active", "write") and not is_approved(case, hyp_id):
                 raise HarnessError(
                     f"refused: hypothesis {hyp_id} is an active or write test and needs recorded approval. "
-                    "Ask the user, then record it with `gotiq approve`."
+                    f"Ask the user to run `gotiq approve {hyp_id}` in their own terminal."
                 )
         if write_like and not is_approved(case, "http-write"):
             reason = (
@@ -689,8 +689,8 @@ def _http_exchange(
                 else (f"{verb} with a body" if verb in READ_ONLY_METHODS and body else verb)
             )
             raise HarnessError(
-                f"refused: {reason} is state-changing here. Record approval with scope 'http-write' first "
-                "(the user must approve; the agent cannot self-approve)."
+                f"refused: {reason} is state-changing here. Ask the user to run `gotiq approve "
+                "http-write` in their own terminal first. The agent cannot approve it."
             )
         limit = _budget_limit(case)
         usage = case.get("usage")

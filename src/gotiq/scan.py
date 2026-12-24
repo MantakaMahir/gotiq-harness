@@ -497,17 +497,20 @@ def create_scan_case(harness: Harness, plan: ScanPlan) -> tuple[Harness, dict]:
             "write-tests",
             "Scan launched with --allow-write by the authorising person",
             approved_by=plan.authorized_by,
+            method="scan-flag",
         )
         scoped.approve(
             "http-write",
             "Scan launched with --allow-write by the authorising person",
             approved_by=plan.authorized_by,
+            method="scan-flag",
         )
     elif plan.allow_active:
         scoped.approve(
             "active-tests",
             "Scan launched with --allow-active by the authorising person",
             approved_by=plan.authorized_by,
+            method="scan-flag",
         )
     # Start the time-budget clock now so a budgeted scan is resumable even if it
     # is interrupted before its first HTTP request (which is what otherwise sets it).

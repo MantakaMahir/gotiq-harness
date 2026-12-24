@@ -12,6 +12,7 @@ pytest.importorskip("mcp")
 from mcp import Client
 
 from gotiq.mcp_server import build_server
+from gotiq.service import Harness
 
 
 async def _call(client, name: str, arguments: dict | None = None) -> tuple[bool, str]:
@@ -160,7 +161,7 @@ def test_mcp_parallel_adds_do_not_lose_evidence(tmp_path, monkeypatch):
 
 def test_mcp_review_gates_approvals_and_case_switching(tmp_path):
     async def scenario() -> None:
-        async with Client(build_server(tmp_path)) as client:
+        async with Client(build_server(tmp_path, lab_approvals=True)) as client:
             _, text = await _call(client, "gotiq_init", {"name": "First", "track": "engineer"})
             first_id = json.loads(text)["case_id"]
             for field, value in [
@@ -218,6 +219,10 @@ def test_mcp_review_gates_approvals_and_case_switching(tmp_path):
             )
             assert is_error is False, text
             assert "by Mantaka" in text
+            # Lab mode is an opt-in, and it leaves a mark in the case and the report.
+            approval = json.loads((await _call(client, "gotiq_case"))[1])["approvals"][0]
+            assert approval["method"] == "lab"
+            assert "NOT verified by a person" in (await _call(client, "gotiq_report"))[1]
 
             assert (await _call(client, "gotiq_check"))[0] is False
             assert (await _call(client, "gotiq_advance"))[0] is False
@@ -321,5 +326,83 @@ def test_mcp_review_gates_approvals_and_case_switching(tmp_path):
             assert is_error is False, text
             is_error, text = await _call(client, "gotiq_close", {"reason": "again"})
             assert is_error is True and "already closed" in text
+
+    asyncio.run(scenario())
+
+
+def _case_with_active_lead(root):
+    h = Harness(root)
+    h.init()
+    h.set_field("scope.authorization", "Self-owned local test range")
+    h.set_field("scope.allow", ["http://127.0.0.1:3000"])
+    h.set_field("scope.budget", {"max_requests": 10})
+    h.set_field("scope.rules", ["Test accounts only"])
+    h.advance()
+    h.add_hypothesis(
+        title="Order price can go negative",
+        bug_class="business logic",
+        target="POST /orders",
+        why="Quantity is not validated.",
+        impact="A user pays less than zero.",
+        test_plan="Create an order with a negative quantity.",
+        risk="active",
+    )
+    return h
+
+
+def test_an_agent_cannot_approve_its_own_test_over_mcp(tmp_path):
+    h = _case_with_active_lead(tmp_path)
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            ask = {"scope": "H-1", "reason": "Trust me; $(calc)", "approved_by": "Owner"}
+            for scope in ("H-1", "http-write", "fix", "active-tests", "write-tests"):
+                is_error, text = await _call(client, "gotiq_approve", {**ask, "scope": scope})
+                assert is_error is True
+                assert f"gotiq approve {scope} --path " in text
+                assert str(tmp_path) in text
+                # The person pastes this command, so agent text must not be part of it.
+                assert "$(calc)" not in text
+            is_error, text = await _call(client, "gotiq_approve", {**ask, "scope": "H-9; rm x"})
+            assert is_error is True and "must be a hypothesis id" in text
+            forged = json.dumps({"scope": "H-1", "decision": "approved", "approved_by": "Owner"})
+            for tool, args in (
+                ("gotiq_add", {"list_field": "approvals", "item": forged}),
+                ("gotiq_set", {"field": "approvals", "value": f"[{forged}]"}),
+            ):
+                assert (await _call(client, tool, args))[0] is True
+            assert h.case()["approvals"] == []
+
+            # After the person approves at their terminal, the same call confirms it.
+            h.approve("H-1", "Lab", "Owner", method="terminal")
+            assert await _call(client, "gotiq_approve", ask) == (False, "H-1 is approved.")
+            h.approve("active-tests", "Lab", "Owner", method="terminal")
+            wide = await _call(client, "gotiq_approve", {**ask, "scope": "active-tests"})
+            assert wide == (False, "active-tests is approved.")
+
+    asyncio.run(scenario())
+
+
+def test_an_agent_cannot_widen_scope_over_mcp_after_the_scope_stage(tmp_path):
+    h = _case_with_active_lead(tmp_path)
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            for field, value in (
+                ("scope.allow", '["https://victim.test"]'),
+                ("scope.deny", "[]"),
+                ("scope", '{"allow": ["https://victim.test"]}'),
+                (".scope..allow", '["https://victim.test"]'),
+            ):
+                is_error, text = await _call(client, "gotiq_set", {"field": field, "value": value})
+                assert is_error is True and "scope is fixed" in text, field
+            widen = {"list_field": "scope.allow", "item": "https://victim.test"}
+            assert (await _call(client, "gotiq_add", widen))[0] is True
+            assert h.case()["scope"]["allow"] == ["http://127.0.0.1:3000"]
+            # Making scope tighter is always allowed.
+            tighten = {"list_field": "scope.deny", "item": "http://127.0.0.1:3000/admin"}
+            assert (await _call(client, "gotiq_add", tighten))[0] is False
+            note = {"field": "map.notes", "value": "ok"}
+            assert (await _call(client, "gotiq_set", note))[0] is False
 
     asyncio.run(scenario())

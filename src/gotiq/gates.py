@@ -271,8 +271,8 @@ def pick_approval(case: dict[str, Any]) -> CheckResult:
         return CheckResult(
             "pick.approval",
             False,
-            "Active or write tests need recorded approval in approvals with scope = hypothesis id and "
-            f"decision = 'approved': {', '.join(missing)}",
+            "Active or write tests need recorded approval. A person must run `gotiq approve ID` in a "
+            f"terminal for: {', '.join(missing)}",
         )
     return CheckResult(
         "pick.approval", True, "Active and write tests are approved or none are planned."
@@ -550,7 +550,8 @@ def fix_approval(case: dict[str, Any]) -> CheckResult:
         return CheckResult(
             "fix.approval",
             False,
-            "A fix is marked applied. Record approval in approvals with scope = 'fix' and decision = 'approved'.",
+            "A fix is marked applied without a recorded approval. A person must run `gotiq approve fix` "
+            "in a terminal.",
         )
     return CheckResult(
         "fix.approval", True, "Check fix.applied is true only with recorded approval."

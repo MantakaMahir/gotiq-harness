@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import functools
+import hashlib
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -34,6 +36,15 @@ from gotiq.surface import (
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
+# Approval scopes that are not a hypothesis id, and what a person agrees to.
+WIDE_APPROVALS = {
+    "fix": "Marking a fix as applied in this case.",
+    "http-write": "State-changing HTTP requests (POST, PUT, PATCH, DELETE) to every in-scope target.",
+    "active-tests": "Every active test in this case, including ones added later. No write tests.",
+    "write-tests": "Every active and write test in this case, including ones added later.",
+}
+APPROVAL_FIELDS = ("title", "risk", "bug_class", "target", "why", "impact", "test_plan")
+
 OBJECT_ROOTS = {"target", "scope", "map", "report", "fix", "retest", "retro"}
 EDITABLE_ROOTS = {"title", *OBJECT_ROOTS}
 LIST_FIELDS = {
@@ -64,6 +75,12 @@ ADDABLE_LISTS = {
     "report.steps",
     "report.coverage",
 }
+
+
+def _plain(value: Any) -> str:
+    """One line without control characters, so case text cannot fake or hide a prompt."""
+    text = " ".join(str(value if value is not None else "").split())
+    return "".join("?" if unicodedata.category(c).startswith("C") else c for c in text)
 
 
 def _locked(method: _F) -> _F:
@@ -559,11 +576,55 @@ class Harness:
         self.store.append_audit(case, "test_surface", f"{wanted}: {text[:120]}")
         return self._edit_result(case, f"Marked {wanted} tested.")
 
+    def approval_request(self, scope: str) -> tuple[str, str]:
+        """What a person is asked to approve, and a digest that ties their answer to it."""
+        case = self.case()
+        wanted = self._require_text(scope, "scope")
+        if wanted in WIDE_APPROVALS:
+            lines = [f"{wanted}: {WIDE_APPROVALS[wanted]}"]
+        else:
+            hyp = self._approvable_hypothesis(case, wanted)
+            lines = [f"{key.replace('_', ' ')}: {_plain(hyp.get(key))}" for key in APPROVAL_FIELDS]
+        raw_scope = case.get("scope")
+        limits = raw_scope if isinstance(raw_scope, dict) else {}
+        for key in ("allow", "deny", "rules"):
+            values = limits.get(key)
+            shown = "; ".join(_plain(v) for v in values) if isinstance(values, list) else ""
+            lines.append(f"scope {key}: {shown or 'none'}")
+        text = f"Case {case.get('id')}: {_plain(case.get('title'))}\n  " + "\n  ".join(lines)
+        return text, hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def _approvable_hypothesis(self, case: dict[str, Any], scope: str) -> dict[str, Any]:
+        try:
+            return self._find_hypothesis(case, scope)
+        except HarnessError:
+            raise HarnessError(
+                "approval scope must be a hypothesis id (for example H-1), 'fix', "
+                "'http-write', 'active-tests' or 'write-tests'."
+            ) from None
+
     @_locked
-    def approve(self, scope: str, reason: str, approved_by: str = "") -> str:
-        """Record a human decision. An approval always names the person who gave it."""
+    def approve(
+        self,
+        scope: str,
+        reason: str,
+        approved_by: str = "",
+        *,
+        method: str = "api",
+        shown: str = "",
+    ) -> str:
+        """Record a human decision. An approval always names the person who gave it.
+
+        method says how it was given (see report.APPROVAL_METHODS). shown is the digest
+        from approval_request: when it is set, the approval only counts for that text.
+        """
         case = self._editable_case()
         scope_text = self._require_text(scope, "scope")
+        if shown and shown != self.approval_request(scope_text)[1]:
+            raise HarnessError(
+                f"{scope_text} or the scope changed while you were reading. Nothing was approved. "
+                "Run the command again to see the current text."
+            )
         reason_text = self._require_text(reason, "reason")
         by_text = self._require_text(approved_by, "approved_by (who approved this?)")
         item: dict[str, Any] = {
@@ -571,17 +632,10 @@ class Harness:
             "decision": "approved",
             "reason": reason_text,
             "approved_by": by_text,
+            "method": method,
         }
-        if scope_text in ("fix", "http-write", "active-tests", "write-tests"):
-            pass
-        else:
-            try:
-                hyp = self._find_hypothesis(case, scope_text)
-            except HarnessError:
-                raise HarnessError(
-                    "approval scope must be a hypothesis id (for example H-1), 'fix', "
-                    "'http-write', 'active-tests' or 'write-tests'."
-                ) from None
+        if scope_text not in WIDE_APPROVALS:
+            hyp = self._approvable_hypothesis(case, scope_text)
             item["hypothesis_fingerprint"] = hypothesis_fingerprint(hyp)
         added = self.store.add_item(case, "approvals", item, allow_reserved=True)
         self.store.append_audit(

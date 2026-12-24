@@ -179,7 +179,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", default="")
 
     p = sub.add_parser(
-        "approve", help="record a person's approval for a hypothesis, fix or http-write"
+        "approve",
+        help="approve a hypothesis, fix or http-write (asks for confirmation at the terminal)",
+        description="Shows what will be approved and asks you to type the scope back. It only "
+        "works at an interactive terminal, so an agent cannot approve its own tests.",
     )
     _add_path(p)
     p.add_argument("scope")
@@ -387,6 +390,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("mcp", help="run the MCP server (used by coding agents)")
     p.add_argument("path", nargs="?", default=".", help="project folder (default: current folder)")
+    p.add_argument(
+        "--lab-approvals",
+        action="store_true",
+        help="let the agent record approvals itself. For local labs only: reports mark these "
+        "as not verified by a person",
+    )
 
     sub.add_parser("version", help="print the version")
     return parser
@@ -516,7 +525,22 @@ def _cmd_resolve(args: argparse.Namespace) -> int:
 
 
 def _cmd_approve(args: argparse.Namespace) -> int:
-    print(_harness(args).approve(args.scope, args.reason, args.by))
+    harness = _harness(args)
+    scope = args.scope.strip()
+    text, digest = harness.approval_request(scope)
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise HarnessError(
+            "an approval needs a person at a terminal. Run this command yourself in an "
+            "interactive terminal; it does not work from a script or an agent's shell."
+        )
+    print(f"{text}\n\nApproved by: {args.by}\nReason: {args.reason}\n")
+    try:
+        typed = input(f"Type {scope} to approve, or press Enter to cancel: ")
+    except EOFError:
+        typed = ""
+    if typed.strip() != scope:
+        raise HarnessError("not approved. Nothing was recorded.")
+    print(harness.approve(scope, args.reason, args.by, method="terminal", shown=digest))
     return EXIT_OK
 
 
@@ -929,7 +953,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
             'the MCP server needs one more package: install the mcp extra, for example `uv tool install ".[mcp]"` in the Gotiq repo'
         ) from exc
     try:
-        server = build_server(Path(args.path))
+        server = build_server(Path(args.path), lab_approvals=args.lab_approvals)
     except ImportError as exc:
         raise HarnessError(
             'the MCP server needs one more package: install the mcp extra, for example `uv tool install ".[mcp]"` in the Gotiq repo'
