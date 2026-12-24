@@ -230,6 +230,10 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     # Read API docs the target links before closing.
     assert "OpenAPI or Swagger" in task
     assert "Do not close a target as empty without reading any docs it advertises" in task
+    # Multi-finding: enumerate leads, one hypothesis each, prove all, do not stop at the first.
+    assert "one hypothesis per distinct plausible issue" in task
+    assert "Do not stop after the first finding" in task
+    assert "every other proven hypothesis is included automatically" in task
 
     h = Harness(tmp_path)
     h.init()

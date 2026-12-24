@@ -291,6 +291,175 @@ def test_full_engineer_flow_to_verified_retest(tmp_path, capsys):
     assert out_file.read_text(encoding="utf-8") == report
 
 
+def _prove(h: Harness, hid: str, bug: str, severity: str = "") -> None:
+    h.add_hypothesis(
+        title=f"Lead {hid}",
+        bug_class=bug,
+        target=f"GET /{hid}",
+        why="Looks exploitable.",
+        impact="A real user is harmed.",
+        test_plan="Probe it read-only.",
+        severity=severity,
+    )
+    h.add_evidence(
+        kind="request",
+        summary=f"Probe that proves {hid}",
+        reference=f"GET /{hid}",
+        hypothesis_id=hid,
+        redacted=True,
+    )
+    eid = h.case()["evidence"][-1]["id"]
+    h.prove_hypothesis(hid, f"{hid} is proven.", [eid])
+
+
+def test_add_hypothesis_rejects_an_invalid_severity(tmp_path):
+    h = Harness(tmp_path)
+    h.init()
+    _set_scope(h)
+    with pytest.raises(HarnessError, match="severity must be one of"):
+        h.add_hypothesis(
+            title="x",
+            bug_class="idor",
+            target="GET /x",
+            why="y",
+            impact="z",
+            test_plan="p",
+            severity="catastrophic",
+        )
+    # A valid severity is stored on the hypothesis; omitting it stays valid.
+    h.add_hypothesis(
+        title="x",
+        bug_class="idor",
+        target="GET /x",
+        why="y",
+        impact="z",
+        test_plan="p",
+        severity="High",
+    )
+    assert h.case()["hypotheses"][0]["severity"] == "high"
+    h.add_hypothesis(
+        title="y", bug_class="idor", target="GET /y", why="y", impact="z", test_plan="p"
+    )
+    assert "severity" not in h.case()["hypotheses"][1]
+
+
+def test_cli_hypothesis_add_rejects_an_invalid_severity(tmp_path):
+    assert main(["init", "--path", str(tmp_path)]) == EXIT_OK
+    # argparse rejects an out-of-set choice before the command runs.
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "hypothesis",
+                "add",
+                "--path",
+                str(tmp_path),
+                "--title",
+                "x",
+                "--bug-class",
+                "idor",
+                "--target",
+                "GET /x",
+                "--why",
+                "y",
+                "--impact",
+                "z",
+                "--test-plan",
+                "p",
+                "--severity",
+                "bogus",
+            ]
+        )
+
+
+def test_multiple_proven_findings_each_keep_their_own_severity(tmp_path):
+    from gotiq.report import findings, findings_json, render_report, sarif_report
+
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    _set_scope(h)
+    _prove(h, "H-1", "broken access control", severity="low")
+    _prove(h, "H-2", "auth bypass", severity="medium")
+    _prove(h, "H-3", "info disclosure")  # no severity set
+    # The report covers H-1 and overrides its severity to high.
+    h.set_field(
+        "report",
+        json.dumps(
+            {
+                "title": "Three proven issues",
+                "severity": "high",
+                "summary": "The app leaks and mis-authorises.",
+                "steps": ["Probe H-1.", "Probe H-2.", "Probe H-3."],
+                "impact": "Data exposure and account access.",
+                "fix": "Add ownership and auth checks and stop leaking config.",
+                "verification": "Repeat each probe and expect a block.",
+                "hypothesis_id": "H-1",
+                "evidence_ids": ["E-1"],
+                "private": True,
+            }
+        ),
+    )
+    case = h.case()
+
+    found = {item["id"]: item for item in findings(case)}
+    assert set(found) == {"H-1", "H-2", "H-3"}
+    # Reported finding keeps the report severity; others keep their own, info when unset.
+    assert found["H-1"]["severity"] == "high"
+    assert found["H-1"]["reported"] is True
+    assert found["H-2"]["severity"] == "medium"
+    assert found["H-2"]["reported"] is False
+    assert found["H-3"]["severity"] == "info"
+
+    data = json.loads(findings_json(case))
+    sevs = {f["id"]: f["severity"] for f in data["findings"]}
+    assert sevs == {"H-1": "high", "H-2": "medium", "H-3": "info"}
+
+    sarif = json.loads(sarif_report(case))
+    results = sarif["runs"][0]["results"]
+    levels = {r["properties"]["hypothesis_id"]: r["level"] for r in results}
+    assert levels == {"H-1": "error", "H-2": "warning", "H-3": "note"}
+
+    report = render_report(case)
+    assert "## Reported hypothesis" in report
+    assert "## Additional proven findings" in report
+    # Every proven finding appears with its real severity.
+    assert "**H-1** [proven] Lead H-1 (broken access control) severity high" in report
+    assert "### H-2: Lead H-2 (medium)" in report
+    assert "### H-3: Lead H-3 (info)" in report
+    assert "H-2 is proven." in report
+    assert "DRAFT" not in report
+
+
+def test_single_finding_report_has_no_additional_findings_section(tmp_path):
+    from gotiq.report import findings, render_report
+
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    _set_scope(h)
+    _prove(h, "H-1", "broken access control")
+    h.set_field(
+        "report",
+        json.dumps(
+            {
+                "title": "One issue",
+                "severity": "high",
+                "summary": "s",
+                "steps": ["one"],
+                "impact": "i",
+                "fix": "f",
+                "verification": "v",
+                "hypothesis_id": "H-1",
+                "evidence_ids": ["E-1"],
+                "private": True,
+            }
+        ),
+    )
+    case = h.case()
+    assert len(findings(case)) == 1
+    report = render_report(case)
+    assert "## Reported hypothesis" in report
+    assert "## Additional proven findings" not in report
+
+
 def test_bounty_track_can_skip_optional_fix_and_retest(tmp_path):
     h = Harness(tmp_path)
     h.init(name="Bounty", track="bounty", mode="pro")
