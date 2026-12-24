@@ -755,6 +755,20 @@ class Harness:
         self.store.save_case(case)
         return f"Case closed: {reason}"
 
+    def close_by_agent(self, reason: str) -> str:
+        """close() for an agent. "Nothing found" must not hide endpoints nobody tested."""
+        left = [
+            f"{ep.get('id')} {ep.get('method')} {ep.get('path')}" for ep in untested(self.case())
+        ]
+        if left:
+            more = f" and {len(left) - 5} more" if len(left) > 5 else ""
+            raise HarnessError(
+                f"{len(left)} endpoint(s) are still untested: {', '.join(left[:5])}{more}. Test them "
+                "with surface_sweep (MCP: gotiq_surface_sweep), or skip each one with an honest "
+                "reason through gotiq_surface_skip. A person can still run `gotiq close`."
+            )
+        return self.close(reason)
+
     def export(self, out: str | Path, fmt: str = "md") -> Path:
         from gotiq.report import export_content
 

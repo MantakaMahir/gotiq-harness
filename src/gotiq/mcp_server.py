@@ -312,8 +312,9 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
 
     @mcp.tool(annotations=records)
     def gotiq_close(reason: str) -> str:
-        """Close the case with an honest reason, for example when every lead was ruled out."""
-        return run(lambda: harness.close(reason))
+        """Close the case with an honest reason, for example when every lead was ruled out.
+        Refused while tracked endpoints are untested."""
+        return run(lambda: harness.close_by_agent(reason))
 
     @mcp.tool(annotations=reads)
     def gotiq_report() -> str:
