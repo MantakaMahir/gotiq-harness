@@ -234,6 +234,11 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "one hypothesis per distinct plausible issue" in task
     assert "Do not stop after the first finding" in task
     assert "every other proven hypothesis is included automatically" in task
+    # Distinct leads: one issue per hypothesis, own evidence, do not bundle or leave unevidenced.
+    assert "Keep one distinct issue per hypothesis" in task
+    assert "Do not bundle separate endpoints or bug classes" in task
+    assert "its own redacted evidence" in task
+    assert "Do not leave an issue you observed unevidenced or folded into another lead" in task
     # Auth probing: vary caller-controlled identities, do not resolve on a missing-credential deny.
     assert "at least two distinct plausible values" in task
     assert "A 401 or 403 from an absent or invalid credential does not rule out the lead" in task
