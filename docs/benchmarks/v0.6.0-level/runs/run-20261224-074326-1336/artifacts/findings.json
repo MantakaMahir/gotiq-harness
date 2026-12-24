@@ -1,0 +1,218 @@
+{
+  "case_id": "case-20261224-074326",
+  "title": "Scan: http://127.0.0.1:15000",
+  "status": "open",
+  "stage": "report",
+  "coverage": [],
+  "surface": {
+    "total": 8,
+    "tested": 7,
+    "skipped": 1,
+    "untested": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:15000/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-5"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/books/v1/{book_title}",
+        "url": "http://127.0.0.1:15000/books/v1/{book_title}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-6",
+          "REQ-7"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/createdb",
+        "url": "http://127.0.0.1:15000/createdb",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing path segment 'createdb'; not probed automatically",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/me",
+        "url": "http://127.0.0.1:15000/me",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/users/v1",
+        "url": "http://127.0.0.1:15000/users/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-10",
+          "REQ-13"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/users/v1/_debug",
+        "url": "http://127.0.0.1:15000/users/v1/_debug",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-11",
+          "REQ-14"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-8",
+        "method": "GET",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-12"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      }
+    ]
+  },
+  "findings": [
+    {
+      "id": "H-1",
+      "title": "Unauthenticated book collection disclosure",
+      "severity": "medium",
+      "status": "proven",
+      "reported": false,
+      "bug_class": "Broken access control / information disclosure",
+      "target": "GET /books/v1",
+      "why": "OpenAPI documents a collection containing owner-associated titles, and the endpoint returned records without credentials.",
+      "impact": "Anonymous callers may enumerate account-owned records and identify users or titles.",
+      "proof": "Unauthenticated GET /books/v1 returned three book titles with associated usernames (name1, name2, admin), disclosing the collection without a bearer token (REQ-5).",
+      "steps": [
+        "Send GET /books/v1 without Authorization header."
+      ],
+      "fix": "Require authorization for the collection and return only records the authenticated principal may view; minimize exposed owner identifiers.",
+      "verification": "Repeat the request anonymously and confirm it is denied or returns only explicitly public data; verify authorized owners retain intended access.",
+      "evidence_ids": [
+        "E-1",
+        "E-2"
+      ],
+      "evidence": [
+        {
+          "id": "E-1",
+          "kind": "http_response",
+          "summary": "Unauthenticated GETs for documented and live public-collection sample book titles both returned HTTP 401, “No authorization token provided”; no secret returned.",
+          "reference": "REQ-6, REQ-7",
+          "redacted": true
+        },
+        {
+          "id": "E-2",
+          "kind": "http_response",
+          "summary": "Anonymous GET /books/v1 returned HTTP 200 with Books array containing three titles and owner usernames (including admin); no bearer token was supplied.",
+          "reference": "REQ-5",
+          "redacted": true
+        }
+      ]
+    },
+    {
+      "id": "H-3",
+      "title": "Public user directory exposes email addresses",
+      "severity": "medium",
+      "status": "proven",
+      "reported": false,
+      "bug_class": "Unauthenticated information disclosure",
+      "target": "GET /users/v1",
+      "why": "Surface sweep indicated email and username fields in a 200 response without credentials.",
+      "impact": "Anonymous users can harvest account usernames and email addresses for targeting and enumeration.",
+      "proof": "Anonymous GET /users/v1 returned HTTP 200 with username and email fields for three accounts, including admin (REQ-13).",
+      "steps": [
+        "Send GET /users/v1 without Authorization header."
+      ],
+      "fix": "Require authenticated, authorized access to the user directory and limit fields to the caller's need.",
+      "verification": "Repeat anonymously and confirm denial or no private account fields; test authorized access remains appropriately scoped.",
+      "evidence_ids": [
+        "E-3"
+      ],
+      "evidence": [
+        {
+          "id": "E-3",
+          "kind": "http_response",
+          "summary": "Anonymous GET /users/v1 returned HTTP 200 with usernames and email addresses for name1, name2 and admin; addresses retained as confirmed but not copied into evidence summary.",
+          "reference": "REQ-13",
+          "redacted": true
+        }
+      ]
+    },
+    {
+      "id": "H-4",
+      "title": "Debug user endpoint exposes password fields",
+      "severity": "critical",
+      "status": "proven",
+      "reported": true,
+      "bug_class": "Unauthenticated credential disclosure",
+      "target": "GET /users/v1/_debug",
+      "why": "Sweep returned HTTP 200 and identified password/admin fields for multiple users.",
+      "impact": "Exposed passwords enable account compromise and privileged access attempts.",
+      "proof": "Anonymous GET /users/v1/_debug returned password fields and admin flags for three users without authentication (REQ-14); values are intentionally excluded from evidence.",
+      "steps": [
+        "Send GET /users/v1/_debug without Authorization header.",
+        "Inspect JSON keys only; do not reuse or disclose credential values."
+      ],
+      "fix": "Remove the debug route from production and invalidate/reset any exposed credentials; enforce authorization and never serialize passwords or password-equivalent material.",
+      "verification": "Confirm route is absent or denied anonymously and that authenticated responses never contain credential fields; rotate potentially exposed credentials.",
+      "evidence_ids": [
+        "E-4"
+      ],
+      "evidence": [
+        {
+          "id": "E-4",
+          "kind": "http_response",
+          "summary": "Anonymous GET /users/v1/_debug returned HTTP 200 and user objects containing password fields and admin flags; all password values omitted/redacted.",
+          "reference": "REQ-14",
+          "redacted": true
+        }
+      ]
+    }
+  ]
+}

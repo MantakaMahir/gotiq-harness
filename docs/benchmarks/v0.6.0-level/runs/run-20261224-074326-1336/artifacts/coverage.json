@@ -1,0 +1,189 @@
+{
+  "version": "0.6.0",
+  "generated_at": "2026-12-24T07:46:45+00:00",
+  "case_id": "case-20261224-074326",
+  "title": "Scan: http://127.0.0.1:15000",
+  "status": "open",
+  "stage": "report",
+  "complete": true,
+  "report_recorded": true,
+  "closed": false,
+  "surface": {
+    "total": 8,
+    "tested": 7,
+    "skipped": 1,
+    "untested": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:15000/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-5"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/books/v1/{book_title}",
+        "url": "http://127.0.0.1:15000/books/v1/{book_title}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-6",
+          "REQ-7"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/createdb",
+        "url": "http://127.0.0.1:15000/createdb",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing path segment 'createdb'; not probed automatically",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/me",
+        "url": "http://127.0.0.1:15000/me",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/users/v1",
+        "url": "http://127.0.0.1:15000/users/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-10",
+          "REQ-13"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/users/v1/_debug",
+        "url": "http://127.0.0.1:15000/users/v1/_debug",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-11",
+          "REQ-14"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-8",
+        "method": "GET",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-12"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      }
+    ]
+  },
+  "hypotheses": {
+    "counts": {
+      "open": 0,
+      "proven": 3,
+      "not_reproduced": 1,
+      "inconclusive": 0,
+      "dropped": 0
+    },
+    "entries": [
+      {
+        "id": "H-1",
+        "title": "Unauthenticated book collection disclosure",
+        "bug_class": "Broken access control / information disclosure",
+        "status": "proven",
+        "severity": "medium",
+        "evidence_ids": [
+          "E-1",
+          "E-2"
+        ],
+        "has_proof": true
+      },
+      {
+        "id": "H-2",
+        "title": "Book secret accessible without owner authentication",
+        "bug_class": "Broken object-level authorization",
+        "status": "not_reproduced",
+        "severity": "high",
+        "evidence_ids": [
+          "E-1"
+        ],
+        "has_proof": false
+      },
+      {
+        "id": "H-3",
+        "title": "Public user directory exposes email addresses",
+        "bug_class": "Unauthenticated information disclosure",
+        "status": "proven",
+        "severity": "medium",
+        "evidence_ids": [
+          "E-3"
+        ],
+        "has_proof": true
+      },
+      {
+        "id": "H-4",
+        "title": "Debug user endpoint exposes password fields",
+        "bug_class": "Unauthenticated credential disclosure",
+        "status": "proven",
+        "severity": "critical",
+        "evidence_ids": [
+          "E-4"
+        ],
+        "has_proof": true
+      }
+    ]
+  },
+  "evidence": {
+    "total": 4,
+    "redacted": 4
+  },
+  "report_coverage": [],
+  "usage": {
+    "http_requests": 14,
+    "turns": 52
+  }
+}

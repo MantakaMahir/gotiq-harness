@@ -123,7 +123,9 @@ reproduced and checked.
 
 1. Run at least three times per target with the same model, settings and caps.
 2. Read the raw files for real data or keys. The labs only hold fake data.
-3. Copy the output folder to `docs/benchmarks/<name>/`. A `.tar.gz` file works too.
+3. Copy each `run-*` folder from `<out>/runs/<target>-r<N>/.gotiq/runs/` to
+   `docs/benchmarks/<name>/runs/<target>-r<N>/runs/`. Git ignores `.gotiq/`, so do not
+   keep that folder name. A `.tar.gz` of the whole output folder works too.
 4. Add an entry to `docs/benchmarks/index.json`: `version`, `setup`, `source`, and
    `target` when the folder names do not contain it.
 5. Run `python evals/summarize.py`. It scores every raw run again and rebuilds the table

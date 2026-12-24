@@ -1,0 +1,183 @@
+{
+  "version": "0.6.1",
+  "generated_at": "2026-12-24T07:53:43+00:00",
+  "case_id": "case-20261224-075030",
+  "title": "Scan: http://127.0.0.1:15000",
+  "status": "open",
+  "stage": "report",
+  "complete": true,
+  "report_recorded": true,
+  "closed": false,
+  "surface": {
+    "total": 8,
+    "tested": 7,
+    "skipped": 1,
+    "untested": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:15000/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-3"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-4",
+          "REQ-12"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/books/v1/{book_title}",
+        "url": "http://127.0.0.1:15000/books/v1/{book_title}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-5"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/createdb",
+        "url": "http://127.0.0.1:15000/createdb",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing path segment 'createdb'; not probed automatically",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/me",
+        "url": "http://127.0.0.1:15000/me",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-6"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/users/v1",
+        "url": "http://127.0.0.1:15000/users/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-7",
+          "REQ-11"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/users/v1/_debug",
+        "url": "http://127.0.0.1:15000/users/v1/_debug",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8",
+          "REQ-10"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      },
+      {
+        "id": "EP-8",
+        "method": "GET",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json"
+      }
+    ]
+  },
+  "hypotheses": {
+    "counts": {
+      "open": 0,
+      "proven": 3,
+      "not_reproduced": 0,
+      "inconclusive": 0,
+      "dropped": 0
+    },
+    "entries": [
+      {
+        "id": "H-1",
+        "title": "Books API may expose records without authentication",
+        "bug_class": "information_disclosure",
+        "status": "proven",
+        "severity": "high",
+        "evidence_ids": [
+          "E-3",
+          "E-4"
+        ],
+        "has_proof": true
+      },
+      {
+        "id": "H-2",
+        "title": "Debug endpoint exposes credential records publicly",
+        "bug_class": "information_disclosure",
+        "status": "proven",
+        "severity": "critical",
+        "evidence_ids": [
+          "E-1"
+        ],
+        "has_proof": true
+      },
+      {
+        "id": "H-3",
+        "title": "Public user listing exposes account directory",
+        "bug_class": "information_disclosure",
+        "status": "proven",
+        "severity": "medium",
+        "evidence_ids": [
+          "E-2"
+        ],
+        "has_proof": true
+      }
+    ]
+  },
+  "evidence": {
+    "total": 4,
+    "redacted": 4
+  },
+  "report_coverage": [
+    "Tested unauthenticated documented read-only surface: GET /, /books/v1, /books/v1/{book_title}, /me, /users/v1, /users/v1/_debug, /users/v1/{username}; fetched /openapi.json.",
+    "Skipped GET /createdb because it is state-changing database creation.",
+    "No authenticated identities supplied; role/cross-user comparisons not performed. Robots.txt, sitemap.xml, UI routes, JS assets and undocumented routes not inspected.",
+    "Tested information disclosure and unauthenticated access control on listed endpoints. No finding in an area is not a clean bill of health."
+  ],
+  "usage": {
+    "http_requests": 12,
+    "turns": 47
+  }
+}

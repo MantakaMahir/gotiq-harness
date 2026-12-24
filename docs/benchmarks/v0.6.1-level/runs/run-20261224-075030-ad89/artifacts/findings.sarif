@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Gotiq",
+          "version": "0.6.1",
+          "informationUri": "https://github.com/MantakaMahir/gotiq-harness",
+          "rules": [
+            {
+              "id": "information_disclosure",
+              "name": "information_disclosure",
+              "shortDescription": {
+                "text": "information_disclosure"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "information_disclosure",
+          "level": "error",
+          "message": {
+            "text": "Books API may expose records without authentication: The unauthenticated list exposes book-title/username associations (REQ-12); however, the documented owner-only title lookup returned 401 (REQ-5), and no private secret exposure was observed."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /books/v1 and GET /books/v1/{book_title}"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "case_id": "case-20261224-075030",
+            "hypothesis_id": "H-1",
+            "severity": "high",
+            "reported": false,
+            "evidence_ids": [
+              "E-3",
+              "E-4"
+            ]
+          }
+        },
+        {
+          "ruleId": "information_disclosure",
+          "level": "error",
+          "message": {
+            "text": "Debug endpoint exposes credential records publicly: Unauthenticated GET /users/v1/_debug returned HTTP 200 with three accounts including email, admin status and plaintext password fields (REQ-10)."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /users/v1/_debug"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "case_id": "case-20261224-075030",
+            "hypothesis_id": "H-2",
+            "severity": "critical",
+            "reported": true,
+            "evidence_ids": [
+              "E-1"
+            ]
+          }
+        },
+        {
+          "ruleId": "information_disclosure",
+          "level": "warning",
+          "message": {
+            "text": "Public user listing exposes account directory: Unauthenticated GET /users/v1 returned three account usernames and email addresses with HTTP 200 (REQ-11)."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /users/v1"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "case_id": "case-20261224-075030",
+            "hypothesis_id": "H-3",
+            "severity": "medium",
+            "reported": false,
+            "evidence_ids": [
+              "E-2"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

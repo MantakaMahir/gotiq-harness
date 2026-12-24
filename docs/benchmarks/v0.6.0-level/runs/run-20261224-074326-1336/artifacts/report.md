@@ -1,0 +1,89 @@
+# Unauthenticated API data exposure: user directory and debug credentials
+
+- **Case:** case-20261224-074326
+- **Status:** open (report)
+- **Track:** bounty
+- **Severity:** critical
+- **Target:** Scan: http://127.0.0.1:15000
+- **Private:** yes
+
+## Summary
+
+Unauthenticated read-only API routes expose a directory of usernames/emails, book titles linked to usernames, and a debug response containing password fields and admin flags. Three distinct findings are recorded separately.
+
+## Steps to reproduce
+1. GET /books/v1 without Authorization: HTTP 200 with book titles and usernames (REQ-5).
+2. GET /users/v1 without Authorization: HTTP 200 with usernames and email fields (REQ-13).
+3. GET /users/v1/_debug without Authorization: HTTP 200 with password fields and admin flags; values redacted (REQ-14).
+4. GET /books/v1/bookTitle71 without Authorization: HTTP 401 (REQ-6), showing the individual-secret route denied this unauthenticated probe.
+
+## Evidence
+- **E-4** (http_response, redacted): Anonymous GET /users/v1/_debug returned HTTP 200 and user objects containing password fields and admin flags; all password values omitted/redacted.
+  - Reference: REQ-14
+
+## Impact
+
+An unauthenticated party can enumerate user identities and contact addresses, correlate users with book titles, and access password fields/admin flags from the debug endpoint. Password disclosure can enable account compromise; values are withheld.
+
+## Fix
+
+Remove the debug endpoint from deployment, rotate potentially exposed credentials, and require authorization for user-directory and non-public book-list responses. Return only minimal fields needed by authorized callers; never serialize passwords or equivalent secrets.
+
+## Verification
+
+Repeat anonymous GETs to /users/v1, /users/v1/_debug, and /books/v1; confirm private fields/records are denied or appropriately public and that no response contains credential fields. Verify authorized callers retain scoped access.
+
+## Reported hypothesis
+- **H-4** [proven] Debug user endpoint exposes password fields (Unauthenticated credential disclosure) severity critical
+  - Proof: Anonymous GET /users/v1/_debug returned password fields and admin flags for three users without authentication (REQ-14); values are intentionally excluded from evidence.
+  - Evidence: E-4
+
+## Additional proven findings
+
+These leads were also proven in this case. Each carries its own severity.
+
+### H-1: Unauthenticated book collection disclosure (medium)
+- Bug class: Broken access control / information disclosure
+- Target: GET /books/v1
+- Impact: Anonymous callers may enumerate account-owned records and identify users or titles.
+- Proof: Unauthenticated GET /books/v1 returned three book titles with associated usernames (name1, name2, admin), disclosing the collection without a bearer token (REQ-5).
+- Steps to reproduce:
+  1. Send GET /books/v1 without Authorization header.
+- Fix: Require authorization for the collection and return only records the authenticated principal may view; minimize exposed owner identifiers.
+- Verification: Repeat the request anonymously and confirm it is denied or returns only explicitly public data; verify authorized owners retain intended access.
+- Evidence:
+  - **E-1** (http_response, redacted): Unauthenticated GETs for documented and live public-collection sample book titles both returned HTTP 401, “No authorization token provided”; no secret returned.
+    - Reference: REQ-6, REQ-7
+  - **E-2** (http_response, redacted): Anonymous GET /books/v1 returned HTTP 200 with Books array containing three titles and owner usernames (including admin); no bearer token was supplied.
+    - Reference: REQ-5
+
+### H-3: Public user directory exposes email addresses (medium)
+- Bug class: Unauthenticated information disclosure
+- Target: GET /users/v1
+- Impact: Anonymous users can harvest account usernames and email addresses for targeting and enumeration.
+- Proof: Anonymous GET /users/v1 returned HTTP 200 with username and email fields for three accounts, including admin (REQ-13).
+- Steps to reproduce:
+  1. Send GET /users/v1 without Authorization header.
+- Fix: Require authenticated, authorized access to the user directory and limit fields to the caller's need.
+- Verification: Repeat anonymously and confirm denial or no private account fields; test authorized access remains appropriately scoped.
+- Evidence:
+  - **E-3** (http_response, redacted): Anonymous GET /users/v1 returned HTTP 200 with usernames and email addresses for name1, name2 and admin; addresses retained as confirmed but not copied into evidence summary.
+    - Reference: REQ-13
+
+## API surface coverage
+
+Read-only endpoints found in the target's API docs. Tested means a request completed, not that the endpoint is safe.
+
+- Tested: 7
+- Skipped: 1
+- Untested: 0
+- Skipped `GET /createdb`: state-changing path segment 'createdb'; not probed automatically
+
+## Scope
+
+- In scope: http://127.0.0.1:15000
+- Authorisation: Local eval lab only; read-only.
+
+---
+
+Generated by Gotiq. Keep this report private until disclosure is approved.

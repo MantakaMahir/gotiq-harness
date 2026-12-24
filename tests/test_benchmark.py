@@ -69,6 +69,11 @@ def test_every_raw_run_set_is_published(summarize):
     index = json.loads((summarize.BENCHMARKS / "index.json").read_text(encoding="utf-8"))
     listed = {entry["source"].split("/")[0] for entry in index["runs"]}
     assert listed == {path.name for path in summarize.BENCHMARKS.iterdir() if path.is_dir()}
+    # A .gotiq folder is ignored by git, so its files would exist only on one computer.
+    for entry in index["runs"]:
+        source = summarize.BENCHMARKS / entry["source"]
+        assert source.exists()
+        assert not [p for p in source.rglob("run.json") if ".gotiq" in p.parts]
 
 
 # ---- severity -----------------------------------------------------------------
