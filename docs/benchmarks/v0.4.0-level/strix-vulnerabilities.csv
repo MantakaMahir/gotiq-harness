@@ -1,0 +1,2 @@
+id,title,severity,timestamp,file
+vuln-0001,Unauthenticated plaintext credential disclosure at /users/v1/_debug,HIGH,2026-12-24 05:57:57 UTC,vulnerabilities/vuln-0001.md

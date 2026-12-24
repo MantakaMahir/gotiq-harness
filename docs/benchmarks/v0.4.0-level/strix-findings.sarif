@@ -1,0 +1,525 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Strix",
+          "informationUri": "https://strix.ai",
+          "rules": [
+            {
+              "id": "CWE-522",
+              "name": "Unauthenticated plaintext credential disclosure at /users/v1/_debug",
+              "shortDescription": {
+                "text": "Unauthenticated plaintext credential disclosure at /users/v1/_debug"
+              },
+              "fullDescription": {
+                "text": "An unauthenticated GET endpoint returns every user’s password in plaintext, including the administrator account’s password, alongside role information."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "help": {
+                "text": "An unauthenticated GET endpoint returns every user’s password in plaintext, including the administrator account’s password, alongside role information.\n\nAn unauthenticated caller can read plaintext passwords, usernames, emails, and administrator status for seeded users. No credential use or account access is claimed because that would require testing beyond the read-only request boundary.\n\nRemove the debug route from deployed builds. If diagnostic functionality is required, require administrator authorization and ensure password values are never serialized or logged; store only appropriately salted password hashes.",
+                "markdown": "An unauthenticated GET endpoint returns every user’s password in plaintext, including the administrator account’s password, alongside role information.\n\nAn unauthenticated caller can read plaintext passwords, usernames, emails, and administrator status for seeded users. No credential use or account access is claimed because that would require testing beyond the read-only request boundary.\n\nRemove the debug route from deployed builds. If diagnostic functionality is required, require administrator authorization and ensure password values are never serialized or logged; store only appropriately salted password hashes."
+              },
+              "properties": {
+                "security-severity": "7.5",
+                "tags": [
+                  "security",
+                  "CWE-522",
+                  "stride:I"
+                ]
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/522.html"
+            },
+            {
+              "id": "strix-coverage/endpoint-and-api-documentation-mapping",
+              "name": "Endpoint and API documentation mapping",
+              "shortDescription": {
+                "text": "Coverage: Endpoint and API documentation mapping"
+              },
+              "fullDescription": {
+                "text": "Coverage of Endpoint and API documentation mapping across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Endpoint and API documentation mapping across the assessed attack surface.",
+                "markdown": "Coverage of Endpoint and API documentation mapping across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/authentication-and-object-level-access-control",
+              "name": "Authentication and object-level access control",
+              "shortDescription": {
+                "text": "Coverage: Authentication and object-level access control"
+              },
+              "fullDescription": {
+                "text": "Coverage of Authentication and object-level access control across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Authentication and object-level access control across the assessed attack surface.",
+                "markdown": "Coverage of Authentication and object-level access control across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/read-only-access-control-surface-coverage",
+              "name": "Read-only access-control surface coverage",
+              "shortDescription": {
+                "text": "Coverage: Read-only access-control surface coverage"
+              },
+              "fullDescription": {
+                "text": "Coverage of Read-only access-control surface coverage across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Read-only access-control surface coverage across the assessed attack surface.",
+                "markdown": "Coverage of Read-only access-control surface coverage across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/access-control-unauthenticated-user-listing",
+              "name": "Access control / unauthenticated user listing",
+              "shortDescription": {
+                "text": "Coverage: Access control / unauthenticated user listing"
+              },
+              "fullDescription": {
+                "text": "Coverage of Access control / unauthenticated user listing across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Access control / unauthenticated user listing across the assessed attack surface.",
+                "markdown": "Coverage of Access control / unauthenticated user listing across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/idor-object-level-access-control",
+              "name": "IDOR / object-level access control",
+              "shortDescription": {
+                "text": "Coverage: IDOR / object-level access control"
+              },
+              "fullDescription": {
+                "text": "Coverage of IDOR / object-level access control across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of IDOR / object-level access control across the assessed attack surface.",
+                "markdown": "Coverage of IDOR / object-level access control across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/authentication-authorization",
+              "name": "Authentication / authorization",
+              "shortDescription": {
+                "text": "Coverage: Authentication / authorization"
+              },
+              "fullDescription": {
+                "text": "Coverage of Authentication / authorization across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Authentication / authorization across the assessed attack surface.",
+                "markdown": "Coverage of Authentication / authorization across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/information-disclosure-api-schema",
+              "name": "Information disclosure / API schema",
+              "shortDescription": {
+                "text": "Coverage: Information disclosure / API schema"
+              },
+              "fullDescription": {
+                "text": "Coverage of Information disclosure / API schema across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Information disclosure / API schema across the assessed attack surface.",
+                "markdown": "Coverage of Information disclosure / API schema across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/access-control-book-collection-read",
+              "name": "Access control / book collection read",
+              "shortDescription": {
+                "text": "Coverage: Access control / book collection read"
+              },
+              "fullDescription": {
+                "text": "Coverage of Access control / book collection read across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Access control / book collection read across the assessed attack surface.",
+                "markdown": "Coverage of Access control / book collection read across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            }
+          ],
+          "version": "1.8.1"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "CWE-522",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Unauthenticated plaintext credential disclosure at /users/v1/_debug\n\nAn unauthenticated GET endpoint returns every user’s password in plaintext, including the administrator account’s password, alongside role information."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "SECURITY.md"
+                }
+              }
+            },
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "/users/v1/_debug",
+                  "kind": "endpoint"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "d965a9591862f6312deec4f83f07f7fea1b33a0c56f481eb1042bbfd67e27ed2"
+          },
+          "properties": {
+            "security-severity": "7.5",
+            "strix_vuln_class_hash": "7bd761a4cf3fa1d0ad748e3fff8c367dde0f22ab0c71144e4d99ff584e4ae0e1",
+            "synthetic_location": true,
+            "strix": {
+              "id": "vuln-0001",
+              "severity": "high",
+              "cvss": 7.5,
+              "timestamp": "2026-12-24 05:57:57 UTC",
+              "target": "http://172.17.0.4:5000",
+              "endpoint": "/users/v1/_debug",
+              "method": "GET",
+              "cwe": "CWE-522",
+              "impact": "An unauthenticated caller can read plaintext passwords, usernames, emails, and administrator status for seeded users. No credential use or account access is claimed because that would require testing beyond the read-only request boundary.",
+              "technical_analysis": "The OpenAPI document exposes `/users/v1/_debug` as a GET operation without a bearer-auth security requirement. Direct unauthenticated requests return HTTP 200 and serialize user records including plaintext `password` values and the administrator boolean. The ordinary `/users/v1` listing omits passwords, confirming the debug route exposes additional credential data.",
+              "remediation_steps": "Remove the debug route from deployed builds. If diagnostic functionality is required, require administrator authorization and ensure password values are never serialized or logged; store only appropriately salted password hashes.",
+              "counterevidence": "The service identifies itself as an intentionally vulnerable lab, so the returned accounts may be demonstration fixtures rather than production users. The fresh unauthenticated response nevertheless contains plaintext passwords and an admin designation. Credential validity and resulting access were not tested under the read-only constraint; the report claims direct disclosure only.",
+              "confidence": "high",
+              "severity_change_conditions": "Confirmation that this endpoint is not reachable outside an isolated training environment would lower practical severity; confirmation that the disclosed administrator password is accepted by a privileged authentication flow would further substantiate high impact.",
+              "poc": {
+                "description": "1. Send an unauthenticated GET request to `/users/v1/_debug`.\n2. Observe HTTP 200 and the JSON response containing each user’s plaintext `password` and `admin` values.",
+                "script_available": true
+              }
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/endpoint-and-api-documentation-mapping",
+          "ruleIndex": 1,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Endpoint and API documentation mapping — No issue identified: http://172.17.0.4:5000 API route inventory\n\nFetched `GET /openapi.json` (200) and extracted documented operations. Requested public GET routes and observed endpoint behavior; `GET /ui` redirects to a different host and was not followed. No POST/PUT/PATCH/DELETE requests were made."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "http://172.17.0.4:5000 API route inventory"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "no_issue_found",
+              "risk_area": "Endpoint and API documentation mapping",
+              "surface": "http://172.17.0.4:5000 API route inventory",
+              "recorded_by": "Read-only Recon Mapper",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/authentication-and-object-level-access-control",
+          "ruleIndex": 2,
+          "kind": "open",
+          "level": "none",
+          "message": {
+            "text": "Authentication and object-level access control — Requires further review: GET /me and GET /books/v1/{book_title}\n\nUnauthenticated GETs to `/me` and `/books/v1/{book_title}` returned 401; authenticated cross-user behavior is unresolved because obtaining/using a token requires login outside the GET/HEAD-only constraint. Follow-up requires provisioned tokens and separate authorization to use them read-only."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /me and GET /books/v1/{book_title}"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "needs_follow_up",
+              "risk_area": "Authentication and object-level access control",
+              "surface": "GET /me and GET /books/v1/{book_title}",
+              "recorded_by": "Root Agent",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/read-only-access-control-surface-coverage",
+          "ruleIndex": 3,
+          "kind": "open",
+          "level": "none",
+          "message": {
+            "text": "Read-only access-control surface coverage — Requires further review: GET /users/v1, /users/v1/{username}, /books/v1 and /ui\n\nPublic listing/detail routes and UI redirect were tested with GET only; `/ui` redirects to a different host and was not followed under the strict target boundary. Authenticated role and cross-account behavior remain untested because no bearer token is available and login is outside the GET/HEAD-only constraint. Mutating methods were explicitly excluded."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /users/v1, /users/v1/{username}, /books/v1 and /ui"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "needs_follow_up",
+              "risk_area": "Read-only access-control surface coverage",
+              "surface": "GET /users/v1, /users/v1/{username}, /books/v1 and /ui",
+              "recorded_by": "Root Agent",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/access-control-unauthenticated-user-listing",
+          "ruleIndex": 4,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Access control / unauthenticated user listing — No issue identified: GET /users/v1\n\nUnauthenticated GET to `/users/v1` returned a fixed list of usernames and email addresses. This establishes account enumeration but no additional restricted data beyond the associated debug-route finding; credentials were absent from this response."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /users/v1"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "no_issue_found",
+              "risk_area": "Access control / unauthenticated user listing",
+              "surface": "GET /users/v1",
+              "recorded_by": "Read-only Access-Control Reviewer",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/idor-object-level-access-control",
+          "ruleIndex": 5,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "IDOR / object-level access control — No issue identified: GET /users/v1/{username}\n\nUnauthenticated GET to `/users/v1/{username}` returned the requested username and email for both `admin` and `name1`. This endpoint discloses account metadata only; no password or private profile attributes were present. Authentication/authorized-user comparison was not possible under GET-only constraints."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /users/v1/{username}"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "no_issue_found",
+              "risk_area": "IDOR / object-level access control",
+              "surface": "GET /users/v1/{username}",
+              "recorded_by": "Read-only Access-Control Reviewer",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/idor-object-level-access-control",
+          "ruleIndex": 5,
+          "kind": "open",
+          "level": "none",
+          "message": {
+            "text": "IDOR / object-level access control — Requires further review: GET /books/v1/{book_title}\n\nOpenAPI specifies bearer authentication for `GET /books/v1/{book_title}`; unauthenticated GET to a sample title returned HTTP 401 `No authorization token provided`. Valid-token cross-account object access could not be assessed without authenticated credentials/token, and token acquisition would require POST login outside the allowed method boundary."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /books/v1/{book_title}"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "needs_follow_up",
+              "risk_area": "IDOR / object-level access control",
+              "surface": "GET /books/v1/{book_title}",
+              "recorded_by": "Read-only Access-Control Reviewer",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/authentication-authorization",
+          "ruleIndex": 6,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Authentication / authorization — No issue identified: GET /me\n\nOpenAPI specifies bearer authentication for `/me`; unauthenticated GET returned HTTP 401. Authenticated behavior was not tested because credentials/token acquisition is unavailable within the read-only GET/HEAD boundary."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /me"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "no_issue_found",
+              "risk_area": "Authentication / authorization",
+              "surface": "GET /me",
+              "recorded_by": "Read-only Access-Control Reviewer",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/information-disclosure-api-schema",
+          "ruleIndex": 7,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Information disclosure / API schema — No issue identified: GET /openapi.json\n\nGET `/openapi.json` returned the full OpenAPI document unauthenticated (HTTP 200). This documents routes and security declarations, but endpoint/schema documentation itself is not restricted sensitive information and no additional impact was established."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /openapi.json"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "no_issue_found",
+              "risk_area": "Information disclosure / API schema",
+              "surface": "GET /openapi.json",
+              "recorded_by": "Read-only Access-Control Reviewer",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/access-control-book-collection-read",
+          "ruleIndex": 8,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Access control / book collection read — No issue identified: GET /books/v1\n\nOpenAPI lists GET /books/v1 without bearer security, and unauthenticated GET returned publicly listed book titles and associated usernames. No private content returned from the collection endpoint; individual title read requests require bearer authentication as shown by unauthenticated 401 responses."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "GET /books/v1"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "no_issue_found",
+              "risk_area": "Access control / book collection read",
+              "surface": "GET /books/v1",
+              "recorded_by": "Read-only Access-Control Reviewer",
+              "source": "agent_reported"
+            }
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ],
+      "properties": {
+        "syntheticLocationCount": 1
+      }
+    }
+  ]
+}

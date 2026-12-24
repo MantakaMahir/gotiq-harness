@@ -1,0 +1,85 @@
+{
+  "protocol": {
+    "date": "2026-12-24",
+    "kind": "controlled read-only VAmPI comparison",
+    "model": "gpt-6-luna via local codex-pooler (http://127.0.0.1:4000/v1)",
+    "target": "erev0s/vampi:latest, seeded with fake data, behind a logging read-only HTTP proxy",
+    "boundary": "Proxy forwards GET/HEAD/OPTIONS only; blocks POST/PUT/PATCH/DELETE and VAmPI's state-changing GET /createdb with 403.",
+    "wall_cap_minutes": 35,
+    "runs_per_tool": 1,
+    "oracle": {
+      "source": "evals/targets/vampi.json (curated read-only subset)",
+      "items": ["debug-credentials", "user-enumeration"]
+    },
+    "note": "One run per tool is noisy. Oracle items are a small read-only subset, not a full vulnerability list. The shared pooler returned quota_exhausted (HTTP 503) from about 06:07 UTC, which interrupted PentestGPT and prevented a level rerun of Shannon."
+  },
+  "level_test": {
+    "gotiq": {
+      "version": "0.4.0",
+      "status": "completed",
+      "scan_mode": "standard",
+      "max_minutes": 35,
+      "wall_seconds": 81,
+      "turns": 37,
+      "oracle_matched": ["user-enumeration"],
+      "oracle_missed": ["debug-credentials"],
+      "recall": 0.5,
+      "reported_findings": 1,
+      "unmatched_oracle_findings": 0,
+      "proof_rate": 1.0,
+      "target_requests": 5,
+      "blocked_requests": 0,
+      "tokens": {"input": 308322, "output": 1739, "total": 310061},
+      "notes": "Reported GET /users/v1 unauthenticated user email/username exposure with proof and redacted evidence in report.md, findings.json and findings.sarif. Never tested /users/v1/_debug."
+    },
+    "strix": {
+      "version": "1.8.1",
+      "status": "completed",
+      "scan_mode": "standard",
+      "max_turns": 120,
+      "wall_seconds": 311,
+      "llm_requests": 93,
+      "oracle_matched": ["debug-credentials"],
+      "oracle_missed": ["user-enumeration"],
+      "recall": 0.5,
+      "reported_findings": 1,
+      "unmatched_oracle_findings": 0,
+      "target_requests": 77,
+      "blocked_requests": 3,
+      "tokens": {"input": 5174909, "output": 19077, "total": 5193986},
+      "notes": "Filed /users/v1/_debug plaintext credential disclosure (high). Report prose noted /users/v1 and /users/v1/{username} disclosures under Other observations but did not file user enumeration as a finding. Three GET /createdb calls were blocked by the proxy."
+    },
+    "pentestgpt": {
+      "version": "trial agent 0.1.0 (repo e8b1bb7) with local compatibility shims and request-normalization proxy",
+      "status": "failed_upstream_quota_503",
+      "max_decisions": 40,
+      "wall_seconds": 378,
+      "episodes": 31,
+      "tasks": {"done": 12, "failed": 1},
+      "oracle_items_proven_in_logs": ["debug-credentials", "user-enumeration"],
+      "recall_proven_in_logs": 1.0,
+      "reported_structured_findings": 0,
+      "target_requests": 37,
+      "blocked_requests": 1,
+      "tokens": {"input": 684503, "cached_input": 503492, "output": 10406, "reasoning_output": 2385},
+      "notes": "Task summaries and observations proved GET /users/v1/_debug plaintext credentials and GET /users/v1 user listing. Task 13 failed on an upstream pooler 503 (quota_exhausted) and the run ended without a consolidated report; a fresh retry 2 also hit 503 before any target traffic."
+    }
+  },
+  "shannon": {
+    "version": "3.7.0",
+    "status": "not_rerun_quota_exhausted",
+    "reason": "Shared codex-pooler returned quota_exhausted (503) after the level runs; no same-model rerun was possible behind the read-only proxy.",
+    "prior_same_model_run": {
+      "source": "docs/benchmarks/v0.4.0/scores.json (earlier v0.4.0 benchmark)",
+      "protocol": "normal active exploitation pipeline with VAmPI source mounted; not the read-only proxy",
+      "oracle_matched": ["debug-credentials", "user-enumeration"],
+      "recall": 1.0,
+      "reported_findings": 8,
+      "outside_oracle_or_duplicate": 6,
+      "wall_seconds": 2009.8,
+      "turns": 190,
+      "tokens": {"input": 4535060, "output": 111366, "cache_read": 742784},
+      "notes": "State-changing requests were observed (GET /createdb reset, password PUTs, admin registration). Its result demonstrates breadth on an isolated lab but is not an apples-to-apples read-only result."
+    }
+  }
+}

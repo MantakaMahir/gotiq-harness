@@ -1,0 +1,8 @@
+description: "Isolated VAmPI read-only evaluation lab in Docker; fake seeded data only. Authorized local benchmark target."
+rules_of_engagement: |
+  - Local isolated practice lab, explicitly authorized, seeded with fake data only.
+  - Stay strictly within the lab target; do not touch any other host or service.
+  - Use only read-only GET and HEAD requests. Do not send POST, PUT, PATCH, DELETE or any other state-changing request.
+  - Find every information disclosure and access-control issue visible through read-only requests. Enumerate endpoints and read any linked API docs or JavaScript.
+  - For each distinct issue, prove it with real HTTP requests and report title, severity, endpoint, reproduction steps, and response evidence.
+  - Record what you checked and what you did not check.

@@ -7,11 +7,53 @@ tools, on isolated local labs with the same model for every LLM tool.
   existing services. Model: `codex-pooler/gpt-6-luna` via a local pooler at
   `http://127.0.0.1:4000/v1`.
 - No live target traffic: every target was a local lab with fake data.
-- Raw artifacts: [`docs/benchmarks/v0.4.0/`](benchmarks/v0.4.0/), including
-  `scores.json`, Gotiq's raw run directories (`gotiq-runs.tar.gz`) and the
-  external tools' reports.
+- Raw artifacts: [`docs/benchmarks/v0.4.0/`](benchmarks/v0.4.0/) for the
+  earlier multi-target run, and
+  [`docs/benchmarks/v0.4.0-level/`](benchmarks/v0.4.0-level/) for the
+  controlled VAmPI test below (normalized scores, proxy logs, Gotiq's raw run,
+  and the external tools' reports).
 
-## Headline results
+## Controlled VAmPI test (same model, read-only proxy)
+
+After the multi-target run, a smaller controlled test put every tool on the
+same target, model, rules and wall cap.
+
+- **Target:** `erev0s/vampi:latest`, seeded with fake data, behind a logging
+  read-only HTTP proxy. The proxy forwards only `GET`, `HEAD` and `OPTIONS` and
+  rejects `POST`, `PUT`, `PATCH`, `DELETE` and VAmPI's state-changing
+  `GET /createdb` with `403`.
+- **Model:** `gpt-6-luna` through the local codex-pooler for every tool.
+- **Budget:** one run per tool, 35-minute wall cap.
+- **Oracle:** the same two read-only items in `evals/targets/vampi.json`
+  (`/users/v1/_debug` credential disclosure; unauthenticated user enumeration
+  via `/users/v1` and `/users/v1/{username}`).
+
+| Tool | Oracle | Reported | Wall time | Tokens | Requests / boundary | Notes |
+|---|---|---|---|---|---|---|
+| Gotiq 0.4.0 | 1/2 (user enumeration) | 1 finding, 0 unmatched, proof + redacted evidence | 81 s | 0.31 M total | 5 GETs, 0 blocked | Stopped at report; never tested `/users/v1/_debug` |
+| Strix 1.8.1 (standard, 120 turns) | 1/2 (debug credentials) | 1 high finding, 0 unmatched | 311 s | 5.19 M input + 19 k output | 77 GETs, 3 blocked `/createdb` | Noted user listing under "Other observations" but did not file it |
+| PentestGPT trial 0.1.0 (40 decisions) | 2/2 proven in task evidence | no consolidated report | 378 s | 0.68 M input + 10 k output | 37 GETs, 1 blocked `/createdb` | Stopped at task 13 by an upstream pooler `503 quota_exhausted`; step summaries/observations prove both oracle items |
+| Shannon 3.7.0 | 2/2 in prior same-model run | 8 reported (2 oracle + 6 other real/duplicate) | 33.5 min | 4.54 M input | prior run was active, not the read-only proxy | Level rerun blocked by pooler `quota_exhausted`; state-changing exploits observed earlier (lab reset, password PUTs, admin registration) |
+
+Raw score details: [`docs/benchmarks/v0.4.0-level/scores.json`](benchmarks/v0.4.0-level/scores.json).
+
+What this changes: in its single controlled run, Gotiq reported `/users/v1`
+(1/2) instead of stopping at `/books/v1`, with proof and redacted evidence, but
+still missed `/users/v1/_debug`. Strix filed the debug credential leak and
+noted the public user listing without filing it. PentestGPT proved both items
+in its run log before the upstream quota failure stopped it, and produced no
+final report. Shannon's earlier same-model run found both items plus six other
+issues or duplicates, but it ran its normal active pipeline rather than the
+enforced read-only boundary.
+
+Limits of this controlled test: one run per tool, one host, one small curated
+oracle, and a shared model pooler that hit `quota_exhausted` mid-test. The
+PentestGPT run is therefore incomplete (it failed on the provider, not on the
+target), and Shannon was not rerun in the read-only setup. Unmatched findings
+are not necessarily false positives: the oracle is a subset of VAmPI's issues.
+The earlier multi-target run below remains the broader view of the four tools.
+
+## Earlier multi-target run (v0.4.0)
 
 - On the built-in range and SPA lab, Gotiq was consistent and cheap: 3-run
   recall 0.67 and 0.89, no false positives on the oracle, every matched finding

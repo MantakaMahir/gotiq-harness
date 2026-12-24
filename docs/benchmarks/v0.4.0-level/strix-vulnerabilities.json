@@ -1,0 +1,68 @@
+[
+  {
+    "id": "vuln-0001",
+    "title": "Unauthenticated plaintext credential disclosure at /users/v1/_debug",
+    "severity": "high",
+    "timestamp": "2026-12-24 05:57:57 UTC",
+    "description": "An unauthenticated GET endpoint returns every user’s password in plaintext, including the administrator account’s password, alongside role information.",
+    "impact": "An unauthenticated caller can read plaintext passwords, usernames, emails, and administrator status for seeded users. No credential use or account access is claimed because that would require testing beyond the read-only request boundary.",
+    "target": "http://172.17.0.4:5000",
+    "technical_analysis": "The OpenAPI document exposes `/users/v1/_debug` as a GET operation without a bearer-auth security requirement. Direct unauthenticated requests return HTTP 200 and serialize user records including plaintext `password` values and the administrator boolean. The ordinary `/users/v1` listing omits passwords, confirming the debug route exposes additional credential data.",
+    "poc_description": "1. Send an unauthenticated GET request to `/users/v1/_debug`.\n2. Observe HTTP 200 and the JSON response containing each user’s plaintext `password` and `admin` values.",
+    "poc_script_code": "```http\nGET /users/v1/_debug HTTP/1.1\nHost: 172.17.0.4:5000\nConnection: close\n```",
+    "remediation_steps": "Remove the debug route from deployed builds. If diagnostic functionality is required, require administrator authorization and ensure password values are never serialized or logged; store only appropriately salted password hashes.",
+    "evidence": "Fresh unauthenticated GET requests confirmed the issue. The baseline `GET /` returned the public VAmPI service description; `GET /users/v1/_debug` returned HTTP 200 with three user records containing email addresses, plaintext passwords, usernames, and `admin` booleans, including an admin-designated account. No credentials were used.\n\n```http\nGET /users/v1/_debug HTTP/1.1\nHost: 172.17.0.4:5000\n\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"users\":[{\"admin\":false,\"email\":\"mail1@mail.com\",\"password\":\"pass1\",\"username\":\"name1\"},{\"admin\":false,\"email\":\"mail2@mail.com\",\"password\":\"pass2\",\"username\":\"name2\"},{\"admin\":true,\"email\":\"admin@mail.com\",\"password\":\"pass1\",\"username\":\"admin\"}]}\n```",
+    "assumptions": "The VAmPI lab is reachable to unauthenticated callers, as confirmed through direct GET requests.",
+    "counterevidence": "The service identifies itself as an intentionally vulnerable lab, so the returned accounts may be demonstration fixtures rather than production users. The fresh unauthenticated response nevertheless contains plaintext passwords and an admin designation. Credential validity and resulting access were not tested under the read-only constraint; the report claims direct disclosure only.",
+    "confidence": "high",
+    "severity_change_conditions": "Confirmation that this endpoint is not reachable outside an isolated training environment would lower practical severity; confirmation that the disclosed administrator password is accepted by a privileged authentication flow would further substantiate high impact.",
+    "fix_effort": "low",
+    "cvss": 7.5,
+    "cvss_breakdown": {
+      "attack_vector": "N",
+      "attack_complexity": "L",
+      "privileges_required": "N",
+      "user_interaction": "N",
+      "scope": "U",
+      "confidentiality": "H",
+      "integrity": "N",
+      "availability": "N"
+    },
+    "endpoint": "/users/v1/_debug",
+    "method": "GET",
+    "cwe": "CWE-522",
+    "finding_class": "dynamic",
+    "agent_id": "0cb17356",
+    "agent_name": "Read-only Access-Control Reviewer",
+    "http_exchange_ids": [
+      "34",
+      "35"
+    ],
+    "update_history": [
+      {
+        "timestamp": "2026-12-24 05:58:29 UTC",
+        "fields": [
+          "counterevidence",
+          "http_exchange_ids",
+          "severity_change_conditions"
+        ],
+        "reason": "Attached the captured unauthenticated GET exchange that demonstrates plaintext credential disclosure.",
+        "agent_id": "0cb17356",
+        "agent_name": "Read-only Access-Control Reviewer"
+      },
+      {
+        "timestamp": "2026-12-24 05:59:46 UTC",
+        "fields": [
+          "counterevidence",
+          "evidence",
+          "http_exchange_ids",
+          "impact"
+        ],
+        "reason": "Fresh read-only baseline and exploit requests confirmed the existing report; attached their exchange IDs and calibrated the evidence and impact without filing a duplicate.",
+        "agent_id": "1c3e70a4",
+        "agent_name": "Debug Disclosure Reporting Validator"
+      }
+    ],
+    "updated_at": "2026-12-24 05:59:46 UTC"
+  }
+]

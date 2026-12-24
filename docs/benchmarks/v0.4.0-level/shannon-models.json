@@ -1,0 +1,21 @@
+{
+  "providers": {
+    "pooler": {
+      "baseUrl": "http://gotiq-level-relay:4020/v1",
+      "api": "openai-completions",
+      "apiKey": "placeholder-env-key",
+      "models": [
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6 Luna via local pooler",
+          "reasoning": false,
+          "input": ["text"],
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsReasoningEffort": false
+          }
+        }
+      ]
+    }
+  }
+}

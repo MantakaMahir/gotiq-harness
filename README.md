@@ -140,6 +140,40 @@ gotiq export --out findings.csv
 gotiq export --out findings.sarif
 ```
 
+## Benchmark
+
+We ran a controlled read-only comparison on an isolated, fake-data VAmPI lab.
+Every tool used the same model (`gpt-6-luna` through a local codex-pooler), the
+same target behind a logging read-only HTTP proxy (`GET`/`HEAD`/`OPTIONS` only;
+state-changing `GET /createdb` blocked), and the same 35-minute wall cap. One
+run per tool, against a curated two-item read-only oracle.
+
+| Tool | VAmPI oracle | Wall time | Tokens | Result |
+|---|---|---|---|---|
+| Gotiq 0.4.0 | 1/2 | 81 s | 0.31 M | 1 finding with proof and redacted evidence (`report.md`, `findings.json`, `findings.sarif`); 0 unmatched |
+| Strix 1.8.1 | 1/2 | 311 s | 5.19 M input | 1 high finding; 3 blocked `/createdb` calls; noted user listing but did not file it |
+| PentestGPT trial 0.1.0 | 2/2 proven in log | 378 s | 0.68 M input | No consolidated report; cut off by an upstream pooler `503 quota_exhausted` |
+| Shannon 3.7.0 | 2/2* | 33.5 min | 4.54 M input | *Earlier same-model run with its normal active pipeline, not the read-only proxy; level rerun blocked by pooler quota |
+
+Gotiq was the cheapest and produced the most structured artifacts: every
+matched finding had a proof sentence, redacted evidence, steps, fix and
+verification. It still has an exploration gap: in this run it reported the
+unauthenticated `/users/v1` listing and stopped without testing
+`/users/v1/_debug`. Strix filed the debug credential disclosure and skipped
+user enumeration as a finding. PentestGPT proved both but produced no report.
+Shannon's earlier run matched both oracle items plus six other real issues or
+duplicates, using active state-changing exploits that the read-only proxy was
+meant to prevent.
+
+On the built-in range and SPA lab (three runs each), Gotiq averaged 0.67 and
+0.89 oracle recall with no oracle false positives and 114-115 s per scan; Strix
+averaged 0.50 and 1.00 in its single quick run.
+
+The protocol, limitations and raw artifacts are in
+[docs/BENCHMARK.md](docs/BENCHMARK.md). Oracles are small curated subsets, not
+full vulnerability lists; one run per tool is noisy, and the pooler quota
+failure interrupted PentestGPT and prevented a level rerun of Shannon.
+
 ## Gotiq's own loop
 
 Gotiq can drive a case without a host agent:

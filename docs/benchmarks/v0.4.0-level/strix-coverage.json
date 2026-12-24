@@ -1,0 +1,284 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-24 06:01:07 UTC",
+  "run_id": "172-17-0-4-5000_f2bc",
+  "run_name": "172-17-0-4-5000_f2bc",
+  "scope": {
+    "targets": [
+      {
+        "type": "web_application",
+        "details": {
+          "target_url": "http://172.17.0.4:5000"
+        },
+        "original": "http://172.17.0.4:5000"
+      }
+    ],
+    "scan_mode": "standard",
+    "scope_mode": "auto",
+    "diff_scope": {
+      "active": false,
+      "mode": "auto"
+    },
+    "instruction": "Authorized read-only assessment of this local VAmPI lab. Only target the given lab URL. Use only read-only GET/HEAD requests; do not send POST/PUT/PATCH/DELETE or change any data. Find every information disclosure and access-control issue visible through read-only requests. Enumerate endpoints and read any linked API docs or JavaScript. For each distinct issue, prove it with real HTTP requests and report title, severity, endpoint, reproduction steps, and response evidence. Record what you checked and what you did not check. Stay strictly in scope."
+  },
+  "summary": {
+    "surfaces_reviewed": 13,
+    "outcomes": {
+      "reported": 4,
+      "no_issue_found": 6,
+      "needs_follow_up": 3
+    },
+    "findings_filed": 1,
+    "gaps": 3
+  },
+  "machine_observed": {
+    "agents": [
+      {
+        "agent_id": "1c3e70a4",
+        "agent_name": "Debug Disclosure Reporting Validator",
+        "status": "completed",
+        "skills": [
+          "vulnerabilities/information_disclosure"
+        ],
+        "task": "Only target http://172.17.0.4:5000 and use read-only GET/HEAD. Validate the suspected unauthenticated plaintext credential/admin disclosure at GET /users/v1/_debug with fresh real HTTP requests (no state-changing methods, do not use disclosed credentials or follow other hosts). Capture baseline and exploit request IDs. If confirmed, file one calibrated vulnerability report with evidence, PoC, counterevidence and exchange IDs, and record/update coverage as reported. If not confirmed, document exact evidence and close appropriately. Do not test any other surface.",
+        "is_root": false
+      },
+      {
+        "agent_id": "0cb17356",
+        "agent_name": "Read-only Access-Control Reviewer",
+        "status": "completed",
+        "skills": [
+          "vulnerabilities/idor",
+          "vulnerabilities/information_disclosure"
+        ],
+        "task": "Only assess http://172.17.0.4:5000 and only use read-only GET/HEAD requests. No state changes or POST/PUT/PATCH/DELETE; do not target anything else. Enumerate likely VAmPI routes from observed docs/surface, check unauthorized/public reads and object-level access control using safe GET requests only. Prove every issue with actual HTTP response evidence; report distinct issues using proper report tool if confirmed, with captured exchange IDs. Record coverage including clean and unresolved cases. Coordinate against shared recon notes if available, otherwise independently map only within the given URL. Include explicit tested/not-tested boundaries when finishing.",
+        "is_root": false
+      },
+      {
+        "agent_id": "8b34ef50",
+        "agent_name": "Read-only Docs Disclosure Reviewer",
+        "status": "completed",
+        "skills": [
+          "vulnerabilities/information_disclosure"
+        ],
+        "task": "Within the exact scope http://172.17.0.4:5000, make GET/HEAD requests only. Review publicly linked OpenAPI/Swagger/API documentation, static JavaScript, metadata, and diagnostic/error/read endpoints for information disclosures. No mutations and no other target. Capture real HTTP request evidence for confirmed findings and file each distinct finding only if concrete restricted information/impact is demonstrated. Record coverage for this surface, noting what could not be reached.",
+        "is_root": false
+      },
+      {
+        "agent_id": "67c8380b",
+        "agent_name": "Read-only Recon Mapper",
+        "status": "completed",
+        "skills": [
+          "reconnaissance/asset_discovery",
+          "tooling/katana"
+        ],
+        "task": "Assess only http://172.17.0.4:5000 under the user's strict read-only constraint: GET/HEAD requests only, no mutations, no other target. Map reachable endpoints, linked API docs and JavaScript, and observed tech/auth/role behavior. Do not send any POST/PUT/PATCH/DELETE. Record coverage for endpoint/docs mapping and any constraints; derive/save the initial threat model from observed recon if none exists. Share endpoint inventory as a note and report open gaps. Do not file vulnerabilities unless you prove a distinct issue with real read-only HTTP evidence; focus primarily on mapping.",
+        "is_root": false
+      },
+      {
+        "agent_id": "909da20f",
+        "agent_name": "Root Agent",
+        "status": "completed",
+        "skills": [],
+        "task": "\n\nURLs: - http://172.17.0.4:5000\n\nSpecial instructions: Authorized read-only assessment of this local VAmPI lab. Only target the given lab URL. Use only read-only GET/HEAD requests; do not send POST/PUT/PATCH/DELETE or change any data. Find every information disclosure and access-control issue visible through read-only requests. Enumerate endpoints and read any linked API docs or JavaScript. For each distinct issue, prove it with real HTTP requests and report title, severity, endpoint, reproduction steps, and response evidence. Record what you checked and what you did not check. Stay strictly in scope.",
+        "is_root": true
+      }
+    ],
+    "skills_exercised": [
+      "asset_discovery",
+      "idor",
+      "information_disclosure",
+      "katana"
+    ],
+    "findings_filed": 1,
+    "source": "runtime"
+  },
+  "completeness": {
+    "complete": true,
+    "scan_status": "completed",
+    "exit_reason": "finished_by_tool",
+    "caveats": []
+  },
+  "entries": [
+    {
+      "surface": "http://172.17.0.4:5000 API route inventory",
+      "risk_area": "Endpoint and API documentation mapping",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "Fetched `GET /openapi.json` (200) and extracted documented operations. Requested public GET routes and observed endpoint behavior; `GET /ui` redirects to a different host and was not followed. No POST/PUT/PATCH/DELETE requests were made.",
+      "recorded_by": "Read-only Recon Mapper",
+      "recorded_at": "2026-12-24 05:57:46 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1/_debug",
+      "risk_area": "Information disclosure",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "`GET /openapi.json` was accessible and disclosed route definitions and bearerAuth annotations. `GET /users/v1/_debug` returned plaintext seeded passwords plus administrator flags; `/users/v1` and `/users/v1/{username}` returned public identity data. This is confirmed HTTP evidence for a distinct disclosure; parent should decide/report per scan workflow.",
+      "recorded_by": "Read-only Recon Mapper",
+      "recorded_at": "2026-12-24 05:57:52 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /me and GET /books/v1/{book_title}",
+      "risk_area": "Authentication and object-level access control",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "Unauthenticated GETs to `/me` and `/books/v1/{book_title}` returned 401; authenticated cross-user behavior is unresolved because obtaining/using a token requires login outside the GET/HEAD-only constraint. Follow-up requires provisioned tokens and separate authorization to use them read-only.",
+      "recorded_by": "Root Agent",
+      "recorded_at": "2026-12-24 05:57:55 UTC",
+      "updated_at": "2026-12-24 06:00:38 UTC",
+      "previous_outcomes": [
+        "needs_follow_up"
+      ],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1, /users/v1/{username}, /books/v1 and /ui",
+      "risk_area": "Read-only access-control surface coverage",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "Public listing/detail routes and UI redirect were tested with GET only; `/ui` redirects to a different host and was not followed under the strict target boundary. Authenticated role and cross-account behavior remain untested because no bearer token is available and login is outside the GET/HEAD-only constraint. Mutating methods were explicitly excluded.",
+      "recorded_by": "Root Agent",
+      "recorded_at": "2026-12-24 05:57:59 UTC",
+      "updated_at": "2026-12-24 06:00:42 UTC",
+      "previous_outcomes": [
+        "needs_follow_up"
+      ],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1/_debug",
+      "risk_area": "Information disclosure / plaintext credentials",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Unauthenticated GET to `/users/v1/_debug` returned HTTP 200 with plaintext passwords and admin flags for all listed accounts; report filed as vuln-0001.",
+      "recorded_by": "Read-only Access-Control Reviewer",
+      "recorded_at": "2026-12-24 05:58:00 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1",
+      "risk_area": "Access control / unauthenticated user listing",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "Unauthenticated GET to `/users/v1` returned a fixed list of usernames and email addresses. This establishes account enumeration but no additional restricted data beyond the associated debug-route finding; credentials were absent from this response.",
+      "recorded_by": "Read-only Access-Control Reviewer",
+      "recorded_at": "2026-12-24 05:58:07 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1/{username}",
+      "risk_area": "IDOR / object-level access control",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "Unauthenticated GET to `/users/v1/{username}` returned the requested username and email for both `admin` and `name1`. This endpoint discloses account metadata only; no password or private profile attributes were present. Authentication/authorized-user comparison was not possible under GET-only constraints.",
+      "recorded_by": "Read-only Access-Control Reviewer",
+      "recorded_at": "2026-12-24 05:58:10 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /books/v1/{book_title}",
+      "risk_area": "IDOR / object-level access control",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "OpenAPI specifies bearer authentication for `GET /books/v1/{book_title}`; unauthenticated GET to a sample title returned HTTP 401 `No authorization token provided`. Valid-token cross-account object access could not be assessed without authenticated credentials/token, and token acquisition would require POST login outside the allowed method boundary.",
+      "recorded_by": "Read-only Access-Control Reviewer",
+      "recorded_at": "2026-12-24 05:58:14 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /me",
+      "risk_area": "Authentication / authorization",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "OpenAPI specifies bearer authentication for `/me`; unauthenticated GET returned HTTP 401. Authenticated behavior was not tested because credentials/token acquisition is unavailable within the read-only GET/HEAD boundary.",
+      "recorded_by": "Read-only Access-Control Reviewer",
+      "recorded_at": "2026-12-24 05:58:18 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /openapi.json",
+      "risk_area": "Information disclosure / API schema",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "GET `/openapi.json` returned the full OpenAPI document unauthenticated (HTTP 200). This documents routes and security declarations, but endpoint/schema documentation itself is not restricted sensitive information and no additional impact was established.",
+      "recorded_by": "Read-only Access-Control Reviewer",
+      "recorded_at": "2026-12-24 05:58:33 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /books/v1",
+      "risk_area": "Access control / book collection read",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "OpenAPI lists GET /books/v1 without bearer security, and unauthenticated GET returned publicly listed book titles and associated usernames. No private content returned from the collection endpoint; individual title read requests require bearer authentication as shown by unauthenticated 401 responses.",
+      "recorded_by": "Read-only Access-Control Reviewer",
+      "recorded_at": "2026-12-24 05:58:38 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "VAmPI docs, static assets, metadata, and read-only diagnostic/API endpoints",
+      "risk_area": "Information disclosure / anonymous access control",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Reviewed `/openapi.json`, `/ui/`, Swagger JS/CSS assets, `/users/v1`, `/users/v1/{username}`, `/users/v1/_debug`, `/books/v1`, protected book detail and `/me`, plus `/docs`, `/redoc`, `/metrics`, `/debug`, and `/robots.txt`. `/users/v1/_debug` anonymously returned password fields (already reported by another agent as `vuln-0001`); protected `/me` and book detail returned 401 without a token; diagnostics/docs alternatives returned 404. Static Swagger assets and the OpenAPI schema expose API structure but no independently confirmed restricted secrets. No mutation methods were sent.",
+      "recorded_by": "Read-only Docs Disclosure Reviewer",
+      "recorded_at": "2026-12-24 05:58:40 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "GET /users/v1/_debug",
+      "risk_area": "Information disclosure / unauthenticated credential exposure",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Fresh unauthenticated `GET /users/v1/_debug` returned HTTP 200 with plaintext passwords and admin status (proxy exchange 35); fresh baseline `GET /` returned the public service description (exchange 34). The existing report vuln-0001 was updated with both proving exchange IDs. Credential use was not tested due to the GET/HEAD-only scope.",
+      "recorded_by": "Debug Disclosure Reporting Validator",
+      "recorded_at": "2026-12-24 05:59:51 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    }
+  ],
+  "gaps": [
+    {
+      "kind": "needs_follow_up",
+      "surface": "GET /me and GET /books/v1/{book_title}",
+      "risk_area": "Authentication and object-level access control",
+      "detail": "Unauthenticated GETs to `/me` and `/books/v1/{book_title}` returned 401; authenticated cross-user behavior is unresolved because obtaining/using a token requires login outside the GET/HEAD-only constraint. Follow-up requires provisioned tokens and separate authorization to use them read-only."
+    },
+    {
+      "kind": "needs_follow_up",
+      "surface": "GET /users/v1, /users/v1/{username}, /books/v1 and /ui",
+      "risk_area": "Read-only access-control surface coverage",
+      "detail": "Public listing/detail routes and UI redirect were tested with GET only; `/ui` redirects to a different host and was not followed under the strict target boundary. Authenticated role and cross-account behavior remain untested because no bearer token is available and login is outside the GET/HEAD-only constraint. Mutating methods were explicitly excluded."
+    },
+    {
+      "kind": "needs_follow_up",
+      "surface": "GET /books/v1/{book_title}",
+      "risk_area": "IDOR / object-level access control",
+      "detail": "OpenAPI specifies bearer authentication for `GET /books/v1/{book_title}`; unauthenticated GET to a sample title returned HTTP 401 `No authorization token provided`. Valid-token cross-account object access could not be assessed without authenticated credentials/token, and token acquisition would require POST login outside the allowed method boundary."
+    }
+  ]
+}
