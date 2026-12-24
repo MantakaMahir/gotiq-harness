@@ -10,11 +10,16 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
+        include:
+          # File locking and sharing behave differently on Windows.
+          - os: windows-latest
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
@@ -22,8 +27,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --extra mcp --python ${{ matrix.python-version }}
-      - run: uv run ruff check src tests
-      - run: uv run ruff format --check src tests
+      - run: uv run ruff check src tests evals
+      - run: uv run ruff format --check src tests evals
       - run: uv run mypy
       - run: uv run pytest
 

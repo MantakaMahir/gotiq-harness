@@ -1,0 +1,41 @@
+name: Soak
+
+# Several processes share one case while some get killed. See evals/soak.py.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes to run"
+        type: number
+        default: 20
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --python 3.12
+      - name: Run the soak
+        shell: bash
+        run: uv run python evals/soak.py --minutes "$MINUTES" --processes 4 | tee soak.json
+        env:
+          MINUTES: ${{ inputs.minutes || 20 }}
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: soak-${{ matrix.os }}
+          path: soak.json
