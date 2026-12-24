@@ -3,10 +3,7 @@
 The harness operations are wrapped with three environment tools: read_file,
 search_files and http_request. Safety policies live in this module, not in the
 prompt: scope, budget, read-only default and sensitive-file blocks.
-
-Scope matching works on a parsed, normalized URL. Raw string prefixes are not
-trusted because '/api/../admin' and '/api/%2e%2e/admin' would both slip past
-a naive startswith check.
+URL scope matching is in scope.py.
 """
 
 from __future__ import annotations
@@ -16,7 +13,6 @@ import fnmatch
 import http.client
 import json
 import os
-import posixpath
 import re
 import time
 import urllib.error
@@ -26,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import SplitResult, unquote, urlsplit
+from urllib.parse import urlsplit
 
 from gotiq import __version__
 from gotiq.errors import HarnessError
@@ -38,6 +34,13 @@ from gotiq.probe import (
     RequestSpec,
     run_batch_probe,
     run_sqli_check,
+)
+from gotiq.scope import (
+    MAX_URL_LENGTH,
+    deny_rules,
+    describe_deny,
+    in_scope,
+    scope_targets,
 )
 from gotiq.secretscan import find_secret_patterns
 from gotiq.service import Harness
@@ -64,7 +67,6 @@ MAX_SEARCH_MATCHES = 60
 MAX_RESPONSE_BYTES = 200_000
 MAX_REQUEST_BODY_BYTES = 100_000
 MAX_HEADER_BYTES = 16_000
-MAX_URL_LENGTH = 8_192
 MAX_LOG_BODY = 50_000
 MAX_SURFACE_DOC_BYTES = 1_000_000
 MAX_SWEEP_ENDPOINTS = 25
@@ -233,8 +235,6 @@ def _scrub_secret_values(text: str, secrets: list[str]) -> str:
 
 
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
-_RAW_AMBIGUOUS_ESCAPE = re.compile(r"%(?:2e|2f|5c|25)", re.IGNORECASE)
-_AMBIGUOUS_PATH_ESCAPE = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
 _SECRET_MESSAGE = "looks like it holds secrets. Read config or code without secret values."
 
 
@@ -408,224 +408,6 @@ def _search_files(root: Path, query: str, glob: str = "") -> str:
     return "\n".join(matches) if matches else "No matches."
 
 
-# ---- URL scope -------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ScopeTarget:
-    scheme: str
-    host: str
-    port: int
-    prefix: str
-    origin: str
-
-
-@dataclass(frozen=True)
-class ParsedURL:
-    parsed: SplitResult
-    scheme: str
-    host: str
-    port: int
-
-
-def _parse_http_url(raw: str) -> ParsedURL | None:
-    """Parse a strict HTTP(S) URL. Returns None when the URL is ambiguous."""
-    if not isinstance(raw, str) or not raw:
-        return None
-    if len(raw) > MAX_URL_LENGTH:
-        return None
-    if "\\" in raw or any(ch.isspace() for ch in raw):
-        return None
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
-        return None
-    try:
-        parsed = urlsplit(raw)
-        port = parsed.port
-    except ValueError:
-        return None
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https"):
-        return None
-    if not parsed.netloc or parsed.username is not None or parsed.password is not None:
-        return None
-    if parsed.fragment or "%" in parsed.netloc:
-        return None
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if not host:
-        return None
-    try:
-        host.encode("ascii")
-    except UnicodeEncodeError:
-        return None
-    if port is None:
-        port = 443 if scheme == "https" else 80
-    if not 1 <= port <= 65535:
-        return None
-    return ParsedURL(parsed=parsed, scheme=scheme, host=host, port=port)
-
-
-def _normalize_path(raw_path: str) -> str | None:
-    """Normalize a URL path for scope checks. Returns None when it is ambiguous."""
-    raw = raw_path or "/"
-    if "\\" in raw:
-        return None
-    if _RAW_AMBIGUOUS_ESCAPE.search(raw):
-        return None
-    decoded = unquote(raw)
-    if "\\" in decoded or _AMBIGUOUS_PATH_ESCAPE.search(decoded):
-        return None
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in decoded):
-        return None
-    for segment in decoded.split("/"):
-        if segment in (".", "..") or segment.startswith((".;", "..;")):
-            return None
-    normalized = posixpath.normpath(decoded)
-    if not normalized.startswith("/"):
-        normalized = "/" + normalized
-    return normalized
-
-
-def _parse_targets(items: Any) -> list[ScopeTarget]:
-    targets: list[ScopeTarget] = []
-    if not isinstance(items, list):
-        return targets
-    for item in items:
-        if not isinstance(item, str):
-            continue
-        parsed = _parse_http_url(item.strip())
-        if parsed is None:
-            continue
-        prefix = _normalize_path(parsed.parsed.path)
-        if prefix is None:
-            continue
-        if prefix != "/":
-            prefix = prefix.rstrip("/")
-        origin = f"{parsed.parsed.scheme.lower()}://{parsed.parsed.netloc}"
-        targets.append(
-            ScopeTarget(
-                scheme=parsed.scheme,
-                host=parsed.host,
-                port=parsed.port,
-                prefix=prefix,
-                origin=origin,
-            )
-        )
-    return targets
-
-
-@dataclass(frozen=True)
-class DenyRule:
-    target: ScopeTarget | None = None
-    host_pattern: str = ""
-    prefix: str = "/"
-
-
-def _path_matches(path: str, prefix: str) -> bool:
-    return prefix == "/" or path == prefix or path.startswith(prefix + "/")
-
-
-def _parse_deny_rules(items: Any) -> list[DenyRule]:
-    rules: list[DenyRule] = []
-    if not isinstance(items, list):
-        return rules
-    for item in items:
-        if not isinstance(item, str):
-            continue
-        text = item.strip()
-        if not text:
-            continue
-        full = _parse_targets([text])
-        if full:
-            rules.append(DenyRule(target=full[0]))
-            continue
-        if text.startswith("/"):
-            prefix = _normalize_path(text)
-            if prefix is not None:
-                rules.append(DenyRule(prefix=prefix.rstrip("/") or "/"))
-            continue
-        if "://" in text or "\\" in text or any(ch.isspace() for ch in text):
-            continue
-        host_part, _, path_part = text.partition("/")
-        host_part = host_part.strip().lower().rstrip(".")
-        if not host_part or ":" in host_part:
-            continue
-        if host_part.startswith("*."):
-            if not re.fullmatch(r"[a-z0-9.-]+", host_part[2:]):
-                continue
-        elif not re.fullmatch(r"[a-z0-9.-]+", host_part) or (
-            "." not in host_part and host_part != "localhost"
-        ):
-            continue
-        prefix = _normalize_path("/" + path_part if path_part else "/")
-        if prefix is None:
-            continue
-        rules.append(DenyRule(host_pattern=host_part, prefix=prefix.rstrip("/") or "/"))
-    return rules
-
-
-def _scope_targets(case: dict[str, Any]) -> list[ScopeTarget]:
-    return _parse_targets(case.get("scope", {}).get("allow", []))
-
-
-def _deny_rules(case: dict[str, Any]) -> list[DenyRule]:
-    return _parse_deny_rules(case.get("scope", {}).get("deny", []))
-
-
-def _matches(parsed: ParsedURL, path: str, target: ScopeTarget) -> bool:
-    if parsed.scheme != target.scheme or parsed.host != target.host or parsed.port != target.port:
-        return False
-    return _path_matches(path, target.prefix)
-
-
-def _deny_matches(parsed: ParsedURL, path: str, rules: list[DenyRule]) -> bool:
-    for rule in rules:
-        if rule.target is not None:
-            if _matches(parsed, path, rule.target):
-                return True
-            continue
-        host = rule.host_pattern
-        if host:
-            if host.startswith("*."):
-                base = host[2:]
-                host_ok = parsed.host == base or parsed.host.endswith("." + base)
-            else:
-                host_ok = parsed.host == host
-            if not host_ok:
-                continue
-        if _path_matches(path, rule.prefix):
-            return True
-    return False
-
-
-def _describe_deny(rule: DenyRule) -> str:
-    if rule.target is not None:
-        return f"{rule.target.origin}{rule.target.prefix}"
-    if rule.host_pattern:
-        return f"{rule.host_pattern}{rule.prefix}"
-    return rule.prefix
-
-
-def _in_scope(url: str, targets: list[ScopeTarget], denied: list[DenyRule] | None = None) -> bool:
-    parsed = _parse_http_url(url)
-    if parsed is None:
-        return False
-    path = _normalize_path(parsed.parsed.path)
-    if path is None:
-        return False
-    if _deny_matches(parsed, path, denied or []):
-        return False
-    return any(_matches(parsed, path, target) for target in targets)
-
-
-def url_in_scope(harness: Harness, url: str) -> bool:
-    """True when a URL passes the case's current allow and deny rules."""
-    case = harness.case()
-    targets = _scope_targets(case)
-    if not targets:
-        return False
-    return _in_scope(url, targets, _deny_rules(case))
-
-
 def _budget_limit(case: dict[str, Any]) -> int:
     budget = case.get("scope", {}).get("budget", {})
     value = budget.get("max_requests") if isinstance(budget, dict) else None
@@ -727,8 +509,8 @@ def _surface_in_scope(harness: Harness, discovered: list[dict[str, Any]]) -> lis
     # A spec can list paths outside the allow prefix or under a deny rule. Those can
     # never be requested, so tracking them would block the report for good.
     case = harness.case()
-    targets, denied = _scope_targets(case), _deny_rules(case)
-    return [ep for ep in discovered if _in_scope(ep["url"], targets, denied)]
+    targets, denied = scope_targets(case), deny_rules(case)
+    return [ep for ep in discovered if in_scope(ep["url"], targets, denied)]
 
 
 def record_surface_document(harness: Harness, *, document_url: str, text: str) -> dict[str, Any]:
@@ -860,8 +642,8 @@ def _http_exchange(
         for check in (scope_authorization(case), scope_rules(case)):
             if not check.ok:
                 raise HarnessError(check.message)
-        targets = _scope_targets(case)
-        denied = _deny_rules(case)
+        targets = scope_targets(case)
+        denied = deny_rules(case)
         if not targets:
             raise HarnessError(
                 "No valid HTTP targets in scope. Add an http(s) URL to scope.allow first."
@@ -870,10 +652,10 @@ def _http_exchange(
         if not raw_url:
             raise HarnessError("url is required, for example /orders?id=1")
         target_url = targets[0].origin + raw_url if raw_url.startswith("/") else raw_url
-        if not _in_scope(target_url, targets, denied):
+        if not in_scope(target_url, targets, denied):
             allowed = ", ".join(f"{t.origin}{t.prefix}" for t in targets)
             denied_note = (
-                " Denied: " + ", ".join(_describe_deny(rule) for rule in denied) + "."
+                " Denied: " + ", ".join(describe_deny(rule) for rule in denied) + "."
                 if denied
                 else ""
             )

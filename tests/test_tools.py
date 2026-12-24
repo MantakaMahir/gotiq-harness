@@ -14,19 +14,16 @@ from gotiq.bounding import bound_output
 from gotiq.errors import HarnessError
 from gotiq.pacing import RequestPacer
 from gotiq.sandbox import CommandResult
+from gotiq.scope import deny_rules, in_scope, scope_targets, url_in_scope
 from gotiq.service import Harness
 from gotiq.tools import (
     ToolOptions,
-    _deny_rules,
     _http_history,
     _http_replay,
     _http_request,
-    _in_scope,
     _read_file,
-    _scope_targets,
     _search_files,
     build_tools,
-    url_in_scope,
 )
 
 
@@ -76,35 +73,35 @@ def test_bound_output_mentions_saved_path():
 def test_scope_matching_blocks_traversal_lookalikes_and_other_origins(http_server):
     allow = [f"{http_server.url}/api"]
     case = {"scope": {"allow": allow}}
-    targets = _scope_targets(case)
+    targets = scope_targets(case)
     assert len(targets) == 1
     base = http_server.url
 
-    assert _in_scope(f"{base}/api", targets)
-    assert _in_scope(f"{base}/api/orders?id=1", targets)
-    assert _in_scope(f"{base}/api/", targets)
+    assert in_scope(f"{base}/api", targets)
+    assert in_scope(f"{base}/api/orders?id=1", targets)
+    assert in_scope(f"{base}/api/", targets)
 
-    assert not _in_scope(f"{base}/api2/orders", targets)
-    assert not _in_scope(f"{base}/other", targets)
-    assert not _in_scope(f"{base}/api/../admin", targets)
-    assert not _in_scope(f"{base}/api/%2e%2e/admin", targets)
-    assert not _in_scope(f"{base}/api/%2e%2e%2fadmin", targets)
-    assert not _in_scope(f"{base}/api/%252e%252e/admin", targets)
-    assert not _in_scope(f"{base}/api/orders/../../admin", targets)
-    assert not _in_scope(f"{base}/api/./../admin", targets)
-    assert not _in_scope(f"{base}/api/..%5cadmin", targets)
-    assert not _in_scope(f"{base}/api\\..\\admin", targets)
-    assert not _in_scope(f"{base}/api/%00orders", targets)
-    assert not _in_scope(f"{base}/api/orders#frag", targets)
-    assert not _in_scope(f"{base}/api/..;/admin", targets)
-    assert not _in_scope(f"{base}/api/.;/admin", targets)
-    assert not _in_scope(f"{base}/admin/users/..%2f..%2fapi", targets)
-    assert not _in_scope(f"{base}/api/%25252e%25252e/admin", targets)
-    assert not _in_scope(f"{base}/api%2fx", targets)
-    assert not _in_scope(f"http://user:pass@{http_server.host}:{http_server.port}/api", targets)
-    assert not _in_scope(f"http://localhost:{http_server.port}/api", targets)
-    assert not _in_scope(f"https://{http_server.host}:{http_server.port}/api", targets)
-    assert not _in_scope(f"http://{http_server.host}:{http_server.port + 1}/api", targets)
+    assert not in_scope(f"{base}/api2/orders", targets)
+    assert not in_scope(f"{base}/other", targets)
+    assert not in_scope(f"{base}/api/../admin", targets)
+    assert not in_scope(f"{base}/api/%2e%2e/admin", targets)
+    assert not in_scope(f"{base}/api/%2e%2e%2fadmin", targets)
+    assert not in_scope(f"{base}/api/%252e%252e/admin", targets)
+    assert not in_scope(f"{base}/api/orders/../../admin", targets)
+    assert not in_scope(f"{base}/api/./../admin", targets)
+    assert not in_scope(f"{base}/api/..%5cadmin", targets)
+    assert not in_scope(f"{base}/api\\..\\admin", targets)
+    assert not in_scope(f"{base}/api/%00orders", targets)
+    assert not in_scope(f"{base}/api/orders#frag", targets)
+    assert not in_scope(f"{base}/api/..;/admin", targets)
+    assert not in_scope(f"{base}/api/.;/admin", targets)
+    assert not in_scope(f"{base}/admin/users/..%2f..%2fapi", targets)
+    assert not in_scope(f"{base}/api/%25252e%25252e/admin", targets)
+    assert not in_scope(f"{base}/api%2fx", targets)
+    assert not in_scope(f"http://user:pass@{http_server.host}:{http_server.port}/api", targets)
+    assert not in_scope(f"http://localhost:{http_server.port}/api", targets)
+    assert not in_scope(f"https://{http_server.host}:{http_server.port}/api", targets)
+    assert not in_scope(f"http://{http_server.host}:{http_server.port + 1}/api", targets)
 
 
 def test_scope_deny_rules_override_allow_with_path_boundaries_and_patterns():
@@ -116,29 +113,29 @@ def test_scope_deny_rules_override_allow_with_path_boundaries_and_patterns():
         "free text out of scope",
         "src/legacy",
     ]
-    targets = _scope_targets({"scope": {"allow": allow}})
-    denied = _deny_rules({"scope": {"deny": deny}})
+    targets = scope_targets({"scope": {"allow": allow}})
+    denied = deny_rules({"scope": {"deny": deny}})
     assert len(denied) == 3
-    assert _in_scope("http://app.example.test/api/orders", targets, denied)
-    assert _in_scope("http://app.example.test/api/admin2", targets, denied)
-    assert not _in_scope("http://app.example.test/api/admin", targets, denied)
-    assert not _in_scope("http://app.example.test/api/admin/users", targets, denied)
-    assert not _in_scope("http://app.example.test/api/%61dmin", targets, denied)
-    assert not _in_scope("http://app.example.test/api/secret/x", targets, denied)
-    assert not _in_scope("https://api.example.test/internal", targets, denied)
-    assert not _in_scope("https://api.example.test/api/secret", targets, denied)
-    assert _in_scope("https://api.example.test/apiv2", targets, denied)
+    assert in_scope("http://app.example.test/api/orders", targets, denied)
+    assert in_scope("http://app.example.test/api/admin2", targets, denied)
+    assert not in_scope("http://app.example.test/api/admin", targets, denied)
+    assert not in_scope("http://app.example.test/api/admin/users", targets, denied)
+    assert not in_scope("http://app.example.test/api/%61dmin", targets, denied)
+    assert not in_scope("http://app.example.test/api/secret/x", targets, denied)
+    assert not in_scope("https://api.example.test/internal", targets, denied)
+    assert not in_scope("https://api.example.test/api/secret", targets, denied)
+    assert in_scope("https://api.example.test/apiv2", targets, denied)
 
 
 def test_scope_matching_normalizes_default_ports():
-    targets = _scope_targets(
+    targets = scope_targets(
         {"scope": {"allow": ["https://app.example.test/api", "http://plain.example.test"]}}
     )
-    assert _in_scope("https://app.example.test:443/api/items", targets)
-    assert _in_scope("https://app.example.test/api/items", targets)
-    assert not _in_scope("https://app.example.test:8443/api/items", targets)
-    assert _in_scope("http://plain.example.test:80/anything", targets)
-    assert _in_scope("http://plain.example.test", targets)
+    assert in_scope("https://app.example.test:443/api/items", targets)
+    assert in_scope("https://app.example.test/api/items", targets)
+    assert not in_scope("https://app.example.test:8443/api/items", targets)
+    assert in_scope("http://plain.example.test:80/anything", targets)
+    assert in_scope("http://plain.example.test", targets)
 
 
 # ---- http_request ----------------------------------------------------------

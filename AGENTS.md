@@ -57,6 +57,7 @@ a test checks they match.
 - `src/gotiq/service.py`: `Harness` facade. All front ends go through it.
 - `src/gotiq/store.py`: `.gotiq/` store, case edits, run records, artifacts,
   child logs, private atomic writes.
+- `src/gotiq/scope.py`: URL scope and deny matching shared by every network path.
 - `src/gotiq/tools.py`: own-loop tools and safety checks.
 - `src/gotiq/surface.py`: OpenAPI, robots.txt and sitemap parsing, endpoint matching and the API surface ledger summary.
 - `src/gotiq/probe.py`: deterministic request mutation, reflection-aware comparison, `verify_sqli` and `batch_probe`.

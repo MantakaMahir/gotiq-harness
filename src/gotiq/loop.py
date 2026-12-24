@@ -26,10 +26,11 @@ from gotiq.pacing import RequestPacer
 from gotiq.playbook import validate_approach
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
 from gotiq.sandbox import SandboxManager, loopback_ports
+from gotiq.scope import url_in_scope
 from gotiq.service import Harness
 from gotiq.skills import skill_index
 from gotiq.store import duration_seconds, now_iso
-from gotiq.tools import Tool, ToolOptions, build_tools, url_in_scope
+from gotiq.tools import Tool, ToolOptions, build_tools
 
 MAX_TOOLS_PER_TURN = 8
 TOOL_OUTPUT_MAX_LINES = 200
