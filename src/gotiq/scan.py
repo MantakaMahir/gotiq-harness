@@ -264,6 +264,14 @@ def plan_task(plan: ScanPlan) -> str:
         "any docs it advertises."
     )
     lines.append(
+        "Enumerate the read-only endpoints and leads you discover, and add one hypothesis "
+        "per distinct plausible issue (up to three per playbook) with its own severity. Test "
+        "all of them: prove every finding that holds up with evidence, and resolve the weak "
+        "ones honestly. Do not stop after the first finding. The report covers the strongest "
+        "finding in full, and every other proven hypothesis is included automatically with "
+        "its own severity, proof and evidence, so prove them all before you write the report."
+    )
+    lines.append(
         "Work through the Gotiq stages: map the system, pick leads, prove them with real "
         "evidence, then write and record the report. Resolve leads that do not hold up "
         "honestly and record coverage limits. Do not stop before the report is recorded "
