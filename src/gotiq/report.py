@@ -274,6 +274,14 @@ def render_report(case: dict[str, Any]) -> str:
                 lines.append(f"- Impact: {item['impact']}")
             if item["proof"]:
                 lines.append(f"- Proof: {item['proof']}")
+            if item["steps"]:
+                lines.append("- Steps to reproduce:")
+                for i, step in enumerate(item["steps"], 1):
+                    lines.append(f"  {i}. {step}")
+            if item["fix"]:
+                lines.append(f"- Fix: {item['fix']}")
+            if item["verification"]:
+                lines.append(f"- Verification: {item['verification']}")
             if item["evidence"]:
                 lines.append("- Evidence:")
                 for ev in item["evidence"]:
@@ -290,6 +298,20 @@ def render_report(case: dict[str, Any]) -> str:
                             "summary withheld until redacted."
                         )
             lines.append("")
+
+    coverage = report.get("coverage")
+    if isinstance(coverage, list) and any(_text(x) for x in coverage):
+        lines += [
+            "## Coverage and limits",
+            "",
+            (
+                "What was and was not tested. Absence of a finding below is not a clean bill "
+                "of health."
+            ),
+            "",
+        ]
+        lines += [f"- {_text(x)}" for x in coverage if _text(x)]
+        lines.append("")
 
     lines += ["## Scope", ""]
     allow = scope.get("allow") if isinstance(scope.get("allow"), list) else []
@@ -342,6 +364,8 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                     "redacted": redacted,
                 }
             )
+        raw_steps = hyp.get("steps")
+        steps = [str(s) for s in raw_steps] if isinstance(raw_steps, list) else []
         items.append(
             {
                 "id": hid,
@@ -354,6 +378,9 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                 "why": _text(hyp.get("why")),
                 "impact": _text(hyp.get("impact")),
                 "proof": _text(hyp.get("proof")),
+                "steps": steps,
+                "fix": _text(hyp.get("fix")),
+                "verification": _text(hyp.get("verification")),
                 "evidence_ids": [str(x) for x in ids],
                 "evidence": evidence_items,
             }
@@ -362,6 +389,11 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def findings_json(case: dict[str, Any]) -> str:
+    report = _as_dict(case.get("report"))
+    raw_coverage = report.get("coverage")
+    coverage = (
+        [_text(x) for x in raw_coverage if _text(x)] if isinstance(raw_coverage, list) else []
+    )
     return (
         json.dumps(
             {
@@ -369,6 +401,7 @@ def findings_json(case: dict[str, Any]) -> str:
                 "title": case.get("title", ""),
                 "status": case.get("status", ""),
                 "stage": case.get("stage", ""),
+                "coverage": coverage,
                 "findings": findings(case),
             },
             indent=2,

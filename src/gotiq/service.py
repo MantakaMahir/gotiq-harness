@@ -34,6 +34,7 @@ LIST_FIELDS = {
     "map.entrypoints",
     "map.trust_boundaries",
     "report.steps",
+    "report.coverage",
     "report.evidence_ids",
     "retest.evidence_ids",
 }
@@ -51,6 +52,7 @@ ADDABLE_LISTS = {
     "map.entrypoints",
     "map.trust_boundaries",
     "report.steps",
+    "report.coverage",
 }
 
 
@@ -365,7 +367,14 @@ class Harness:
 
     @_locked
     def prove_hypothesis(
-        self, hypothesis_id: str, proof: str, evidence_ids: list[str] | str | None = None
+        self,
+        hypothesis_id: str,
+        proof: str,
+        evidence_ids: list[str] | str | None = None,
+        *,
+        steps: list[str] | str | None = None,
+        fix: str = "",
+        verification: str = "",
     ) -> str:
         case = self._editable_case()
         hyp = self._find_hypothesis(case, hypothesis_id)
@@ -393,6 +402,21 @@ class Harness:
         hyp["status"] = "proven"
         hyp["proof"] = proof_text
         hyp["evidence_ids"] = list(dict.fromkeys(ids))
+        # Optional triage fields, so an additional finding reads like the primary one.
+        if isinstance(steps, str):
+            step_list = [line.strip() for line in steps.splitlines() if line.strip()]
+        elif isinstance(steps, list):
+            step_list = [str(s).strip() for s in steps if str(s).strip()]
+        else:
+            step_list = []
+        if step_list:
+            hyp["steps"] = step_list
+        fix_text = fix.strip() if isinstance(fix, str) else ""
+        if fix_text:
+            hyp["fix"] = fix_text
+        verification_text = verification.strip() if isinstance(verification, str) else ""
+        if verification_text:
+            hyp["verification"] = verification_text
         self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
         return self._edit_result(case, f"Marked {hyp['id']} as proven.")
 

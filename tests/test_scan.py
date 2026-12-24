@@ -16,6 +16,7 @@ from gotiq.scan import (
     create_scan_case,
     has_findings,
     plan_task,
+    resolve_header_env,
     severity_level,
 )
 from gotiq.service import Harness
@@ -239,6 +240,14 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "Do not bundle separate endpoints or bug classes" in task
     assert "its own redacted evidence" in task
     assert "Do not leave an issue you observed unevidenced or folded into another lead" in task
+    # SSRF: URL/fetch/proxy/webhook/callback/link params are read-only SSRF leads.
+    assert "read-only SSRF lead" in task
+    assert "single in-scope or loopback target URL" in task
+    assert "Never send traffic to an out-of-scope host" in task
+    # Triage-ready and coverage guidance.
+    assert "steps to reproduce, a fix and a verification" in task
+    assert "Record what you covered in report.coverage" in task
+    assert "not a clean bill of health" in task
     # Auth probing: vary caller-controlled identities, do not resolve on a missing-credential deny.
     assert "at least two distinct plausible values" in task
     assert "A 401 or 403 from an absent or invalid credential does not rule out the lead" in task
@@ -284,6 +293,129 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     case = h.case()
     assert has_findings(case, "high") is True
     assert has_findings(case, "critical") is False
+
+
+def test_resolve_header_env_parses_and_validates(tmp_path):
+    env = {"TOK": "Bearer secret-abc", "EMPTY": ""}
+    headers, secret_names = resolve_header_env(["Authorization=TOK"], env)
+    assert headers == {"Authorization": "Bearer secret-abc"}
+    assert secret_names == frozenset({"authorization"})
+    # No pairs is valid and resolves to nothing.
+    assert resolve_header_env([], env) == ({}, frozenset())
+    assert resolve_header_env(None, env) == ({}, frozenset())
+
+
+def test_resolve_header_env_rejects_bad_input_without_leaking_the_value(tmp_path):
+    env = {"TOK": "Bearer super-secret-XYZ", "OTHER": "v"}
+    # Malformed pair.
+    with pytest.raises(HarnessError, match="HEADER=ENV_VAR"):
+        resolve_header_env(["Authorization"], env)
+    with pytest.raises(HarnessError, match="HEADER=ENV_VAR"):
+        resolve_header_env(["=TOK"], env)
+    with pytest.raises(HarnessError, match="HEADER=ENV_VAR"):
+        resolve_header_env(["X="], env)
+    # Invalid header name.
+    with pytest.raises(HarnessError, match="invalid header name"):
+        resolve_header_env(["Bad Header=TOK"], env)
+    # Forbidden hop-by-hop / framing headers.
+    with pytest.raises(HarnessError, match="cannot be set"):
+        resolve_header_env(["Host=TOK"], env)
+    with pytest.raises(HarnessError, match="cannot be set"):
+        resolve_header_env(["Content-Length=TOK"], env)
+    with pytest.raises(HarnessError, match="cannot be set"):
+        resolve_header_env(["Connection=TOK"], env)
+    # Duplicate header (case-insensitive).
+    with pytest.raises(HarnessError, match="duplicate header"):
+        resolve_header_env(["Authorization=TOK", "authorization=OTHER"], env)
+    # Missing and empty env vars.
+    with pytest.raises(HarnessError, match="is not set") as missing:
+        resolve_header_env(["Authorization=NOPE"], env)
+    with pytest.raises(HarnessError, match="is empty") as empty:
+        resolve_header_env(["Authorization=OTHER"], {"OTHER": ""})
+    # No error message leaks a secret value.
+    assert "super-secret-XYZ" not in str(missing.value)
+    assert "super-secret-XYZ" not in str(empty.value)
+
+
+def test_plan_task_names_auth_headers_but_never_their_values(tmp_path):
+    plan = _plan(tmp_path, auth_header_names=["Authorization", "X-Api-Key"])
+    task = plan_task(plan)
+    assert "Authorization, X-Api-Key" in task
+    assert "The values are secret" in task
+    # Without any header, the plan says nothing about attached auth headers.
+    assert "attached authentication header" not in plan_task(_plan(tmp_path))
+
+
+def _ids():
+    counter = iter(range(1, 10000))
+    return lambda: f"call-{next(counter)}"
+
+
+def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
+    tmp_path, monkeypatch, capsys, http_server
+):
+    secret = "Bearer scan-secret-token-ABC123"
+    monkeypatch.setenv("GOTIQ_TEST_AUTH", secret)
+    new_id = _ids()
+    in_scope = f"{http_server.url}/api/echo"
+    out_of_scope = f"{http_server.url}/other"
+    turns = [
+        ModelTurn(
+            text="Probe in and out of scope.",
+            tool_calls=[
+                ToolCall(id=new_id(), name="http_request", arguments={"url": in_scope}),
+                ToolCall(id=new_id(), name="http_request", arguments={"url": out_of_scope}),
+            ],
+        ),
+        ModelTurn(text="Done."),
+    ]
+    fake = ScriptedProvider(turns)
+    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+
+    code = main(
+        [
+            "scan",
+            "--path",
+            str(tmp_path),
+            "--target",
+            f"{http_server.url}/api",
+            "--authorized-by",
+            "Mantaka",
+            "--no-sandbox",
+            "--no-agents",
+            "--header-env",
+            "Authorization=GOTIQ_TEST_AUTH",
+            "--fail-on",
+            "none",
+        ]
+    )
+    out = capsys.readouterr()
+    assert code == EXIT_OK
+
+    # The header reached the wire on the in-scope request.
+    echo = [r for r in http_server.records if r["path"].startswith("/api/echo")]
+    assert echo and echo[-1]["headers"]["authorization"] == secret
+    # The out-of-scope request was refused and never reached the server.
+    assert not any(r["path"].startswith("/other") for r in http_server.records)
+
+    # The secret value never appears in stdout or stderr.
+    assert secret not in out.out
+    assert secret not in out.err
+
+    # The secret value never lands in any file under .gotiq (case, events, http.jsonl, artifacts).
+    leaked = []
+    for path in (tmp_path / ".gotiq").rglob("*"):
+        if path.is_file():
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if secret in text:
+                leaked.append(str(path))
+    assert leaked == []
+    # The task sent to the model named the header, not its value.
+    assert "Authorization" in fake.users[0]
+    assert secret not in fake.users[0]
 
 
 def test_create_scan_case_prefills_scope_and_approvals(tmp_path):

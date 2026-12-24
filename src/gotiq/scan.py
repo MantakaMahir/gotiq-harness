@@ -8,8 +8,9 @@ and prove findings with evidence.
 from __future__ import annotations
 
 import json
+import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -27,6 +28,61 @@ _HOST_RE = re.compile(
     r"^(?:(?:localhost)|(?:\d{1,3}\.){3}\d{1,3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d{1,5})?$",
     re.IGNORECASE,
 )
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
+# Headers an operator must never pin this way: hop-by-hop headers and framing
+# headers the HTTP client controls.
+_FORBIDDEN_HEADER_NAMES = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "host",
+        "content-length",
+    }
+)
+
+
+def resolve_header_env(
+    pairs: list[str] | None, environ: dict[str, str] | None = None
+) -> tuple[dict[str, str], frozenset[str]]:
+    """Parse repeatable HEADER=ENV_VAR pairs into default headers and secret names.
+
+    Values come from the environment at scan start and never appear in an error, so
+    a malformed pair, a bad header name, a forbidden header, a duplicate, or a
+    missing or empty env var is reported by name only.
+    """
+    env = environ if environ is not None else dict(os.environ)
+    headers: dict[str, str] = {}
+    secret_names: set[str] = set()
+    seen: set[str] = set()
+    for raw in pairs or []:
+        text = (raw or "").strip()
+        name, sep, env_var = text.partition("=")
+        name = name.strip()
+        env_var = env_var.strip()
+        if not sep or not name or not env_var:
+            raise HarnessError(f"--header-env must be HEADER=ENV_VAR, got {raw!r}")
+        if not _HEADER_NAME_RE.fullmatch(name):
+            raise HarnessError(f"invalid header name in --header-env: {name!r}")
+        lower = name.lower()
+        if lower in _FORBIDDEN_HEADER_NAMES:
+            raise HarnessError(f"header {name!r} cannot be set with --header-env")
+        if lower in seen:
+            raise HarnessError(f"duplicate header in --header-env: {name!r}")
+        if env_var not in env:
+            raise HarnessError(f"environment variable {env_var} for header {name} is not set")
+        value = env[env_var]
+        if not value:
+            raise HarnessError(f"environment variable {env_var} for header {name} is empty")
+        headers[name] = value
+        secret_names.add(lower)
+        seen.add(lower)
+    return headers, frozenset(secret_names)
 
 
 @dataclass
@@ -49,6 +105,7 @@ class ScanPlan:
     sandbox_enabled: bool = True
     min_interval_ms: int = 0
     extra_task: str = ""
+    auth_header_names: list[str] = field(default_factory=list)
 
 
 def _is_url(value: str) -> bool:
@@ -155,6 +212,7 @@ def build_scan_plan(
     sandbox_enabled: bool = True,
     min_interval_ms: int = 0,
     extra_task: str = "",
+    auth_header_names: list[str] | None = None,
 ) -> ScanPlan:
     mode = (scan_mode or "standard").strip().lower()
     if mode not in SCAN_MODES:
@@ -224,6 +282,7 @@ def build_scan_plan(
         sandbox_enabled=sandbox_enabled,
         min_interval_ms=int(min_interval_ms),
         extra_task=extra_task.strip(),
+        auth_header_names=[str(n) for n in (auth_header_names or [])],
     )
 
 
@@ -247,6 +306,13 @@ def plan_task(plan: ScanPlan) -> str:
         lines.append(f"Instruction from the operator: {plan.instruction}")
     if plan.extra_task:
         lines.append(plan.extra_task)
+    if plan.auth_header_names:
+        lines.append(
+            "The operator attached authentication header(s) to your in-scope requests "
+            "automatically: " + ", ".join(plan.auth_header_names) + ". The values are secret: "
+            "you never see them and must not try to print, log, guess or exfiltrate them. They "
+            "are sent only on in-scope requests, so use them to test authenticated surface."
+        )
     lines.append(
         "If a target returns a near-empty HTML shell (a single-page app), do not stop "
         "there. Fetch the same-origin script and asset URLs it references with "
@@ -293,6 +359,22 @@ def plan_task(plan: ScanPlan) -> str:
         "read-only and allowed when authorisation covers access-control testing. Never send "
         "write verbs or change state, and stay in scope. Resolve an access-control lead as weak "
         "only after these read-only variations genuinely fail."
+    )
+    lines.append(
+        "A URL, fetch, proxy, webhook, callback or link parameter is a read-only SSRF lead. "
+        "Point one such parameter at a single in-scope or loopback target URL with GET through "
+        "the handler and check whether it fetches internal paths or returns data it should not. "
+        "Never send traffic to an out-of-scope host, never use write verbs, and note the lead if "
+        "you skip it."
+    )
+    lines.append(
+        "When you prove a lead, include concise steps to reproduce, a fix and a verification "
+        "with it, so every reported finding is triage-ready, not only the primary one."
+    )
+    lines.append(
+        "Record what you covered in report.coverage: the endpoints and bug classes you tested, "
+        "the areas you skipped, and why. Be explicit that no finding in an area is not a clean "
+        "bill of health."
     )
     lines.append(
         "Work through the Gotiq stages: map the system, pick leads, prove them with real "

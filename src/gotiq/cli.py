@@ -31,7 +31,13 @@ from gotiq.sandbox import (
     docker_available,
     image_exists,
 )
-from gotiq.scan import build_scan_plan, create_scan_case, has_findings, plan_task
+from gotiq.scan import (
+    build_scan_plan,
+    create_scan_case,
+    has_findings,
+    plan_task,
+    resolve_header_env,
+)
 from gotiq.service import Harness
 from gotiq.skills import list_skills, skill_text
 
@@ -149,6 +155,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--evidence", required=True, help="comma-separated evidence ids, for example E-1,E-2"
     )
+    p.add_argument(
+        "--step", action="append", default=[], dest="steps", help="a step to reproduce (repeatable)"
+    )
+    p.add_argument("--fix", default="", help="concise fix for this finding (optional)")
+    p.add_argument("--verification", default="", help="how to verify the fix (optional)")
 
     p = sub.add_parser("resolve", help="resolve a lead without proof")
     _add_path(p)
@@ -292,6 +303,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-sandbox", action="store_true", help="do not use the Docker sandbox for this scan"
     )
     p.add_argument("--no-agents", action="store_true", help="disable read-only subagents")
+    p.add_argument(
+        "--header-env",
+        action="append",
+        default=[],
+        metavar="HEADER=ENV_VAR",
+        help="attach HEADER to in-scope requests, reading its value from ENV_VAR "
+        "(repeatable; the value never lands in the case, logs or output)",
+    )
     p.add_argument("--instruction", default="", help="extra instruction from the operator")
     p.add_argument(
         "--fail-on",
@@ -442,7 +461,16 @@ def _cmd_evidence_add(args: argparse.Namespace) -> int:
 
 
 def _cmd_prove(args: argparse.Namespace) -> int:
-    print(_harness(args).prove_hypothesis(args.hypothesis_id, args.proof, args.evidence))
+    print(
+        _harness(args).prove_hypothesis(
+            args.hypothesis_id,
+            args.proof,
+            args.evidence,
+            steps=args.steps,
+            fix=args.fix,
+            verification=args.verification,
+        )
+    )
     return EXIT_OK
 
 
@@ -658,6 +686,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     harness = _harness(args)
+    # Resolve auth headers from the environment before any case or run is created, so a
+    # bad pair or a missing env var fails first and no secret value is ever constructed later.
+    default_headers, secret_header_names = resolve_header_env(args.header_env)
     plan = build_scan_plan(
         targets=args.target,
         target_lists=args.target_list,
@@ -677,6 +708,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         instruction=args.instruction,
         workspace_write=args.workspace_write,
         sandbox_enabled=not args.no_sandbox,
+        auth_header_names=list(default_headers),
     )
     if plan.sandbox_enabled:
         manager = SandboxManager(harness.store.root, writable=plan.workspace_write)
@@ -709,6 +741,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         workspace_write=plan.workspace_write,
         sandbox_enabled=plan.sandbox_enabled,
         allow_agents=not args.no_agents,
+        default_headers=default_headers,
+        secret_header_names=secret_header_names,
         stop_on_report=True,
     )
     final_case = scoped.case()

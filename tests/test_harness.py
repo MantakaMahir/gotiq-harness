@@ -291,7 +291,7 @@ def test_full_engineer_flow_to_verified_retest(tmp_path, capsys):
     assert out_file.read_text(encoding="utf-8") == report
 
 
-def _prove(h: Harness, hid: str, bug: str, severity: str = "") -> None:
+def _prove(h: Harness, hid: str, bug: str, severity: str = "", **prove_kwargs) -> None:
     h.add_hypothesis(
         title=f"Lead {hid}",
         bug_class=bug,
@@ -309,7 +309,7 @@ def _prove(h: Harness, hid: str, bug: str, severity: str = "") -> None:
         redacted=True,
     )
     eid = h.case()["evidence"][-1]["id"]
-    h.prove_hypothesis(hid, f"{hid} is proven.", [eid])
+    h.prove_hypothesis(hid, f"{hid} is proven.", [eid], **prove_kwargs)
 
 
 def test_add_hypothesis_rejects_an_invalid_severity(tmp_path):
@@ -458,6 +458,143 @@ def test_single_finding_report_has_no_additional_findings_section(tmp_path):
     report = render_report(case)
     assert "## Reported hypothesis" in report
     assert "## Additional proven findings" not in report
+
+
+def _report_for(h: Harness, hid: str = "H-1", **extra) -> None:
+    payload = {
+        "title": "An issue",
+        "severity": "high",
+        "summary": "s",
+        "steps": ["one"],
+        "impact": "i",
+        "fix": "f",
+        "verification": "v",
+        "hypothesis_id": hid,
+        "evidence_ids": ["E-1"],
+        "private": True,
+    }
+    payload.update(extra)
+    h.set_field("report", json.dumps(payload))
+
+
+def test_additional_finding_renders_steps_fix_and_verification_when_set(tmp_path):
+    from gotiq.report import findings, render_report
+
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    _set_scope(h)
+    _prove(h, "H-1", "broken access control", severity="high")
+    _prove(
+        h,
+        "H-2",
+        "auth bypass",
+        severity="medium",
+        steps=["Send GET /H-2.", "Observe the bypass."],
+        fix="Enforce the check server-side.",
+        verification="Repeat and expect 403.",
+    )
+    _prove(h, "H-3", "info disclosure", severity="low")  # no triage fields
+    _report_for(h, "H-1")
+    case = h.case()
+
+    by_id = {item["id"]: item for item in findings(case)}
+    assert by_id["H-2"]["steps"] == ["Send GET /H-2.", "Observe the bypass."]
+    assert by_id["H-2"]["fix"] == "Enforce the check server-side."
+    assert by_id["H-2"]["verification"] == "Repeat and expect 403."
+    assert by_id["H-3"]["steps"] == [] and by_id["H-3"]["fix"] == ""
+
+    report = render_report(case)
+    section = report.split("## Additional proven findings", 1)[1]
+    assert "### H-2: Lead H-2 (medium)" in section
+    assert "- Steps to reproduce:" in section
+    assert "  1. Send GET /H-2." in section
+    assert "- Fix: Enforce the check server-side." in section
+    assert "- Verification: Repeat and expect 403." in section
+    # H-3 has no triage fields, so it renders without those labels.
+    h3 = section.split("### H-3", 1)[1]
+    assert "Steps to reproduce" not in h3
+    assert "Fix:" not in h3
+
+
+def test_report_coverage_renders_only_when_set(tmp_path):
+    from gotiq.report import findings_json, render_report
+
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    _set_scope(h)
+    _prove(h, "H-1", "broken access control", severity="high")
+    _report_for(h, "H-1")
+    # No coverage: no section, and findings.json carries an empty list.
+    report = render_report(h.case())
+    assert "## Coverage and limits" not in report
+    assert json.loads(findings_json(h.case()))["coverage"] == []
+
+    h.set_field(
+        "report.coverage",
+        json.dumps(["Tested GET /orders and /account for IDOR", "Skipped the admin UI; no access"]),
+    )
+    case = h.case()
+    report = render_report(case)
+    assert "## Coverage and limits" in report
+    assert "not a clean bill of health" in report
+    assert "- Tested GET /orders and /account for IDOR" in report
+    assert "- Skipped the admin UI; no access" in report
+    assert json.loads(findings_json(case))["coverage"] == [
+        "Tested GET /orders and /account for IDOR",
+        "Skipped the admin UI; no access",
+    ]
+
+
+def test_report_coverage_must_be_a_list(tmp_path):
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    _set_scope(h)
+    with pytest.raises(HarnessError, match=r"report\.coverage must be a list"):
+        h.set_field("report.coverage", json.dumps("just a string"))
+
+
+def test_cli_prove_accepts_optional_steps_fix_and_verification(tmp_path):
+    assert main(["init", "--path", str(tmp_path)]) == EXIT_OK
+    h = Harness(tmp_path)
+    h.add_hypothesis(
+        title="Read another invoice",
+        bug_class="broken access control",
+        target="GET /invoices/{id}",
+        why="No owner check.",
+        impact="Read another invoice.",
+        test_plan="Request invoice 2 as user 1.",
+    )
+    h.add_evidence(
+        kind="request", summary="User 1 got invoice 2", hypothesis_id="H-1", redacted=True
+    )
+    assert (
+        main(
+            [
+                "prove",
+                "--path",
+                str(tmp_path),
+                "H-1",
+                "--proof",
+                "User 1 read invoice 2.",
+                "--evidence",
+                "E-1",
+                "--step",
+                "Sign in as user 1.",
+                "--step",
+                "Request /invoices/2.",
+                "--fix",
+                "Check invoice ownership.",
+                "--verification",
+                "Repeat and expect 403.",
+            ]
+        )
+        == EXIT_OK
+    )
+    hyp = Harness(tmp_path).case()["hypotheses"][0]
+    assert hyp["status"] == "proven"
+    assert hyp["steps"] == ["Sign in as user 1.", "Request /invoices/2."]
+    assert hyp["fix"] == "Check invoice ownership."
+    assert hyp["verification"] == "Repeat and expect 403."
 
 
 def test_bounty_track_can_skip_optional_fix_and_retest(tmp_path):
@@ -1169,7 +1306,7 @@ def test_export_formats_json_csv_sarif(tmp_path, capsys):
     assert sarif["version"] == "2.1.0"
     driver = sarif["runs"][0]["tool"]["driver"]
     assert driver["name"] == "Gotiq"
-    assert driver["version"] == __version__ == "0.2.0"
+    assert driver["version"] == __version__ == "0.4.0"
     assert driver["informationUri"] == "https://github.com/MantakaMahir/gotiq-harness"
     assert [rule["id"] for rule in driver["rules"]] == [
         "broken access control",

@@ -1234,12 +1234,17 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "gotiq_prove",
-            "Mark a hypothesis proven with a one-sentence proof and linked evidence ids that already exist.",
+            "Mark a hypothesis proven with a one-sentence proof and linked evidence ids that "
+            "already exist. Optionally add steps, fix and verification so this finding is "
+            "triage-ready on its own, the same way the primary report is.",
             _object_schema(
                 {
                     "hypothesis_id": {"type": "string"},
                     "proof": {"type": "string"},
                     "evidence_ids": {"type": "array", "items": {"type": "string"}},
+                    "steps": {"type": "array", "items": {"type": "string"}},
+                    "fix": {"type": "string"},
+                    "verification": {"type": "string"},
                 },
                 ["hypothesis_id", "proof", "evidence_ids"],
             ),

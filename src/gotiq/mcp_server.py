@@ -141,9 +141,27 @@ def build_server(root: Path | str = "."):
         )
 
     @mcp.tool(annotations=records)
-    def gotiq_prove(hypothesis_id: str, proof: str, evidence_ids: list[str]) -> str:
-        """Mark a hypothesis proven with a one-sentence proof and linked evidence ids that already exist."""
-        return run(lambda: harness.prove_hypothesis(hypothesis_id, proof, evidence_ids))
+    def gotiq_prove(
+        hypothesis_id: str,
+        proof: str,
+        evidence_ids: list[str],
+        steps: list[str] | None = None,
+        fix: str = "",
+        verification: str = "",
+    ) -> str:
+        """Mark a hypothesis proven with a one-sentence proof and linked evidence ids that
+        already exist. Optionally add steps, fix and verification so this finding is
+        triage-ready on its own, the same way the primary report is."""
+        return run(
+            lambda: harness.prove_hypothesis(
+                hypothesis_id,
+                proof,
+                evidence_ids,
+                steps=steps,
+                fix=fix,
+                verification=verification,
+            )
+        )
 
     @mcp.tool(annotations=records)
     def gotiq_resolve(
