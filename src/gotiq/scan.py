@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from gotiq.errors import HarnessError
+from gotiq.playbook import validate_approach
 from gotiq.service import Harness
 
 SCAN_MODES: dict[str, tuple[int, int, int]] = {
@@ -97,6 +98,7 @@ class ScanPlan:
     allow_active: bool
     allow_write: bool
     scan_mode: str
+    approach: str
     max_turns: int
     max_requests: int
     max_minutes: int
@@ -204,6 +206,7 @@ def build_scan_plan(
     allow_active: bool = False,
     allow_write: bool = False,
     scan_mode: str = "standard",
+    approach: str = "hybrid",
     max_turns: int | None = None,
     max_requests: int | None = None,
     max_minutes: int | None = None,
@@ -217,6 +220,7 @@ def build_scan_plan(
     mode = (scan_mode or "standard").strip().lower()
     if mode not in SCAN_MODES:
         raise HarnessError(f"scan mode must be one of: {', '.join(SCAN_MODES)}")
+    chosen_approach = validate_approach(approach)
     by = (authorized_by or "").strip()
     if not by:
         raise HarnessError(
@@ -274,6 +278,7 @@ def build_scan_plan(
         allow_active=bool(allow_active),
         allow_write=bool(allow_write),
         scan_mode=mode,
+        approach=chosen_approach,
         max_turns=int(turn_cap),
         max_requests=int(req_cap),
         max_minutes=int(min_cap),
@@ -284,6 +289,27 @@ def build_scan_plan(
         extra_task=extra_task.strip(),
         auth_header_names=[str(n) for n in (auth_header_names or [])],
     )
+
+
+APPROACH_TASK_LINES: dict[str, str] = {
+    "hybrid": (
+        "Approach: hybrid. Use compact tools to map cheaply, then apply expert reasoning and "
+        "chaining to the interesting results. Keep both streams in the case."
+    ),
+    "tool": (
+        "Approach: tool-first. Let the deterministic tools drive: surface_sweep, batch_probe, "
+        "verify_sqli, http_diff, http_replay, http_history and the OOB listener in compact "
+        "batches. Replay only the request IDs whose compact result suggests sensitive data or "
+        "unusual behavior, and keep reasoning concise. Proof, coverage and gates still apply."
+    ),
+    "chain": (
+        "Approach: prompt-chaining. Reason from evidence like a senior tester: load "
+        "exploit-chaining and the bug-class packs that fit, build explicit multi-step chains "
+        "from small observations, and test one link at a time with request IDs. Use the tools "
+        "to confirm each link. Keep each broken boundary as its own finding. Proof, coverage "
+        "and gates still apply."
+    ),
+}
 
 
 def plan_task(plan: ScanPlan) -> str:
@@ -301,7 +327,20 @@ def plan_task(plan: ScanPlan) -> str:
                 "coverage limits."
             ),
         }[plan.scan_mode],
+        APPROACH_TASK_LINES[plan.approach],
     ]
+    if plan.approach == "chain":
+        lines.append(
+            "In chain mode, start with load_skill for exploit-chaining and expert-methodology, "
+            "then load the matching bug-class pack before probing. State the chain links and "
+            "test each unproven link with the smallest request."
+        )
+    elif plan.approach == "tool":
+        lines.append(
+            "In tool-first mode, start with load_skill for api-surface-testing and "
+            "scan-strategies when they fit. Prefer one compact tool batch over a long series of "
+            "single requests and replays."
+        )
     if plan.instruction:
         lines.append(f"Instruction from the operator: {plan.instruction}")
     if plan.extra_task:

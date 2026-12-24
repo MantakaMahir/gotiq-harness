@@ -743,10 +743,35 @@ def test_loop_sandbox_off_note_and_run_metadata(tmp_path):
     summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert summary["budget"]["max_turns"] == 4
     assert summary["budget"]["max_requests"] == 7
+    assert summary["approach"] == "hybrid"
 
     # The loop records its final turn count on the case so the outcome report
     # can show effort even when the case is exported later without a run.
     assert h.case()["usage"]["turns"] == result.turns
+
+
+def test_loop_approach_guides_model_and_is_recorded(tmp_path):
+    h = Harness(tmp_path)
+    h.init(name="Shop", track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned test range")
+    h.set_field("scope.allow", json.dumps(["http://127.0.0.1:3000"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 40, "max_minutes": 30}))
+
+    provider = ScriptedProvider([ModelTurn(text="Done.")])
+    result = run_loop(h, provider, "Chain a path", approach="chain", sandbox_enabled=False)
+    assert "Approach (chain):" in provider.systems[0]
+    assert "exploit-chaining" in provider.systems[0]
+    summary = json.loads(
+        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+    )
+    assert summary["approach"] == "chain"
+
+    tool_provider = ScriptedProvider([ModelTurn(text="Done.")])
+    run_loop(h, tool_provider, "Sweep fast", approach="tool", sandbox_enabled=False)
+    assert "Approach (tool-first):" in tool_provider.systems[0]
+
+    with pytest.raises(HarnessError, match="approach must be one of"):
+        run_loop(h, ScriptedProvider([]), "Bad", approach="turbo")
 
 
 def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):

@@ -8,7 +8,7 @@ It keeps that case as memory, proves findings with evidence, writes reports,
 proposes fixes and retests them. It runs where the engineer works: a coding
 agent host, the CLI, the browser, CI, later Slack or Jira.
 
-This file is direction. For what runs today, read "Shipped in v0.6.1 (today)"
+This file is direction. For what runs today, read "Shipped in v0.7.0 (today)"
 below. For the build plan, read PLAN.md.
 
 ## Roles to grow into
@@ -27,13 +27,16 @@ below. For the build plan, read PLAN.md.
 
 One case is the shared memory for every role.
 
-## Shipped in v0.6.1 (today)
+## Shipped in v0.7.0 (today)
 
 These exist now and are tested. This is the whole list.
 
 - Own agent loop (`gotiq run`) with gated stages. A stage gate must pass before
   the next stage.
-- Autonomous, scope-gated scan (`gotiq scan`) against targets you own.
+- Autonomous, scope-gated scan (`gotiq scan`) against targets you own, with
+  selectable approaches: `tool` for faster tool-first sweeps and probes, `chain`
+  for model-led prompt chaining, and `hybrid` (default) for both. `gotiq run`
+  accepts the same `--approach`.
 - MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
   through 29 MCP tools, including scope-checked HTTP tools, compact surface
   sweep and surface import/test tools for host agents.
@@ -61,11 +64,14 @@ These exist now and are tested. This is the whole list.
   diffing (`http_diff`) and a local out-of-band callback listener.
 - Coverage artifact (`coverage.json`), `gotiq export --format coverage`,
   `gotiq surface` (with `--skip`), compact `surface_sweep` /
-  `gotiq_surface_sweep` batch triage, 29 built-in skill packs including
+  `gotiq_surface_sweep` batch triage, 44 built-in skill packs including
   `expert-methodology`, recon, GraphQL and WebSockets, OAuth and SAML, cache and
-  host headers, SSTI and deserialization, cloud and secrets, request smuggling,
-  session/MFA takeover, LLM and agentic apps, NoSQL injection, mass assignment,
-  prototype pollution, subdomain takeover and framework/source review.
+  host headers, SSTI and deserialization, cloud providers, Kubernetes, identity
+  platforms, request smuggling, session/MFA takeover, LLM and agentic apps,
+  NoSQL injection, mass assignment, prototype pollution, subdomain takeover,
+  framework deep dives, browser security, source audit, exploit chaining, fix
+  verification, supply chain and CI, planner/executor discipline and scan
+  strategies.
 - Host-agent HTTP parity: MCP `gotiq_http_request`, `gotiq_http_replay`,
   `gotiq_http_history` and `gotiq_http_diff` run through the same scope, budget,
   approval, logging and surface rules; `gotiq_surface_import` and

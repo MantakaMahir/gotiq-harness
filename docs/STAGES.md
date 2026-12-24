@@ -307,7 +307,7 @@ The own loop calls the same operations as tools. These differences matter:
   disables them.
 - `browser` uses the optional Playwright extra and blocks every request outside
   the recorded scope.
-- `load_skill` loads one of the 29 built-in security packs. `gotiq skills list`
+- `load_skill` loads one of the 44 built-in security packs. `gotiq skills list`
   shows them and `gotiq skills show NAME` prints one for host agents that do not
   have the own-loop tool.
 - `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers. They
@@ -330,6 +330,10 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 - Modes: `quick` = 40 turns / 100 requests / 15 minutes; `standard` = 120 / 300
   / 60 (default); `deep` = 300 / 800 / 240. Override with `--max-turns`,
   `--max-requests`, `--max-minutes`.
+- Approach: `--approach hybrid` (default), `--approach tool` for faster
+  tool-first sweeps and probes, or `--approach chain` for model-led prompt
+  chaining with the `exploit-chaining` and bug-class packs. `gotiq run` also
+  accepts `--approach`. Safety and proof gates are the same in every approach.
 - `--allow-active` records `active-tests`. `--allow-write` records `write-tests`
   and `http-write`.
 - `--instruction` adds operator guidance. `--rules` adds rules of engagement.

@@ -94,6 +94,10 @@ with a read-only pass even when active testing is authorized.
 - `--min-interval-ms` minimum milliseconds between HTTP requests (0 to 10000).
 - `--max-requests` HTTP request budget.
 - `--max-minutes` wall-clock budget.
+- `--approach` testing style: `tool` for a faster tool-first pass with compact
+  sweeps and probes, `chain` for model-led prompt chaining with the
+  `exploit-chaining` pack, or `hybrid` (default) for both. Scope, approvals,
+  logging and proof rules are identical in every approach.
 
 Pacing and the request budget apply to the HTTP tool. Normal browser page loads
 fetch assets and are not counted in the request budget. Keep the rules
@@ -112,6 +116,7 @@ uv run gotiq scan --path $eng \
   --deny "/api/billing" \
   --rules "Read-only only. No writes or deletes. No brute force. Stop on repeated 5xx or slowdown." \
   --mode quick \
+  --approach hybrid \
   --max-requests 80 \
   --max-minutes 10 \
   --min-interval-ms 750 \

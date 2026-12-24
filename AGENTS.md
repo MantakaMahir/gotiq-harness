@@ -18,7 +18,7 @@ Run from the repo root:
 
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
-uv run pytest                       # full suite, no internet, 556 tests
+uv run pytest                       # full suite, no internet, 559 tests
 uv run ruff check src tests
 uv run ruff format --check src tests
 uv run mypy
@@ -67,7 +67,7 @@ a test checks they match.
 - `src/gotiq/browser.py`: optional Playwright browser with scope blocking.
 - `src/gotiq/skills.py` + `src/gotiq/data/skills/`: built-in skill packs.
 - `src/gotiq/agents.py`: read-only subagent pool.
-- `src/gotiq/scan.py`: autonomous scan planning and case setup.
+- `src/gotiq/scan.py`: autonomous scan planning, approach guidance and case setup.
 - `src/gotiq/providers.py`: Anthropic and OpenAI-compatible adapters, aliases, fork.
 - `src/gotiq/loop.py`: own loop and run recorder.
 - `src/gotiq/context.py`: context-window compaction for long own-loop runs.

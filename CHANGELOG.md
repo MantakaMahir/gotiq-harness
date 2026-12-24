@@ -3,6 +3,34 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
+## 0.7.0
+
+Selectable testing approaches and the complete skill library from the agent
+methodology review.
+
+### Added
+
+- `--approach` on `gotiq scan` and `gotiq run`: `tool` is faster and tool-first,
+  `chain` is model-led prompt chaining with `exploit-chaining` and bug-class
+  packs, and `hybrid` (default) combines both. Every approach keeps the same
+  scope, budget, approval, logging, coverage and proof rules. Runs record their
+  approach in `run.json` and the `run_started` event.
+- Fifteen built-in skill packs (44 total): `cloud-providers`,
+  `kubernetes-and-containers`, `framework-deep-dives`, `identity-platforms`,
+  `observability-and-desktop`, `browser-security`, `recon-tooling`,
+  `tooling-code-and-browser`, `supply-chain-and-ci`, `web-edge-cases`,
+  `source-audit-playbook`, `exploit-chaining`, `planner-executor-discipline`,
+  `fix-verification` and `scan-strategies`. They cover the methods reviewed in
+  Strix, Shannon and PentestGPT as original Gotiq notes; no competitor text is
+  copied. `docs/SKILL_COVERAGE.md` maps the sources to the packs.
+- Tests for approach planning, validation, prompts, run metadata and CLI flow,
+  plus skill coverage checks.
+
+### Changed
+
+- Prompt and docs updated for 44 skill packs and the new approach flag.
+- Version bumped to 0.7.0. Test suite grown to 559 tests.
+
 ## 0.6.1
 
 - The VAmPI `user-enumeration` oracle no longer matches "enumerate account-owned

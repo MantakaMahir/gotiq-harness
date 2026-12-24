@@ -11,6 +11,7 @@ from gotiq.errors import HarnessError
 
 VALID_TRACKS = ("engineer", "bounty")
 VALID_MODES = ("guided", "pro")
+VALID_APPROACHES = ("hybrid", "tool", "chain")
 
 
 @lru_cache(maxsize=1)
@@ -84,3 +85,10 @@ def validate_mode(mode: str) -> str:
     if mode not in VALID_MODES:
         raise HarnessError(f"unknown mode {mode!r}. Use one of: {', '.join(VALID_MODES)}")
     return mode
+
+
+def validate_approach(approach: str) -> str:
+    clean = (approach or "hybrid").strip().lower()
+    if clean not in VALID_APPROACHES:
+        raise HarnessError(f"approach must be one of: {', '.join(VALID_APPROACHES)}")
+    return clean

@@ -140,7 +140,8 @@ Run a scope-gated scan against targets you own or have written permission to tes
 
 ```
 gotiq scan --target https://staging.example.test --authorized-by "Your Name"
-gotiq scan --target https://staging.example.test --authorized-by "Your Name" --mode quick --fail-on high
+gotiq scan --target https://staging.example.test --authorized-by "Your Name" --mode quick --approach tool --fail-on high
+gotiq scan --target https://staging.example.test --authorized-by "Your Name" --approach chain
 gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
 ```
 
@@ -149,6 +150,12 @@ gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
 - `--mode` picks budgets: `quick` (40 turns, 100 requests, 15 min), `standard`
   (120 turns, 300 requests, 60 min, default) or `deep` (300 turns, 800 requests,
   240 min). Override with `--max-turns`, `--max-requests`, `--max-minutes`.
+- `--approach` picks how the scanner works. `tool` is faster and tool-first:
+  compact sweeps and probes drive, with short reasoning. `chain` is model-led
+  prompt chaining: load `exploit-chaining` and bug-class packs, build a chain
+  from small observations and prove each link. `hybrid` (default) combines both.
+  Every approach uses the same scope, budget, approvals, logging and proof gate.
+  `gotiq run` also accepts `--approach`.
 - Read-only tests are the default. `--allow-active` records an `active-tests`
   grant. `--allow-write` records `write-tests` and `http-write` grants. Only the
   authorising person can make that call.
@@ -160,6 +167,20 @@ gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
   above `--fail-on` (default `info`; pass `--fail-on none` to always exit 0).
 - Every scan creates a fresh case and writes `.gotiq/runs/<run-id>/artifacts/report.md`,
   `findings.json`, `findings.sarif` and `coverage.json` next to the run transcript.
+
+## Choosing an approach
+
+Use the same choice in your own work as the CLI offers:
+
+- **Tool-first:** start with the surface ledger and compact tools. Read
+  `api-surface-testing` and `scan-strategies`, sweep untested endpoints, probe
+  parameters, compare recorded requests and replay only suspect ids. Good for
+  known targets, recurring scans and tight token budgets.
+- **Chain:** load `expert-methodology`, `exploit-chaining` and the matching
+  bug-class packs. Build explicit multi-step chains from small observations,
+  test one link at a time and keep a request id for every link. Good for auth
+  flows, business logic and ambiguous apps.
+- **Hybrid:** combine both. Default for an unfamiliar target.
 
 ## Gotiq's own loop
 
@@ -188,7 +209,7 @@ The own loop uses the same tools and gates plus:
   request id to inspect a suspect body.
 - `terminal` and `python_exec` in the Docker sandbox at `/workspace`
 - `browser` for headless Playwright checks with per-request scope blocking
-- `load_skill` for built-in skill packs such as `expert-methodology`, `sql-injection` or `access-control-idor` (29 packs; load only the ones that fit)
+- `load_skill` for built-in skill packs such as `expert-methodology`, `exploit-chaining`, `sql-injection` or `access-control-idor` (44 packs; load only the ones that fit)
 - `spawn_agent`, `wait_agent` and `list_agents` for read-only parallel helpers
 
 Host agents connected over MCP should send target HTTP through

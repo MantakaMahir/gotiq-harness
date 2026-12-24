@@ -23,6 +23,7 @@ from gotiq.context import load_compaction_settings
 from gotiq.errors import HarnessError
 from gotiq.gates import report_recorded
 from gotiq.pacing import RequestPacer
+from gotiq.playbook import validate_approach
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
 from gotiq.sandbox import SandboxManager, loopback_ports
 from gotiq.service import Harness
@@ -138,6 +139,32 @@ At the end, give a short plain summary: what you did, the case stage and status,
 and the next action for the user.
 """
 
+APPROACH_PROMPTS: dict[str, str] = {
+    "hybrid": (
+        "Approach (hybrid): combine compact tools with expert reasoning. Map cheaply with "
+        "surface_sweep and the probe tools, then use skill-guided chains on the interesting "
+        "results. Keep both streams in the case and stop when the strongest paths are proven."
+    ),
+    "tool": (
+        "Approach (tool-first): let deterministic tools drive. Use surface_sweep, batch_probe, "
+        "verify_sqli, http_diff, http_history, http_replay and the OOB listener in compact "
+        "batches. Read each compact result, replay only suspect request IDs, and keep prose "
+        "short. Do not trade away proof, coverage or gates for speed."
+    ),
+    "chain": (
+        "Approach (chain): reason from evidence like a senior tester. Load exploit-chaining "
+        "and the bug-class packs that fit, build explicit multi-step chains from small "
+        "observations, and test one link at a time with request IDs. Use the tools to confirm "
+        "each link and keep separate broken boundaries as separate findings. Coverage and "
+        "proof gates still apply."
+    ),
+}
+
+
+def system_prompt_for(approach: str) -> str:
+    clean = validate_approach(approach)
+    return SYSTEM_PROMPT + "\n" + APPROACH_PROMPTS[clean]
+
 
 @dataclass
 class LoopResult:
@@ -159,12 +186,13 @@ EventFn = Callable[..., None]
 class RunRecorder:
     """Append-only record of one agent-loop run."""
 
-    def __init__(self, harness: Harness, task: str, model: str) -> None:
+    def __init__(self, harness: Harness, task: str, model: str, approach: str = "hybrid") -> None:
         self.harness = harness
         self.run_id = harness.store.new_run_id()
         self.started_at = now_iso()
         self.task = task
         self.model = model
+        self.approach = approach
         self.output_count = 0
         self.transcript_path = f".gotiq/runs/{self.run_id}/events.jsonl"
         self.harness.store.append_run_event(
@@ -174,6 +202,7 @@ class RunRecorder:
                 "event": "run_started",
                 "run_id": self.run_id,
                 "model": model,
+                "approach": approach,
                 "case_id": harness.case().get("id"),
                 "task": task,
             },
@@ -230,6 +259,7 @@ class RunRecorder:
             "case_id": current.get("id"),
             "task": self.task,
             "model": self.model,
+            "approach": self.approach,
             "status": status,
             "stage": stage,
             "case_status": case_status,
@@ -371,6 +401,7 @@ def run_loop(
     keep_recent_turns: int | None = None,
     resumed_from: str = "",
     stop_on_report: bool = False,
+    approach: str = "hybrid",
 ) -> LoopResult:
     """Run the model against the harness tools until it stops or max_turns is reached.
 
@@ -387,6 +418,7 @@ def run_loop(
         raise HarnessError("max_turns must be at least 1")
     if max_tools_per_turn < 1:
         raise HarnessError("max_tools_per_turn must be at least 1")
+    approach = validate_approach(approach)
     if max_minutes is not None and (not isinstance(max_minutes, (int, float)) or max_minutes <= 0):
         raise HarnessError("max_minutes must be a positive number")
     # Fail fast on invalid pacing or context settings, before any provider request.
@@ -407,7 +439,7 @@ def run_loop(
     # Pin the case for the whole run. Switching the active case elsewhere must not
     # move a live run onto another case's scope or approvals.
     pinned = harness.for_case(str(case.get("id", "")))
-    recorder = RunRecorder(pinned, task_text, provider.model)
+    recorder = RunRecorder(pinned, task_text, provider.model, approach=approach)
     if resumed_from:
         recorder.event("run_resumed", prior_run_id=resumed_from)
     run_dir = pinned.store.run_path(recorder.run_id)
@@ -544,7 +576,9 @@ def run_loop(
                 final_text = _budget_note(max_minutes)
                 turn = None
             else:
-                turn = provider.first_turn(system=SYSTEM_PROMPT, user=user_text, tools=schemas)
+                turn = provider.first_turn(
+                    system=system_prompt_for(approach), user=user_text, tools=schemas
+                )
                 drain_compaction()
             while turn is not None:
                 turns += 1

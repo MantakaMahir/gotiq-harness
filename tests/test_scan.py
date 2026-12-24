@@ -165,9 +165,15 @@ def test_build_scan_plan_normalizes_targets_and_merges_options(tmp_path):
         33,
     )
     assert plan.instruction == "Focus on auth"
+    assert plan.approach == "hybrid"
 
     default_plan = _plan(tmp_path)
     assert (default_plan.scan_mode, default_plan.max_turns) == ("standard", 120)
+    assert default_plan.approach == "hybrid"
+    chain_plan = _plan(tmp_path, approach="chain")
+    assert chain_plan.approach == "chain"
+    tool_plan = _plan(tmp_path, approach="tool")
+    assert tool_plan.approach == "tool"
     assert (default_plan.max_requests, default_plan.max_minutes) == (300, 60)
     assert any("read-only tests" in rule for rule in default_plan.rules)
     assert default_plan.title == "Scan: http://127.0.0.1:9"
@@ -191,6 +197,8 @@ def test_build_scan_plan_validation_errors(tmp_path):
         build_scan_plan(targets=["https://"], authorized_by="Mantaka")
     with pytest.raises(HarnessError, match="scan mode must be one of"):
         build_scan_plan(targets=["example.com"], authorized_by="Mantaka", scan_mode="turbo")
+    with pytest.raises(HarnessError, match="approach must be one of"):
+        build_scan_plan(targets=["example.com"], authorized_by="Mantaka", approach="turbo")
     with pytest.raises(HarnessError, match="max_turns"):
         build_scan_plan(targets=["example.com"], authorized_by="Mantaka", max_turns=0)
     with pytest.raises(HarnessError, match="max_requests"):
@@ -239,6 +247,14 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "call load_skill for the packs that fit" in task
     assert "expert-methodology" in task
     assert "Load only a few relevant packs" in task
+    assert "Approach: hybrid." in task
+    # Approach chooses between compact tool work and model-led chaining.
+    tool_task = plan_task(_plan(tmp_path, approach="tool"))
+    assert "Approach: tool-first." in tool_task
+    assert "surface_sweep, batch_probe" in tool_task
+    chain_task = plan_task(_plan(tmp_path, approach="chain"))
+    assert "Approach: prompt-chaining." in chain_task
+    assert "exploit-chaining" in chain_task
     # Multi-finding: enumerate leads, one hypothesis each, prove all, do not stop at the first.
     assert "one hypothesis per distinct plausible issue" in task
     assert "Do not stop after the first finding" in task
@@ -428,6 +444,33 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
     # The task sent to the model named the header, not its value.
     assert "Authorization" in fake.users[0]
     assert secret not in fake.users[0]
+
+
+def test_scan_cli_records_approach(tmp_path, monkeypatch, capsys):
+    fake = ScriptedProvider([ModelTurn(text="Done.")])
+    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+    code = main(
+        [
+            "scan",
+            "--path",
+            str(tmp_path),
+            "--target",
+            "http://127.0.0.1:9",
+            "--authorized-by",
+            "Mantaka",
+            "--approach",
+            "chain",
+            "--no-sandbox",
+            "--no-agents",
+            "--fail-on",
+            "none",
+        ]
+    )
+    out = capsys.readouterr()
+    assert code == EXIT_OK
+    assert "Approach (chain):" in fake.systems[0]
+    assert "Approach: prompt-chaining." in fake.users[0]
+    assert "approach=chain" in out.err
 
 
 def test_create_scan_case_prefills_scope_and_approvals(tmp_path):

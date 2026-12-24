@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from gotiq.errors import HarnessError
@@ -12,29 +14,44 @@ EXPECTED = {
     "api-security",
     "api-surface-testing",
     "authentication-jwt",
+    "browser-security",
     "business-logic-race",
     "cache-host-header-redirect",
     "cloud-and-secrets",
+    "cloud-providers",
     "command-injection-rce",
     "counterevidence-and-severity",
     "csrf",
     "expert-methodology",
+    "exploit-chaining",
     "file-upload-path-traversal",
+    "fix-verification",
+    "framework-deep-dives",
     "frameworks-and-source-review",
     "graphql-and-websockets",
     "http-request-smuggling",
+    "identity-platforms",
     "information-disclosure",
+    "kubernetes-and-containers",
     "llm-and-ai-apps",
     "mass-assignment",
     "nosql-injection",
     "oauth-sso-saml",
+    "observability-and-desktop",
+    "planner-executor-discipline",
     "prototype-pollution",
     "recon-and-attack-surface",
+    "recon-tooling",
+    "scan-strategies",
     "session-mfa-ato",
+    "source-audit-playbook",
     "sql-injection",
     "ssti-and-deserialization",
     "ssrf",
     "subdomain-takeover",
+    "supply-chain-and-ci",
+    "tooling-code-and-browser",
+    "web-edge-cases",
     "xss",
     "xxe",
 }
@@ -65,3 +82,12 @@ def test_skill_text_rejects_bad_names_and_unknown():
         skill_text("missing-pack")
     with pytest.raises(HarnessError, match="Available:"):
         skill_text("missing-pack")
+
+
+def test_skill_coverage_map_lists_every_pack():
+    coverage = Path(__file__).resolve().parents[1] / "docs" / "SKILL_COVERAGE.md"
+    text = coverage.read_text(encoding="utf-8")
+    for name in EXPECTED:
+        assert f"`{name}`" in text, f"{name} missing from SKILL_COVERAGE.md"
+    assert "Strix" in text and "Shannon" in text and "PentestGPT" in text
+    assert "No competitor text or code is copied" in " ".join(text.split())

@@ -321,25 +321,40 @@ Each pack is `data/skills/<slug>/SKILL.md` with YAML-style frontmatter (`name`,
 validates names against `^[a-z0-9][a-z0-9-]{0,63}$`, and returns the raw markdown
 through `load_skill`. `skill_index()` is included in the first message of the
 root loop, and scan and loop prompts tell the model to load only the matching
-packs, not all of them. Twenty-nine packs ship in the wheel:
+packs, not all of them. Forty-four packs ship in the wheel:
 access-control-idor, api-security, api-surface-testing, authentication-jwt,
-business-logic-race, cache-host-header-redirect, cloud-and-secrets,
-command-injection-rce, counterevidence-and-severity, csrf, expert-methodology,
-file-upload-path-traversal, frameworks-and-source-review, graphql-and-websockets,
-http-request-smuggling, information-disclosure, llm-and-ai-apps, mass-assignment,
-nosql-injection, oauth-sso-saml, prototype-pollution, recon-and-attack-surface,
-session-mfa-ato, sql-injection, ssti-and-deserialization, ssrf,
-subdomain-takeover, xss and xxe.
-Host agents that cannot call `load_skill` can read a pack with
-`gotiq skills show NAME`.
+browser-security, business-logic-race, cache-host-header-redirect,
+cloud-and-secrets, cloud-providers, command-injection-rce,
+counterevidence-and-severity, csrf, expert-methodology, exploit-chaining,
+file-upload-path-traversal, fix-verification, framework-deep-dives,
+frameworks-and-source-review, graphql-and-websockets, http-request-smuggling,
+identity-platforms, information-disclosure, kubernetes-and-containers,
+llm-and-ai-apps, mass-assignment, nosql-injection, oauth-sso-saml,
+observability-and-desktop, planner-executor-discipline, prototype-pollution,
+recon-and-attack-surface, recon-tooling, scan-strategies, session-mfa-ato,
+source-audit-playbook, sql-injection, ssti-and-deserialization, ssrf,
+subdomain-takeover, supply-chain-and-ci, tooling-code-and-browser,
+web-edge-cases, xss and xxe.
+The library covers the methods reviewed in Strix, Shannon and PentestGPT:
+cloud and Kubernetes providers, framework deep dives, identity platforms,
+observability and Electron, browser security, source audit, exploit chaining,
+fix verification, supply chain and CI, planner/executor discipline, scan
+strategies and tooling references. All packs are original Gotiq notes; no
+competitor text is copied. Host agents that cannot call `load_skill` can read a
+pack with `gotiq skills show NAME`.
 
 ## Scan
 
 `scan.py` builds a `ScanPlan` from CLI options: normalized targets (URLs kept,
 bare local hosts get `http`, other bare hosts get `https` unless on a known
 HTTP port), in-scope entries, deny entries, default and custom rules, budgets
-from mode or overrides, title, authorization text and the task text. Target
-lists accept one entry per line and `#` comments; up to 50 targets.
+from mode or overrides, approach (`hybrid`, `tool` or `chain`), title,
+authorization text and the task text. Target lists accept one entry per line
+and `#` comments; up to 50 targets. Approach selects task and system guidance:
+`tool` favors compact sweeps and probes, `chain` favors `exploit-chaining` and
+model-led multi-step reasoning, and `hybrid` combines both. Scope, budgets,
+approvals, gates and logging are unchanged by approach, and every run records
+its approach in `run.json` and the `run_started` event.
 
 `create_scan_case` creates a fresh bounty/pro case (or initialises the store if
 needed), writes `scope.authorization`, `scope.allow`, `scope.deny` (when

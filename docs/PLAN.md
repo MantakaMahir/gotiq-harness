@@ -1,8 +1,9 @@
 # Product plan
 
-Status: v0.6.1 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
-installers, own agent loop, autonomous scan, Docker sandbox, optional browser,
-29 built-in skill packs, read-only subagents, one-command setup, an offline
+Status: v0.7.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
+installers, own agent loop, autonomous scan with tool-first and chaining
+approaches, Docker sandbox, optional browser, 44 built-in skill packs, read-only
+subagents, one-command setup, an offline
 doctor check, run metrics, context compaction, resume, request pacing, a local
 vulnerable range, evaluation harness, the API surface coverage ledger, compact
 surface sweep triage, probe and traffic diff tools, an out-of-band callback
@@ -193,6 +194,23 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Honest limit:** the VAmPI gap is now covered deterministically by tests. A
   fresh 0.5 model benchmark was not run because the local model pooler returned
   `503 quota_exhausted`.
+
+## What v0.7.0 adds
+
+- **Two testing approaches plus hybrid:** `gotiq scan --approach tool` runs a
+  faster tool-first style around compact sweeps and probes; `--approach chain`
+  runs model-led prompt chaining with `exploit-chaining`; `--approach hybrid`
+  (default) combines both. `gotiq run` accepts the same flag. Every run records
+  its approach in `run.json` and the `run_started` event.
+- **Complete skill library:** 44 built-in packs (was 29). The 15 new packs cover
+  cloud providers, Kubernetes and containers, framework deep dives, identity
+  platforms, observability and desktop apps, browser security, recon tooling,
+  code and browser tooling, supply chain and CI, web edge cases, source audit,
+  exploit chaining, planner/executor discipline, fix verification and scan
+  strategies. They cover the methods reviewed in Strix, Shannon and PentestGPT
+  as original Gotiq notes. `docs/SKILL_COVERAGE.md` maps the sources to packs.
+- **Counts:** 29 MCP tools, 32 own-loop tools plus 3 subagent tools (15-tool
+  read-only belt), 27 gates, 44 skill packs, 559 tests.
 
 ## What v0.6.1 adds
 

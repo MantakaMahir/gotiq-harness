@@ -15,7 +15,7 @@ from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
 from gotiq.install import HOSTS, install
 from gotiq.loop import SANDBOX_SCOPE_WARNING, run_loop
-from gotiq.playbook import VALID_MODES, VALID_TRACKS, stage_ids
+from gotiq.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
 from gotiq.providers import Provider, resolve_provider
 from gotiq.report import export_content, findings
 from gotiq.resume import (
@@ -238,6 +238,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--provider", choices=PROVIDER_CHOICES, default=None)
     p.add_argument("--model", default=None, help="model name (or set GOTIQ_MODEL)")
+    p.add_argument(
+        "--approach",
+        choices=VALID_APPROACHES,
+        default="hybrid",
+        help="testing style: tool-first, model-led chain or hybrid (default: hybrid)",
+    )
     p.add_argument("--max-turns", type=int, default=20, help="maximum model turns (default: 20)")
     p.add_argument(
         "--resume", default="", metavar="RUN_ID", help="resume a recorded run (accepts 'last')"
@@ -286,6 +292,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rules", action="append", default=[], help="extra rule of engagement")
     p.add_argument("--name", default="", help="case title (default: Scan: first target)")
     p.add_argument("--mode", choices=["quick", "standard", "deep"], default="standard")
+    p.add_argument(
+        "--approach",
+        choices=VALID_APPROACHES,
+        default="hybrid",
+        help="testing style: tool-first, model-led chain or hybrid (default: hybrid)",
+    )
     p.add_argument("--max-turns", type=int, default=None, help="maximum model turns")
     p.add_argument("--max-requests", type=int, default=None, help="HTTP request budget")
     p.add_argument("--max-minutes", type=int, default=None, help="time budget in minutes")
@@ -701,6 +713,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
             allow_agents=not args.no_agents,
+            approach=args.approach,
         )
     else:
         provider = resolve_provider(provider=args.provider, model=args.model)
@@ -714,6 +727,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
             allow_agents=not args.no_agents,
+            approach=args.approach,
         )
     if result.final_text:
         print(result.final_text)
@@ -745,6 +759,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         allow_active=args.allow_active,
         allow_write=args.allow_write,
         scan_mode=args.mode,
+        approach=args.approach,
         max_turns=args.max_turns,
         max_requests=args.max_requests,
         max_minutes=args.max_minutes,
@@ -759,7 +774,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(manager.ensure_ready(), file=sys.stderr)
     provider = resolve_provider(provider=args.provider, model=args.model)
     scoped, case = create_scan_case(harness, plan)
-    print(f"[Gotiq scan] case {case['id']} mode={plan.scan_mode}", file=sys.stderr)
+    print(
+        f"[Gotiq scan] case {case['id']} mode={plan.scan_mode} approach={plan.approach}",
+        file=sys.stderr,
+    )
     print(f"[Gotiq scan] allow: {', '.join(plan.allow)}", file=sys.stderr)
     if plan.deny:
         print(f"[Gotiq scan] deny: {', '.join(plan.deny)}", file=sys.stderr)
@@ -788,6 +806,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         default_headers=default_headers,
         secret_header_names=secret_header_names,
         stop_on_report=True,
+        approach=plan.approach,
     )
     final_case = scoped.case()
     artifacts: list[str] = []
