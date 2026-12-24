@@ -64,3 +64,27 @@ def test_relative_links_in_docs_resolve():
         if not (path.parent / target).exists()
     ]
     assert broken == []
+
+
+def test_actions_are_pinned_to_a_commit():
+    for path in (ROOT / ".github/workflows").glob("*.yml"):
+        used = re.findall(r"uses: (\S+)(.*)", path.read_text(encoding="utf-8"))
+        loose = [
+            name
+            for name, note in used
+            if not re.search(r"@[0-9a-f]{40}$", name) or "# v" not in note
+        ]
+        assert loose == [], path.name
+
+
+def test_release_workflow_cannot_publish_by_accident():
+    yaml = pytest.importorskip("yaml")
+    jobs = yaml.safe_load(_read(".github/workflows/release.yml"))["jobs"]
+    assert "id-token" not in jobs["build"]["permissions"]
+    assert (
+        jobs["testpypi"]["steps"][-1]["with"]["repository-url"] == "https://test.pypi.org/legacy/"
+    )
+    assert "inputs.target == 'testpypi'" in jobs["testpypi"]["if"]
+    assert "vars.PYPI_PUBLISH == 'true'" in jobs["pypi"]["if"]
+    assert "github.event_name == 'push'" in jobs["pypi"]["if"]
+    assert "--draft" in jobs["draft-release"]["steps"][-1]["run"]
