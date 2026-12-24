@@ -80,10 +80,14 @@ class _Page(HTMLParser):
         self.links: list[str] = []
         self.forms: list[tuple[str, str]] = []
         self.base = ""
+        self.text_length = 0
         self._in_script = False
+        self._hidden = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {name: value or "" for name, value in attrs}
+        if tag in ("script", "style", "title", "noscript") and not self._hidden:
+            self._hidden = tag
         if tag == "script":
             self._in_script = True
             self.scripts.append(values.get("src", ""))
@@ -101,10 +105,14 @@ class _Page(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "script":
             self._in_script = False
+        if tag == self._hidden:
+            self._hidden = ""
 
     def handle_data(self, data: str) -> None:
         if self._in_script:
             self.inline.append(data)
+        elif not self._hidden:
+            self.text_length += len(data.strip())
 
 
 def join_url(base: str, reference: str) -> str:
@@ -319,6 +327,13 @@ def merge(paths: list[str]) -> list[str]:
         if kept is None or kept.count("{param}") > path.count("{param}"):
             best[shape(path)] = path
     return sorted(best.values())
+
+
+def is_app_shell(html: str) -> bool:
+    """A page with scripts and almost no text of its own."""
+    page = _Page()
+    page.feed(html[:200_000])
+    return any(page.scripts) and page.text_length < 200
 
 
 def reading_order(urls: list[str]) -> list[str]:

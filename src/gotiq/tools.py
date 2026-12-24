@@ -800,6 +800,13 @@ def _http_exchange(
         text=resp_text,
     )
 
+    kind = next((v for k, v in resp_headers.items() if k.lower() == "content-type"), "")
+    if status == 200 and "html" in kind.lower() and jsroutes.is_app_shell(resp_text):
+        surface_note += (
+            "\nThis page has almost no text and loads scripts, so its content comes from JavaScript. "
+            "js_routes (MCP: gotiq_js_routes) lists the API paths and routes those scripts name."
+        )
+
     shown = resp_text[:8000]
     note = (
         f"\n... [response truncated; {len(resp_text)} chars total]"
@@ -1983,9 +1990,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "gotiq_close",
-            "Close the case with an honest reason, for example when every lead was ruled out.",
+            "Close the case with an honest reason, for example when every lead was ruled out. "
+            "Refused while tracked endpoints are untested.",
             _object_schema({"reason": {"type": "string"}}, ["reason"]),
-            harness.close,
+            harness.close_by_agent,
         ),
         Tool(
             "gotiq_report",

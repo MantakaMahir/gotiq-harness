@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
 from gotiq import jsroutes
+from gotiq.cli import main
 from gotiq.errors import HarnessError
+from gotiq.providers import ModelTurn, Provider, ToolCall
 from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _js_routes, build_tools
+from gotiq.tools import ToolOptions, _http_request, _js_routes, build_tools
 
 SITE = "https://shop.test"
 
@@ -125,6 +130,7 @@ def test_hostile_scripts_finish_quickly(hostile):
     started = time.monotonic()
     jsroutes.extract(hostile, f"{SITE}/a.js", SITE)
     jsroutes.read_page(hostile, f"{SITE}/")
+    jsroutes.is_app_shell(hostile)
     assert time.monotonic() - started < 6
 
 
@@ -285,3 +291,114 @@ def test_own_loop_tool_is_not_given_to_subagents(spa):
     assert "js_routes" not in {tool.name for tool in build_tools(h, ToolOptions(readonly=True))}
     tool = next(t for t in build_tools(h) if t.name == "js_routes")
     assert "/api/session" in tool.handler()
+
+
+# ---- a whole scan of a single-page app -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("html", "shell"),
+    [
+        (PAGE, True),
+        (
+            "<title>" + "t" * 900 + "</title><div id=app>Loading</div><script src=a.js></script>",
+            True,
+        ),
+        ("<p>" + "Real words. " * 40 + "</p><script src=a.js></script>", False),
+        ("<p>Short page without scripts</p>", False),
+        ("", False),
+    ],
+)
+def test_app_shell_detection(html, shell):
+    assert jsroutes.is_app_shell(html) is shell
+
+
+def test_a_normal_page_gets_no_script_hint(spa):
+    h, server = spa
+    assert "js_routes" in _http_request(h, url=server.url + "/")
+    server.files["/about"] = (
+        "text/html",
+        "<p>" + "About us. " * 60 + "</p><script src=a.js></script>",
+    )
+    assert "js_routes" not in _http_request(h, url=server.url + "/about")
+    assert "js_routes" not in _http_request(
+        h, url=server.url + "/_next/static/b1/_buildManifest.js"
+    )
+
+
+def test_quick_scan_of_a_spa_maps_its_api_before_it_may_close(tmp_path, monkeypatch, capsys):
+    """The model tries to stop after the homepage. The harness does not let it."""
+    lab_file = Path(__file__).resolve().parents[1] / "evals/labs/stack_lab.py"
+    spec = importlib.util.spec_from_file_location("stack_lab_scan", lab_file)
+    lab = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lab)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), lab._Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+
+    class Model(Provider):
+        steps: ClassVar = [
+            ("http_request", {"url": url + "/"}),
+            ("js_routes", {}),
+            ("gotiq_close", {"reason": "The page is empty."}),
+            ("surface_sweep", {}),
+            ("gotiq_close", {"reason": "Every endpoint was tested. Leads go to a person."}),
+        ]
+
+        def __init__(self):
+            super().__init__("scripted")
+            self.results = []
+
+        def _turn(self):
+            number = len(self.results)
+            if number >= len(self.steps):
+                return ModelTurn(text="Done.")
+            name, arguments = self.steps[number]
+            return ModelTurn(tool_calls=[ToolCall(id=f"c{number}", name=name, arguments=arguments)])
+
+        def first_turn(self, *, system, user, tools):
+            return self._turn()
+
+        def next_turn(self, *, results, tools):
+            self.results += [item.output for item in results]
+            return self._turn()
+
+    model = Model()
+    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model_=None, **_: model)
+    code = main(
+        [
+            "scan",
+            "--path",
+            str(tmp_path),
+            "--target",
+            url,
+            "--authorized-by",
+            "Lab owner",
+            "--mode",
+            "quick",
+            "--no-sandbox",
+            "--no-agents",
+        ]
+    )
+    server.shutdown()
+    server.server_close()
+    capsys.readouterr()
+    assert code == 0
+    home, routes, refused, sweep = model.results  # The accepted close ends the run.
+    assert "js_routes" in home
+    paths = {item["path"] for item in json.loads(routes)["api"]}
+    assert {"/api/invoices/{invoiceId}", "/rest/v1/profiles"} <= paths
+    assert "4 endpoint(s) are still untested" in refused and "EP-1 GET" in refused
+    assert "Swept 4 of 4" in sweep and "/rest/v1/profiles -> 401" in sweep
+    case = Harness(tmp_path).case()
+    assert case["status"] == "closed" and case["close_reason"].startswith("Every endpoint")
+    coverage = next((tmp_path / ".gotiq/runs").glob("*/artifacts/coverage.json"))
+    assert json.loads(coverage.read_text(encoding="utf-8"))["surface"]["untested"] == 0
+
+
+def test_a_person_can_still_close_with_untested_endpoints(spa):
+    h, _ = spa
+    _js_routes(h)
+    with pytest.raises(HarnessError, match="3 endpoint"):
+        h.close_by_agent("Nothing found")
+    assert "Case closed" in h.close("Out of time. Three endpoints were not tested.")
