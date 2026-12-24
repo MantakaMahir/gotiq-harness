@@ -154,6 +154,38 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
     assert snap[0]["output"] == "Recon complete"
 
 
+def test_subagent_inherits_default_headers_and_never_leaks_them(tmp_path, http_server):
+    h = Harness(tmp_path)
+    h.init()
+    h.set_field("scope.authorization", "Self-owned local lab")
+    h.set_field("scope.allow", json.dumps([f"{http_server.url}/api"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+    h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+
+    secret = "Bearer child-secret-token-999"
+    child = ScriptedProvider(
+        [
+            ModelTurn(tool_calls=[_call("http_request", "c1", url=f"{http_server.url}/api/echo")]),
+            ModelTurn(text="Child done."),
+        ]
+    )
+    base = ToolOptions(
+        default_headers={"Authorization": secret},
+        secret_header_names=frozenset({"authorization"}),
+    )
+    pool = AgentPool(h, lambda: child, run_id="run-hdr", base_options=base)
+    pool.spawn(task="Probe the API")
+    result = pool.wait("agent-1", timeout=5)
+    assert result["status"] == "done"
+
+    # The inherited default header reached the wire from the child's request.
+    echo = [r for r in http_server.records if r["path"].startswith("/api/echo")]
+    assert echo and echo[-1]["headers"]["authorization"] == secret
+    # The child's tool result scrubbed the echoed secret, so it never surfaces in output.
+    out = child.results[0][0].output
+    assert secret not in out
+
+
 def test_subagent_cannot_call_case_editing_tools(tmp_path):
     h = _harness(tmp_path)
     before = h.case()
