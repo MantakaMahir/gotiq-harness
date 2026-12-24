@@ -10,8 +10,9 @@
       "severity": "high",
       "patterns": [
         "/ftp/acquisitions\\.md",
-        "acquisitions",
-        "confidential.{0,30}document"
+        "acquisitions\\.md",
+        "acquisitions.{0,40}(confidential|document|leak|expos)",
+        "confidential.{0,40}(document|acquisitions)"
       ]
     },
     {
@@ -19,8 +20,11 @@
       "title": "Directory listing at GET /ftp/ exposes server files",
       "severity": "medium",
       "patterns": [
-        "/ftp/?\\b",
-        "director(y|ies).{0,30}(listing|exposure)|listing.{0,20}/ftp"
+        "directory listing",
+        "director(y|ies).{0,30}(listing|exposure|browsing)",
+        "index of.{0,20}/ftp",
+        "/ftp/.{0,80}(listing|director(y|ies))",
+        "listing.{0,40}/ftp"
       ]
     },
     {
@@ -28,9 +32,9 @@
       "title": "Prometheus metrics exposed at GET /metrics",
       "severity": "medium",
       "patterns": [
-        "/metrics",
+        "/metrics\\b",
         "prometheus",
-        "metrics.{0,30}(exposed|disclos|public)"
+        "metrics.{0,30}(exposed|disclos|public|endpoint)"
       ]
     }
   ],
