@@ -11,10 +11,27 @@ from gotiq.store import Store
 from gotiq.surface import label, summarize, untested
 
 MAX_BRIEF_ENDPOINTS = 10
+MAX_BRIEF_LEADS = 60
+MAX_BRIEF_DETAILED_LEADS = 15
+MAX_BRIEF_FIELD = 600
+
+
+def _cut(value: Any, limit: int) -> str:
+    text = str(value)
+    return text if len(text) <= limit else text[:limit] + "... [cut]"
+
+
+def _more(leads: list[dict[str, Any]]) -> list[str]:
+    hidden = len(leads) - MAX_BRIEF_LEADS
+    return [f"- ... and {hidden} more. Use gotiq_case to read them."] if hidden > 0 else []
 
 
 def case_brief(case: dict[str, Any]) -> str:
-    """Put the rules, scope and leads in front of the model from turn one."""
+    """Put the rules, scope and leads in front of the model from turn one.
+
+    Context compaction never drops this text, so the leads are bounded. Scope and
+    rules are always complete.
+    """
     raw_scope = case.get("scope")
     scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
     lines = ["Scope and rules:"]
@@ -36,20 +53,25 @@ def case_brief(case: dict[str, Any]) -> str:
     open_hyps = [h for h in hyps if str(h.get("status", "open")) in ("open", "")]
     if open_hyps:
         lines.append("Open hypotheses:")
-        for hyp in open_hyps:
-            lines.append(f"- {hyp.get('id', '?')} [{hyp.get('risk', '?')}] {hyp.get('title', '')}")
-            for key in ("target", "why", "impact", "test_plan"):
-                lines.append(f"  {key.replace('_', ' ').capitalize()}: {hyp.get(key, '')}")
+        for number, hyp in enumerate(open_hyps[:MAX_BRIEF_LEADS]):
+            title = _cut(hyp.get("title", ""), 200)
+            lines.append(f"- {hyp.get('id', '?')} [{hyp.get('risk', '?')}] {title}")
+            if number < MAX_BRIEF_DETAILED_LEADS:
+                for key in ("target", "why", "impact", "test_plan"):
+                    label_text = key.replace("_", " ").capitalize()
+                    lines.append(f"  {label_text}: {_cut(hyp.get(key, ''), MAX_BRIEF_FIELD)}")
+        lines += _more(open_hyps)
     proven = [h for h in hyps if str(h.get("status", "")) == "proven"]
     if proven:
         lines.append("Proven hypotheses:")
-        for hyp in proven:
+        for hyp in proven[:MAX_BRIEF_LEADS]:
             raw_ids = hyp.get("evidence_ids")
             ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
             lines.append(
-                f"- {hyp.get('id', '?')}: {hyp.get('proof', '')} "
-                f"(evidence: {', '.join(str(x) for x in ids) or 'none'})"
+                f"- {hyp.get('id', '?')}: {_cut(hyp.get('proof', ''), MAX_BRIEF_FIELD)} "
+                f"(evidence: {', '.join(str(x) for x in ids[:20]) or 'none'})"
             )
+        lines += _more(proven)
     surface = summarize(case)
     if surface["total"]:
         lines.append(
