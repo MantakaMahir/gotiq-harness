@@ -8,7 +8,7 @@ It keeps that case as memory, proves findings with evidence, writes reports,
 proposes fixes and retests them. It runs where the engineer works: a coding
 agent host, the CLI, the browser, CI, later Slack or Jira.
 
-This file is direction. For what runs today, read "Shipped in v0.7.0 (today)"
+This file is direction. For what runs today, read "Shipped (today)"
 below. For the build plan, read PLAN.md.
 
 ## Roles to grow into
@@ -27,9 +27,10 @@ below. For the build plan, read PLAN.md.
 
 One case is the shared memory for every role.
 
-## Shipped in v0.7.0 (today)
+## Shipped (today)
 
-These exist now and are tested. This is the whole list.
+These exist on `main` and are tested. This is the whole list. The latest release is
+v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
 
 - Own agent loop (`gotiq run`) with gated stages. A stage gate must pass before
   the next stage.

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import gotiq
+from gotiq.gates import CHECKERS
 from gotiq.service import Harness
 from gotiq.skills import list_skills
 from gotiq.tools import build_tools
@@ -48,7 +49,8 @@ def test_mcp_tool_count(tmp_path):
     assert {name for name in names if f"`{name}" not in skill} == set()
 
 
-def test_skill_pack_count_version_and_skill_copy():
+def test_gate_skill_pack_and_version_facts():
+    assert _stated("docs/PLAN.md", r"playbook with (\d+) gate checks") == len(CHECKERS)
     assert _stated("docs/VISION.md", r"(\d+) built-in skill packs") == len(list_skills())
     assert f'version = "{gotiq.__version__}"' in _read("pyproject.toml")
     assert _read("skills/gotiq/SKILL.md") == _read("src/gotiq/data/skill/SKILL.md")

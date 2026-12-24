@@ -1,6 +1,7 @@
 # Product plan
 
-Status: v0.7.0 alpha, first public release, 2026-12-24. The harness core, CLI, MCP bridge, host
+Status: v0.7.0 alpha is the first public release, 2026-12-24. 0.8.0 is on `main` and
+not released yet. The harness core, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan with tool-first and chaining
 approaches, Docker sandbox, optional browser, 44 built-in skill packs, read-only
 subagents, one-command setup, an offline
@@ -58,7 +59,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 ## What v0.1 shipped
 
 - Pure-stdlib Python package `gotiq` with a `gotiq` CLI.
-- 8-stage playbook with 27 gate checks in code, two tracks, two modes.
+- 8-stage playbook with 28 gate checks in code, two tracks, two modes.
 - Private case store under `.gotiq/` with atomic writes, cross-thread and
   cross-process edit locks, audit trail, symlink and junction refusal, corrupt
   case skipping and reserved harness fields.
@@ -196,6 +197,26 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Honest limit:** the VAmPI gap is now covered deterministically by tests. A
   fresh 0.5 model benchmark was not run because the local model pooler returned
   `503 quota_exhausted`.
+
+## What v0.8.0 adds (on main, not released yet)
+
+This version closes the gaps from the production-readiness list (issue #8).
+
+- **Scoped sandbox network:** sandbox commands reach only the hosts and ports in recorded
+  scope. The browser checks redirects, workers and WebSockets too.
+- **Approvals by a person:** `gotiq approve` needs a terminal and a typed confirmation.
+  An agent over MCP cannot record an approval or widen scope after the scope stage.
+- **JavaScript routes:** `js_routes` lists what a front end calls and feeds the ledger.
+- **Severity with a reason:** high and critical findings say why. Every proven finding is
+  scanned for secrets before a report leaves the draft state.
+- **Shared cases that hold up:** a soak test kills processes at random and checks that no
+  confirmed write is lost.
+- **Benchmark table from raw runs**, a Next.js and Supabase style lab, and a release
+  workflow with checksums, an SBOM and attestations.
+- **Counts:** 30 MCP tools, 33 own-loop tools plus 3 subagent tools (15-tool
+  read-only belt), 28 gates, 44 skill packs, 693 tests.
+- **Still open:** a fresh benchmark with several runs per target, the PyPI publisher, and
+  scope checks by path or request count inside the sandbox.
 
 ## What v0.7.0 adds
 
