@@ -1,0 +1,33 @@
+{
+  "runs": [
+    {
+      "version": "0.4.0",
+      "setup": "direct, 10 min cap",
+      "source": "v0.4.0/gotiq-runs.tar.gz"
+    },
+    {
+      "version": "0.4.0",
+      "setup": "read-only proxy, 35 min cap",
+      "source": "v0.4.0-level/gotiq-vampi-r1.tar.gz",
+      "target": "vampi"
+    },
+    {
+      "version": "0.5.1",
+      "setup": "read-only proxy, 35 min cap",
+      "source": "v0.5.1-level/runs",
+      "target": "vampi"
+    },
+    {
+      "version": "0.6.0",
+      "setup": "read-only proxy, 35 min cap",
+      "source": "v0.6.0-level/gotiq",
+      "target": "vampi"
+    },
+    {
+      "version": "0.6.1",
+      "setup": "read-only proxy, 35 min cap",
+      "source": "v0.6.1-level/gotiq",
+      "target": "vampi"
+    }
+  ]
+}
