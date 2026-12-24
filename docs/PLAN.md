@@ -1,6 +1,6 @@
 # Product plan
 
-Status: v0.7.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
+Status: v0.7.0 alpha, first public release, 2026-12-24. The harness core, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan with tool-first and chaining
 approaches, Docker sandbox, optional browser, 44 built-in skill packs, read-only
 subagents, one-command setup, an offline

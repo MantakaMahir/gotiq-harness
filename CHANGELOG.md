@@ -3,10 +3,11 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
-## 0.7.0 (alpha)
+## 0.7.0 (alpha) - first public release
 
-Selectable testing approaches and the complete skill library from the agent
-methodology review. Marked as an alpha pre-release on GitHub. Remaining
+First public release of Gotiq, published as v0.7.0 Alpha. It adds selectable
+testing approaches and the complete skill library from the agent methodology
+review. Earlier GitHub pre-releases were withdrawn before this release. Remaining
 production-readiness work is tracked in GitHub issue #8.
 
 ### Added

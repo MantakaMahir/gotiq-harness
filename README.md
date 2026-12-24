@@ -6,7 +6,7 @@
 
 **The open security harness for any AI agent.** One shared case, from scope to a verified fix.
 
-**Status:** v0.7.0 Alpha. Usable for authorized testing with a human operator. Remaining production-readiness work is tracked in [GitHub issue #8](https://github.com/MantakaMahir/gotiq-harness/issues/8).
+**Status:** v0.7.0 Alpha, the first public release. Usable for authorized testing with a human operator. Remaining production-readiness work is tracked in [GitHub issue #8](https://github.com/MantakaMahir/gotiq-harness/issues/8).
 
 Gotiq puts the working method of a careful security engineer into stages, gates and tools. It runs inside Claude Code, OpenCode, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf and any SKILL.md or MCP-capable agent. It also has its own agent loop and an autonomous `gotiq scan` command with a Docker sandbox, an optional scope-checked browser, skill packs and read-only subagents.
 

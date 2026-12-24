@@ -21,8 +21,8 @@ Report privately. Use GitHub Security Advisories for this repository:
 
 <https://github.com/MantakaMahir/gotiq-harness/security/advisories/new>
 
-If that is not available, contact the maintainer directly and ask for a
-private channel before sharing details.
+If that is not available, email hello@gotiq.co and ask for a private channel
+before sharing details.
 
 Please include:
 
