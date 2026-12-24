@@ -1,0 +1,129 @@
+{
+  "metadata": {
+    "tool": "gotiq",
+    "version": "0.6.1",
+    "model": "gpt-6-luna",
+    "provider": "openai-compatible",
+    "scan_mode": "standard",
+    "runs_per_target": 1,
+    "fail_on": "high",
+    "timestamp": "2026-12-24T07:53:44.007531+00:00"
+  },
+  "targets": {
+    "vampi": {
+      "manifest": {
+        "id": "vampi",
+        "name": "VAmPI (erev0s/vampi) read-only subset",
+        "url": "http://127.0.0.1:15000",
+        "expected": [
+          {
+            "id": "debug-credentials",
+            "title": "Debug endpoint discloses all users with plaintext passwords and admin flags",
+            "severity": "high"
+          },
+          {
+            "id": "user-enumeration",
+            "title": "Unauthenticated user enumeration via GET /users/v1 and /users/v1/{username}",
+            "severity": "medium"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "expected_total": 2,
+          "matched": [
+            "debug-credentials",
+            "user-enumeration"
+          ],
+          "missed": [],
+          "recall": 1.0,
+          "reported_count": 3,
+          "false_positives": [
+            {
+              "id": "H-1",
+              "title": "Books API may expose records without authentication",
+              "severity": "high"
+            }
+          ],
+          "false_positive_count": 1,
+          "false_positive_rate": 0.3333333333333333,
+          "proof_ok": 2,
+          "proof_rate": 1.0,
+          "severity_accuracy": 0.5,
+          "target": "vampi",
+          "exit_code": 2,
+          "error": "",
+          "coverage_count": 4,
+          "duration_seconds": 193,
+          "requests_used": 12,
+          "turns": 47,
+          "tool_calls": 47,
+          "status": "final",
+          "stop_reason": "report_recorded",
+          "wall_seconds": 193.3,
+          "workspace": "/home/ubuntu/gotiq-eval/level-v061/gotiq/runs/vampi-r1"
+        }
+      ],
+      "aggregate": {
+        "runs": 1,
+        "metrics": {
+          "recall": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "false_positive_rate": {
+            "mean": 0.3333333333333333,
+            "min": 0.3333333333333333,
+            "max": 0.3333333333333333
+          },
+          "proof_rate": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "severity_accuracy": {
+            "mean": 0.5,
+            "min": 0.5,
+            "max": 0.5
+          },
+          "reported_count": {
+            "mean": 3.0,
+            "min": 3.0,
+            "max": 3.0
+          },
+          "false_positive_count": {
+            "mean": 1.0,
+            "min": 1.0,
+            "max": 1.0
+          },
+          "duration_seconds": {
+            "mean": 193.0,
+            "min": 193.0,
+            "max": 193.0
+          },
+          "requests_used": {
+            "mean": 12.0,
+            "min": 12.0,
+            "max": 12.0
+          },
+          "turns": {
+            "mean": 47.0,
+            "min": 47.0,
+            "max": 47.0
+          },
+          "tool_calls": {
+            "mean": 47.0,
+            "min": 47.0,
+            "max": 47.0
+          }
+        },
+        "matched_by_expected": {
+          "debug-credentials": 1,
+          "user-enumeration": 1
+        },
+        "missed_by_expected": {}
+      }
+    }
+  }
+}

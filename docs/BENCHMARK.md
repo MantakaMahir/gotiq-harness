@@ -14,9 +14,73 @@ reruns on the same VAmPI setup are listed separately below.
   [`docs/benchmarks/v0.4.0-level/`](benchmarks/v0.4.0-level/) for the
   controlled 0.4.0 VAmPI comparison,
   [`docs/benchmarks/v0.5.1-level/`](benchmarks/v0.5.1-level/) for the 0.5.1
-  VAmPI run, and
+  VAmPI run,
   [`docs/benchmarks/v0.6.0-level/`](benchmarks/v0.6.0-level/) for the 0.6.0
-  VAmPI rerun.
+  VAmPI rerun, and
+  [`docs/benchmarks/v0.6.1-level/`](benchmarks/v0.6.1-level/) for the 0.6.1
+  rerun with the fixed oracle.
+
+## Controlled VAmPI test (v0.6.1)
+
+v0.6.1 ran once on the same lab, model, read-only proxy and 35-minute cap with
+the default read-only prompt and the fixed oracle. Package behavior is the same
+as v0.6.0 except the version string; the oracle fix lets the one-to-one match
+score the real `/users/v1` directory finding instead of the book finding.
+
+- **Score: 2/2.** Matched `debug-credentials` and `user-enumeration`. Reported 3
+  findings: the two oracle findings plus the `/books/v1` book listing finding
+  (unmatched by the oracle; a real VAmPI issue outside the two scored items).
+  Proof rate 1.0 on the matched findings; severity match 0.5 because the debug
+  credential leak was rated critical while the oracle lists high.
+- Cost: 193 s, 47 turns, 47 tool calls, 12 requests, 0 blocked, 636,552 total
+  tokens (634,032 prompt + 2,520 completion).
+- What changed in the run: it loaded `access-control-idor` at turn 15, called
+  `gotiq_surface` at turn 19, then `surface_sweep(limit=20, hypothesis_id=H-1)`
+  at turn 20 swept all 7 untested read-only endpoints in one call. The compact
+  result showed `REQ-7 GET /users/v1 -> 200 ... records=3 sensitive fields:
+  email,username,users` and `REQ-8 GET /users/v1/_debug -> 200 ... sensitive
+  fields: admin,email,password,username,users`. It replayed `REQ-8` and proved
+  the debug credential finding (H-2, critical, the reported finding), replayed
+  `REQ-7` and proved the `/users/v1` directory finding (H-3, medium), and also
+  proved the `/books/v1` book listing finding (H-1, high, outside the oracle).
+- Both oracle findings have a proof sentence, a linked request id and redacted
+  evidence.
+
+Raw artifacts: [`docs/benchmarks/v0.6.1-level/`](benchmarks/v0.6.1-level/).
+This is the Gotiq run shown on the website comparison; the 0.4.0 four-tool
+comparison below is kept unchanged.
+
+## Controlled VAmPI test (v0.6.0)
+
+v0.6.0 ran once on the same lab, model, read-only proxy and 35-minute cap with
+the default read-only prompt. It adds the `surface_sweep` batch tool and the
+expert skill packs.
+
+- **Score with the corrected oracle: 2/2.** Matched `debug-credentials` and
+  `user-enumeration`. Reported 3 findings: the two oracle findings plus the
+  `/books/v1` book inventory finding (unmatched by the oracle; a real VAmPI
+  issue outside the two scored items). Proof rate 1.0 on the matched findings;
+  severity match 0.5 because the debug credential leak was rated critical while
+  the oracle lists high.
+- Cost: 199 s, 52 turns, 52 tool calls, 14 requests, 0 blocked, 811,188 total
+  tokens (808,542 prompt + 2,646 completion).
+- What changed in the run: at turn 33 it called `gotiq_surface`, then at turn 34
+  `surface_sweep(limit=5)` swept the five untested read-only endpoints in one
+  call. The compact result showed `REQ-10 GET /users/v1 -> 200 ... records=3
+  sensitive fields: email,username,users` and `REQ-11 GET /users/v1/_debug ->
+  200 ... sensitive fields: admin,email,password,username,users`. It loaded the
+  `access-control-idor` pack, replayed `REQ-10` and filed the `/users/v1`
+  directory finding (H-3, medium, proven with evidence), then replayed `REQ-11`
+  and filed the debug credential finding (H-4, critical, proven with redacted
+  evidence).
+- It also probed `/books/v1/{book_title}` with a benign title, got 401 on two
+  tries and resolved that lead as not reproduced (H-2).
+
+Raw artifacts: [`docs/benchmarks/v0.6.0-level/`](benchmarks/v0.6.0-level/).
+The raw `summary.json` in that folder still shows the pre-fix oracle match
+(`H-3` as unmatched); [`score-corrected.json`](benchmarks/v0.6.0-level/score-corrected.json)
+is the rescore with the fixed one-to-one match. The oracle fix ships in v0.6.1,
+which also adds a clean rerun below.
 
 ## Controlled VAmPI test (v0.5.1, recalculated)
 

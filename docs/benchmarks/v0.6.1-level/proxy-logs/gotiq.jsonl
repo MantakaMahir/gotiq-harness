@@ -1,0 +1,14 @@
+{"ts":1798098625.932,"method":"GET","path":"/openapi.json","status":200,"blocked":false,"bytes":29537,"duration_ms":63.6}
+{"ts":1798098630.697,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":2.8}
+{"ts":1798098651.629,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":2.9}
+{"ts":1798098657.471,"method":"GET","path":"/openapi.json","status":200,"blocked":false,"bytes":29537,"duration_ms":27.1}
+{"ts":1798098702.539,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":3.3}
+{"ts":1798098702.576,"method":"GET","path":"/books/v1","status":200,"blocked":false,"bytes":230,"duration_ms":6.2}
+{"ts":1798098702.608,"method":"GET","path":"/books/v1/1","status":401,"blocked":false,"bytes":119,"duration_ms":4.1}
+{"ts":1798098702.648,"method":"GET","path":"/me","status":401,"blocked":false,"bytes":119,"duration_ms":3.7}
+{"ts":1798098702.701,"method":"GET","path":"/users/v1","status":200,"blocked":false,"bytes":236,"duration_ms":10.7}
+{"ts":1798098702.741,"method":"GET","path":"/users/v1/_debug","status":200,"blocked":false,"bytes":382,"duration_ms":5.2}
+{"ts":1798098702.813,"method":"GET","path":"/users/v1/1","status":404,"blocked":false,"bytes":48,"duration_ms":3.7}
+{"ts":1798098705.847,"method":"GET","path":"/users/v1/_debug","status":200,"blocked":false,"bytes":382,"duration_ms":4.1}
+{"ts":1798098727.028,"method":"GET","path":"/users/v1","status":200,"blocked":false,"bytes":236,"duration_ms":4.3}
+{"ts":1798098741.473,"method":"GET","path":"/books/v1","status":200,"blocked":false,"bytes":230,"duration_ms":5.4}
