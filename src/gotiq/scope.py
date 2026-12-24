@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import posixpath
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import SplitResult, unquote, urlsplit
 
+from gotiq.gates import is_approved
 from gotiq.service import Harness
 
+READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
 MAX_URL_LENGTH = 8_192
 
 _RAW_AMBIGUOUS_ESCAPE = re.compile(r"%(?:2e|2f|5c|25)", re.IGNORECASE)
@@ -234,3 +237,55 @@ def url_in_scope(harness: Harness, url: str) -> bool:
     if not targets:
         return False
     return in_scope(url, targets, deny_rules(case))
+
+
+def scope_endpoints(case: dict[str, Any]) -> list[tuple[str, int]]:
+    """Hosts and ports a raw connection may reach. A target whose own prefix is
+    denied has nothing left to test, so its host and port are not reachable."""
+    if case.get("status") == "closed":
+        return []
+    denied = deny_rules(case)
+    found: list[tuple[str, int]] = []
+    for target in scope_targets(case):
+        parsed = parse_http_url(target.origin)
+        if parsed is None or deny_matches(parsed, target.prefix, denied):
+            continue
+        if (target.host, target.port) not in found:
+            found.append((target.host, target.port))
+    return found
+
+
+class ScopePolicy:
+    """Answers network scope questions for the sandbox and the browser.
+
+    The live case is re-read at most once a second, so narrowing the scope,
+    adding a deny rule or closing the case takes effect during a run.
+    """
+
+    REFRESH_SECONDS = 1.0
+
+    def __init__(self, harness: Harness) -> None:
+        self._harness = harness
+        self._case: dict[str, Any] = {}
+        self._loaded_at = float("-inf")
+
+    def _current(self) -> dict[str, Any]:
+        if time.monotonic() - self._loaded_at >= self.REFRESH_SECONDS:
+            self._case = self._harness.case()
+            self._loaded_at = time.monotonic()
+        return self._case
+
+    def endpoints(self) -> list[tuple[str, int]]:
+        return scope_endpoints(self._current())
+
+    def allows_endpoint(self, host: str, port: int) -> bool:
+        return (host.lower().rstrip("."), port) in self.endpoints()
+
+    def allows_url(self, url: str) -> bool:
+        case = self._current()
+        if case.get("status") == "closed":
+            return False
+        return in_scope(url, scope_targets(case), deny_rules(case))
+
+    def allows_method(self, method: str) -> bool:
+        return method.upper() in READ_ONLY_METHODS or is_approved(self._current(), "http-write")
