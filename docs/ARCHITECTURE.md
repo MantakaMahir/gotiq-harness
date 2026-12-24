@@ -608,6 +608,41 @@ Chromium gets the proxy at launch, including for loopback targets. Page routes
 see the first URL of a request but not its redirects, so a DevTools `Fetch` guard
 checks each hop. The proxy covers what both can miss.
 
+## Reliability
+
+Several processes can work on one project at the same time: a host agent over MCP,
+the CLI and a scan. Every edit takes the lock file, reads the case, changes it and
+replaces the file in one step. A killed process leaves the old file or the new one,
+never half of one. The request budget is counted under the same lock before a
+request is sent, so parallel requests cannot pass it.
+
+- On Windows a file that another process has open cannot be replaced. Gotiq waits
+  up to 10 seconds for it.
+- JSON Lines files are split on `\n` only. A half-written last line from a killed
+  process is ended before the next record is added.
+- Traffic records carry their case id, because request ids restart in every case.
+- The first model message shows at most 60 leads and shortens long fields. Scope
+  and rules are never shortened.
+
+`evals/soak.py` checks this. Worker processes edit one case, send requests to a
+local server and get killed at random. Each worker notes a write only after Gotiq
+confirmed it. At the end every noted write must exist, ids must be unique and the
+budget must hold. A short version is in the normal test suite, and
+`.github/workflows/soak.yml` runs 20 minutes a week on Linux and Windows.
+
+Measured on one Windows 11 laptop with Python 3.12 on 24 December 2026. Other
+hardware will differ:
+
+| Check | Result |
+|---|---|
+| Soak: 8 minutes, 3 processes, 235 kills | 2,188 evidence items and 3,131 requests confirmed, none lost. One temporary file left behind. |
+| Add one evidence item, empty case | 25 ms |
+| Add one evidence item, 5,000 items (1.8 MB case) | 66 ms |
+| List traffic, 4,000 records (76 MB log) | 197 ms |
+
+There is no rotation: the traffic log grows for the life of a project. Put
+`.gotiq/` on a local disk. File locks on network drives are not tested.
+
 ## Known limits
 
 - The Docker sandbox is a container, not a virtual machine. It limits the own
@@ -656,8 +691,12 @@ checks each hop. The proxy covers what both can miss.
   forms, including the `/*` wildcard spellings (`.gotiq`, `.gotiq/`, `/.gotiq`,
   `.gotiq/*` and their `!` negations). An unusual spelling may read as not
   ignored.
+- `js_routes` reads text and does not run JavaScript. It misses paths that are
+  built at run time, for example from a list of parts or a decoded string. Use the
+  browser for those.
 - The API surface ledger only sees read-only endpoints in OpenAPI 3 or Swagger 2
-  JSON, `robots.txt` literal prefixes and same-origin sitemap `<loc>` URLs.
+  JSON, `robots.txt` literal prefixes, same-origin sitemap `<loc>` URLs and GET
+  calls found by `js_routes`.
   YAML specs, HTML forms, SPA JavaScript bundles and hidden endpoints are not
   parsed. A `robots.txt` Disallow prefix is a candidate, not proof of a route.
 - MCP `gotiq_surface_import` and `gotiq_surface_test` are written attestations

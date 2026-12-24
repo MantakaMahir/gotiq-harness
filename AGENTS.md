@@ -18,10 +18,11 @@ Run from the repo root:
 
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
-uv run pytest                       # full suite, no internet, 608 tests
+uv run pytest                       # full suite, no internet
 GOTIQ_DOCKER_TESTS=1 GOTIQ_BROWSER_TESTS=1 uv run pytest   # adds real Docker and Chromium
-uv run ruff check src tests
-uv run ruff format --check src tests
+uv run python evals/soak.py --minutes 5   # after changes to store.py or the traffic log
+uv run ruff check src tests evals
+uv run ruff format --check src tests evals
 uv run mypy
 uv build                            # wheel check
 ```

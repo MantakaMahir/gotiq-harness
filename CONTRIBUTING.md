@@ -10,8 +10,8 @@ Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync --extra all                  # mcp + browser extras for local work
 uv run pytest
-uv run ruff check src tests
-uv run ruff format --check src tests
+uv run ruff check src tests evals
+uv run ruff format --check src tests evals
 uv run mypy
 ```
 
@@ -19,7 +19,8 @@ CI runs `uv sync --extra mcp` and the test suite without browser binaries; the
 browser tests use a fake Playwright module. A separate CI job runs the scope
 boundary tests in a real container and a real browser. Run them locally with
 `GOTIQ_DOCKER_TESTS=1` and `GOTIQ_BROWSER_TESTS=1` after changing `egress.py`,
-`_relay.py`, `sandbox.py` or `browser.py`. Run the CLI from source:
+`_relay.py`, `sandbox.py` or `browser.py`. After changing `store.py` or the traffic
+log, also run `uv run python evals/soak.py --minutes 5`. Run the CLI from source:
 
 ```bash
 uv run gotiq init --track engineer --mode guided

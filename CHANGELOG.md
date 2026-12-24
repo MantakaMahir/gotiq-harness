@@ -35,7 +35,8 @@ own alpha track.
   rules. GET paths that clearly belong to the site join the surface ledger. MCP
   now has 30 tools and the own loop has 33.
 - `evals/soak.py`: several processes share one case while some get killed, then
-  every confirmed write is checked.
+  every confirmed write is checked. It runs weekly in CI on Linux and Windows. The
+  test suite now runs on Windows in CI too.
 - `--open-egress` on `gotiq run` and `gotiq scan` gives the sandbox a normal
   network for recon that needs one.
 - Browser output lists what was blocked. `run.json` has a `network` summary with
@@ -47,6 +48,14 @@ own alpha track.
 
 ### Fixed
 
+- Saving a case on Windows no longer fails when another process has the file open.
+  Under load 6% of writes were lost and some reads reported a broken case file.
+- Replay, diff and history no longer return a request from another case with the
+  same request id.
+- Traffic and run records that contain a Unicode line separator are readable, and
+  a process killed during a write no longer breaks the record after it.
+- A case with many leads no longer makes a huge first message. A test case with
+  thousands of leads sent over one million characters.
 - Subagents can use the shared browser. Playwright only works on the thread that
   started it, so every browser call from a subagent failed before.
 - A page script that never returns no longer hangs the run.

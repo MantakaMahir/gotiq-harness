@@ -7,6 +7,8 @@ Reproducible scoring of `gotiq scan` against known targets.
 - `labs/spa_lab.py` is a stdlib SPA lab (loopback, fake secrets).
 - `labs/public_labs.sh up|down|status` runs the public Docker labs (VAmPI, Juice Shop)
   on loopback only.
+- `soak.py` runs several processes on one case and kills some of them. Every
+  confirmed write must survive. `python evals/soak.py --minutes 10 --processes 6`.
 - `results/` is where run output lands (gitignored by default; pass `--out`).
 
 See [docs/EVALUATION.md](../docs/EVALUATION.md) for scope, scoring definitions and how
