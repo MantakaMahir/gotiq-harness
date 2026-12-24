@@ -1,23 +1,46 @@
-# Gotiq 0.4.0 benchmark
+# Gotiq benchmark
 
-A small read-only evaluation of Gotiq 0.4.0 against nearby autonomous security
-tools, on isolated local labs with the same model for every LLM tool.
+A small read-only evaluation of Gotiq against nearby autonomous security tools,
+on isolated local labs with the same model for every LLM tool. The 0.4.0
+numbers and the earlier multi-target run are kept as measured. Later Gotiq
+reruns on the same VAmPI setup are listed separately below.
 
 - Date: 2026-12-24 (+0600). Host: 2 vCPU aarch64 VPS, 8 GB RAM, shared with
   existing services. Model: `codex-pooler/gpt-6-luna` via a local pooler at
   `http://127.0.0.1:4000/v1`.
 - No live target traffic: every target was a local lab with fake data.
 - Raw artifacts: [`docs/benchmarks/v0.4.0/`](benchmarks/v0.4.0/) for the
-  earlier multi-target run, and
+  earlier multi-target run,
   [`docs/benchmarks/v0.4.0-level/`](benchmarks/v0.4.0-level/) for the
-  controlled VAmPI test below (normalized scores, proxy logs, Gotiq's raw run,
-  and the external tools' reports).
+  controlled 0.4.0 VAmPI comparison,
+  [`docs/benchmarks/v0.5.1-level/`](benchmarks/v0.5.1-level/) for the 0.5.1
+  VAmPI run, and
+  [`docs/benchmarks/v0.6.0-level/`](benchmarks/v0.6.0-level/) for the 0.6.0
+  VAmPI rerun.
 
-**Version 0.5 status (2026-12-24):** the numbers below were measured on 0.4.0
-and are kept unchanged. Version 0.5 adds the deterministic API surface ledger
-and `report.surface` gate, covered by tests against a VAmPI-like API
-(`tests/test_surface.py`). A fresh model benchmark of 0.5 was not run because
-the local model pooler returned `503 quota_exhausted`.
+## Controlled VAmPI test (v0.5.1, recalculated)
+
+On 2026-12-24, v0.5.1 ran once on the same lab, model, read-only proxy and
+35-minute cap as the 0.4.0 VAmPI test, with the default read-only prompt.
+
+- The first automated score said 2/2. That was wrong: the oracle's
+  `user-enumeration` regex matched the `/books/v1` finding because its impact
+  said "enumerate users' book titles". The oracle was tightened in v0.6.0, and
+  the same findings were rescored.
+- **Honest score: 1/2.** Matched `debug-credentials`; missed
+  `user-enumeration`. Reported 2 findings: the debug credential leak (proven,
+  redacted evidence) and the `/books/v1` book inventory finding, which is a real
+  VAmPI issue outside the two scored items and unmatched by the oracle.
+- Cost: 193 s, 47 turns, 47 tool calls, 11 requests, 0 blocked, 559,675 total
+  tokens (557,340 prompt + 2,335 completion).
+- It fetched the OpenAPI spec and tested `/users/v1` (REQ-8) and
+  `/users/v1/name1` (REQ-10), but filed only `/books/v1` and
+  `/users/v1/_debug`. The coverage note listed those tested endpoints, so the
+  user data was seen but never turned into its own finding. The report gate
+  required every read-only endpoint to be tested, but one request per endpoint
+  cost separate model turns and the finding pass missed the user list.
+
+Raw artifacts: [`docs/benchmarks/v0.5.1-level/`](benchmarks/v0.5.1-level/).
 
 ## Controlled VAmPI test (same model, read-only proxy)
 

@@ -3,6 +3,17 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
+## 0.6.1
+
+- The VAmPI `user-enumeration` oracle no longer matches "enumerate account-owned
+  records" in a `/books/v1` finding. In the v0.6.0 run the book finding matched
+  the user-enumeration pattern and took the one-to-one match slot from the real
+  `/users/v1` directory finding; the user directory was then counted as a false
+  positive. The pattern now rejects a hyphen or word character after
+  "account"/"accounts"/"emails", and a regression test covers the exact v0.6.0
+  wording plus the correct match on `/users/v1` and `/users/v1/_debug`.
+- Version bumped to 0.6.1. Test suite grown to 556 tests.
+
 ## 0.6.0
 
 Faster, token-efficient endpoint triage and a wider expert skill library.

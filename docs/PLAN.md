@@ -1,6 +1,6 @@
 # Product plan
 
-Status: v0.6.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
+Status: v0.6.1 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan, Docker sandbox, optional browser,
 29 built-in skill packs, read-only subagents, one-command setup, an offline
 doctor check, run metrics, context compaction, resume, request pacing, a local
@@ -193,6 +193,17 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Honest limit:** the VAmPI gap is now covered deterministically by tests. A
   fresh 0.5 model benchmark was not run because the local model pooler returned
   `503 quota_exhausted`.
+
+## What v0.6.1 adds
+
+- **Oracle precision:** the VAmPI `user-enumeration` pattern rejects
+  "enumerate account-owned records" from a `/books/v1` finding so the one-to-one
+  match goes to the real `/users/v1` directory finding. Regression test covers
+  the v0.6.0 wording and the correct matches.
+- **Benchmark:** the v0.6.0 run and the fixed-oracle v0.6.1 rerun are recorded
+  in BENCHMARK.md with raw artifacts.
+- **Counts:** 29 MCP tools, 32 own-loop tools plus 3 subagent tools (15-tool
+  read-only belt), 27 gates, 29 skill packs, 556 tests.
 
 ## What v0.6.0 adds
 

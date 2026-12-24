@@ -137,7 +137,7 @@ a note instead of a guessed config file.
 - `tests/test_mcp_surface_http.py`: MCP HTTP tools (request, replay, history,
   diff, budget, scope, approvals, redaction) and MCP surface import/test tools.
 
-The suite has 555 tests. Tests must not reach the public internet. Use the
+The suite has 556 tests. Tests must not reach the public internet. Use the
 `http_server` and `model_server` fixtures and fake sandbox or browser backends;
 the suite needs neither Docker nor Playwright binaries. Real Docker and browser
 checks are manual smoke tests before a release.

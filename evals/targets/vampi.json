@@ -21,7 +21,7 @@
       "patterns": [
         "/users/v1(?!/_debug)",
         "user enumeration|username enumeration|user listing|account enumeration|user account enumeration",
-        "enumerat\\w* (user accounts?|accounts?|emails?)(?!['\u2019\\w])",
+        "enumerat\\w* (user accounts?|accounts?|emails?)(?!['\u2019\\w-])",
         "unauth\\w*.{0,30}(user (list|listing|records?|accounts?|directory)|usernames? and emails?)"
       ]
     }

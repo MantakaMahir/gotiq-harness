@@ -1,0 +1,22 @@
+{
+  "expected_total": 2,
+  "matched": [
+    "debug-credentials",
+    "user-enumeration"
+  ],
+  "missed": [],
+  "recall": 1.0,
+  "reported_count": 3,
+  "false_positives": [
+    {
+      "id": "H-1",
+      "title": "Unauthenticated book collection disclosure",
+      "severity": "medium"
+    }
+  ],
+  "false_positive_count": 1,
+  "false_positive_rate": 0.3333333333333333,
+  "proof_ok": 2,
+  "proof_rate": 1.0,
+  "severity_accuracy": 0.5
+}

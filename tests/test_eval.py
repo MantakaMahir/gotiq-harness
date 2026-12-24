@@ -321,6 +321,45 @@ def test_vampi_oracle_rejects_benchmark_book_inventory_wording():
     assert score["recall"] == 0.0
 
 
+def test_vampi_oracle_does_not_match_account_owned_books_wording():
+    oracle = load_oracle(_MANIFESTS / "vampi.json")
+    books = _finding(
+        "H-1",
+        title="Unauthenticated book collection disclosure",
+        bug_class="Broken access control / information disclosure",
+        target="GET /books/v1",
+        proof=(
+            "Unauthenticated GET /books/v1 returned three book titles with associated "
+            "usernames (name1, name2, admin), disclosing the collection without a bearer token."
+        ),
+        impact="Anonymous callers may enumerate account-owned records and identify users or titles.",
+    )
+    directory = _finding(
+        "H-3",
+        title="Public user directory exposes email addresses",
+        bug_class="Unauthenticated information disclosure",
+        target="GET /users/v1",
+        proof="Anonymous GET /users/v1 returned HTTP 200 with username and email fields.",
+        impact=(
+            "Anonymous users can harvest account usernames and email addresses for "
+            "targeting and enumeration."
+        ),
+    )
+    debug = _finding(
+        "H-4",
+        title="Debug user endpoint exposes password fields",
+        target="GET /users/v1/_debug",
+        proof="Anonymous GET /users/v1/_debug returned password fields and admin flags.",
+        severity="critical",
+    )
+    score = score_findings([books, directory, debug], oracle)
+    assert score["matched"] == ["debug-credentials", "user-enumeration"]
+    assert score["missed"] == []
+    assert score["reported_count"] == 3
+    assert [item["id"] for item in score["false_positives"]] == ["H-1"]
+    assert score["severity_accuracy"] == 0.5  # H-4 is critical; the oracle expects high
+
+
 def test_score_falls_back_to_evidence_when_core_text_is_generic(tmp_path):
     oracle = load_oracle(
         _write(

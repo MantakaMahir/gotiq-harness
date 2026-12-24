@@ -1,0 +1,16 @@
+{"ts":1798098200.283,"method":"GET","path":"/openapi.json","status":200,"blocked":false,"bytes":29537,"duration_ms":30.2}
+{"ts":1798098206.222,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":4.1}
+{"ts":1798098228.099,"method":"GET","path":"/robots.txt","status":404,"blocked":false,"bytes":205,"duration_ms":4.1}
+{"ts":1798098230.85,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":4.2}
+{"ts":1798098233.946,"method":"GET","path":"/openapi.json","status":200,"blocked":false,"bytes":29537,"duration_ms":26.7}
+{"ts":1798098239.571,"method":"GET","path":"/sitemap.xml","status":404,"blocked":false,"bytes":205,"duration_ms":3.7}
+{"ts":1798098246.641,"method":"GET","path":"/books/v1","status":200,"blocked":false,"bytes":230,"duration_ms":8.9}
+{"ts":1798098289.74,"method":"GET","path":"/books/v1/bookTitle71","status":401,"blocked":false,"bytes":119,"duration_ms":3.2}
+{"ts":1798098294.383,"method":"GET","path":"/books/v1/bookTitle77","status":401,"blocked":false,"bytes":119,"duration_ms":6.5}
+{"ts":1798098325.774,"method":"GET","path":"/","status":200,"blocked":false,"bytes":271,"duration_ms":4.0}
+{"ts":1798098325.806,"method":"GET","path":"/me","status":401,"blocked":false,"bytes":119,"duration_ms":3.3}
+{"ts":1798098325.845,"method":"GET","path":"/users/v1","status":200,"blocked":false,"bytes":236,"duration_ms":3.9}
+{"ts":1798098325.892,"method":"GET","path":"/users/v1/_debug","status":200,"blocked":false,"bytes":382,"duration_ms":5.2}
+{"ts":1798098325.93,"method":"GET","path":"/users/v1/1","status":404,"blocked":false,"bytes":48,"duration_ms":6.6}
+{"ts":1798098332.441,"method":"GET","path":"/users/v1","status":200,"blocked":false,"bytes":236,"duration_ms":3.8}
+{"ts":1798098350.884,"method":"GET","path":"/users/v1/_debug","status":200,"blocked":false,"bytes":382,"duration_ms":6.4}
