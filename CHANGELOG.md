@@ -29,7 +29,13 @@ own alpha track.
 - Reports list every approval and how it was given.
 - `gotiq mcp --lab-approvals` lets an agent record approvals in a local lab. They
   are marked as not verified by a person.
-
+- `js_routes` (MCP: `gotiq_js_routes`) reads a page's JavaScript and lists the API
+  paths, routes, other API hosts and source maps it names. It follows lazy chunks
+  from Next.js, webpack and Vite builds under the normal scope, budget and logging
+  rules. GET paths that clearly belong to the site join the surface ledger. MCP
+  now has 30 tools and the own loop has 33.
+- `evals/soak.py`: several processes share one case while some get killed, then
+  every confirmed write is checked.
 - `--open-egress` on `gotiq run` and `gotiq scan` gives the sandbox a normal
   network for recon that needs one.
 - Browser output lists what was blocked. `run.json` has a `network` summary with

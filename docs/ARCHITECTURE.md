@@ -29,12 +29,13 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `mcp`. |
-| `mcp_server.py` | MCP server with 29 tools for host agents. |
+| `mcp_server.py` | MCP server with 30 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, Docker, browser, host configs and git hygiene. Returns pass, warn or fail with fix hints. |
 | `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, bounded probe tools, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
+| `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
 | `probe.py` | Deterministic request mutation for query, form, JSON, path, cookie and header parameters; reflection-aware comparison; `verify_sqli` and `batch_probe`. |
 | `trafficdiff.py` | Compares two recorded exchanges and reports credential class, request match, body/status change and changed JSON fields. |
 | `oob.py` | Loopback-first out-of-band callback listener with per-URL tokens, header redaction and callback caps. |
@@ -482,6 +483,19 @@ A completed response for a matching path marks the endpoint tested; a failed
 connection does not. `gotiq_surface` shows the ledger and
 `gotiq_surface_skip` records a written reason for an endpoint that cannot be
 tested safely.
+
+`js_routes` (own loop) and `gotiq_js_routes` (MCP) read a page and up to 25 of
+its scripts. Each download goes through `_http_exchange` with a larger read
+limit (2 MB) and costs one budget request. `jsroutes.py` finds string and
+template literals that look like routes, joins paths built with `+` or
+`.concat()`, reads the method of the surrounding call when it is written there,
+and follows chunk names from Next.js manifests, webpack maps and `import()`.
+Query strings, user info and secret-looking paths are dropped. The merged result
+is capped at 100 API paths, 60 page routes and 15 hosts. Only GET paths from a
+`fetch()` or client call on the page's own origin join the ledger, at most 40 per
+call, because every ledger entry can block the report. When the code sets a base
+URL on another host, only `fetch()` paths join. Those hosts are reported and
+never contacted. The tool is not in the read-only subagent belt.
 
 `surface_sweep` (own loop) and `gotiq_surface_sweep` (MCP) probe untested
 read-only ledger endpoints in one call, capped at 25 per call. Each endpoint

@@ -29,6 +29,7 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 
 | Job | MCP tool | CLI |
 |---|---|---|
+| Create the first case | `gotiq_init` | `gotiq init --track engineer --mode guided` |
 | See stage, gate and blockers | `gotiq_status` | `gotiq status` |
 | Get the stage checklist and coaching | `gotiq_next` | `gotiq next` |
 | Read the full case (scope, rules, hypotheses) | `gotiq_case` | `gotiq case` |
@@ -51,6 +52,7 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 | Replay a recorded request | `gotiq_http_replay` | - |
 | List recorded traffic | `gotiq_http_history` | - |
 | Compare two recorded requests | `gotiq_http_diff` | - |
+| List routes and API paths in a site's JavaScript | `gotiq_js_routes` | - |
 | Show API endpoint coverage | `gotiq_surface` | `gotiq surface` |
 | Import endpoints from doc text you fetched | `gotiq_surface_import` | - |
 | Sweep untested read-only endpoints in one batch | `gotiq_surface_sweep` | - |
@@ -70,8 +72,8 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 3. **pick**: one to three hypotheses with target, bug class, why, impact, plan, risk.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
-   Every read-only API endpoint discovered from API docs, `robots.txt` or a
-   sitemap must be tested (one `http_request` each, or one `surface_sweep` /
+   Every read-only API endpoint discovered from API docs, `robots.txt`, a
+   sitemap or JavaScript must be tested (one `http_request` each, or one `surface_sweep` /
    `gotiq_surface_sweep` batch) or skipped with a written reason
    (`gotiq_surface` shows the list, `gotiq_surface_skip` skips one).
 6. **fix**: proposal and owner. Optional for bounty.
@@ -204,6 +206,8 @@ The own loop uses the same tools and gates plus:
   that return leads with their request IDs
 - `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` for a local callback
   listener used by blind SSRF, XSS, XXE and command-injection probes
+- `js_routes` to list the API paths, routes and API hosts named in a page's
+  JavaScript. The result is untrusted hints. It never contacts other hosts.
 - `gotiq_surface`, `gotiq_surface_skip` and `surface_sweep` for the discovered
   read-only endpoint ledger. `surface_sweep` probes every untested read-only
   endpoint in one compact logged batch and reports status, size, content type,
@@ -218,7 +222,8 @@ The own loop uses the same tools and gates plus:
 
 Host agents connected over MCP should send target HTTP through
 `gotiq_http_request` or `gotiq_http_replay` so scope, budget, approval, logging
-and surface tracking apply, and use `gotiq_surface_sweep` to probe the untested
+and surface tracking apply. On a single-page app call `gotiq_js_routes` early.
+Use `gotiq_surface_sweep` to probe the untested
 read-only surface in one compact logged batch. Host agents can read any skill
 pack with `gotiq skills show NAME`. If you must use your own HTTP tool, pass fetched API
 docs, `robots.txt` or sitemap text to `gotiq_surface_import` and mark each

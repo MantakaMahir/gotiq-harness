@@ -202,6 +202,9 @@ Paths whose segment looks state-changing (for example `createdb`, `logout`,
 - `gotiq_surface_skip(endpoint_id, reason)` records an honest reason for an
   endpoint that cannot be tested safely. The own loop, CLI, and MCP all expose
   it; `gotiq_surface_skip` is not in the read-only subagent belt.
+- `js_routes` (own loop) and MCP `gotiq_js_routes` read a page's scripts and add
+  the GET paths the code clearly sends to the site. Other paths, page routes and
+  API hosts are listed as hints and are not tracked.
 - `surface_sweep` (own loop) and MCP `gotiq_surface_sweep` probe untested
   read-only endpoints in one logged batch of up to 25 calls. Each endpoint runs
   through the same scope, deny, budget, approval, pacing and logging checks as

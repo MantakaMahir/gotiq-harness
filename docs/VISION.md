@@ -38,7 +38,7 @@ These exist now and are tested. This is the whole list.
   for model-led prompt chaining, and `hybrid` (default) for both. `gotiq run`
   accepts the same `--approach`.
 - MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
-  through 29 MCP tools, including scope-checked HTTP tools, compact surface
+  through 30 MCP tools, including scope-checked HTTP tools, compact surface
   sweep and surface import/test tools for host agents.
 - Read-only subagents for parallel reading on a 15-tool belt. Disable with
   `--no-agents`.
@@ -59,7 +59,8 @@ These exist now and are tested. This is the whole list.
 - Evaluation harness (`evals/`, `gotiq.eval`) and the benchmark report in
   `docs/BENCHMARK.md` with the 0.4.0 comparison, later 0.6.x reruns and raw
   artifacts.
-- API surface coverage ledger from OpenAPI/Swagger, `robots.txt` and sitemaps,
+- API surface coverage ledger from OpenAPI/Swagger, `robots.txt`, sitemaps and
+  JavaScript bundles (`js_routes` / `gotiq_js_routes`),
   with a `report.surface` gate that blocks the report until every discovered
   read-only endpoint is tested or skipped with a reason.
 - Deterministic probe tools (`verify_sqli`, `batch_probe`), recorded traffic

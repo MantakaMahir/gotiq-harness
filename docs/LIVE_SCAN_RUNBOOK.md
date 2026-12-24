@@ -166,8 +166,8 @@ uv run gotiq surface --path $eng
   cookies or personal data. Only the case owner marks evidence redacted. Share
   the reviewed report only, not the raw `.gotiq` folder.
 - **Surface coverage.** `gotiq surface` and `coverage.json` list the read-only
-  API endpoints found in API docs, `robots.txt` and sitemaps. Untested endpoints
-  block the report gate. The scan sweeps them with `surface_sweep` (or
+  API endpoints found in API docs, `robots.txt`, sitemaps and the site's
+  JavaScript. Untested endpoints block the report gate. The scan sweeps them with `surface_sweep` (or
   `gotiq_surface_sweep` over MCP); replay a request id for any endpoint whose
   line shows sensitive field names, and confirm each finding has its own
   hypothesis and proof. Read every skip reason and confirm it is honest; a
