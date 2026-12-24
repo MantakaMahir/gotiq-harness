@@ -377,6 +377,31 @@ def prove_open_leads(case: dict[str, Any]) -> CheckResult:
 # ---- report --------------------------------------------------------------
 
 
+def report_severity(case: dict[str, Any]) -> CheckResult:
+    """High and critical ratings need a stated reason. A warning, never a blocker."""
+    report = _dict(case.get("report"))
+    reported = _text(report.get("hypothesis_id"))
+    problems: list[str] = []
+    for hyp in _hypotheses(case):
+        if _text(hyp.get("status")) != "proven":
+            continue
+        hid = str(hyp.get("id") or "")
+        own = _text(hyp.get("severity")).lower()
+        final = own
+        if hid == reported and _text(report.get("severity")):
+            final = _text(report.get("severity")).lower()
+            if own and own != final:
+                problems.append(f"{hid} is rated {own} but the report says {final}")
+        if final in ("critical", "high") and not _has_text(hyp.get("severity_reason")):
+            problems.append(
+                f"{hid} is rated {final} without a reason. Prove it again with severity_reason: "
+                "what was proven, and why it is not one level lower"
+            )
+    if problems:
+        return CheckResult("report.severity", False, "; ".join(problems) + ".", level="warn")
+    return CheckResult("report.severity", True, "High and critical ratings have a reason.")
+
+
 def report_fields(case: dict[str, Any]) -> CheckResult:
     report = _dict(case.get("report"))
     problems: list[str] = []
@@ -715,6 +740,7 @@ CHECKERS: dict[str, Callable[[dict[str, Any]], CheckResult]] = {
     "report.evidence": report_evidence,
     "report.private": report_private,
     "report.surface": report_surface,
+    "report.severity": report_severity,
     "fix.proposal": fix_proposal,
     "fix.approval": fix_approval,
     "retest.fields": retest_fields,

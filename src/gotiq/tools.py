@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 from gotiq import __version__, jsroutes
 from gotiq.errors import HarnessError
-from gotiq.gates import is_approved, scope_authorization, scope_rules
+from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
 from gotiq.probe import (
     PLACES,
@@ -1918,7 +1918,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "gotiq_prove",
             "Mark a hypothesis proven with a one-sentence proof and linked evidence ids that "
             "already exist. Optionally add steps, fix and verification so this finding is "
-            "triage-ready on its own, the same way the primary report is.",
+            "triage-ready on its own, the same way the primary report is. Set severity from what "
+            "was proven. For high or critical, severity_reason says why it is not one level lower.",
             _object_schema(
                 {
                     "hypothesis_id": {"type": "string"},
@@ -1927,6 +1928,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "steps": {"type": "array", "items": {"type": "string"}},
                     "fix": {"type": "string"},
                     "verification": {"type": "string"},
+                    "severity": {"type": "string", "enum": list(SEVERITIES)},
+                    "severity_reason": {"type": "string"},
                 },
                 ["hypothesis_id", "proof", "evidence_ids"],
             ),

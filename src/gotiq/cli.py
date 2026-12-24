@@ -13,6 +13,7 @@ from pathlib import Path
 from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
+from gotiq.gates import SEVERITIES
 from gotiq.install import HOSTS, install
 from gotiq.loop import SANDBOX_EGRESS_NOTE, run_loop
 from gotiq.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
@@ -171,6 +172,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--fix", default="", help="concise fix for this finding (optional)")
     p.add_argument("--verification", default="", help="how to verify the fix (optional)")
+    p.add_argument("--severity", default="", choices=["", *SEVERITIES], help="rating of the proof")
+    p.add_argument(
+        "--severity-reason", default="", help="why it is not one level lower (high and critical)"
+    )
 
     p = sub.add_parser("resolve", help="resolve a lead without proof")
     _add_path(p)
@@ -514,6 +519,8 @@ def _cmd_prove(args: argparse.Namespace) -> int:
             steps=args.steps,
             fix=args.fix,
             verification=args.verification,
+            severity=args.severity,
+            severity_reason=args.severity_reason,
         )
     )
     return EXIT_OK

@@ -327,6 +327,8 @@ def render_report(case: dict[str, Any]) -> str:
         ]
         for item in others:
             lines.append(f"### {item['id']}: {item['title']} ({item['severity']})")
+            if item["severity_reason"]:
+                lines.append(f"- Severity reason: {item['severity_reason']}")
             if item["bug_class"]:
                 lines.append(f"- Bug class: {item['bug_class']}")
             if item["target"]:
@@ -436,6 +438,7 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                 "id": hid,
                 "title": _text(hyp.get("title")),
                 "severity": severity,
+                "severity_reason": _text(hyp.get("severity_reason")),
                 "status": "proven",
                 "reported": is_reported,
                 "bug_class": _text(hyp.get("bug_class")),

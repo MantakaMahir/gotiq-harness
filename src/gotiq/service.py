@@ -402,10 +402,15 @@ class Harness:
         steps: list[str] | str | None = None,
         fix: str = "",
         verification: str = "",
+        severity: str = "",
+        severity_reason: str = "",
     ) -> str:
         case = self._editable_case()
         hyp = self._find_hypothesis(case, hypothesis_id)
         proof_text = self._require_text(proof, "proof")
+        severity_text = severity.strip().lower() if isinstance(severity, str) else ""
+        if severity_text and severity_text not in SEVERITIES:
+            raise HarnessError(f"severity must be one of: {', '.join(SEVERITIES)}")
         if isinstance(evidence_ids, str):
             ids = [
                 part.strip() for part in evidence_ids.replace(" ", ",").split(",") if part.strip()
@@ -444,6 +449,12 @@ class Harness:
         verification_text = verification.strip() if isinstance(verification, str) else ""
         if verification_text:
             hyp["verification"] = verification_text
+        if severity_text and severity_text != hyp.get("severity"):
+            hyp["severity"] = severity_text
+            hyp.pop("severity_reason", None)  # It argued for the old rating.
+        reason_text = severity_reason.strip() if isinstance(severity_reason, str) else ""
+        if reason_text:
+            hyp["severity_reason"] = reason_text
         self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
         return self._edit_result(case, f"Marked {hyp['id']} as proven.")
 

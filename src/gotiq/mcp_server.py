@@ -194,10 +194,13 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         steps: list[str] | None = None,
         fix: str = "",
         verification: str = "",
+        severity: Literal["", "critical", "high", "medium", "low", "info"] = "",
+        severity_reason: str = "",
     ) -> str:
         """Mark a hypothesis proven with a one-sentence proof and linked evidence ids that
         already exist. Optionally add steps, fix and verification so this finding is
-        triage-ready on its own, the same way the primary report is."""
+        triage-ready on its own, the same way the primary report is. Set severity from what was
+        proven. For high or critical, severity_reason says why it is not one level lower."""
         return run(
             lambda: harness.prove_hypothesis(
                 hypothesis_id,
@@ -206,6 +209,8 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
                 steps=steps,
                 fix=fix,
                 verification=verification,
+                severity=severity,
+                severity_reason=severity_reason,
             )
         )
 
