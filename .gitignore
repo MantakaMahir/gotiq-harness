@@ -10,6 +10,9 @@ build/
 # Local harness state inside a scanned project. Do not commit customer findings.
 .gotiq/
 
+# Evaluation run output (raw runs and summaries).
+evals/results/
+
 # Local model credentials
 .env
 .env.*

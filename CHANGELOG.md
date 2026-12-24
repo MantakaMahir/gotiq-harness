@@ -29,10 +29,16 @@ Depth and release hygiene.
 - Scan guidance for read-only SSRF leads: test a URL, fetch, proxy, webhook,
   callback or link parameter against one in-scope or loopback target with GET, never
   send traffic to an out-of-scope host or use write verbs, and note a skipped lead.
+- Evaluation harness (`evals/`, `gotiq.eval`): score `gotiq scan` findings against
+  curated read-only oracles for the local range, a new stdlib SPA lab, VAmPI and Juice
+  Shop. `evals/run_eval.py` starts the local labs, runs scans, scores recall,
+  false-positive rate and proof rate, and writes `summary.json` and `summary.md`;
+  `evals/labs/public_labs.sh` runs the Docker labs on loopback. See docs/EVALUATION.md.
 
 ### Changed
 
 - Version bumped to 0.4.0. Added this changelog.
+- Test suite grown to 324 tests, including the evaluation scoring tests.
 
 ## 0.3.4
 
