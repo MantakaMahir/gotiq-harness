@@ -1,6 +1,6 @@
 [project]
 name = "gotiq"
-version = "0.7.0"
+version = "0.8.0"
 description = "Autonomous, gated security testing for any AI agent: sandboxed recon and exploitation with proof, reports and verified fixes."
 readme = "README.md"
 license = "Apache-2.0"

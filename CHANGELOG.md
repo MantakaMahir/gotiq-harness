@@ -3,7 +3,7 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
-## Unreleased
+## 0.8.0 (not released yet)
 
 ### Security
 
@@ -46,6 +46,9 @@ own alpha track.
 - `evals/summarize.py` rebuilds the published benchmark table from the raw runs, with
   standard deviations and severity errors. The test suite rejects a table that does
   not match.
+- A release workflow builds the packages twice and compares them, writes
+  `SHA256SUMS` and a CycloneDX SBOM, and signs GitHub attestations. A version tag
+  opens a draft release. `docs/RELEASING.md` explains how to verify a download.
 - `--open-egress` on `gotiq run` and `gotiq scan` gives the sandbox a normal
   network for recon that needs one.
 - Browser output lists what was blocked. `run.json` has a `network` summary with
