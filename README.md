@@ -127,6 +127,7 @@ A scan is a fresh bounty/pro case with its scope, budget and rules filled from t
 - Read-only tests are the default. `--allow-active` records an `active-tests` grant. `--allow-write` records `write-tests` and `http-write` grants. Only the authorising person can make that call.
 - `--deny` adds out-of-scope entries. `--rules` adds rules of engagement. `--allow` adds in-scope entries. `--instruction` adds operator guidance. `--name` sets the case title.
 - The workspace mounts read-only in the sandbox by default. `--workspace-write` makes it writable. `--no-sandbox` skips Docker and its terminal/Python tools. `--no-agents` disables subagents.
+- `--header-env HEADER=ENV_VAR` (repeatable) attaches an auth header to in-scope requests, reading its value from an environment variable at scan start. The value never lands in the case file, logs or output, and a denied or out-of-scope request never receives it. The agent is told only the header name, never its value. Set the env var just before the scan; do not put the token on the command line.
 - Exit codes: `0` clean or below `--fail-on`, `1` error, `2` proven finding at or above `--fail-on`. The default threshold is `info`; pass `--fail-on none` to always exit 0.
 - Every scan writes `.gotiq/runs/<run-id>/artifacts/report.md`, `findings.json` and `findings.sarif` next to the run transcript.
 

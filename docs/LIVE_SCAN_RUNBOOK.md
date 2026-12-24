@@ -43,8 +43,20 @@ uv run gotiq run --help
 A `doctor` warning about Docker or the browser does not block a `--no-sandbox`
 scan. Fix only the failures it reports.
 
-`--header-env` is not in v0.3. Do not use it. Authenticated scans are future
-work.
+For an authenticated scan, pass target auth headers from environment variables
+with `--header-env HEADER=ENV_VAR` (repeatable). Resolve the value into the
+environment just before the scan, for example:
+
+```
+export GOTIQ_AUTH="Bearer <token>"
+uv run gotiq scan --target https://staging.example.test \
+  --authorized-by "Your Name" --header-env "Authorization=GOTIQ_AUTH"
+```
+
+The header is attached only to in-scope requests; a denied or out-of-scope
+request never receives it. The value never lands in the case file, scope, rules,
+plan, events, traffic log, or stdout/stderr, and the agent is told only the
+header name, never its value. Do not put the token on the command line itself.
 
 ## 3. Authorization and scope
 

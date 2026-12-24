@@ -142,7 +142,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   outbound call. An end-to-end test scans it from an authorised scope, proves a
   finding and checks the result.
 - **Docs refresh:** README, this plan and `AGENTS.md` brought up to v0.3.
-- 304 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
+- 313 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
 
 ## What Gotiq is not
 
@@ -164,20 +164,21 @@ Most of the 0.3 roadmap has shipped: context compaction, resume, the local
 range, the end-to-end scan test and the doctor git-ignore check. Still open:
 
 - Record real scan evidence from the local range in the repo.
-- `--header-env`: pass target auth headers from environment variables so a token
-  never lands in the case file. Not shipped; a future item.
-- The 0.4 work below.
+- The remaining 0.4 work below.
 
 ### 0.4 Extensible tools and evaluation
 
+- `--header-env`: pass target auth headers from environment variables so a token
+  never lands in the case file, logs or output. **Shipped in 0.4.**
+- Evaluation harness: local lab plus public vulnerable apps or CTF-style
+  targets, scoring proof rate, false-report rate, retest correctness and time to
+  close. Publish the task set, model settings and raw runs. **Remaining 0.4 work
+  (next task).**
 - Plugin API for host-provided tools with the same scope, approval and logging
   rules as `http_request`.
 - Stream and step-limit control for subagents, plus optional child write access
   granted by the root agent only inside a recorded approval.
 - Request/response diffing and search in the captured traffic log.
-- Evaluation harness: local lab plus public vulnerable apps or CTF-style
-  targets, scoring proof rate, false-report rate, retest correctness and time to
-  close. Publish the task set, model settings and raw runs.
 - Independent model reviews of the harness design and code before a 1.0 tag.
 
 ### Research questions
