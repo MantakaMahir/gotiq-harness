@@ -3,10 +3,11 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
-## 0.7.0
+## 0.7.0 (alpha)
 
 Selectable testing approaches and the complete skill library from the agent
-methodology review.
+methodology review. Marked as an alpha pre-release on GitHub. Remaining
+production-readiness work is tracked in GitHub issue #8.
 
 ### Added
 
