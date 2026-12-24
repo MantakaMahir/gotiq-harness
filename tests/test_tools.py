@@ -827,5 +827,6 @@ def test_pacing_runs_outside_the_store_edit_lock(tmp_path, http_server, monkeypa
 
     out = _http_request(h, url="/api/orders?id=1", pacer=OrderPacer())
     assert out.startswith("HTTP 200")
-    # The second lock records API surface coverage after the response.
-    assert order == ["lock_enter", "lock_exit", "wait", "lock_enter", "lock_exit"]
+    # After the response one lock covers the traffic log and one the API surface.
+    locked = ["lock_enter", "lock_exit"]
+    assert order == [*locked, "wait", *locked, *locked]

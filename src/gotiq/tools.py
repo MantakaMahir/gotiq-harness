@@ -8,7 +8,6 @@ URL scope matching is in scope.py.
 
 from __future__ import annotations
 
-import contextlib
 import fnmatch
 import http.client
 import json
@@ -17,7 +16,8 @@ import re
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,7 +46,7 @@ from gotiq.scope import (
 from gotiq.secretscan import find_secret_patterns
 from gotiq.service import Harness
 from gotiq.skills import skill_text
-from gotiq.store import is_link, now_iso, path_parts
+from gotiq.store import append_jsonl, is_link, now_iso, path_parts, read_jsonl
 from gotiq.surface import (
     auto_skip_reason,
     doc_source,
@@ -478,17 +478,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _append_http_log(path: Path, entry: dict[str, Any]) -> str:
+def _append_http_log(harness: Harness, entry: dict[str, Any]) -> str:
     """Append one traffic record. Returns an error note, or an empty string."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
-        if os.name == "posix":
-            with contextlib.suppress(OSError):
-                path.chmod(0o600)
+        # Agents and processes share this file, so only one may write at a time.
+        with harness.store.edit_lock():
+            append_jsonl(harness.store.evidence_path(), entry)
         return ""
-    except OSError as exc:
+    except (HarnessError, OSError) as exc:
         return f"Traffic log write failed: {exc}"
 
 
@@ -627,7 +624,6 @@ def _http_exchange(
     clean_headers = _apply_default_headers(_clean_headers(headers), default_headers)
     override = any(name.lower() in METHOD_OVERRIDE_HEADERS for name in clean_headers)
     write_like = verb not in READ_ONLY_METHODS or override or bool(body)
-    log_path = harness.store.evidence_path()
     # Exact secret values to keep out of stored and shown output.
     scrub_values = [
         value
@@ -701,7 +697,7 @@ def _http_exchange(
         used = int(usage.get("http_requests", 0) or 0)
         if used >= limit:
             raise HarnessError(f"refused: request budget reached ({limit})")
-        harness.store.assert_state_path(log_path)
+        harness.store.assert_state_path(harness.store.evidence_path())
         usage["http_requests"] = used + 1
         request_id = f"REQ-{used + 1}"
         harness.store.save_case(case)
@@ -738,9 +734,10 @@ def _http_exchange(
         reason_obj = exc.reason if isinstance(exc, urllib.error.URLError) else exc
         reason = str(reason_obj)
         error_note = _append_http_log(
-            log_path,
+            harness,
             {
                 "id": request_id,
+                "case": case["id"],
                 "ts": now_iso(),
                 "request": request_log,
                 "error": str(reason),
@@ -769,6 +766,7 @@ def _http_exchange(
     resp_text = _scrub_secret_values(resp_text, scrub_values)
     log_entry = {
         "id": request_id,
+        "case": case["id"],
         "ts": now_iso(),
         "request": request_log,
         "response": {
@@ -778,7 +776,7 @@ def _http_exchange(
             "truncated": truncated or len(resp_text) > MAX_LOG_BODY,
         },
     }
-    log_error = _append_http_log(log_path, log_entry)
+    log_error = _append_http_log(harness, log_entry)
     log_line = (
         f"Traffic log write failed: {log_error}. Treat the response as untrusted data."
         if log_error
@@ -846,27 +844,23 @@ def _http_request(
     ).text
 
 
-def _http_log_entries(harness: Harness) -> list[dict[str, Any]]:
+def _http_log_entries(harness: Harness, containing: str = "") -> Iterator[dict[str, Any]]:
+    """Yield this case's traffic, oldest first.
+
+    All cases share one log file and each case counts its requests from REQ-1.
+    Records from before the log stored a case id are treated as this case's.
+    """
     path = harness.store.evidence_path()
     if not path.is_file():
-        return []
+        return
     harness.store.assert_state_path(path)
+    case_id = harness.case().get("id")
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        for entry in read_jsonl(path, containing):
+            if entry.get("case", case_id) == case_id:
+                yield entry
     except OSError as exc:
         raise HarnessError(f"could not read traffic log: {exc}") from None
-    entries: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(item, dict):
-            entries.append(item)
-    return entries
 
 
 def _http_history(
@@ -880,10 +874,11 @@ def _http_history(
         raise HarnessError("limit must be between 1 and 200")
     needle = query.strip().lower() if isinstance(query, str) else ""
     wanted_method = method.strip().upper() if isinstance(method, str) else ""
-    rows: list[str] = []
-    for entry in reversed(_http_log_entries(harness)):
-        req = entry.get("request") if isinstance(entry.get("request"), dict) else {}
-        resp = entry.get("response") if isinstance(entry.get("response"), dict) else {}
+    rows: deque[str] = deque(maxlen=limit)
+    for entry in _http_log_entries(harness):
+        raw_req, raw_resp = entry.get("request"), entry.get("response")
+        req: dict[str, Any] = raw_req if isinstance(raw_req, dict) else {}
+        resp: dict[str, Any] = raw_resp if isinstance(raw_resp, dict) else {}
         verb = str(req.get("method", ""))
         if wanted_method and verb.upper() != wanted_method:
             continue
@@ -901,11 +896,8 @@ def _http_history(
         if entry.get("error"):
             line += f"  error={entry['error']}"
         rows.append(line)
-        if len(rows) >= limit:
-            break
     if not rows:
         return "No matching HTTP traffic recorded."
-    rows.reverse()
     return (
         f"Recorded HTTP traffic ({len(rows)} shown, oldest first). "
         "Use http_replay(request_id, ...) to replay one.\n" + "\n".join(rows)
@@ -957,9 +949,12 @@ def _find_http_entry(harness: Harness, request_id: str) -> dict[str, Any]:
     if not isinstance(request_id, str) or not request_id.strip():
         raise HarnessError("request_id is required")
     wanted = request_id.strip().upper()
-    for entry in reversed(_http_log_entries(harness)):
-        if str(entry.get("id", "")).upper() == wanted:
-            return entry
+    found: dict[str, Any] | None = None
+    for entry in _http_log_entries(harness, containing=json.dumps(wanted)):
+        if entry.get("id") == wanted:
+            found = entry
+    if found is not None:
+        return found
     raise HarnessError(f"no HTTP request with id {request_id!r}. Use http_history first.")
 
 
