@@ -272,6 +272,19 @@ def plan_task(plan: ScanPlan) -> str:
         "its own severity, proof and evidence, so prove them all before you write the report."
     )
     lines.append(
+        "For access-control leads, probe the identity itself, not just its absence. When an "
+        "endpoint trusts a caller-controlled identity, id, role or header (for example a "
+        "documented X-User identity or an X-Admin or role flag), send read-only requests with "
+        "at least two distinct plausible values: the documented valid or benign value, another "
+        "user's identity, and the privileged or truthy value the docs advertise when there is "
+        "one. A 401 or 403 from an absent or invalid credential does not rule out the lead: it "
+        "does not show whether a client-supplied header is trusted or whether another user's id "
+        "is readable. Supplying documented header or parameter values with GET is still "
+        "read-only and allowed when authorisation covers access-control testing. Never send "
+        "write verbs or change state, and stay in scope. Resolve an access-control lead as weak "
+        "only after these read-only variations genuinely fail."
+    )
+    lines.append(
         "Work through the Gotiq stages: map the system, pick leads, prove them with real "
         "evidence, then write and record the report. Resolve leads that do not hold up "
         "honestly and record coverage limits. Do not stop before the report is recorded "
