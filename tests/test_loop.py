@@ -744,6 +744,8 @@ def test_loop_sandbox_off_note_and_run_metadata(tmp_path):
     assert summary["budget"]["max_turns"] == 4
     assert summary["budget"]["max_requests"] == 7
     assert summary["approach"] == "hybrid"
+    assert summary["network"]["sandbox"]["egress"] == "scoped"
+    assert summary["network"]["browser"]["blocked"] == []
 
     # The loop records its final turn count on the case so the outcome report
     # can show effort even when the case is exported later without a run.

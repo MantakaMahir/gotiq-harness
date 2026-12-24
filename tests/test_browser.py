@@ -3,12 +3,38 @@
 from __future__ import annotations
 
 import sys
+import threading
+import time
 from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from gotiq import browser as browser_module
 from gotiq.browser import BROWSER_INSTALL_HINT, BrowserManager, BrowserSession
 from gotiq.errors import HarnessError
+
+
+class Policy:
+    """Scope by URL prefix, with writes off unless a test approves them."""
+
+    def __init__(self, *prefixes, writes=False):
+        self.prefixes = prefixes
+        self.writes = writes
+
+    def endpoints(self):
+        return []
+
+    def allows_endpoint(self, host, port):
+        return False
+
+    def allows_url(self, url):
+        return url.startswith(self.prefixes) if self.prefixes else False
+
+    def allows_method(self, method):
+        return self.writes or method in ("GET", "HEAD", "OPTIONS")
+
+
+IN_SCOPE = Policy("http://in.test/")
 
 
 class FakeLocator:
@@ -47,6 +73,7 @@ class FakePage:
     def __init__(self):
         self.calls = []
         self._url = "about:blank"
+        self.threads = set()
         self.keyboard = FakeKeyboard(self)
         self.mouse = FakeMouse(self)
 
@@ -59,6 +86,7 @@ class FakePage:
 
     def goto(self, url, timeout=None, wait_until=None):
         self._url = url
+        self.threads.add(threading.current_thread().name)
         self.calls.append(("goto", url, timeout, wait_until))
 
     def title(self):
@@ -96,15 +124,36 @@ class FakePage:
         self.calls.append(("reload", timeout))
 
 
+class FakeDevTools:
+    def __init__(self):
+        self.handlers = {}
+        self.sent = []
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+    def send(self, method, params=None):
+        self.sent.append((method, params))
+
+
 class FakeContext:
     def __init__(self, state):
         self.state = state
         self.route_calls = []
+        self.socket_calls = []
+        self.devtools = FakeDevTools()
         self.page = FakePage()
         self.closed = False
 
     def route(self, pattern, handler):
         self.route_calls.append((pattern, handler))
+
+    def route_web_socket(self, pattern, handler):
+        self.socket_calls.append((pattern, handler))
+
+    def new_cdp_session(self, page):
+        assert page is self.page
+        return self.devtools
 
     def new_page(self):
         return self.page
@@ -176,12 +225,12 @@ def _install_fake_playwright(monkeypatch):
 
 def test_browser_missing_playwright_and_out_of_scope_goto(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
-    session = BrowserSession(tmp_path, lambda url: True)
+    session = BrowserSession(tmp_path, IN_SCOPE)
     with pytest.raises(HarnessError, match="Browser tool needs Playwright"):
         session.act("snapshot")
     assert BROWSER_INSTALL_HINT in str(BROWSER_INSTALL_HINT)
 
-    outside = BrowserSession(tmp_path, lambda url: False)
+    outside = BrowserSession(tmp_path, Policy())
     with pytest.raises(HarnessError, match="outside recorded scope"):
         outside.act("goto", url="http://evil.test/")
     with pytest.raises(HarnessError, match="http\\(s\\) url"):
@@ -192,49 +241,157 @@ def test_browser_missing_playwright_and_out_of_scope_goto(tmp_path, monkeypatch)
         outside.act("snapshot", timeout=5)
 
 
+OUR_PAGE = object()
+
+
+class Route:
+    def __init__(self, url, method="GET", navigation=False, page=None):
+        frame = SimpleNamespace(page=page) if page is not None else None
+        self.request = SimpleNamespace(
+            url=url, method=method, frame=frame, is_navigation_request=lambda: navigation
+        )
+        self.result = None
+
+    def continue_(self):
+        self.result = "continue"
+
+    def abort(self, reason=None):
+        self.result = ("abort", reason)
+
+
+BLOCKED = ("abort", "blockedbyclient")
+
+
+def _routed(session, *args, **kwargs):
+    route = Route(*args, **kwargs)
+    session._route(route)
+    return route.result
+
+
 def test_browser_route_blocks_non_scope_and_allows_scope(tmp_path):
-    allowed = {"http://in.test/app"}
-    session = BrowserSession(tmp_path, lambda url: url in allowed)
+    session = BrowserSession(tmp_path, IN_SCOPE)
+    assert _routed(session, "http://in.test/app") == "continue"
+    assert _routed(session, "about:blank") == "continue"
+    assert _routed(session, "data:text/html,hi") == "continue"
+    assert session.blocked == []
+    assert _routed(session, "http://evil.test/steal") == BLOCKED
+    assert session.blocked == ["GET http://evil.test/steal (outside recorded scope or denied)"]
 
-    class Route:
-        def __init__(self, url):
-            self.request = SimpleNamespace(url=url)
-            self.result = None
+    class Broken(Policy):
+        def allows_url(self, url):
+            raise RuntimeError("scope unavailable")
 
-        def continue_(self):
-            self.result = "continue"
+    assert _routed(BrowserSession(tmp_path, Broken()), "http://in.test/app") == BLOCKED
 
-        def abort(self, reason=None):
-            self.result = ("abort", reason)
 
-    inside = Route("http://in.test/app")
-    session._route(inside)
-    assert inside.result == "continue"
+def test_browser_writes_need_the_http_write_approval(tmp_path):
+    policy = Policy("http://in.test/")
+    session = BrowserSession(tmp_path, policy)
+    assert _routed(session, "http://in.test/orders", method="DELETE") == BLOCKED
+    assert "DELETE http://in.test/orders (needs a recorded http-write approval)" in session.blocked
+    policy.writes = True
+    assert _routed(session, "http://in.test/orders", method="DELETE") == "continue"
+    assert _routed(session, "http://evil.test/", method="POST") == BLOCKED
 
-    outside = Route("http://evil.test/steal")
-    session._route(outside)
-    assert outside.result == ("abort", "blockedbyclient")
 
-    about = Route("about:blank")
-    session._route(about)
-    assert about.result == "continue"
+def test_browser_popups_are_reported_instead_of_opened(tmp_path):
+    session = BrowserSession(tmp_path, IN_SCOPE)
+    session._page = OUR_PAGE
+    url = "http://in.test/popup"
+    assert _routed(session, url, navigation=True, page=OUR_PAGE) == "continue"
+    assert _routed(session, url, navigation=True, page=object()) == BLOCKED
+    # Playwright cannot name the frame of a brand new popup.
+    assert _routed(session, url, navigation=True) == BLOCKED
+    assert session.blocked == [f"popup {url} (open it with goto instead)"]
 
-    data = Route("data:text/html,hi")
-    session._route(data)
-    assert data.result == "continue"
 
-    def boom(url):
-        raise RuntimeError("scope unavailable")
+def test_browser_web_sockets_follow_scope(tmp_path):
+    session = BrowserSession(tmp_path, Policy("http://in.test/live", "https://in.test/live"))
 
-    failing = BrowserSession(tmp_path, boom)
-    blocked = Route("http://in.test/app")
-    failing._route(blocked)
-    assert blocked.result == ("abort", "blockedbyclient")
+    def opened(url):
+        calls = []
+        session._web_socket(
+            SimpleNamespace(
+                url=url,
+                connect_to_server=lambda: calls.append("connect"),
+                close=lambda **kwargs: calls.append(kwargs["code"]),
+            )
+        )
+        return calls
+
+    assert opened("ws://in.test/live") == ["connect"]
+    assert opened("wss://in.test/live") == ["connect"]
+    assert opened("wss://in.test/admin") == [1008]
+    assert opened("ws://evil.test/live") == [1008]
+
+
+def test_browser_checks_every_redirect_hop(tmp_path, monkeypatch):
+    state = _install_fake_playwright(monkeypatch)
+    session = BrowserSession(tmp_path, IN_SCOPE)
+    session.act("snapshot")
+    devtools = state["context"].devtools
+
+    def hop(url, method="GET"):
+        event = {"requestId": "r1", "request": {"url": url, "method": method}}
+        devtools.handlers["Fetch.requestPaused"](event)
+        return devtools.sent[-1]
+
+    assert hop("http://in.test/next") == ("Fetch.continueRequest", {"requestId": "r1"})
+    refused = ("Fetch.failRequest", {"requestId": "r1", "errorReason": "BlockedByClient"})
+    assert hop("http://evil.test/") == refused
+    assert hop("http://in.test/transfer", "POST") == refused
+
+    out = session.act("snapshot")
+    assert "Blocked by Gotiq, not sent:\n- GET http://evil.test/ (outside" in out
+    # Each refusal is reported once.
+    assert "Blocked by Gotiq" not in session.act("snapshot")
+    for i in range(30):
+        hop(f"http://evil.test/{i}")
+    assert "- and 20 more" in session.act("snapshot")
+    session.close()
+
+
+def test_browser_is_shared_safely_between_agent_threads(tmp_path, monkeypatch):
+    state = _install_fake_playwright(monkeypatch)
+    session = BrowserSession(tmp_path, IN_SCOPE)
+    threads = [
+        threading.Thread(target=session.act, args=("goto",), kwargs={"url": f"http://in.test/{i}"})
+        for i in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    page = state["context"].page
+    assert len(page.calls) == 8
+    # Playwright raises when a second thread touches its objects.
+    assert page.threads == {"gotiq-browser"}
+    session.close()
+
+
+def test_a_hung_page_does_not_hang_the_run(tmp_path, monkeypatch):
+    state = _install_fake_playwright(monkeypatch)
+    session = BrowserSession(tmp_path, IN_SCOPE)
+    session.act("snapshot")
+    first = state["browser"]
+    release = threading.Event()
+    monkeypatch.setattr(FakePage, "evaluate", lambda self, script: release.wait(10))
+    monkeypatch.setattr(browser_module, "HANG_SECONDS", -29.8)
+    started = time.monotonic()
+    with pytest.raises(HarnessError, match="stopped responding"):
+        session.act("evaluate", script="while (true) {}")
+    assert time.monotonic() - started < 5
+    release.set()
+    monkeypatch.undo()
+    state = _install_fake_playwright(monkeypatch)
+    assert "Page body text" in session.act("snapshot")
+    assert state["browser"] is not first
+    session.close()
 
 
 def test_browser_session_actions_and_cleanup(tmp_path, monkeypatch):
     state = _install_fake_playwright(monkeypatch)
-    session = BrowserSession(tmp_path, lambda url: url.startswith("http://in.test/"))
+    session = BrowserSession(tmp_path, IN_SCOPE)
     out = session.act("goto", url="http://in.test/login")
     assert "URL: http://in.test/login" in out
     assert "Title: Example app" in out
@@ -244,7 +401,14 @@ def test_browser_session_actions_and_cleanup(tmp_path, monkeypatch):
     browser = state["browser"]
     page = ctx.page
     assert ctx.route_calls[0][0] == "**/*"
-    assert browser.launch_args == {"headless": True, "args": ["--disable-dev-shm-usage"]}
+    assert ctx.socket_calls[0][0] == "**/*"
+    assert ctx.devtools.sent == [("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})]
+    assert browser.launch_args["headless"] is True
+    # Chromium has no network path besides the scope proxy.
+    assert browser.launch_args["proxy"]["server"].startswith("http://127.0.0.1:")
+    assert (
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in browser.launch_args["args"]
+    )
     assert browser.context_kwargs["viewport"] == {"width": 1280, "height": 800}
     assert page.default_timeout == 10_000
     assert ("goto", "http://in.test/login", 10_000, "load") in page.calls
@@ -307,7 +471,7 @@ def test_browser_session_actions_and_cleanup(tmp_path, monkeypatch):
 
 
 def test_browser_manager_lazy_and_disabled(tmp_path, monkeypatch):
-    disabled = BrowserManager(tmp_path, lambda url: True, enabled=False)
+    disabled = BrowserManager(tmp_path, IN_SCOPE, enabled=False)
     with pytest.raises(HarnessError, match="browser tool is disabled"):
         disabled.get()
     with pytest.raises(HarnessError, match="browser tool is disabled"):
@@ -317,9 +481,10 @@ def test_browser_manager_lazy_and_disabled(tmp_path, monkeypatch):
     created: list[object] = []
 
     class FakeSession:
-        def __init__(self, artifacts_dir, check_url):
+        def __init__(self, artifacts_dir, policy):
             self.artifacts_dir = artifacts_dir
-            self.check_url = check_url
+            self.policy = policy
+            self.blocked = ["GET http://evil.test/ (outside recorded scope or denied)"]
             self.calls = []
             self.closed = False
             created.append(self)
@@ -332,7 +497,8 @@ def test_browser_manager_lazy_and_disabled(tmp_path, monkeypatch):
             self.closed = True
 
     monkeypatch.setattr("gotiq.browser.BrowserSession", FakeSession)
-    manager = BrowserManager(tmp_path / "shots", lambda url: True)
+    manager = BrowserManager(tmp_path / "shots", IN_SCOPE)
+    assert manager.describe() == {"enabled": True, "blocked": []}
     first = manager.get()
     second = manager.get()
     assert first is second
@@ -341,5 +507,10 @@ def test_browser_manager_lazy_and_disabled(tmp_path, monkeypatch):
     assert first.calls == [("snapshot", {"selector": "#a"})]
     manager.close()
     assert first.closed is True
+    first.blocked.append("GET http://evil.test/cb?token=abc (outside recorded scope or denied)")
+    assert manager.describe()["blocked"] == [
+        "GET http://evil.test/ (outside recorded scope or denied)",
+        "GET http://evil.test/cb?... (outside recorded scope or denied)",
+    ]
     assert manager.get() is not first
     manager.close()

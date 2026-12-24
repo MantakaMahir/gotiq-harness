@@ -1,8 +1,15 @@
 """Optional Playwright browser tool for the own loop.
 
-The browser is headless Chromium. Every request the page makes is checked
-against the recorded scope before it leaves the machine; anything else is
-aborted. The browser extra is optional: install `gotiq[browser]` and run
+The browser is headless Chromium. Recorded scope is enforced in three places:
+
+- Page routes check the URL and method of every request, WebSocket and service
+  worker fetch before it leaves the browser.
+- A DevTools guard checks each redirect hop, which page routes do not see.
+- Chromium has no direct network path. All its traffic goes through ScopeProxy,
+  which checks scope again for every connection.
+
+State-changing methods need the same `http-write` approval as http_request.
+The browser extra is optional: install `gotiq[browser]` and run
 `playwright install chromium`.
 """
 
@@ -12,11 +19,15 @@ import contextlib
 import importlib
 import json
 import os
+import queue
+import re
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
+from gotiq.egress import Policy, ScopeProxy
 from gotiq.errors import HarnessError
 
 BROWSER_INSTALL_HINT = (
@@ -25,20 +36,63 @@ BROWSER_INSTALL_HINT = (
 )
 MAX_TEXT_CHARS = 8_000
 MAX_EVAL_CHARS = 8_000
+MAX_BLOCKED_SHOWN = 10
+MAX_BLOCKED_KEPT = 200
+HANG_SECONDS = 20.0  # on top of the action's own timeout
+LAUNCH_ARGS = [
+    "--disable-dev-shm-usage",
+    # WebRTC would otherwise send UDP around the proxy.
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--dns-prefetch-disable",
+]
+
+
+class _Worker:
+    """Runs every call on one daemon thread.
+
+    Playwright objects only work on the thread that created them, but the main
+    agent and its subagents share the browser from different threads.
+    """
+
+    def __init__(self) -> None:
+        self._jobs: queue.SimpleQueue[tuple[Future[Any], Callable[[], Any]] | None] = (
+            queue.SimpleQueue()
+        )
+        threading.Thread(target=self._run, name="gotiq-browser", daemon=True).start()
+
+    def _run(self) -> None:
+        while (job := self._jobs.get()) is not None:
+            future, work = job
+            try:
+                future.set_result(work())
+            except BaseException as exc:
+                future.set_exception(exc)
+
+    def call(self, work: Callable[[], Any], timeout: float) -> Any:
+        future: Future[Any] = Future()
+        self._jobs.put((future, work))
+        return future.result(timeout)
+
+    def stop(self) -> None:
+        self._jobs.put(None)
 
 
 class BrowserSession:
     def __init__(
         self,
         artifacts_dir: str | Path,
-        check_url: Callable[[str], bool],
+        policy: Policy,
         *,
         timeout_ms: int = 10_000,
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir)
-        self.check_url = check_url
+        self.policy = policy
         self.timeout_ms = timeout_ms
+        self.blocked: list[str] = []
+        self._shown = 0
         self._lock = threading.RLock()
+        self._worker: _Worker | None = None
+        self._proxy: ScopeProxy | None = None
         self._playwright: Any = None
         self._browser: Any = None
         self._context: Any = None
@@ -56,39 +110,103 @@ class BrowserSession:
         try:
             sync_playwright = module.sync_playwright
             self._playwright = sync_playwright().start()
+            self._proxy = ScopeProxy(self.policy, on_block=self._note)
             self._browser = self._playwright.chromium.launch(
-                headless=True, args=["--disable-dev-shm-usage"]
+                headless=True, args=LAUNCH_ARGS, proxy={"server": self._proxy.start()}
             )
             self._context = self._browser.new_context(
                 viewport={"width": 1280, "height": 800},
                 user_agent="gotiq-browser/0.2",
             )
             self._context.route("**/*", self._route)
+            self._context.route_web_socket("**/*", self._web_socket)
             self._page = self._context.new_page()
+            self._guard_redirects(self._page)
             self._page.set_default_timeout(self.timeout_ms)
             self._started = True
         except HarnessError:
-            self.close()
+            self._shut_down()
             raise
         except Exception as exc:
-            self.close()
+            self._shut_down()
             if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
                 raise HarnessError(f"{BROWSER_INSTALL_HINT} ({exc})") from None
             raise HarnessError(f"could not start the browser: {exc}") from None
 
-    def _route(self, route: Any) -> None:
-        url = str(route.request.url or "")
+    def _note(self, message: str) -> None:
+        if message not in self.blocked[self._shown :] and len(self.blocked) < MAX_BLOCKED_KEPT:
+            self.blocked.append(message)
+
+    def _permits(self, method: str, url: str) -> bool:
+        """Check one request against live scope and approvals, and note a refusal."""
         if url.startswith(("about:", "data:", "blob:")):
-            route.continue_()
-            return
+            return True
         try:
-            allowed = self.check_url(url)
+            if not self.policy.allows_url(url):
+                self._note(f"{method} {url} (outside recorded scope or denied)")
+                return False
+            if not self.policy.allows_method(method):
+                self._note(f"{method} {url} (needs a recorded http-write approval)")
+                return False
         except Exception:
+            self._note(f"{method} {url} (scope could not be checked)")
+            return False
+        return True
+
+    def _route(self, route: Any) -> None:
+        request = route.request
+        url = str(request.url or "")
+        allowed = self._permits(str(request.method), url)
+        if allowed and request.is_navigation_request() and not self._on_our_page(request):
+            # Only this session's page has the redirect guard, and only it is visible.
+            self._note(f"popup {url} (open it with goto instead)")
             allowed = False
         if allowed:
             route.continue_()
         else:
             route.abort("blockedbyclient")
+
+    def _on_our_page(self, request: Any) -> bool:
+        try:
+            return bool(request.frame.page == self._page)
+        except Exception:
+            return False  # A new popup has no frame yet when it sends its first request.
+
+    def _web_socket(self, socket: Any) -> None:
+        url = str(socket.url)
+        # ws and wss use the same hosts, ports and paths as http and https.
+        if self._permits("GET", "http" + url[2:] if url.startswith("ws") else url):
+            socket.connect_to_server()
+        else:
+            socket.close(code=1008, reason="outside recorded scope")
+
+    def _guard_redirects(self, page: Any) -> None:
+        """Check every hop of a redirect. Page routes only see the first request."""
+        devtools = self._context.new_cdp_session(page)
+
+        def paused(event: dict[str, Any]) -> None:
+            request = event["request"]
+            reply: dict[str, Any] = {"requestId": event["requestId"]}
+            verdict = "Fetch.continueRequest"
+            if not self._permits(str(request["method"]), str(request["url"])):
+                verdict = "Fetch.failRequest"
+                reply["errorReason"] = "BlockedByClient"
+            with contextlib.suppress(Exception):  # The page may have moved on already.
+                devtools.send(verdict, reply)
+
+        devtools.on("Fetch.requestPaused", paused)
+        devtools.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+
+    def _blocked_note(self) -> str:
+        new = self.blocked[self._shown :]
+        self._shown = len(self.blocked)
+        if not new:
+            return ""
+        shown = "\n".join(f"- {item[:300]}" for item in new[:MAX_BLOCKED_SHOWN])
+        more = len(new) - MAX_BLOCKED_SHOWN
+        return f"\n\nBlocked by Gotiq, not sent:\n{shown}" + (
+            f"\n- and {more} more" if more > 0 else ""
+        )
 
     def _page_summary(self) -> str:
         page = self._page
@@ -167,78 +285,108 @@ class BrowserSession:
         if action == "goto":
             if not isinstance(url, str) or not url.startswith(("http://", "https://")):
                 raise HarnessError("goto needs an http(s) url")
-            if not self.check_url(url):
+            if not self.policy.allows_url(url):
                 raise HarnessError(f"refused: {url} is outside recorded scope or denied")
-        with self._lock:
+
+        def work() -> str:
             self._ensure()
-            page = self._page
-            timeout_ms = timeout or self.timeout_ms
             try:
-                if action == "goto":
+                shown = self._perform(action, url, selector, text, script, timeout)
+            except HarnessError as exc:
+                raise HarnessError(f"{exc}{self._blocked_note()}") from None
+            return shown + self._blocked_note()
+
+        with self._lock:
+            if self._worker is None:
+                self._worker = _Worker()
+            limit = max(timeout or self.timeout_ms, 30_000) / 1000 + HANG_SECONDS
+            try:
+                return str(self._worker.call(work, limit))
+            except TimeoutError:
+                self._abandon()
+                raise HarnessError(
+                    "the browser stopped responding, so it was dropped. The next browser action "
+                    "starts a new one with an empty session"
+                ) from None
+
+    def _perform(
+        self, action: str, url: str, selector: str, text: str, script: str, timeout: int
+    ) -> str:
+        page = self._page
+        timeout_ms = timeout or self.timeout_ms
+        try:
+            if action == "goto":
+                try:
                     page.goto(url, timeout=timeout_ms, wait_until="load")
-                    return self._page_summary()
-                if action == "snapshot":
-                    return self._page_summary()
-                if action == "click":
-                    if not isinstance(selector, str) or not selector.strip():
-                        raise HarnessError("click needs a selector")
-                    page.locator(selector).first.click(timeout=timeout_ms)
-                    return self._page_summary()
-                if action == "fill":
-                    if not isinstance(selector, str) or not selector.strip():
-                        raise HarnessError("fill needs a selector")
-                    if not isinstance(text, str):
-                        raise HarnessError("fill needs text")
-                    page.locator(selector).first.fill(text, timeout=timeout_ms)
-                    return self._page_summary()
-                if action == "press":
-                    if not isinstance(text, str) or not text:
-                        raise HarnessError("press needs a key name in text")
-                    if selector:
-                        page.locator(selector).first.press(text, timeout=timeout_ms)
-                    else:
-                        page.keyboard.press(text)
-                    return self._page_summary()
-                if action == "wait":
-                    ms = timeout or (int(text) if text.isdigit() else 1000)
-                    if not 100 <= ms <= 30_000:
-                        raise HarnessError("wait time must be between 100 and 30000 ms")
-                    page.wait_for_timeout(ms)
-                    return self._page_summary()
-                if action == "evaluate":
-                    if not isinstance(script, str) or not script.strip():
-                        raise HarnessError("evaluate needs script")
-                    result = page.evaluate(script)
-                    return self._format_value(result, "Evaluation result (untrusted data)")
-                if action == "screenshot":
-                    self._shot_count += 1
-                    out_dir = self.artifacts_dir / "browser"
-                    out_dir.mkdir(parents=True, exist_ok=True)
-                    if os.name == "posix":
-                        with contextlib.suppress(OSError):
-                            out_dir.chmod(0o700)
-                    out = out_dir / f"shot-{self._shot_count:03d}.png"
-                    page.screenshot(path=str(out), timeout=timeout_ms)
-                    if os.name == "posix":
-                        with contextlib.suppress(OSError):
-                            out.chmod(0o600)
-                    return f"Screenshot saved to {out}\n{self._page_summary()}"
-                if action == "back":
-                    page.go_back(timeout=timeout_ms)
-                    return self._page_summary()
-                if action == "forward":
-                    page.go_forward(timeout=timeout_ms)
-                    return self._page_summary()
-                if action == "reload":
-                    page.reload(timeout=timeout_ms)
-                    return self._page_summary()
-                if action == "scroll":
-                    page.mouse.wheel(0, 700)
-                    return self._page_summary()
-            except HarnessError:
-                raise
-            except Exception as exc:
-                raise HarnessError(f"browser action failed: {exc}") from None
+                except Exception:
+                    # Chromium shows its error page a moment later. Without this wait,
+                    # that late navigation would interrupt the next goto.
+                    with contextlib.suppress(Exception):
+                        page.wait_for_url("chrome-error://chromewebdata/", timeout=1_000)
+                    raise
+                return self._page_summary()
+            if action == "snapshot":
+                return self._page_summary()
+            if action == "click":
+                if not isinstance(selector, str) or not selector.strip():
+                    raise HarnessError("click needs a selector")
+                page.locator(selector).first.click(timeout=timeout_ms)
+                return self._page_summary()
+            if action == "fill":
+                if not isinstance(selector, str) or not selector.strip():
+                    raise HarnessError("fill needs a selector")
+                if not isinstance(text, str):
+                    raise HarnessError("fill needs text")
+                page.locator(selector).first.fill(text, timeout=timeout_ms)
+                return self._page_summary()
+            if action == "press":
+                if not isinstance(text, str) or not text:
+                    raise HarnessError("press needs a key name in text")
+                if selector:
+                    page.locator(selector).first.press(text, timeout=timeout_ms)
+                else:
+                    page.keyboard.press(text)
+                return self._page_summary()
+            if action == "wait":
+                ms = timeout or (int(text) if text.isdigit() else 1000)
+                if not 100 <= ms <= 30_000:
+                    raise HarnessError("wait time must be between 100 and 30000 ms")
+                page.wait_for_timeout(ms)
+                return self._page_summary()
+            if action == "evaluate":
+                if not isinstance(script, str) or not script.strip():
+                    raise HarnessError("evaluate needs script")
+                result = page.evaluate(script)
+                return self._format_value(result, "Evaluation result (untrusted data)")
+            if action == "screenshot":
+                self._shot_count += 1
+                out_dir = self.artifacts_dir / "browser"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                if os.name == "posix":
+                    with contextlib.suppress(OSError):
+                        out_dir.chmod(0o700)
+                out = out_dir / f"shot-{self._shot_count:03d}.png"
+                page.screenshot(path=str(out), timeout=timeout_ms)
+                if os.name == "posix":
+                    with contextlib.suppress(OSError):
+                        out.chmod(0o600)
+                return f"Screenshot saved to {out}\n{self._page_summary()}"
+            if action == "back":
+                page.go_back(timeout=timeout_ms)
+                return self._page_summary()
+            if action == "forward":
+                page.go_forward(timeout=timeout_ms)
+                return self._page_summary()
+            if action == "reload":
+                page.reload(timeout=timeout_ms)
+                return self._page_summary()
+            if action == "scroll":
+                page.mouse.wheel(0, 700)
+                return self._page_summary()
+        except HarnessError:
+            raise
+        except Exception as exc:
+            raise HarnessError(f"browser action failed: {exc}") from None
         raise HarnessError(f"unsupported browser action {action!r}")
 
     def _format_value(self, value: Any, label: str) -> str:
@@ -250,21 +398,49 @@ class BrowserSession:
             shown = shown[:MAX_EVAL_CHARS] + f"\n... [truncated; {len(shown)} chars total]"
         return f"{label}:\n{shown}"
 
-    def close(self) -> None:
-        with contextlib.suppress(Exception):
-            if self._context is not None:
-                self._context.close()
-        with contextlib.suppress(Exception):
-            if self._browser is not None:
-                self._browser.close()
-        with contextlib.suppress(Exception):
-            if self._playwright is not None:
-                self._playwright.stop()
+    def _shut_down(self) -> None:
+        """Close the browser. Runs on the worker thread."""
+        for part, method in (
+            (self._context, "close"),
+            (self._browser, "close"),
+            (self._playwright, "stop"),
+            (self._proxy, "close"),
+        ):
+            if part is not None:
+                with contextlib.suppress(Exception):
+                    getattr(part, method)()
+        self._reset()
+
+    def _reset(self) -> None:
         self._playwright = None
         self._browser = None
         self._context = None
         self._page = None
+        self._proxy = None
         self._started = False
+
+    def _abandon(self) -> None:
+        """Forget a stuck browser. Without its proxy it has no network left."""
+        proxy, worker = self._proxy, self._worker
+        self._worker = None
+        self._reset()
+        if worker is not None:
+            worker.stop()
+        if proxy is not None:
+            proxy.close()
+
+    def close(self) -> None:
+        with self._lock:
+            worker = self._worker
+            if worker is None:
+                return
+            try:
+                worker.call(self._shut_down, HANG_SECONDS)
+            except TimeoutError:
+                self._abandon()
+                return
+            worker.stop()
+            self._worker = None
 
 
 class BrowserManager:
@@ -273,14 +449,15 @@ class BrowserManager:
     def __init__(
         self,
         artifacts_dir: str | Path,
-        check_url: Callable[[str], bool],
+        policy: Policy,
         *,
         enabled: bool = True,
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir)
-        self.check_url = check_url
+        self.policy = policy
         self.enabled = enabled
         self._session: BrowserSession | None = None
+        self._blocked: list[str] = []
         self._lock = threading.Lock()
 
     def get(self) -> BrowserSession:
@@ -288,7 +465,7 @@ class BrowserManager:
             raise HarnessError("browser tool is disabled")
         with self._lock:
             if self._session is None:
-                self._session = BrowserSession(self.artifacts_dir, self.check_url)
+                self._session = BrowserSession(self.artifacts_dir, self.policy)
             return self._session
 
     def act(self, action: str, **kwargs: Any) -> str:
@@ -300,3 +477,13 @@ class BrowserManager:
             self._session = None
         if session is not None:
             session.close()
+            self._blocked = session.blocked
+
+    def describe(self) -> dict[str, Any]:
+        """Summary for run.json: what the browser tried to reach and was refused."""
+        blocked = self._session.blocked if self._session is not None else self._blocked
+        # Query strings can hold tokens, and run.json is meant to be shared.
+        return {
+            "enabled": self.enabled,
+            "blocked": [re.sub(r"\?\S*", "?...", item) for item in blocked],
+        }

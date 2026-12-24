@@ -16,7 +16,7 @@ import json
 import subprocess
 import tempfile
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass
 from importlib import resources
 from typing import Any, Protocol
@@ -321,8 +321,9 @@ class ScopeProxy:
     arrives as CONNECT, so the proxy sees the host and port, not the path.
     """
 
-    def __init__(self, policy: Policy) -> None:
+    def __init__(self, policy: Policy, on_block: Callable[[str], None] | None = None) -> None:
         self.policy = policy
+        self.on_block = on_block
         self.log = TrafficLog()
         self.url = ""
         self._thread: _LoopThread | None = None
@@ -346,6 +347,9 @@ class ScopeProxy:
             host, port, allowed = self._decide(method, target)
             if not allowed:
                 self.log.add(host, port, blocked=1)
+                if self.on_block is not None:
+                    where = f"connection to {host}:{port}" if method == "CONNECT" else target
+                    self.on_block(f"{where} (stopped by the scope proxy)")
                 await _refuse(writer, "403 Forbidden", "outside recorded scope or not approved")
                 return
             try:

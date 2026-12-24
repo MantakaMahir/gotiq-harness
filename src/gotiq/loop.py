@@ -26,7 +26,7 @@ from gotiq.pacing import RequestPacer
 from gotiq.playbook import validate_approach
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
 from gotiq.sandbox import SandboxManager
-from gotiq.scope import ScopePolicy, url_in_scope
+from gotiq.scope import ScopePolicy
 from gotiq.service import Harness
 from gotiq.skills import skill_index
 from gotiq.store import duration_seconds, now_iso
@@ -86,8 +86,10 @@ Sandbox and testing tools:
   curl and python3. python_exec runs Python in the same sandbox. The sandbox note
   in the first message lists the hosts and ports it can reach. A name that does
   not resolve or a refused connection usually means the host is out of scope.
-- browser drives headless Chromium. Every browser request is checked against the
-  recorded scope. Use goto, snapshot, click, fill, press, evaluate and screenshot.
+- browser drives headless Chromium. Requests, redirects, sockets and workers outside
+  recorded scope are blocked, and so are writes without an http-write approval. The
+  output lists what was blocked. A blocked redirect target can prove an open
+  redirect. Use goto, snapshot, click, fill, press, evaluate and screenshot.
 - Read-only endpoints found in API docs are tracked. Call gotiq_surface for the
   ledger, then surface_sweep to probe every untested read-only endpoint in one
   compact logged batch, or skip one with an honest reason via gotiq_surface_skip.
@@ -243,6 +245,7 @@ class RunRecorder:
         resumed_from: str = "",
         compaction: dict[str, Any] | None = None,
         budget: dict[str, Any] | None = None,
+        network: dict[str, Any] | None = None,
     ) -> None:
         finished_at = now_iso()
         current = self.harness.case()
@@ -289,6 +292,8 @@ class RunRecorder:
             summary["compaction"] = compaction
         if budget:
             summary["budget"] = budget
+        if network:
+            summary["network"] = network
         if agents:
             summary["agents"] = agents
         if error:
@@ -461,7 +466,7 @@ def run_loop(
     )
     browser_manager = BrowserManager(
         run_dir / "browser",
-        lambda url: url_in_scope(pinned, url),
+        policy,
         enabled=browser_enabled,
     )
     tool_options = ToolOptions(
@@ -556,6 +561,9 @@ def run_loop(
     def agent_snapshot() -> list[dict[str, Any]] | None:
         return pool.snapshot() if pool is not None else None
 
+    def network_summary() -> dict[str, Any]:
+        return {"sandbox": sandbox_manager.describe(), "browser": browser_manager.describe()}
+
     def finish() -> None:
         current_case = pinned.case()
         recorder.finish(
@@ -573,6 +581,7 @@ def run_loop(
             resumed_from=resumed_from,
             compaction=compaction_summary(),
             budget=budget_summary(),
+            network=network_summary(),
         )
 
     try:
@@ -717,6 +726,7 @@ def run_loop(
                     usage=list(provider.total_usage),
                     agents=agent_snapshot(),
                     error=f"{type(exc).__name__}: {exc}",
+                    network=network_summary(),
                 )
             raise
         else:
