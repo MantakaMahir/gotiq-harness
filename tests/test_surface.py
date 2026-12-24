@@ -31,7 +31,13 @@ from gotiq.surface import (
     spec_source,
     summarize,
 )
-from gotiq.tools import ToolOptions, _http_request, build_tools
+from gotiq.tools import (
+    MAX_SURFACE_DOC_BYTES,
+    ToolOptions,
+    _http_request,
+    build_tools,
+    record_surface_document,
+)
 
 DOC = "http://app.test:8080/docs/openapi.json"
 ORIGIN = "http://app.test:8080"
@@ -378,6 +384,78 @@ def test_skip_validates_its_input_and_writes_an_audit_entry(tmp_path):
     assert _endpoints(h)["/a"]["skip_reason"] == "Sends email to users"
     assert h.case()["audit"][-1]["action"] == "skip_surface"
     assert h.case()["audit"][-1]["detail"] == "EP-1: Sends email to users"
+
+
+def test_mark_surface_tested_validates_its_input_and_records_reference(tmp_path):
+    h = _harness(tmp_path)
+    _discover(h, "/a", "/b", "/createdb")
+    h.record_surface(method="GET", url=f"{ORIGIN}/b", request_id="REQ-1")
+    with pytest.raises(HarnessError, match="reference is required"):
+        h.mark_surface_tested("EP-1", "  ")
+    with pytest.raises(HarnessError, match="at most"):
+        h.mark_surface_tested("EP-1", "x" * 1000)
+    with pytest.raises(HarnessError, match="contains a secret"):
+        h.mark_surface_tested("EP-1", "needs AKIAABCDEFGHIJKLMNOP")
+    with pytest.raises(HarnessError, match="no endpoint 'EP-9'"):
+        h.mark_surface_tested("EP-9", "GET /a -> 200")
+    with pytest.raises(HarnessError, match="already tested"):
+        h.mark_surface_tested("EP-2", "GET /b -> 200")
+    assert h.mark_surface_tested("EP-1", "GET /a ->\n404, evidence E-1").startswith(
+        "Marked EP-1 tested."
+    )
+    endpoint = _endpoints(h)["/a"]
+    assert endpoint["status"] == "tested"
+    assert endpoint["skip_reason"] == ""
+    assert endpoint["test_reference"] == "GET /a -> 404, evidence E-1"
+    assert h.case()["audit"][-1]["action"] == "test_surface"
+    assert h.case()["audit"][-1]["detail"] == "EP-1: GET /a -> 404, evidence E-1"
+
+    # A real test is stronger than an automatic skip, so it can upgrade a skipped entry.
+    assert h.mark_surface_tested("EP-3", "GET /createdb -> 405").startswith("Marked EP-3 tested.")
+    skipped = _endpoints(h)["/createdb"]
+    assert skipped["status"] == "tested" and skipped["skip_reason"] == ""
+    assert report_surface(h.case()).ok
+
+
+def test_mark_surface_tested_rejects_a_closed_case(tmp_path):
+    h = _harness(tmp_path)
+    _discover(h, "/a")
+    h.close("Stopping here.")
+    with pytest.raises(HarnessError, match="closed"):
+        h.mark_surface_tested("EP-1", "GET /a -> 200")
+
+
+def test_record_surface_document_validates_url_text_and_size(tmp_path):
+    h = _harness(tmp_path)
+    for bad_url, message in (
+        ("", "http or https URL"),
+        ("ftp://app.test/x", "http or https URL"),
+        ("http://app.test/a b", "http or https URL"),
+        ("http://app.test:bad/x", "invalid port"),
+    ):
+        with pytest.raises(HarnessError, match=message):
+            record_surface_document(h, document_url=bad_url, text="{}")
+    with pytest.raises(HarnessError, match="text must be a string"):
+        record_surface_document(h, document_url=f"{ORIGIN}/openapi.json", text=None)  # type: ignore[arg-type]
+    with pytest.raises(HarnessError, match="larger than"):
+        record_surface_document(
+            h,
+            document_url=f"{ORIGIN}/openapi.json",
+            text="x" * (MAX_SURFACE_DOC_BYTES + 1),
+        )
+    assert record_surface_document(h, document_url=f"{ORIGIN}/openapi.json", text="{}") == {
+        "source": "openapi:/openapi.json",
+        "kind": "openapi",
+        "parsed": 0,
+        "in_scope": 0,
+        "added": 0,
+        "updated": 0,
+        "untested": 0,
+        "note": (
+            "No read-only endpoints were parsed. Send OpenAPI 3 or Swagger 2 JSON text, "
+            "robots.txt text or sitemap XML text."
+        ),
+    }
 
 
 @pytest.mark.parametrize("field", ["surface", "surface.endpoints", "surface.endpoints.EP-1.status"])

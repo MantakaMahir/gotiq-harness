@@ -1,12 +1,13 @@
 # Product plan
 
-Status: v0.5.0 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
+Status: v0.5.1 alpha, 2026-12-24. The harness core, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan, Docker sandbox, optional browser,
 built-in skill packs, read-only subagents, one-command setup, an offline doctor
 check, run metrics, context compaction, resume, request pacing, a local
 vulnerable range, evaluation harness, the API surface coverage ledger, probe and
-traffic diff tools, an out-of-band callback listener, coverage exports and tests
-are in this repo. See [VISION.md](VISION.md) for direction.
+traffic diff tools, an out-of-band callback listener, coverage exports, MCP HTTP
+and surface tools and tests are in this repo. See [VISION.md](VISION.md) for
+direction.
 
 ## Problem
 
@@ -192,6 +193,23 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Honest limit:** the VAmPI gap is now covered deterministically by tests. A
   fresh 0.5 model benchmark was not run because the local model pooler returned
   `503 quota_exhausted`.
+
+## What v0.5.1 adds
+
+- **Host-agent HTTP tools:** MCP `gotiq_http_request`, `gotiq_http_replay`,
+  `gotiq_http_history` and `gotiq_http_diff` expose the same scope, deny,
+  budget, approval, redaction, traffic-log and surface-tracking engine as the
+  own loop. Host agents no longer need to bypass the harness for HTTP traffic.
+- **Host-agent surface tools:** MCP `gotiq_surface_import(document_url, text)`
+  records endpoints from API doc, `robots.txt` or sitemap text fetched with the
+  agent's own tools, and `gotiq_surface_test(endpoint_id, reference)` marks an
+  endpoint tested with a short secret-checked reference stored as
+  `test_reference`. Both are agent attestations; `gotiq_http_request` remains
+  the verifiable path.
+- **CLI surface skip:** `gotiq surface --skip EP-1 --reason "..."`. The ledger
+  view shows `reference=` for manually tested endpoints.
+- **Counts:** MCP exposes 28 tools (was 22). Own-loop and subagent counts are
+  unchanged. Test suite 549 tests.
 
 ## What Gotiq is not
 

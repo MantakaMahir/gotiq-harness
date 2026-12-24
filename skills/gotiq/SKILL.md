@@ -47,8 +47,14 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 | Move to the next stage | `gotiq_advance` | `gotiq advance` |
 | Close with an honest negative result | `gotiq_close` | `gotiq close --reason "..."` |
 | Render the report | `gotiq_report` | `gotiq report` |
+| Send scoped HTTP (logged, updates surface) | `gotiq_http_request` | - |
+| Replay a recorded request | `gotiq_http_replay` | - |
+| List recorded traffic | `gotiq_http_history` | - |
+| Compare two recorded requests | `gotiq_http_diff` | - |
 | Show API endpoint coverage | `gotiq_surface` | `gotiq surface` |
-| Skip one untested endpoint with a reason | `gotiq_surface_skip` | - |
+| Import endpoints from doc text you fetched | `gotiq_surface_import` | - |
+| Mark an endpoint tested after your own request | `gotiq_surface_test` | - |
+| Skip one untested endpoint with a reason | `gotiq_surface_skip` | `gotiq surface --skip EP-1 --reason "..."` |
 | Summarize coverage for the case | `gotiq_coverage` | `gotiq export --format coverage` |
 | Export md, json, csv, sarif or coverage | - | `gotiq export --out findings.sarif` |
 | List built-in skill packs | - | `gotiq skills list` |
@@ -180,6 +186,14 @@ The own loop uses the same tools and gates plus:
 - `load_skill` for built-in skill packs such as `sql-injection` or `access-control-idor`
 - `spawn_agent`, `wait_agent` and `list_agents` for read-only parallel helpers
 
+Host agents connected over MCP should send target HTTP through
+`gotiq_http_request` or `gotiq_http_replay` so scope, budget, approval, logging
+and surface tracking apply. If you must use your own HTTP tool, pass fetched API
+docs, `robots.txt` or sitemap text to `gotiq_surface_import` and mark each
+requested endpoint with `gotiq_surface_test(endpoint_id, reference)`. A host
+agent's own record is an attestation; Gotiq cannot verify a request it did not
+send.
+
 The loop cannot edit scope or approvals. Each run pins its case, starts with the
 scope, rules, budget and open leads, and leaves a transcript in
 `.gotiq/runs/<run-id>/` (`events.jsonl`, `run.json`, child logs under `agents/`,
@@ -241,3 +255,8 @@ gotiq install all
    (`property_passed: true`). A blocked payload alone is not a fix.
 9. **Honest negative results are welcome.** If every lead is ruled out, record
    why and close the case. Do not manufacture a finding.
+10. **Route target traffic through Gotiq.** Use `gotiq_http_request` or
+    `gotiq_http_replay` over MCP, or `http_request` in the own loop, so scope,
+    budget, approvals, logging and API surface coverage stay in one record.
+    Record a manual request with `gotiq_surface_test` only when a host tool was
+    required, and never claim a request you did not send.

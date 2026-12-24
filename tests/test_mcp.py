@@ -44,6 +44,15 @@ def test_mcp_lists_tools_and_returns_gate_blockers_without_crashing(tmp_path):
                 "gotiq_advance",
                 "gotiq_close",
                 "gotiq_report",
+                "gotiq_surface",
+                "gotiq_surface_skip",
+                "gotiq_surface_import",
+                "gotiq_surface_test",
+                "gotiq_coverage",
+                "gotiq_http_request",
+                "gotiq_http_replay",
+                "gotiq_http_history",
+                "gotiq_http_diff",
             }
             assert expected <= tools
 

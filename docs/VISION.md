@@ -8,7 +8,7 @@ It keeps that case as memory, proves findings with evidence, writes reports,
 proposes fixes and retests them. It runs where the engineer works: a coding
 agent host, the CLI, the browser, CI, later Slack or Jira.
 
-This file is direction. For what runs today, read "Shipped in v0.5 (today)"
+This file is direction. For what runs today, read "Shipped in v0.5.1 (today)"
 below. For the build plan, read PLAN.md.
 
 ## Roles to grow into
@@ -27,7 +27,7 @@ below. For the build plan, read PLAN.md.
 
 One case is the shared memory for every role.
 
-## Shipped in v0.5 (today)
+## Shipped in v0.5.1 (today)
 
 These exist now and are tested. This is the whole list.
 
@@ -35,7 +35,8 @@ These exist now and are tested. This is the whole list.
   the next stage.
 - Autonomous, scope-gated scan (`gotiq scan`) against targets you own.
 - MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
-  through 22 MCP tools.
+  through 28 MCP tools, including scope-checked HTTP tools and surface
+  import/test tools for host agents.
 - Read-only subagents for parallel reading on a 15-tool belt. Disable with
   `--no-agents`.
 - Docker sandbox for shell commands. Read the egress caveat below.
@@ -58,7 +59,11 @@ These exist now and are tested. This is the whole list.
 - Deterministic probe tools (`verify_sqli`, `batch_probe`), recorded traffic
   diffing (`http_diff`) and a local out-of-band callback listener.
 - Coverage artifact (`coverage.json`), `gotiq export --format coverage`,
-  `gotiq surface` and 14 built-in skill packs.
+  `gotiq surface` (with `--skip`), 14 built-in skill packs.
+- Host-agent HTTP parity: MCP `gotiq_http_request`, `gotiq_http_replay`,
+  `gotiq_http_history` and `gotiq_http_diff` run through the same scope, budget,
+  approval, logging and surface rules; `gotiq_surface_import` and
+  `gotiq_surface_test` cover agents that use their own HTTP client.
 
 Sandbox egress caveat: "Sandbox shell commands are not restricted to recorded scope; the sandbox can reach other hosts. Use --no-sandbox for live targets unless you have network isolation."
 

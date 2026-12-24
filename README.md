@@ -105,7 +105,7 @@ Most agents read project skills from `.agents/skills`, so the installer writes t
 npx skills add MantakaMahir/gotiq-harness
 ```
 
-The MCP server exposes 22 tools, including `gotiq_status`, `gotiq_next`, `gotiq_case`, `gotiq_add_hypothesis`, `gotiq_add_evidence`, `gotiq_prove`, `gotiq_check`, `gotiq_advance`, `gotiq_report`, `gotiq_surface`, `gotiq_surface_skip`, `gotiq_coverage` and case management. The CLI has the same read-only view with `gotiq case` and `gotiq surface`. Gates and approval checks run in the server, not only in the skill prompt. When a gate blocks, the tool returns `is_error` with the exact missing items.
+The MCP server exposes 28 tools, including case management, `gotiq_check`, `gotiq_advance`, `gotiq_report`, the API surface tools (`gotiq_surface`, `gotiq_surface_import`, `gotiq_surface_test`, `gotiq_surface_skip`, `gotiq_coverage`) and scope-checked HTTP tools (`gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_history`, `gotiq_http_diff`). Host agents should send target HTTP through `gotiq_http_request` so the recorded scope, deny rules, request budget, approvals, traffic log and API surface ledger all apply. If an agent must use its own HTTP tool, it can pass fetched docs to `gotiq_surface_import` and record its request with `gotiq_surface_test`. The CLI has the same read-only view with `gotiq case` and `gotiq surface`. Gates and approval checks run in the server, not only in the skill prompt. When a gate blocks, the tool returns `is_error` with the exact missing items.
 
 The case lives in `.gotiq/`. Add `.gotiq/` to `.gitignore` inside customer projects: findings are private. Treat a `.gotiq/` folder cloned from an untrusted repo as untrusted input: inspect its scope, rules and approvals before running anything.
 
@@ -131,9 +131,9 @@ A scan is a fresh bounty/pro case with its scope, budget and rules filled from t
 - Exit codes: `0` clean or below `--fail-on`, `1` error, `2` proven finding at or above `--fail-on`. The default threshold is `info`; pass `--fail-on none` to always exit 0.
 - Every scan writes `.gotiq/runs/<run-id>/artifacts/report.md`, `findings.json`, `findings.sarif` and `coverage.json` next to the run transcript.
 
-Read-only endpoints found in OpenAPI/Swagger docs, `robots.txt` or a sitemap are tracked in the case (`EP-1`, `EP-2`, ...). The report gate blocks until every tracked endpoint is tested with one real HTTP request or skipped with a written reason. `gotiq surface` shows the ledger and `coverage.json` summarizes the surface, hypotheses, evidence and report coverage notes.
+Read-only endpoints found in OpenAPI/Swagger docs, `robots.txt` or a sitemap are tracked in the case (`EP-1`, `EP-2`, ...). The report gate blocks until every tracked endpoint is tested with one real HTTP request or skipped with a written reason. `gotiq surface` shows the ledger; `gotiq surface --skip EP-1 --reason "Sends email"` skips an endpoint from the terminal; `gotiq_surface_import` and `gotiq_surface_test` are available to MCP host agents that use their own HTTP tools. `coverage.json` summarizes the surface, hypotheses, evidence and report coverage notes.
 
-`gotiq export` also writes findings in other formats, inferring the format from the extension or taking `--format`:
+`gotiq export` also writes findings in other formats, inferring JSON, SARIF or CSV from the extension or taking `--format`. Use `--format coverage` for the coverage report:
 
 ```bash
 gotiq export --out gotiq-report.md

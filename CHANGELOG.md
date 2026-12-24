@@ -3,6 +3,42 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
+## 0.5.1
+
+Host-agent parity for HTTP traffic and API surface coverage.
+
+### Added
+
+- MCP `gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_history` and
+  `gotiq_http_diff`: a host agent can route target HTTP through the same
+  scope, deny, budget, approval, redaction, traffic-log and surface-tracking
+  engine as the own loop. Requests get `REQ-n` ids. Write methods, method
+  override headers and bodies still need `http-write` approval; active or write
+  hypotheses still need a recorded approval.
+- MCP `gotiq_surface_import(document_url, text)`: record read-only endpoints
+  from OpenAPI 3 or Swagger 2 JSON, `robots.txt` or sitemap XML text that a
+  host agent fetched with its own tools. Same origin check, scope and deny
+  filter, auto-skip rules, caps and dedupe as `http_request` tracking.
+- MCP `gotiq_surface_test(endpoint_id, reference)`: mark an endpoint tested from
+  a host agent's own request with a short one-line reference (secret-checked,
+  capped at 300 chars, stored as `test_reference`). It can upgrade an untested
+  or auto-skipped endpoint; marking an already tested endpoint is refused.
+- CLI `gotiq surface --skip ENDPOINT_ID --reason "..."`: skip an untested
+  endpoint from the terminal. With `--json` it prints the updated summary.
+  `gotiq surface` also shows `reference=` for manually tested endpoints.
+
+### Changed
+
+- MCP server exposes 28 tools (was 22). Own-loop and subagent tool counts are
+  unchanged.
+- Version bumped to 0.5.1. MCP instructions and the bundled skill now tell host
+  agents to use `gotiq_http_request` for target traffic and the surface tools
+  when they must use their own HTTP client.
+- README, AGENTS.md, CONTRIBUTING.md, PLAN.md, STAGES.md, ARCHITECTURE.md,
+  VISION.md and the bundled skill file updated for the new tools, counts and
+  limits.
+- Test suite grown to 549 tests.
+
 ## 0.5.0
 
 Depth from existing open-source pentest tools, deterministic coverage and a

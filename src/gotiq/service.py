@@ -541,6 +541,25 @@ class Harness:
         return self._edit_result(case, f"Skipped {wanted}.")
 
     @_locked
+    def mark_surface_tested(self, endpoint_id: str, reference: str) -> str:
+        """Mark an endpoint tested from a host agent's own request, with a short reference."""
+        case = self._editable_case()
+        text = " ".join(self._require_text(reference, "reference").split())
+        if len(text) > MAX_REASON_CHARS:
+            raise HarnessError(f"reference must be at most {MAX_REASON_CHARS} characters.")
+        if find_secret_patterns(text):
+            raise HarnessError("reference looks like it contains a secret. Remove it first.")
+        wanted = endpoint_id.strip() if isinstance(endpoint_id, str) else ""
+        endpoint = next((ep for ep in ledger(case) if ep.get("id") == wanted), None)
+        if endpoint is None:
+            raise HarnessError(f"no endpoint {endpoint_id!r}. Use gotiq_surface for the list.")
+        if endpoint.get("status") == "tested":
+            raise HarnessError(f"{wanted} is already tested.")
+        endpoint.update(status="tested", skip_reason="", test_reference=text)
+        self.store.append_audit(case, "test_surface", f"{wanted}: {text[:120]}")
+        return self._edit_result(case, f"Marked {wanted} tested.")
+
+    @_locked
     def approve(self, scope: str, reason: str, approved_by: str = "") -> str:
         """Record a human decision. An approval always names the person who gave it."""
         case = self._editable_case()

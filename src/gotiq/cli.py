@@ -195,6 +195,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("surface", help="show API endpoint coverage for the active case")
     _add_path(p)
     p.add_argument("--json", action="store_true", help="print the full summary as JSON")
+    p.add_argument(
+        "--skip",
+        default="",
+        metavar="ENDPOINT_ID",
+        help="skip one untested endpoint (needs --reason)",
+    )
+    p.add_argument("--reason", default="", help="why the endpoint cannot be tested safely")
 
     p = sub.add_parser(
         "export", help="write the report or findings (md, json, sarif, csv or coverage) to a file"
@@ -510,6 +517,13 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 def _cmd_surface(args: argparse.Namespace) -> int:
     harness = _harness(args)
+    skip = getattr(args, "skip", "")
+    if skip:
+        message = harness.skip_surface_endpoint(skip, getattr(args, "reason", ""))
+        if getattr(args, "json", False):
+            print(json.dumps(harness.surface_summary(), indent=2, ensure_ascii=False))
+            return EXIT_OK
+        print(message)
     summary = harness.surface_summary()
     if getattr(args, "json", False):
         print(json.dumps(summary, indent=2, ensure_ascii=False))
@@ -525,6 +539,8 @@ def _cmd_surface(args: argparse.Namespace) -> int:
         line = f"{ep.get('id', '?')}  {ep.get('status', '?'):8}  {ep.get('method', '?')} {ep.get('path', '?')}"
         if ep.get("skip_reason"):
             line += f"  reason={ep['skip_reason']}"
+        if ep.get("test_reference"):
+            line += f"  reference={ep['test_reference']}"
         ids = ep.get("request_ids")
         if isinstance(ids, list) and ids:
             line += "  requests=" + ",".join(str(item) for item in ids)

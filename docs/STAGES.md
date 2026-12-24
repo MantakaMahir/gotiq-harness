@@ -173,21 +173,34 @@ granted the risk class for the whole case. The own loop cannot add any approval.
 The harness keeps `surface.endpoints` in the case. Entries get `EP-1`, `EP-2`,
 ... ids. Each endpoint has `method`, `path`, `url`, `template`, `source`,
 `status` (`untested`, `tested` or `skipped`), `request_ids` and `skip_reason`.
+A host-agent-tested endpoint can also carry `test_reference`.
 
-Endpoints are discovered when `http_request` or `http_replay` fetches an
-OpenAPI 3 or Swagger 2 JSON document, `/robots.txt` or a sitemap XML document.
-Only read-only methods are tracked. Paths outside the recorded scope or under a
-deny rule are dropped. Paths whose segment looks state-changing (for example
-`createdb`, `logout`, `setup`) are skipped automatically with a reason.
+Endpoints are discovered when the own-loop `http_request` or `http_replay`, or
+MCP `gotiq_http_request` or `gotiq_http_replay`, fetches an OpenAPI 3 or
+Swagger 2 JSON document, `/robots.txt` or a sitemap XML document. MCP
+`gotiq_surface_import(document_url, text)` runs the same parser on document
+text a host agent fetched with its own tools. Only read-only methods are
+tracked. Paths outside the recorded scope or under a deny rule are dropped.
+Paths whose segment looks state-changing (for example `createdb`, `logout`,
+`setup`) are skipped automatically with a reason.
 
 - A completed HTTP response (including 4xx and 5xx) for a matching path or
   template marks the endpoint `tested` with the request id. A failed connection
   does not.
-- `gotiq surface` prints the ledger; `gotiq surface --json` prints the summary.
-  MCP: `gotiq_surface`. Own loop: `gotiq_surface`.
+- `gotiq surface` prints the ledger; `gotiq surface --json` prints the summary;
+  `gotiq surface --skip EP-1 --reason "..."` skips an untested endpoint from
+  the terminal. MCP: `gotiq_surface`. Own loop: `gotiq_surface`.
 - `gotiq_surface_skip(endpoint_id, reason)` records an honest reason for an
-  endpoint that cannot be tested safely. The own loop and MCP both expose it;
-  `gotiq_surface_skip` is not in the read-only subagent belt.
+  endpoint that cannot be tested safely. The own loop, CLI, and MCP all expose
+  it; `gotiq_surface_skip` is not in the read-only subagent belt.
+- MCP `gotiq_surface_test(endpoint_id, reference)` marks an endpoint tested
+  with a short reference when a host agent used its own HTTP tool, for example
+  `GET /users/v1/_debug -> 200, evidence E-3`. It can upgrade an untested or
+  auto-skipped endpoint. It is a written attestation; use `gotiq_http_request`
+  when the harness should record the request itself.
+- MCP `gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_history` and
+  `gotiq_http_diff` expose the scope-checked HTTP engine to host agents. Every
+  rule in the own-loop `http_request` description applies to them too.
 - The report gate (`report.surface`) blocks while any endpoint is `untested`.
   `gotiq export --format coverage` and scan `coverage.json` include the counts.
 

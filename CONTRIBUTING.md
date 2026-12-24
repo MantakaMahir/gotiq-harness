@@ -132,9 +132,12 @@ a note instead of a guessed config file.
   tools through local servers.
 - `tests/test_trafficdiff.py`: recorded exchange comparison.
 - `tests/test_oob.py`: callback listener lifecycle, redaction and caps.
-- `tests/test_coverage.py`: coverage report, CLI surface/export and MCP tools.
+- `tests/test_coverage.py`: coverage report, CLI surface/export/skip and MCP
+  tools.
+- `tests/test_mcp_surface_http.py`: MCP HTTP tools (request, replay, history,
+  diff, budget, scope, approvals, redaction) and MCP surface import/test tools.
 
-The suite has 541 tests. Tests must not reach the public internet. Use the
+The suite has 549 tests. Tests must not reach the public internet. Use the
 `http_server` and `model_server` fixtures and fake sandbox or browser backends;
 the suite needs neither Docker nor Playwright binaries. Real Docker and browser
 checks are manual smoke tests before a release.

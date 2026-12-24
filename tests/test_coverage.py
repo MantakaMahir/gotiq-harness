@@ -220,6 +220,44 @@ def test_cli_surface_command_and_coverage_export(tmp_path, capsys):
     assert exported["surface"]["untested"] == 1
 
 
+def test_cli_surface_skip_records_reason_and_validates(tmp_path, capsys):
+    project = tmp_path / "proj"
+    project.mkdir()
+    harness = Harness(project)
+    harness.init(track="bounty", mode="pro")
+    harness.set_field("scope.authorization", "Self-owned local test range")
+    harness.set_field("scope.allow", json.dumps(["http://127.0.0.1:9"]))
+    harness.set_field("scope.budget", json.dumps({"max_requests": 10}))
+    harness.set_field("scope.rules", json.dumps(["read-only only"]))
+    harness.record_surface(
+        discovered=[
+            {
+                "method": "GET",
+                "path": "/sends-email",
+                "url": "http://127.0.0.1:9/sends-email",
+                "template": False,
+            }
+        ],
+        source="openapi:/openapi.json",
+    )
+
+    assert main(["surface", "--path", str(project), "--skip", "EP-1", "--reason", ""]) == 1
+    err = capsys.readouterr().err
+    assert "reason is required" in err
+
+    assert (
+        main(["surface", "--path", str(project), "--skip", "EP-1", "--reason", "Sends\nemail"])
+        == EXIT_OK
+    )
+    out = capsys.readouterr().out
+    assert "Skipped EP-1." in out
+    assert "EP-1" in out and "reason=Sends email" in out
+    assert harness.case()["surface"]["endpoints"][0]["status"] == "skipped"
+
+    assert main(["surface", "--path", str(project), "--skip", "EP-1", "--reason", "again"]) == 1
+    assert "already skipped" in capsys.readouterr().err
+
+
 def test_mcp_surface_coverage_and_skip_tools(tmp_path):
     pytest.importorskip("mcp")
     from mcp import Client

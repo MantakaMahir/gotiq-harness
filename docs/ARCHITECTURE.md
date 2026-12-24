@@ -29,7 +29,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `mcp`. |
-| `mcp_server.py` | MCP server with 22 tools for host agents. |
+| `mcp_server.py` | MCP server with 28 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, Docker, browser, host configs and git hygiene. Returns pass, warn or fail with fix hints. |
@@ -442,13 +442,26 @@ callback headers, caps stored callbacks and is stopped in the loop `finally`
 block.
 
 `_track_surface` runs after each completed `http_request` or `http_replay`
-response. It parses OpenAPI/Swagger JSON, `robots.txt` or sitemap XML depending
-on the path and content, filters discovered endpoints through the current scope
-and deny rules so an unreachable path can never block the report, and records
-the request id. A completed response for a matching path marks the endpoint
-tested; a failed connection does not. `gotiq_surface` shows the ledger and
+response, including MCP `gotiq_http_request` and `gotiq_http_replay`. It parses
+OpenAPI/Swagger JSON, `robots.txt` or sitemap XML depending on the path and
+content, filters discovered endpoints through the current scope and deny rules
+so an unreachable path can never block the report, and records the request id.
+A completed response for a matching path marks the endpoint tested; a failed
+connection does not. `gotiq_surface` shows the ledger and
 `gotiq_surface_skip` records a written reason for an endpoint that cannot be
 tested safely.
+
+The MCP server exposes the same HTTP engine through `gotiq_http_request`,
+`gotiq_http_replay`, `gotiq_http_history` and `gotiq_http_diff`. They call the
+own-loop functions directly with default headers unset, so scope, deny rules,
+budget, approvals, secret-header redaction, traffic logging and surface
+tracking all apply to host-agent traffic. For host agents that must use their
+own HTTP client, `gotiq_surface_import(document_url, text)` parses supplied
+OpenAPI/Swagger JSON, `robots.txt` or sitemap XML text with the same parser,
+scope filter, auto-skip rules, caps and dedupe. `gotiq_surface_test(endpoint_id,
+reference)` marks an endpoint tested with a short secret-checked reference
+stored as `test_reference`. These MCP records are agent attestations, like
+proof sentences; Gotiq cannot verify a request it did not send.
 
 Every HTTP response, sandbox output and browser page text is labelled untrusted
 data in the tool result and prompt.
@@ -518,7 +531,8 @@ patterns, then rewritten for a stdlib-only harness with a much smaller surface.
   loop's shell and Python tools, but does not isolate the model provider or a
   host agent's own tools. With `--no-sandbox` the own loop has no shell.
 - The Docker sandbox egress is not restricted to recorded scope. Only the HTTP
-  tool (`http_request` and `http_replay`) and the browser are scope-checked.
+  tools (`http_request`, `http_replay`, the probe tools and the MCP HTTP
+  wrappers) and the browser are scope-checked.
   Sandbox shell commands are not restricted to recorded scope; the sandbox can
   reach other hosts. Use --no-sandbox for live targets unless you have network
   isolation.
@@ -560,6 +574,10 @@ patterns, then rewritten for a stdlib-only harness with a much smaller surface.
   JSON, `robots.txt` literal prefixes and same-origin sitemap `<loc>` URLs.
   YAML specs, HTML forms, SPA JavaScript bundles and hidden endpoints are not
   parsed. A `robots.txt` Disallow prefix is a candidate, not proof of a route.
+- MCP `gotiq_surface_import` and `gotiq_surface_test` are written attestations
+  from the host agent. Gotiq parses the supplied text and filters by scope, but
+  it cannot verify a request the agent sent with its own HTTP tool. Use
+  `gotiq_http_request` when verification by the harness matters.
 - `verify_sqli` and `batch_probe` produce leads, not proof. Error strings, timing
   and WAF behavior vary by target; `not_detected` does not prove an input is
   safe. Confirming a finding still needs recorded evidence and a written proof.

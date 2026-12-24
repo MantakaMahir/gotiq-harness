@@ -58,6 +58,7 @@ MAX_REQUEST_BODY_BYTES = 100_000
 MAX_HEADER_BYTES = 16_000
 MAX_URL_LENGTH = 8_192
 MAX_LOG_BODY = 50_000
+MAX_SURFACE_DOC_BYTES = 1_000_000
 HTTP_TIMEOUT_SECONDS = 20
 
 SKIP_DIRS = {
@@ -668,6 +669,72 @@ def _append_http_log(path: Path, entry: dict[str, Any]) -> str:
         return f"Traffic log write failed: {exc}"
 
 
+def parse_surface_document(document_url: str, text: str) -> tuple[str, list[dict[str, Any]]]:
+    """Parse API doc, robots.txt or sitemap text into (kind, discovered endpoints)."""
+    path = urlsplit(document_url).path.lower()
+    head = text.lstrip()[:300].lower()
+    if path.endswith("/robots.txt") or path == "/robots.txt":
+        return "robots", parse_robots(text, document_url)
+    if path.endswith(".xml") or head.startswith(("<?xml", "<urlset", "<sitemapindex")):
+        return "sitemap", parse_sitemap(text, document_url)
+    return "openapi", parse_openapi(text, document_url)
+
+
+def _surface_in_scope(harness: Harness, discovered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not discovered:
+        return []
+    # A spec can list paths outside the allow prefix or under a deny rule. Those can
+    # never be requested, so tracking them would block the report for good.
+    case = harness.case()
+    targets, denied = _scope_targets(case), _deny_rules(case)
+    return [ep for ep in discovered if _in_scope(ep["url"], targets, denied)]
+
+
+def record_surface_document(harness: Harness, *, document_url: str, text: str) -> dict[str, Any]:
+    """Record endpoints from a document a host agent fetched with its own tools."""
+    url = document_url.strip() if isinstance(document_url, str) else ""
+    parts = urlsplit(url) if url else None
+    if (
+        parts is None
+        or len(url) > MAX_URL_LENGTH
+        or parts.scheme.lower() not in ("http", "https")
+        or not parts.hostname
+        or any(ch.isspace() or not ch.isprintable() for ch in url)
+    ):
+        raise HarnessError("document_url must be an http or https URL with a hostname")
+    try:
+        _ = parts.port
+    except ValueError:
+        raise HarnessError("document_url has an invalid port") from None
+    if not isinstance(text, str):
+        raise HarnessError("text must be a string")
+    if len(text.encode("utf-8")) > MAX_SURFACE_DOC_BYTES:
+        raise HarnessError(f"refused: document text is larger than {MAX_SURFACE_DOC_BYTES} bytes")
+    kind, discovered = parse_surface_document(url, text)
+    filtered = _surface_in_scope(harness, discovered)
+    source = doc_source(kind, url)
+    counts = harness.record_surface(discovered=filtered, source=source)
+    result: dict[str, Any] = {
+        "source": source,
+        "kind": kind,
+        "parsed": len(discovered),
+        "in_scope": len(filtered),
+        "added": counts["added"],
+        "updated": counts["updated"],
+        "untested": counts["untested"],
+    }
+    if not discovered:
+        result["note"] = (
+            "No read-only endpoints were parsed. Send OpenAPI 3 or Swagger 2 JSON text, "
+            "robots.txt text or sitemap XML text."
+        )
+    elif not filtered:
+        result["note"] = "Parsed endpoints are outside the recorded scope or denied."
+    else:
+        result["note"] = ""
+    return result
+
+
 def _track_surface(
     harness: Harness, *, method: str, url: str, request_id: str, status: int, text: str
 ) -> str:
@@ -676,22 +743,9 @@ def _track_surface(
         discovered: list[dict[str, Any]] = []
         source = spec_source(url)
         if status == 200 and isinstance(text, str):
-            path = urlsplit(url).path.lower()
-            head = text.lstrip()[:300].lower()
-            if path.endswith("/robots.txt") or path == "/robots.txt":
-                discovered = parse_robots(text, url)
-                source = doc_source("robots", url)
-            elif path.endswith(".xml") or head.startswith(("<?xml", "<urlset", "<sitemapindex")):
-                discovered = parse_sitemap(text, url)
-                source = doc_source("sitemap", url)
-            else:
-                discovered = parse_openapi(text, url)
-        if discovered:
-            # A spec can list paths outside the allow prefix or under a deny rule. Those
-            # can never be requested, so tracking them would block the report for good.
-            case = harness.case()
-            targets, denied = _scope_targets(case), _deny_rules(case)
-            discovered = [ep for ep in discovered if _in_scope(ep["url"], targets, denied)]
+            kind, discovered = parse_surface_document(url, text)
+            source = doc_source(kind, url)
+            discovered = _surface_in_scope(harness, discovered)
         counts = harness.record_surface(
             discovered=discovered,
             source=source,
