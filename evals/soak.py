@@ -50,6 +50,11 @@ class _Target(BaseHTTPRequestHandler):
         return
 
 
+class _Server(ThreadingHTTPServer):
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        return  # A killed worker drops its connection. That is the point of the test.
+
+
 def _worker(root: str, url: str, journal: str, seconds: float, seed: int) -> None:
     harness = Harness(root)
     rng = random.Random(seed)
@@ -82,7 +87,7 @@ def _worker(root: str, url: str, journal: str, seconds: float, seed: int) -> Non
 
 def run(seconds: float, processes: int, max_requests: int, kills: bool = True) -> dict[str, Any]:
     """Run the soak and return what happened. problems is empty when it passed."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Target)
+    server = _Server(("127.0.0.1", 0), _Target)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     _Target.hits = 0
     url = f"http://127.0.0.1:{server.server_port}"
