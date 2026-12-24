@@ -39,7 +39,7 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 | Add evidence | `gotiq_add_evidence` | `gotiq evidence add ...` |
 | Mark a hypothesis proven | `gotiq_prove` | `gotiq prove ID --proof "..." --evidence E-1` |
 | Resolve a lead without proof | `gotiq_resolve` | `gotiq resolve ID --status not_reproduced` |
-| Record a person's approval | `gotiq_approve` | `gotiq approve SCOPE --reason "..." --by NAME` |
+| Ask for a person's approval | `gotiq_approve` (returns the command for the user) | The user runs `gotiq approve SCOPE --reason "..." --by NAME` |
 | List cases in this project | `gotiq_list_cases` | `gotiq cases` |
 | Create another case | `gotiq_new_case` | `gotiq new --title "..."` |
 | Make a case active | `gotiq_use_case` | `gotiq use CASE_ID` |
@@ -270,8 +270,10 @@ gotiq install all
    linked evidence, and every discovered read-only API endpoint must be tested
    or skipped with a reason. Do not invent evidence, results or impact.
 3. **Read-only by default.** Active or write tests need a recorded approval for
-   that hypothesis before you run them. Ask the user, then record their name with
-   `gotiq_approve` / `gotiq approve ... --by NAME`. Never approve on your own.
+   that hypothesis before you run them. `gotiq_approve` returns the command. Show
+   it to the user and explain what the test can change. They run it in their own
+   terminal and confirm. Never run `gotiq approve` yourself. Scope is fixed after
+   the scope stage; only the user can widen it.
    Never delete or corrupt data. Stop if a test needs to change the target or
    leave scope.
 4. **Redact secrets.** Never put passwords, tokens, cookies or personal data in a

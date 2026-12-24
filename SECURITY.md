@@ -81,13 +81,21 @@ are allowed for normal page operation. One limit remains: when a service worker
 follows an HTTPS redirect, only the host and port are checked, not the path. The
 browser runs on the host as the current user, not in the sandbox.
 
-`gotiq_approve` records the name it is given and relies on the host agent
-asking the user first. An MCP agent can call the tool itself; the approval name
-is an attestation, not proof. Approvals for a hypothesis are fingerprinted, so
+Approvals need a person at a terminal. `gotiq approve` shows the test and the
+scope, asks the person to type the scope value back and refuses scripts and
+agent shells that have no interactive terminal. The MCP tool `gotiq_approve`
+only returns that command. Approvals for a hypothesis are fingerprinted, so
 editing the hypothesis voids them. Scope-wide `active-tests` and `write-tests`
-grants are recorded only by `gotiq scan` flags or an explicit CLI/MCP approve
-call from the authorising person. The own loop has no approve tool and cannot
-edit scope. Subagents have a read-only tool belt but can still send scoped HTTP
+grants come only from `gotiq scan` flags or `gotiq approve`. Over MCP, scope
+cannot be widened after the scope stage. The own loop has no approve tool and
+cannot edit scope.
+
+This stops an agent from approving its own tests through Gotiq. It does not stop
+a program that already runs as your user from faking a terminal, starting a scan
+with `--allow-active`, or editing files in `.gotiq/`. If you do not trust the
+agent with your user account, run it under another account or in a container.
+`gotiq mcp --lab-approvals` turns the human step off for local labs. Those
+approvals are marked as not verified by a person. Subagents have a read-only tool belt but can still send scoped HTTP
 requests and use the shared sandbox subject to its mount mode.
 
 A `.gotiq/` folder cloned from another repo is untrusted input. Gotiq refuses

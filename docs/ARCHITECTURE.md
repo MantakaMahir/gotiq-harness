@@ -120,8 +120,14 @@ same rules, but the rules do not depend on the model following them:
   hint. It never sees a generic crash.
 - **CLI:** the same checks apply to a person at a terminal.
 
-Approvals are a human decision. `approved_by` is required everywhere, the MCP
-instructions tell the agent to ask first, and the own loop cannot record one.
+Approvals are a human decision. `approved_by` is required everywhere, and the own
+loop cannot record one. MCP `gotiq_approve` returns the command a person must
+run. The CLI command needs an interactive terminal and a typed confirmation. It
+hashes the text it showed (hypothesis fields, scope, rules), and
+`Harness.approve` refuses when that hash no longer matches, so an agent cannot
+swap the test while the person reads. Case text is printed without control
+characters, so it cannot hide or fake the prompt. `method` records how each
+approval was given.
 An approval for `H-1` stores a SHA-256 fingerprint of `id`, `title`,
 `bug_class`, `target`, `why`, `impact`, `test_plan` and `risk`. If any of those
 fields change, the approval no longer counts and must be asked again. `fix`
@@ -619,9 +625,9 @@ checks each hop. The proxy covers what both can miss.
   `events.jsonl` and the live case), not from hidden model memory. In-memory
   context from the first run is not restored; the resumed model sees only the
   recorded brief.
-- MCP `gotiq_approve` and `gotiq scan --authorized-by` cannot verify that a
-  person really approved; they record the name given. The scan CLI is typed by
-  the person at the terminal. An MCP agent can call `gotiq_approve` itself.
+- The terminal check stops scripts and normal agent shells. A program that runs as
+  the same user can still fake a terminal, run `gotiq scan --allow-active` or edit
+  `.gotiq/` files. Names given with `--by` and `--authorized-by` are not verified.
 - A cloned `.gotiq/` case is untrusted input. Symlink checks and corrupt-file
   skipping limit accidents, not a crafted case file.
 - `scope.deny` free-text entries that are not a URL, path, host or wildcard host

@@ -18,7 +18,7 @@ Run from the repo root:
 
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
-uv run pytest                       # full suite, no internet, 592 tests
+uv run pytest                       # full suite, no internet, 608 tests
 GOTIQ_DOCKER_TESTS=1 GOTIQ_BROWSER_TESTS=1 uv run pytest   # adds real Docker and Chromium
 uv run ruff check src tests
 uv run ruff format --check src tests
@@ -40,8 +40,10 @@ a test checks they match.
   get an approve tool. Subagents must stay read-only and cannot spawn.
 - Scope-wide `active-tests` and `write-tests` grants come only from the scan CLI
   flags or an explicit approve call with `approved_by`.
-- `approved_by` stays required for `Harness.approve`, CLI `approve --by` and
-  MCP `gotiq_approve`.
+- `approved_by` stays required for `Harness.approve` and CLI `approve --by`. The
+  CLI needs an interactive terminal and a typed confirmation. MCP `gotiq_approve`
+  must not record an approval unless the server runs with `--lab-approvals`.
+- Over MCP, scope cannot be widened after the scope stage.
 - Keep the core stdlib only. MCP, Playwright and project-specific imports
   belong behind optional extras or lazy imports.
 - The sandbox mounts the project read-only by default, passes no host

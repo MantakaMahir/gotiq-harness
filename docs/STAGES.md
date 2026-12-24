@@ -150,11 +150,20 @@ report.
 
 ### Approvals
 
-Recorded with `gotiq approve SCOPE --reason "..." --by "Name"` or
-`gotiq_approve(scope, reason, approved_by)`. The approver's name is required.
-Generic `set`/`add` cannot touch `approvals`. The name is an attestation: the
-harness cannot verify that a person approved, and an MCP agent can call
-`gotiq_approve` itself. Ask the user first.
+A person records an approval with
+`gotiq approve SCOPE --reason "..." --by "Name"`. The command shows what the
+test does and the current scope, then asks the person to type the scope value
+back. It refuses to run without an interactive terminal, and it records nothing
+if the hypothesis or scope changed while they were reading. The approver's name
+is required. Generic `set`/`add` cannot touch `approvals`.
+
+Over MCP, `gotiq_approve` does not approve anything. It returns the command for
+the user to run, and confirms once the approval is there. For a local lab,
+`gotiq mcp --lab-approvals` lets the agent record approvals itself. Those are
+stored as `method: lab`, and the report says no person verified them.
+
+Each approval stores how it was given: `terminal`, `scan-flag`, `lab` or `api`.
+The report lists them.
 
 | Scope value | Covers |
 |---|---|

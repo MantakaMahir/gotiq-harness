@@ -17,8 +17,18 @@ own alpha track.
 - Browser requests with state-changing methods now need the `http-write`
   approval, the same as `http_request`. Before this, a form post in the browser
   skipped it.
+- An agent can no longer approve its own tests. `gotiq approve` needs an
+  interactive terminal and a typed confirmation, and MCP `gotiq_approve` returns
+  the command for the user instead of recording an approval. The confirmation is
+  tied to the exact test and scope that were shown.
+- Over MCP, scope cannot be widened after the scope stage. Adding deny entries and
+  rules still works.
 
 ### Added
+
+- Reports list every approval and how it was given.
+- `gotiq mcp --lab-approvals` lets an agent record approvals in a local lab. They
+  are marked as not verified by a person.
 
 - `--open-egress` on `gotiq run` and `gotiq scan` gives the sandbox a normal
   network for recon that needs one.
