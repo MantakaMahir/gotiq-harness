@@ -38,7 +38,10 @@ Depth and release hygiene.
 ### Changed
 
 - Version bumped to 0.4.0. Added this changelog.
-- Test suite grown to 324 tests, including the evaluation scoring tests.
+- Evaluation scoring: match a finding's own text before linked evidence, and use
+  maximum one-to-one matching instead of greedy order. Tightened the VAmPI oracle so a
+  `/books/v1` listing is not scored as user enumeration.
+- Test suite grown to 328 tests, including the evaluation scoring tests.
 
 ## 0.3.4
 

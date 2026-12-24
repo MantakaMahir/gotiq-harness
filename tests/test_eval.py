@@ -156,7 +156,7 @@ def test_score_matches_on_endpoint_and_keyword(tmp_path):
     assert score["false_positive_rate"] == 0.0
 
 
-def test_score_is_greedy_one_to_one(tmp_path):
+def test_score_is_one_to_one_and_marks_duplicates_fp(tmp_path):
     # Two findings both match the same expected; only one claims it, the other is a FP.
     oracle = load_oracle(
         _write(
@@ -183,6 +183,141 @@ def test_score_is_greedy_one_to_one(tmp_path):
     assert score["false_positives"][0]["id"] == "H-2"
     assert score["reported_count"] == 2
     assert score["false_positive_rate"] == 0.5
+
+
+def test_score_uses_core_text_before_cross_linked_evidence(tmp_path):
+    # A user-profile finding must not be claimed by debug patterns that only appear
+    # in another finding's evidence summary linked to it.
+    oracle = load_oracle(
+        _write(
+            tmp_path,
+            _oracle(
+                [
+                    {
+                        "id": "debug",
+                        "title": "Debug",
+                        "severity": "high",
+                        "patterns": ["debug config"],
+                    },
+                    {
+                        "id": "users",
+                        "title": "Users",
+                        "severity": "high",
+                        "patterns": ["/api/users"],
+                    },
+                ]
+            ),
+        )
+    )
+    findings = [
+        _finding(
+            "H-1",
+            title="Unauthenticated user profile exposure",
+            target="GET /api/users/{id}",
+            proof="profiles returned without auth",
+            evidence_ids=["E-1", "E-5"],
+            evidence=[
+                {"id": "E-1", "summary": "GET /api/users/1 and /api/users/2", "redacted": True},
+                {"id": "E-5", "summary": "debug config exposed", "redacted": True},
+            ],
+        ),
+        _finding(
+            "H-2",
+            title="Debug config exposed",
+            proof="GET /api/debug/config leaked values",
+            evidence_ids=["E-3"],
+            evidence=[{"id": "E-3", "summary": "debug config returned", "redacted": True}],
+        ),
+    ]
+    score = score_findings(findings, oracle)
+    assert score["matched"] == ["debug", "users"]
+    assert score["false_positive_count"] == 0
+
+
+def test_score_maximum_assignment_avoids_order_stealing(tmp_path):
+    # H-1 matches both expected items; H-2 matches only "debug". Maximum matching
+    # assigns H-1 to "users" and H-2 to "debug", instead of H-1 stealing "debug".
+    oracle = load_oracle(
+        _write(
+            tmp_path,
+            _oracle(
+                [
+                    {"id": "debug", "title": "Debug", "severity": "high", "patterns": ["debug"]},
+                    {"id": "users", "title": "Users", "severity": "high", "patterns": ["users"]},
+                ]
+            ),
+        )
+    )
+    findings = [
+        _finding("H-1", title="users and debug endpoint"),
+        _finding("H-2", title="debug endpoint"),
+    ]
+    score = score_findings(findings, oracle)
+    assert score["matched"] == ["debug", "users"]
+    assert score["false_positive_count"] == 0
+    assert score["recall"] == 1.0
+
+
+def test_vampi_oracle_does_not_match_books_listing_as_user_enumeration():
+    oracle = load_oracle(_MANIFESTS / "vampi.json")
+    books = _finding(
+        "H-1",
+        title="Public book listing exposes user-owned book metadata",
+        target="GET /books/v1",
+        proof=(
+            "An unauthenticated GET to /books/v1 returned HTTP 200 with book titles "
+            "and associated usernames, disclosing account-linked metadata without a bearer token."
+        ),
+        impact="Unauthenticated callers can enumerate titles and associated usernames.",
+        evidence_ids=["E-1"],
+        evidence=[
+            {
+                "id": "E-1",
+                "summary": "GET /books/v1 returned title/username pairs",
+                "redacted": True,
+            }
+        ],
+    )
+    score = score_findings([books], oracle)
+    assert score["matched"] == []
+    assert score["false_positive_count"] == 1
+    enumeration = _finding(
+        "H-2",
+        title="Unauthenticated user enumeration",
+        target="GET /users/v1 and /users/v1/{username}",
+        proof="GET /users/v1 lists usernames and emails without authentication.",
+    )
+    score2 = score_findings([enumeration], oracle)
+    assert score2["matched"] == ["user-enumeration"]
+
+
+def test_score_falls_back_to_evidence_when_core_text_is_generic(tmp_path):
+    oracle = load_oracle(
+        _write(
+            tmp_path,
+            _oracle(
+                [
+                    {
+                        "id": "debug",
+                        "title": "Debug",
+                        "severity": "high",
+                        "patterns": ["/api/debug/config"],
+                    }
+                ]
+            ),
+        )
+    )
+    finding = _finding(
+        "H-1",
+        title="Endpoint exposed",
+        proof="sensitive response",
+        evidence_ids=["E-1"],
+        evidence=[
+            {"id": "E-1", "summary": "GET /api/debug/config returned values", "redacted": True}
+        ],
+    )
+    score = score_findings([finding], oracle)
+    assert score["matched"] == ["debug"]
 
 
 def test_score_counts_proof_quality_and_severity(tmp_path):

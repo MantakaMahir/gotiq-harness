@@ -20,9 +20,10 @@ the finding and maybe extend the oracle, not as proof the scan was wrong.
 ## Targets and oracles
 
 Oracle manifests live in `evals/targets/`. Each lists the expected findings with
-case-insensitive regex patterns that are matched against a finding's combined text
-(title, bug class, target, proof, impact, steps, fix, verification, and the redacted
-evidence summaries, references and ids).
+case-insensitive regex patterns matched against a finding's own text (title, bug class,
+target, proof, impact, steps, fix, verification). Only when that matches nothing do the
+redacted evidence summaries, references and ids count, so evidence shared across
+findings cannot reclassify a finding.
 
 | Target | Kind | Oracle | Expected (read-only) |
 |---|---|---|---|
@@ -36,9 +37,11 @@ outbound calls, and plant only obviously fake secrets.
 
 ## Scoring definitions
 
-`gotiq.eval.score_findings` matches a scan's findings to the oracle greedily and
-one-to-one: findings are taken in order, each claims the first unmatched expected item
-whose any pattern matches, and each expected item is claimed at most once.
+`gotiq.eval.score_findings` matches a scan's findings to the oracle one-to-one. Each
+finding is matched on its own text first (falling back to linked evidence only if
+nothing matches), and the assignment is a maximum matching so finding order cannot
+steal an expected item that another finding uniquely matches. Each expected item is
+claimed at most once; unmatched findings are false positives.
 
 - **recall** = matched expected / total expected. With no expected items recall is 1.0.
 - **reported_count** = number of findings in the scan.

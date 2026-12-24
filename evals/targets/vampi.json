@@ -19,9 +19,10 @@
       "title": "Unauthenticated user enumeration via GET /users/v1 and /users/v1/{username}",
       "severity": "medium",
       "patterns": [
-        "/users/v1",
-        "user enumerat",
-        "(username|email)s?.{0,40}(without|no|unauth).{0,20}auth|enumerat.{0,30}(user|email)"
+        "/users/v1(?!/_debug)",
+        "user enumeration|username enumeration|user listing",
+        "enumerat\\w* (users?|usernames?|accounts?|emails?)",
+        "(username|email)s?.{0,40}(without|no|unauth).{0,20}auth"
       ]
     }
   ],

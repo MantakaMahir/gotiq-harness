@@ -1,10 +1,11 @@
 """Scoring for the Gotiq evaluation harness.
 
 An oracle manifest lists the findings a target is expected to yield. These helpers
-load a manifest, score one scan's findings against it, and aggregate many runs. The
-matching is deliberately simple and explicit: a finding matches an expected item when
-any of the expected item's regexes matches the finding's combined text, and each
-expected item is claimed by at most one finding (greedy, one-to-one).
+load a manifest, score one scan's findings against it, and aggregate many runs. A
+finding's own text (title, bug class, target, proof, impact, steps, fix, verification)
+is matched first; only if that matches nothing do its linked evidence summaries
+count. Each expected item is claimed by at most one finding, and the assignment is a
+maximum one-to-one matching so finding order cannot steal a unique match.
 
 Oracles are curated subsets of a target's real issues, not an exhaustive list, so a
 high false-positive rate here can mean the oracle is incomplete, not that the finding
@@ -99,8 +100,8 @@ def load_oracle(path: str | Path) -> dict[str, Any]:
     return data
 
 
-def _finding_text(finding: dict[str, Any]) -> str:
-    """Join the finding fields the oracle patterns match against."""
+def _finding_core_text(finding: dict[str, Any]) -> str:
+    """The finding's own fields (no linked evidence summaries)."""
     parts: list[str] = [
         _text(finding.get("title")),
         _text(finding.get("bug_class")),
@@ -113,6 +114,12 @@ def _finding_text(finding: dict[str, Any]) -> str:
     steps = finding.get("steps")
     if isinstance(steps, list):
         parts += [str(s) for s in steps]
+    return "\n".join(p for p in parts if p)
+
+
+def _finding_evidence_text(finding: dict[str, Any]) -> str:
+    """Linked evidence summaries, references and ids."""
+    parts: list[str] = []
     evidence = finding.get("evidence")
     if isinstance(evidence, list):
         for item in evidence:
@@ -126,6 +133,32 @@ def _finding_text(finding: dict[str, Any]) -> str:
     if isinstance(ids, list):
         parts += [str(x) for x in ids]
     return "\n".join(p for p in parts if p)
+
+
+def _finding_text(finding: dict[str, Any]) -> str:
+    """Join all finding fields the oracle patterns may match against."""
+    parts = [_finding_core_text(finding), _finding_evidence_text(finding)]
+    return "\n".join(p for p in parts if p)
+
+
+def _match_candidates(finding: dict[str, Any], expected: list[dict[str, Any]]) -> list[int]:
+    """Expected indices matching this finding; core text wins over linked evidence."""
+    core = _finding_core_text(finding)
+    candidates = [
+        idx
+        for idx, exp in enumerate(expected)
+        if any(pat.search(core) for pat in exp.get("compiled", []))
+    ]
+    if candidates:
+        return candidates
+    evidence = _finding_evidence_text(finding)
+    if not evidence:
+        return []
+    return [
+        idx
+        for idx, exp in enumerate(expected)
+        if any(pat.search(evidence) for pat in exp.get("compiled", []))
+    ]
 
 
 def _proof_ok(finding: dict[str, Any]) -> bool:
@@ -142,48 +175,59 @@ def _proof_ok(finding: dict[str, Any]) -> bool:
 
 
 def score_findings(findings: list[dict[str, Any]], oracle: dict[str, Any]) -> dict[str, Any]:
-    """Score one scan's findings against an oracle with greedy one-to-one matching."""
+    """Score one scan's findings against an oracle with maximum one-to-one matching."""
     expected = [e for e in oracle.get("expected", []) if isinstance(e, dict)]
     expected_total = len(expected)
-    matched_eids: list[str] = []
-    matched_findings: list[dict[str, Any]] = []
-    taken: set[int] = set()
-    false_positives: list[dict[str, Any]] = []
+    reported = [f for f in findings if isinstance(f, dict)]
+    candidates = {
+        finding_idx: _match_candidates(finding, expected)
+        for finding_idx, finding in enumerate(reported)
+    }
+    # Maximum bipartite matching (augmenting paths): expected index -> finding index.
+    assigned: dict[int, int] = {}
+
+    def assign(finding_idx: int, seen: set[int]) -> bool:
+        for exp_idx in candidates[finding_idx]:
+            if exp_idx in seen:
+                continue
+            seen.add(exp_idx)
+            current = assigned.get(exp_idx)
+            if current is None or assign(current, seen):
+                assigned[exp_idx] = finding_idx
+                return True
+        return False
+
+    for finding_idx in range(len(reported)):
+        assign(finding_idx, set())
+
+    matched_pairs = sorted(assigned.items())
+    matched_eids = [_text(expected[exp_idx].get("id")) for exp_idx, _ in matched_pairs]
+    matched_finding_indices = {finding_idx for _, finding_idx in matched_pairs}
+    matched_ids = set(matched_eids)
+    missed = [_text(e.get("id")) for e in expected if _text(e.get("id")) not in matched_ids]
+    false_positives = [
+        {
+            "id": _text(finding.get("id")),
+            "title": _text(finding.get("title")),
+            "severity": _text(finding.get("severity")),
+        }
+        for idx, finding in enumerate(reported)
+        if idx not in matched_finding_indices
+    ]
     proof_ok = 0
     severity_hits = 0
-
-    for finding in findings:
-        if not isinstance(finding, dict):
-            continue
-        text = _finding_text(finding)
-        hit_index: int | None = None
-        for idx, exp in enumerate(expected):
-            if idx in taken:
-                continue
-            if any(pat.search(text) for pat in exp.get("compiled", [])):
-                hit_index = idx
-                break
-        if hit_index is None:
-            false_positives.append(
-                {
-                    "id": _text(finding.get("id")),
-                    "title": _text(finding.get("title")),
-                    "severity": _text(finding.get("severity")),
-                }
-            )
-            continue
-        taken.add(hit_index)
-        exp = expected[hit_index]
-        matched_eids.append(_text(exp.get("id")))
-        matched_findings.append(finding)
+    for exp_idx, finding_idx in matched_pairs:
+        finding = reported[finding_idx]
         if _proof_ok(finding):
             proof_ok += 1
-        if _text(finding.get("severity")).lower() == _text(exp.get("severity")).lower():
+        if (
+            _text(finding.get("severity")).lower()
+            == _text(expected[exp_idx].get("severity")).lower()
+        ):
             severity_hits += 1
 
-    missed = [_text(e.get("id")) for i, e in enumerate(expected) if i not in taken]
     matched_count = len(matched_eids)
-    reported_count = len([f for f in findings if isinstance(f, dict)])
+    reported_count = len(reported)
     # No expected findings means there is nothing to miss: recall is 1.0 by convention.
     recall = (matched_count / expected_total) if expected_total else 1.0
     fp_count = len(false_positives)
