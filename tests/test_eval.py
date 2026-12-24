@@ -473,8 +473,15 @@ def test_aggregate_runs_means_min_max_and_per_expected_counts():
     ]
     agg = aggregate_runs(runs)
     assert agg["runs"] == 2
-    assert agg["metrics"]["recall"] == {"mean": 0.75, "min": 0.5, "max": 1.0}
-    assert agg["metrics"]["duration_seconds"] == {"mean": 15.0, "min": 10.0, "max": 20.0}
+    assert agg["metrics"]["recall"] == {
+        "mean": 0.75,
+        "stdev": pytest.approx(0.3536, abs=1e-4),
+        "min": 0.5,
+        "max": 1.0,
+    }
+    assert agg["metrics"]["duration_seconds"]["mean"] == 15.0
+    # A single run has no spread to report.
+    assert aggregate_runs(runs[:1])["metrics"]["recall"]["stdev"] is None
     assert agg["matched_by_expected"] == {"a": 2, "b": 1}
     assert agg["missed_by_expected"] == {"b": 1}
 

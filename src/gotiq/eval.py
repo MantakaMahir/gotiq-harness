@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
 from pathlib import Path
 from typing import Any
 
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES
 
-# Numeric per-run metrics that aggregate_runs reduces to mean/min/max.
+# Numeric per-run metrics that aggregate_runs reduces to mean, stdev, min and max.
 NUMERIC_METRICS = (
     "recall",
     "false_positive_rate",
@@ -34,6 +35,9 @@ NUMERIC_METRICS = (
     "requests_used",
     "turns",
     "tool_calls",
+    "total_tokens",
+    "severity_over",
+    "severity_under",
 )
 
 
@@ -216,6 +220,7 @@ def score_findings(findings: list[dict[str, Any]], oracle: dict[str, Any]) -> di
     ]
     proof_ok = 0
     severity_hits = 0
+    severity_errors: list[dict[str, Any]] = []
     for exp_idx, finding_idx in matched_pairs:
         finding = reported[finding_idx]
         if _proof_ok(finding):
@@ -225,6 +230,19 @@ def score_findings(findings: list[dict[str, Any]], oracle: dict[str, Any]) -> di
             == _text(expected[exp_idx].get("severity")).lower()
         ):
             severity_hits += 1
+        else:
+            wanted = _text(expected[exp_idx].get("severity")).lower()
+            rated = _text(finding.get("severity")).lower()
+            higher = rated in SEVERITIES and SEVERITIES.index(rated) < SEVERITIES.index(wanted)
+            severity_errors.append(
+                {
+                    "id": _text(expected[exp_idx].get("id")),
+                    "expected": wanted,
+                    "rated": rated,
+                    "direction": "over" if higher else "under",
+                    "reason": _text(finding.get("severity_reason")),
+                }
+            )
 
     matched_count = len(matched_eids)
     reported_count = len(reported)
@@ -246,20 +264,47 @@ def score_findings(findings: list[dict[str, Any]], oracle: dict[str, Any]) -> di
         "proof_ok": proof_ok,
         "proof_rate": proof_rate,
         "severity_accuracy": severity_accuracy,
+        "severity_errors": severity_errors,
+        "severity_over": sum(1 for e in severity_errors if e["direction"] == "over"),
+        "severity_under": sum(1 for e in severity_errors if e["direction"] == "under"),
     }
 
 
-def _stats(values: list[float]) -> dict[str, float]:
-    return {"mean": sum(values) / len(values), "min": min(values), "max": max(values)}
+def total_tokens(run: dict[str, Any]) -> int | None:
+    """Tokens of a whole run from the usage list in run.json. None when not recorded."""
+    usage = run.get("usage")
+    if not isinstance(usage, list):
+        return None
+    total = 0
+    for item in usage:
+        if not isinstance(item, dict):
+            continue
+        parts = [item.get("total_tokens")]
+        if not isinstance(parts[0], int):  # Anthropic reports input and output apart.
+            parts = [
+                v for k, v in item.items() if k.endswith("input_tokens") or k == "output_tokens"
+            ]
+        total += sum(v for v in parts if isinstance(v, int) and not isinstance(v, bool))
+    return total or None
+
+
+def _stats(values: list[float]) -> dict[str, float | None]:
+    return {
+        "mean": sum(values) / len(values),
+        # One run says nothing about the spread, so it has no deviation instead of zero.
+        "stdev": statistics.stdev(values) if len(values) > 1 else None,
+        "min": min(values),
+        "max": max(values),
+    }
 
 
 def aggregate_runs(run_scores: list[dict[str, Any]]) -> dict[str, Any]:
-    """Aggregate per-run scores: mean/min/max per numeric metric, and per-expected-id
+    """Aggregate per-run scores: mean/stdev/min/max per numeric metric, and per-expected-id
     matched/missed counts across runs."""
     runs = [r for r in run_scores if isinstance(r, dict)]
     if not runs:
         return {"runs": 0, "metrics": {}, "matched_by_expected": {}, "missed_by_expected": {}}
-    metrics: dict[str, dict[str, float]] = {}
+    metrics: dict[str, dict[str, float | None]] = {}
     for name in NUMERIC_METRICS:
         values = [
             float(r[name])

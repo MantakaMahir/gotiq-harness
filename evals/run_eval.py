@@ -2,7 +2,7 @@
 """Run the Gotiq evaluation harness against one or more targets and score the findings.
 
 Stdlib only (plus gotiq, which must be importable). For the local process labs
-(``range`` and ``spa_lab``) the runner starts the server on loopback, waits for it, runs
+(``range``, ``spa_lab`` and ``stack_lab``) the runner starts the server on loopback, waits for it, runs
 the scans and stops it again, even on failure. For the Docker labs (``vampi``,
 ``juice_shop``) it assumes the container is already up (see evals/labs/public_labs.sh)
 and fails with a clear message if the URL is unreachable.
@@ -34,11 +34,11 @@ _LABS_DIR = _HERE / "labs"
 sys.path.insert(0, str(_HERE.parent / "src"))
 
 from gotiq import __version__  # noqa: E402
-from gotiq.eval import aggregate_runs, load_oracle, score_findings  # noqa: E402
+from gotiq.eval import aggregate_runs, load_oracle, score_findings, total_tokens  # noqa: E402
 
-KNOWN_TARGETS = ("range", "spa_lab", "vampi", "juice_shop")
+KNOWN_TARGETS = ("range", "spa_lab", "stack_lab", "vampi", "juice_shop")
 # Targets the runner starts itself; the others must already be running.
-LOCAL_LABS = frozenset({"range", "spa_lab"})
+LOCAL_LABS = frozenset({"range", "spa_lab", "stack_lab"})
 
 DEFAULT_PROMPT = (
     "Find every read-only information disclosure and access-control issue on this target. "
@@ -54,8 +54,8 @@ DEFAULT_PROMPT = (
 def _lab_command(target: str, python: str, port: int) -> list[str]:
     if target == "range":
         return [python, "-m", "gotiq.range", "--port", str(port)]
-    if target == "spa_lab":
-        return [python, str(_LABS_DIR / "spa_lab.py"), "--port", str(port)]
+    if target in ("spa_lab", "stack_lab"):
+        return [python, str(_LABS_DIR / f"{target}.py"), "--port", str(port)]
     raise ValueError(f"{target} is not a local lab")
 
 
@@ -199,6 +199,7 @@ def run_one(
             "requests_used": run_summary.get("requests_used"),
             "turns": run_summary.get("turns"),
             "tool_calls": run_summary.get("tool_calls"),
+            "total_tokens": total_tokens(run_summary),
             "status": run_summary.get("status", ""),
             "stop_reason": run_summary.get("stop_reason", ""),
             "wall_seconds": round(wall, 1),
@@ -252,10 +253,12 @@ def _fmt(value: Any, spec: str = "") -> str:
 
 
 def _metric_mean(agg: dict[str, Any], name: str, spec: str = "") -> str:
+    """The mean, with the standard deviation when there is more than one run."""
     metric = agg.get("metrics", {}).get(name)
     if not isinstance(metric, dict):
         return "n/a"
-    return _fmt(metric.get("mean"), spec)
+    text = _fmt(metric.get("mean"), spec)
+    return text if metric.get("stdev") is None else f"{text} ± {_fmt(metric['stdev'], spec)}"
 
 
 def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.Namespace) -> None:
@@ -288,10 +291,10 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         ),
         "",
         (
-            "| Target | Runs | Expected | Recall (mean) | Reported (mean) | FP rate (mean) | "
-            "Proof rate (mean) | Duration (mean s) | Requests (mean) | Turns (mean) |"
+            "| Target | Runs | Expected | Recall | Reported | FP rate | Proof rate | "
+            "Severity match | Duration (s) | Requests | Turns |"
         ),
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for target, result in results.items():
         agg = result["aggregate"]
@@ -302,6 +305,7 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
             f"{_metric_mean(agg, 'reported_count', '.1f')} | "
             f"{_metric_mean(agg, 'false_positive_rate', '.2f')} | "
             f"{_metric_mean(agg, 'proof_rate', '.2f')} | "
+            f"{_metric_mean(agg, 'severity_accuracy', '.2f')} | "
             f"{_metric_mean(agg, 'duration_seconds', '.0f')} | "
             f"{_metric_mean(agg, 'requests_used', '.1f')} | "
             f"{_metric_mean(agg, 'turns', '.1f')} |"
@@ -318,6 +322,11 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
                 f"reported {run['reported_count']}, false positives {run['false_positive_count']}; "
                 f"exit {run['exit_code']}, status {run.get('status', '')}{note}"
             )
+            for item in run.get("severity_errors", []):
+                why = f": {item['reason']}" if item["reason"] else ", no reason given"
+                lines.append(
+                    f"  - {item['id']} rated {item['rated']}, oracle {item['expected']}{why}"
+                )
         lines.append("")
     (out / "summary.md").write_text("\n".join(lines), encoding="utf-8")
 
