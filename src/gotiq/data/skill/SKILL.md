@@ -72,6 +72,8 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 3. **pick**: one to three hypotheses with target, bug class, why, impact, plan, risk.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
+   Rate what was proven. Give `high` and `critical` a `severity_reason` in
+   `gotiq_prove`: what was proven, and why it is not one level lower.
    Every read-only API endpoint discovered from API docs, `robots.txt`, a
    sitemap or JavaScript must be tested (one `http_request` each, or one `surface_sweep` /
    `gotiq_surface_sweep` batch) or skipped with a written reason

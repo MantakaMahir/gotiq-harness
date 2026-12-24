@@ -29,10 +29,11 @@ findings cannot reclassify a finding.
 |---|---|---|---|
 | `range` | local process lab (`python -m gotiq.range`) | `range.json` | IDOR on `/api/orders/{id}` (X-User), auth bypass on `/admin` (X-Admin), debug config disclosure, SSRF on `/fetch` |
 | `spa_lab` | local process lab (`evals/labs/spa_lab.py`) | `spa_lab.json` | debug config disclosure, unauthenticated user records, order IDOR (X-User) |
+| `stack_lab` | local process lab (`evals/labs/stack_lab.py`) | `stack_lab.json` | Next.js and Supabase style app: table without row level security, invoice IDOR, service key in a public source map. The public key, an empty table with row level security and public prices are decoys. |
 | `vampi` | Docker lab (`erev0s/vampi`) | `vampi.json` | `/users/v1/_debug` credential disclosure, unauthenticated user enumeration |
 | `juice_shop` | Docker lab (`bkimminich/juice-shop`) | `juice_shop.json` | `/ftp/acquisitions.md`, `/ftp/` directory listing, `/metrics` exposure |
 
-The `range` and `spa_lab` labs are stdlib Python, bind `127.0.0.1` only, make no
+The `range`, `spa_lab` and `stack_lab` labs are stdlib Python, bind `127.0.0.1` only, make no
 outbound calls, and plant only obviously fake secrets.
 
 ## Scoring definitions
@@ -52,18 +53,47 @@ claimed at most once; unmatched findings are false positives.
   number of matched findings.
 - **severity_accuracy** = matched findings whose severity equals the expected severity,
   over matched findings.
+- **severity_errors** = the matched findings with another severity: expected, rated,
+  `over` or `under`, and the finding's own `severity_reason`. `severity_over` and
+  `severity_under` count them.
+- **total_tokens** = all tokens of the run, from the usage list in `run.json`.
 
 `aggregate_runs` reduces the numeric metrics (recall, false_positive_rate, proof_rate,
 severity_accuracy, reported_count, false_positive_count, duration_seconds,
-requests_used, turns, tool_calls) to mean/min/max across runs, and counts how many runs
-matched or missed each expected id.
+requests_used, turns, tool_calls, total_tokens, severity_over, severity_under) to mean,
+sample standard deviation, min and max across runs, and counts how many runs matched or
+missed each expected id. One run has no standard deviation (`null`), because it says
+nothing about the spread.
+
+## Severity rubric
+
+The oracles and the model use the same rubric. It rates what was proven, not the worst
+case. The full version is in the `counterevidence-and-severity` skill pack.
+
+| Rating | Proven effect |
+|---|---|
+| `critical` | An outsider with little or no access controls the system, or reads or changes sensitive data at large scale. |
+| `high` | Serious harm with a modest requirement: other users' private records, account takeover, admin functions, or a live credential that was seen but not used. |
+| `medium` | Real harm with a clear limit: user action, a higher role, or a small amount of less sensitive data. |
+| `low` | A small effect or a hard set of conditions. |
+| `info` | A useful fact with no shown security effect. |
+
+Leaked credentials rate as the access that was proven with them. That is why the VAmPI
+debug endpoint is `high` in the oracle: the read-only run sees passwords and must not log
+in with them. Two published runs rated it `critical`, and the table in
+[BENCHMARK.md](BENCHMARK.md) counts that as "rated too high".
+
+A `high` or `critical` finding needs a `severity_reason`: what was proven, and why it is
+not one level lower. The `report.severity` gate warns when it is missing. It never blocks,
+because a reviewer decides the final rating. An oracle can explain its own rating in
+`severity_note`.
 
 ## Running it
 
 Local process labs start and stop automatically:
 
 ```bash
-python evals/run_eval.py --targets range spa_lab --runs 3 \
+python evals/run_eval.py --targets range spa_lab stack_lab --runs 3 \
   --provider openai-compatible --model gpt-6-luna --out evals/results/demo
 ```
 
@@ -88,6 +118,20 @@ Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/`, holding t
 scores, aggregates and metadata) and `<out>/summary.md` (a per-target table and per-run
 lines). Publish the summary together with the raw run directories so a result can be
 reproduced and checked.
+
+## Publishing a benchmark
+
+1. Run at least three times per target with the same model, settings and caps.
+2. Read the raw files for real data or keys. The labs only hold fake data.
+3. Copy the output folder to `docs/benchmarks/<name>/`. A `.tar.gz` file works too.
+4. Add an entry to `docs/benchmarks/index.json`: `version`, `setup`, `source`, and
+   `target` when the folder names do not contain it.
+5. Run `python evals/summarize.py`. It scores every raw run again and rebuilds the table
+   in BENCHMARK.md. Never edit that table by hand. The test suite fails when it does not
+   match the raw runs, or when a raw run set is missing from the index.
+
+A run set needs `run.json` and `artifacts/findings.json` for every run. Folder names like
+`vampi-r1` give the target. No step here calls a model.
 
 ## Interpreting results and limitations
 

@@ -21,6 +21,8 @@ own alpha track.
   interactive terminal and a typed confirmation, and MCP `gotiq_approve` returns
   the command for the user instead of recording an approval. The confirmation is
   tied to the exact test and scope that were shown.
+- The report gate scans every proven finding for secrets. Before this it scanned only
+  the main one, although all of them are written to the report files.
 - Over MCP, scope cannot be widened after the scope stage. Adding deny entries and
   rules still works.
 
@@ -37,6 +39,13 @@ own alpha track.
 - `evals/soak.py`: several processes share one case while some get killed, then
   every confirmed write is checked. It runs weekly in CI on Linux and Windows. The
   test suite now runs on Windows in CI too.
+- `gotiq prove` takes `--severity` and `--severity-reason` (also in `gotiq_prove`).
+  The new `report.severity` gate warns when a high or critical finding has no reason.
+  Reports and `findings.json` show the reason.
+- `stack_lab`: an evaluation target that looks like a Next.js and Supabase app.
+- `evals/summarize.py` rebuilds the published benchmark table from the raw runs, with
+  standard deviations and severity errors. The test suite rejects a table that does
+  not match.
 - `--open-egress` on `gotiq run` and `gotiq scan` gives the sandbox a normal
   network for recon that needs one.
 - Browser output lists what was blocked. `run.json` has a `network` summary with

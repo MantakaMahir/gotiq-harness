@@ -143,10 +143,11 @@ scan granted the risk class for the whole case. The model cannot add them; only
 the scan CLI does, from its flags.
 
 `advance` re-checks every earlier stage gate before moving on, so a later edit
-cannot leave a case past a failed gate. The report gates scan text and cited
-evidence for secret patterns and require cited evidence to belong to the
+cannot leave a case past a failed gate. The report gates scan the text and
+evidence of every proven finding for secret patterns and require cited evidence to belong to the
 reported hypothesis. `report.surface` requires every read-only endpoint in the
-API surface ledger to be tested or skipped with a reason. A retest must cite at
+API surface ledger to be tested or skipped with a reason. `report.severity` warns when
+a `high` or `critical` finding has no `severity_reason`. A retest must cite at
 least one piece of evidence that is not only the original report evidence. An
 engineer case reaches `closed` only when the retest outcome is
 `not_reproduced` (or retest was skipped with a reason); otherwise close it
