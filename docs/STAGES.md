@@ -251,9 +251,10 @@ gotiq export --out findings.sarif
 ```
 
 Add `--path <project>` to any command to work in another folder. Use
-`gotiq mode pro` to hide coaching text. `gotiq export` infers JSON, CSV, SARIF or
-coverage from the file extension or takes
-`--format md|json|csv|sarif|coverage`.
+`gotiq mode pro` to hide coaching text. `gotiq export` infers JSON, CSV or SARIF
+from the file extension and otherwise writes Markdown, or takes
+`--format md|json|csv|sarif|coverage`. The coverage report needs
+`--format coverage`, because a `.json` file exports findings by default.
 
 ## Own-loop checks
 

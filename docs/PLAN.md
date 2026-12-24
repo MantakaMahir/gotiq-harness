@@ -187,8 +187,8 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   `gotiq export --format coverage`, `gotiq_coverage` MCP tool.
 - **Two more skill packs:** `api-surface-testing` and
   `counterevidence-and-severity` (14 total).
-- **Counts:** 27 gates, 31 own-loop tools (15-tool read-only subagent belt),
-  22 MCP tools, 541 tests.
+- **Counts:** 27 gates, 31 own-loop tools plus 3 subagent tools (15-tool
+  read-only subagent belt), 22 MCP tools, 541 tests.
 - **Honest limit:** the VAmPI gap is now covered deterministically by tests. A
   fresh 0.5 model benchmark was not run because the local model pooler returned
   `503 quota_exhausted`.

@@ -199,7 +199,7 @@ gotiq run "Map the API" --provider ollama --model llama3.2
 
 Resume an interrupted run with `gotiq run --resume last` (or a run id). Gotiq rebuilds a brief from the recorded transcript and continues on the same case. `--min-interval-ms N` (0 to 10000) spaces HTTP requests by at least N milliseconds on both `run` and `scan`.
 
-The loop uses the same harness tools and gates, plus 31 tools in total. Beyond the harness tools, `read_file`, `search_files` and a scope-checked `http_request`, the own loop has:
+The loop uses the same harness tools and gates, plus 31 tools (34 when the three subagent tools are included). Beyond the harness tools, `read_file`, `search_files` and a scope-checked `http_request`, the own loop has:
 
 - `http_history` and `http_replay`: list captured traffic and replay a request by ID (`REQ-1`, `REQ-2`, ...) with optional changes. Scope, budget, approvals and logging apply exactly as for `http_request`.
 - `http_diff`: compare two recorded exchanges sent with different sessions or identities. It reports status or body changes, changed JSON fields and whether the request and credentials match, without printing header values. Reflections are ignored so a changed echoed value is not mistaken for a finding.

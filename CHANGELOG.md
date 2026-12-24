@@ -51,8 +51,9 @@ reproducible surface gate.
 
 - Version bumped to 0.5.0. The package no longer carries the
   `Private :: Do Not Upload` classifier.
-- Own-loop tool count is 31; the read-only subagent belt has 15 tools (adds
-  `http_diff` and `gotiq_surface`); MCP exposes 22 tools; gates total 27.
+- Own-loop tool belt has 31 tools plus the 3 subagent tools; the read-only
+  subagent belt has 15 tools (adds `http_diff` and `gotiq_surface`); MCP exposes
+  22 tools; gates total 27.
 - Scan artifacts now include `coverage.json` alongside `report.md`,
   `findings.json` and `findings.sarif`.
 - README, AGENTS.md, PLAN.md, STAGES.md, ARCHITECTURE.md, VISION.md and the
