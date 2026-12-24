@@ -242,21 +242,54 @@ def render_report(case: dict[str, Any]) -> str:
             lines.append(f"- Notes: {_text(retest['notes'])}")
         lines.append("")
 
-    raw_hyps = case.get("hypotheses")
-    hyps: list[Any] = raw_hyps if isinstance(raw_hyps, list) else []
-    reported_id = _text(report.get("hypothesis_id"))
-    if reported_id:
+    proven = findings(case)
+    reported = [item for item in proven if item["reported"]]
+    others = [item for item in proven if not item["reported"]]
+    if reported:
         lines += ["## Reported hypothesis"]
-        for hyp in hyps:
-            if not isinstance(hyp, dict) or str(hyp.get("id", "")) != reported_id:
-                continue
+        for item in reported:
             lines.append(
-                f"- **{hyp.get('id', '?')}** [{hyp.get('status', 'open')}] {hyp.get('title', '')} "
-                f"({hyp.get('bug_class', '')})"
+                f"- **{item['id']}** [proven] {item['title']} "
+                f"({item['bug_class']}) severity {item['severity']}"
             )
-            if _text(hyp.get("proof")):
-                lines.append(f"  - Proof: {hyp['proof']}")
+            if item["proof"]:
+                lines.append(f"  - Proof: {item['proof']}")
+            if item["evidence_ids"]:
+                lines.append(f"  - Evidence: {', '.join(item['evidence_ids'])}")
         lines.append("")
+    if others:
+        lines += [
+            "## Additional proven findings",
+            "",
+            "These leads were also proven in this case. Each carries its own severity.",
+            "",
+        ]
+        for item in others:
+            lines.append(f"### {item['id']}: {item['title']} ({item['severity']})")
+            if item["bug_class"]:
+                lines.append(f"- Bug class: {item['bug_class']}")
+            if item["target"]:
+                lines.append(f"- Target: {item['target']}")
+            if item["impact"]:
+                lines.append(f"- Impact: {item['impact']}")
+            if item["proof"]:
+                lines.append(f"- Proof: {item['proof']}")
+            if item["evidence"]:
+                lines.append("- Evidence:")
+                for ev in item["evidence"]:
+                    if ev["redacted"]:
+                        lines.append(
+                            f"  - **{ev['id']}** ({ev['kind']}, redacted): "
+                            f"{ev['summary'] or 'no summary'}"
+                        )
+                        if ev["reference"]:
+                            lines.append(f"    - Reference: {ev['reference']}")
+                    else:
+                        lines.append(
+                            f"  - **{ev['id']}** ({ev['kind']}, NOT MARKED REDACTED): "
+                            "summary withheld until redacted."
+                        )
+            lines.append("")
 
     lines += ["## Scope", ""]
     allow = scope.get("allow") if isinstance(scope.get("allow"), list) else []
@@ -287,7 +320,13 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         hid = str(hyp.get("id", ""))
         is_reported = bool(reported_id) and hid == reported_id
-        severity = reported_severity if is_reported and reported_severity in SEVERITIES else "info"
+        if is_reported and reported_severity in SEVERITIES:
+            # The reported finding keeps the severity the human set on the report.
+            severity = reported_severity
+        else:
+            # Any other proven finding carries its own severity, info only when unset.
+            own = _text(hyp.get("severity")).lower()
+            severity = own if own in SEVERITIES else "info"
         raw_ids = hyp.get("evidence_ids")
         ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
         evidence_items: list[dict[str, Any]] = []
