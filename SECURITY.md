@@ -64,10 +64,22 @@ run. `--workspace-write` opts into a writable project mount. `--no-sandbox`
 disables terminal and Python tools. It does not isolate the model provider or
 protect against a container or kernel escape.
 
-The browser route handler checks every request against the recorded scope and
-aborts out-of-scope URLs. `about:`, `data:` and `blob:` URLs are allowed for
-normal page operation. The browser runs on the host as the current user, not in
-the sandbox.
+The container starts with `--network none`. In-scope hosts and ports are offered
+on its loopback interface by a relay. The other end of that relay runs in the
+Gotiq process and checks recorded scope before it opens each connection, so code
+inside the container cannot widen it. The relay checks host and port only: a
+sandbox command can request any path or method on an in-scope host, and its
+traffic does not count toward the request budget. `--open-egress` gives the
+container a normal network. Use it only where the network itself is isolated.
+
+The browser checks the URL and method of every request, redirect hop, WebSocket
+and service worker fetch against recorded scope. Chromium has no direct network
+path: a loopback proxy in the Gotiq process checks each connection again, and
+WebRTC cannot send UDP around it. State-changing methods need the `http-write`
+approval. Popups are reported and not opened. `about:`, `data:` and `blob:` URLs
+are allowed for normal page operation. One limit remains: when a service worker
+follows an HTTPS redirect, only the host and port are checked, not the path. The
+browser runs on the host as the current user, not in the sandbox.
 
 `gotiq_approve` records the name it is given and relies on the host agent
 asking the user first. An MCP agent can call the tool itself; the approval name

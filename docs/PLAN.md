@@ -88,9 +88,11 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   only with `--workspace-write`, no host environment, memory/CPU/PID limits,
   `no-new-privileges`, persistent shell working directory per session, removed
   at the end of the run. `gotiq sandbox status|build` checks or builds the
-  image. `--no-sandbox` skips Docker.
-- **Optional browser:** Playwright Chromium behind the `[browser]` extra. Each
-  request is checked against the recorded scope and aborted when out of scope.
+  image. `--no-sandbox` skips Docker. Commands can only connect to hosts and
+  ports in recorded scope unless `--open-egress` is passed.
+- **Optional browser:** Playwright Chromium behind the `[browser]` extra.
+  Requests, redirects, service workers and WebSockets outside recorded scope are
+  blocked, and all browser traffic goes through a scope-checking local proxy.
   Snapshots, clicks, forms, keys, waits, evaluate, screenshots, history and
   scroll. Screenshots stay under the run folder.
 - **Skill packs:** 12 original knowledge packs under `src/gotiq/data/skills/`

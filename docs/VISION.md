@@ -42,7 +42,9 @@ These exist now and are tested. This is the whole list.
   sweep and surface import/test tools for host agents.
 - Read-only subagents for parallel reading on a 15-tool belt. Disable with
   `--no-agents`.
-- Docker sandbox for shell commands. Read the egress caveat below.
+- Docker sandbox for shell commands, limited to the hosts and ports in recorded
+  scope. `--open-egress` turns the limit off.
+- Browser scope checks for requests, redirects, service workers and WebSockets.
 - Context-window compaction for the loop.
 - Wall-clock budget (`--max-minutes`) and a model-turn budget (`--max-turns`).
 - Resume a recorded run (`gotiq run --resume <run-id>`, accepts `last`).
@@ -76,8 +78,6 @@ These exist now and are tested. This is the whole list.
   `gotiq_http_history` and `gotiq_http_diff` run through the same scope, budget,
   approval, logging and surface rules; `gotiq_surface_import` and
   `gotiq_surface_test` cover agents that use their own HTTP client.
-
-Sandbox egress caveat: "Sandbox shell commands are not restricted to recorded scope; the sandbox can reach other hosts. Use --no-sandbox for live targets unless you have network isolation."
 
 ## Future (not built yet)
 

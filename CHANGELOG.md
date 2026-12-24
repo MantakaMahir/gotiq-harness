@@ -3,6 +3,44 @@
 All notable changes to Gotiq are recorded here. Versions follow the project's
 own alpha track.
 
+## Unreleased
+
+### Security
+
+- Sandbox network access is limited to recorded scope. The container runs with
+  no network of its own, and a relay in the Gotiq process checks scope before it
+  opens each connection. DNS, other hosts, other ports, the host machine, the
+  local network and cloud metadata addresses are not reachable.
+- The browser no longer leaves scope through redirects, service workers,
+  WebSockets or WebRTC. All Chromium traffic goes through a loopback proxy that
+  checks scope again.
+- Browser requests with state-changing methods now need the `http-write`
+  approval, the same as `http_request`. Before this, a form post in the browser
+  skipped it.
+
+### Added
+
+- `--open-egress` on `gotiq run` and `gotiq scan` gives the sandbox a normal
+  network for recon that needs one.
+- Browser output lists what was blocked. `run.json` has a `network` summary with
+  sandbox connections and blocked browser requests.
+- The sandbox image includes nuclei templates, because sandbox commands can no
+  longer download them. `gotiq sandbox status` says when the image needs a
+  rebuild.
+- CI proves both limits in a real container and a real Chromium.
+
+### Fixed
+
+- Subagents can use the shared browser. Playwright only works on the thread that
+  started it, so every browser call from a subagent failed before.
+- A page script that never returns no longer hangs the run.
+
+### Changed
+
+- Tools that need other hosts, such as `subfinder`, `whois` and `pip`, only work
+  in the sandbox with `--open-egress`.
+- Popups are reported with their URL and not opened.
+
 ## 0.7.0 (alpha) - first public release
 
 First public release of Gotiq, published as v0.7.0 Alpha. It adds selectable

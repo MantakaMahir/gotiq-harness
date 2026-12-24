@@ -12,13 +12,18 @@ commands, files or chat. Never commit `.gotiq/`.
 
 ## 1. Safety first: sandbox egress
 
-The Docker sandbox shell is not limited to recorded scope. Shell commands in it
-can reach other hosts. For a live scan use `--no-sandbox`. Then only the
-scope-checked HTTP tool and the scope-checked browser touch the site.
+Sandbox commands can only connect to the hosts and ports in recorded scope.
+Everything else is blocked, including DNS, package installs and downloads. Do
+not pass `--open-egress` on a live scan: it removes that limit.
 
-Exact warning, from `gotiq scan --help` and `gotiq run --help`:
+Scoped egress checks the host and port, not the path, method or rate. A sandbox
+command can still hit a denied path on an in-scope host, send a write, or send
+requests faster than `--min-interval-ms`. For a first scan of a live target use
+`--no-sandbox`. Then only the HTTP tool and the browser touch the site, and both
+check full URLs and write approvals.
 
-> Sandbox shell commands are not restricted to recorded scope; the sandbox can reach other hosts. Use --no-sandbox for live targets unless you have network isolation.
+After a run, `network` in `run.json` lists the sandbox connections and the
+browser requests that were blocked.
 
 ## 2. Preflight
 
@@ -82,7 +87,7 @@ Put scope on the scan with these flags:
 `scope.allow` matches scheme, host, port and an optional path prefix exactly.
 There is no wildcard in `--target`. If both apex and `www` are authorized, list
 both. Target the origin that answers without a redirect: the HTTP tool does not
-follow redirects and the browser aborts out-of-scope redirects.
+follow redirects and the browser blocks out-of-scope redirects.
 
 ## 4. Read-only first
 
@@ -99,8 +104,8 @@ with a read-only pass even when active testing is authorized.
   `exploit-chaining` pack, or `hybrid` (default) for both. Scope, approvals,
   logging and proof rules are identical in every approach.
 
-Pacing and the request budget apply to the HTTP tool. Normal browser page loads
-fetch assets and are not counted in the request budget. Keep the rules
+Pacing and the request budget apply to the HTTP tool. Browser page loads and
+sandbox commands are not counted in the request budget. Keep the rules
 conservative.
 
 ## 6. First scan: quick, read-only, no sandbox

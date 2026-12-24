@@ -43,8 +43,11 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, keeps the preamble and the newest turns, drops the oldest first, and notes that earlier turns were compacted. Pure, no mutation. |
 | `resume.py` | Resume a recorded run: resolve the run id (or `last`), check it belongs to this project and is not closed, and build a bounded text brief from the recorded state. Never switches the active case. |
 | `pacing.py` | `RequestPacer`: a shared minimum-interval limiter for outgoing HTTP requests. Interval 0 never sleeps. |
-| `sandbox.py` | Docker sandbox: image build, container lifecycle, shell and Python execution. |
-| `browser.py` | Lazy Playwright Chromium session with per-request scope route blocking. |
+| `scope.py` | URL and endpoint matching against `scope.allow` and `scope.deny`, and `ScopePolicy`, the live view used by the sandbox and browser. |
+| `egress.py` | Scope-checked network paths: the trusted end of the sandbox relay and the browser's loopback proxy. |
+| `_relay.py` | The relay protocol. Stdlib only and standalone, because its source also runs inside the container. |
+| `sandbox.py` | Docker sandbox: image build, container lifecycle, scoped network, shell and Python execution. |
+| `browser.py` | Lazy Playwright Chromium session on its own thread, with route, redirect and proxy scope checks. |
 | `skills.py` | Loads the built-in security knowledge packs and builds the skill index. |
 | `agents.py` | Read-only subagent pool with threads, timeouts, limits and per-child transcripts. |
 | `scan.py` | Autonomous scan planning, target normalization, fresh case setup, task text and finding thresholds. |
@@ -166,6 +169,7 @@ Root run options:
 - `max_turns` (default 20 for `gotiq run`; set by scan mode for `gotiq scan`)
 - `sandbox_enabled` (`--no-sandbox` turns it off)
 - `workspace_write` (`--workspace-write` mounts the project read-write)
+- `open_egress` (`--open-egress` gives the sandbox a normal network)
 - `browser_enabled` (default true; lazy, only starts on first browser action)
 - `allow_agents`, `max_agents`, `agent_max_turns`
 - `max_minutes` (time budget; the run stops with status `budget` and stop reason `time_budget`)
@@ -558,21 +562,50 @@ Gotiq is original code, built with lessons from public agent projects:
 Nothing here is copied from those repositories. Their designs were read for
 patterns, then rewritten for a stdlib-only harness with a much smaller surface.
 
+## Network boundary
+
+Three paths reach a target, and each one checks recorded scope in code:
+
+| Path | What is checked | Where |
+|---|---|---|
+| HTTP tools | full URL, method, budget and pacing for every request; redirects are not followed | `tools.py` |
+| Browser | full URL and method for every request, redirect hop and WebSocket; host and port again for every connection | `browser.py`, `ScopeProxy` in `egress.py` |
+| Sandbox commands | host and port for every connection | `SandboxEgress` in `egress.py` |
+
+The sandbox container runs with `--network none`, so it has only a loopback
+interface. For each in-scope endpoint Gotiq picks an address the container can
+connect to. A host name gets its own `127.77.x.y` address in `/etc/hosts`, and an
+IP address is added to the loopback interface. A small Python process inside the
+container listens there and carries each connection over `docker exec` standard
+input and output. The other end is in the Gotiq process on the host. It treats
+every frame as hostile, checks the live case, resolves the name itself and only
+then dials. If the relay cannot start, the sandbox does not start.
+
+An internal Docker network with a proxy container was rejected: on Linux the
+container can still reach services on the host through the bridge address.
+
+Chromium gets the proxy at launch, including for loopback targets. Page routes
+see the first URL of a request but not its redirects, so a DevTools `Fetch` guard
+checks each hop. The proxy covers what both can miss.
+
 ## Known limits
 
 - The Docker sandbox is a container, not a virtual machine. It limits the own
   loop's shell and Python tools, but does not isolate the model provider or a
   host agent's own tools. With `--no-sandbox` the own loop has no shell.
-- The Docker sandbox egress is not restricted to recorded scope. Only the HTTP
-  tools (`http_request`, `http_replay`, the probe tools and the MCP HTTP
-  wrappers) and the browser are scope-checked.
-  Sandbox shell commands are not restricted to recorded scope; the sandbox can
-  reach other hosts. Use --no-sandbox for live targets unless you have network
-  isolation.
+- Sandbox egress is limited to in-scope hosts and ports, not to paths, methods or
+  rates. A path-only deny rule does not stop a sandbox command. Sandbox traffic
+  is TCP only and does not count toward the request budget. The set of reachable
+  hosts is fixed when the container starts; removing one from scope during a run
+  takes effect within a second. `--open-egress` removes the limit.
+- An in-scope IP address needs the `ip` command in the sandbox image. The bundled
+  image has it. With a custom image that lacks it, the tool output says the
+  address is not reachable.
 - The browser tool needs the optional `[browser]` extra and a Chromium install.
-  Route blocking is enforced in the Playwright context; page scripts cannot
-  bypass it through normal browser requests, but a vulnerable browser or kernel
-  is outside its control.
+  Page scripts cannot leave recorded scope through requests, redirects, workers,
+  WebSockets or WebRTC, but a vulnerable browser or kernel is outside its control.
+  A service worker that follows an HTTPS redirect is checked by host and port
+  only. WebSocket messages are not inspected.
 - Browser asset requests are not counted in the HTTP request budget. Pacing and
   the `scope.budget.max_requests` counter apply to the HTTP tool and replay, not
   to browser page loads.

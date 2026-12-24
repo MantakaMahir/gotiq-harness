@@ -18,7 +18,8 @@ Run from the repo root:
 
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
-uv run pytest                       # full suite, no internet, 559 tests
+uv run pytest                       # full suite, no internet, 592 tests
+GOTIQ_DOCKER_TESTS=1 GOTIQ_BROWSER_TESTS=1 uv run pytest   # adds real Docker and Chromium
 uv run ruff check src tests
 uv run ruff format --check src tests
 uv run mypy
@@ -44,7 +45,8 @@ a test checks they match.
 - Keep the core stdlib only. MCP, Playwright and project-specific imports
   belong behind optional extras or lazy imports.
 - The sandbox mounts the project read-only by default, passes no host
-  environment, keeps resource limits and removes the container at run end.
+  environment, keeps resource limits and removes the container at run end. It has
+  no network of its own unless the operator passes `--open-egress`.
 - Tests never touch the public internet. Use the `http_server` and
   `model_server` fixtures and fake sandbox/browser backends.
 - Do not commit `.gotiq/`, `.env`, keys or private findings.
@@ -58,6 +60,8 @@ a test checks they match.
 - `src/gotiq/store.py`: `.gotiq/` store, case edits, run records, artifacts,
   child logs, private atomic writes.
 - `src/gotiq/scope.py`: URL scope and deny matching shared by every network path.
+- `src/gotiq/egress.py`: scope-checked sandbox relay and browser proxy.
+- `src/gotiq/_relay.py`: relay protocol. Its source also runs inside the container, so keep it stdlib only, Python 3.8 compatible and free of `gotiq` imports.
 - `src/gotiq/tools.py`: own-loop tools and safety checks.
 - `src/gotiq/surface.py`: OpenAPI, robots.txt and sitemap parsing, endpoint matching and the API surface ledger summary.
 - `src/gotiq/probe.py`: deterministic request mutation, reflection-aware comparison, `verify_sqli` and `batch_probe`.

@@ -16,7 +16,10 @@ uv run mypy
 ```
 
 CI runs `uv sync --extra mcp` and the test suite without browser binaries; the
-browser tests use a fake Playwright module. Run the CLI from source:
+browser tests use a fake Playwright module. A separate CI job runs the scope
+boundary tests in a real container and a real browser. Run them locally with
+`GOTIQ_DOCKER_TESTS=1` and `GOTIQ_BROWSER_TESTS=1` after changing `egress.py`,
+`_relay.py`, `sandbox.py` or `browser.py`. Run the CLI from source:
 
 ```bash
 uv run gotiq init --track engineer --mode guided
@@ -56,8 +59,10 @@ uv run gotiq skills list
 | `src/gotiq/secretscan.py` | shared secret-pattern checks |
 | `src/gotiq/providers.py` | Anthropic and OpenAI-compatible adapters, aliases, malformed-call repair, retries, fork |
 | `src/gotiq/loop.py` | own agent loop, run recorder and manager lifecycle |
+| `src/gotiq/scope.py` | URL and endpoint scope matching, live scope policy |
+| `src/gotiq/egress.py`, `src/gotiq/_relay.py` | scope-checked sandbox relay and browser proxy |
 | `src/gotiq/sandbox.py` | Docker sandbox lifecycle and command execution |
-| `src/gotiq/browser.py` | optional Playwright browser with scope route blocking |
+| `src/gotiq/browser.py` | optional Playwright browser with scope checks |
 | `src/gotiq/skills.py` | built-in knowledge pack loader and index |
 | `src/gotiq/agents.py` | read-only subagent pool |
 | `src/gotiq/scan.py` | autonomous scan planning, case setup and thresholds |

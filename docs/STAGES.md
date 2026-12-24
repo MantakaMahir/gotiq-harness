@@ -303,10 +303,11 @@ The own loop calls the same operations as tools. These differences matter:
   endpoints in one compact logged batch, and `gotiq_surface_skip` skips one
   endpoint with a reason.
 - `terminal` and `python_exec` use the Docker sandbox. The project mounts at
-  `/workspace` read-only unless `--workspace-write` is passed. `--no-sandbox`
-  disables them.
-- `browser` uses the optional Playwright extra and blocks every request outside
-  the recorded scope.
+  `/workspace` read-only unless `--workspace-write` is passed. Commands can only
+  connect to hosts and ports in recorded scope unless `--open-egress` is passed.
+  `--no-sandbox` disables them.
+- `browser` uses the optional Playwright extra. It blocks requests, redirects and
+  sockets outside recorded scope, and writes without an `http-write` approval.
 - `load_skill` loads one of the 44 built-in security packs. `gotiq skills list`
   shows them and `gotiq skills show NAME` prints one for host agents that do not
   have the own-loop tool.
@@ -337,7 +338,8 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 - `--allow-active` records `active-tests`. `--allow-write` records `write-tests`
   and `http-write`.
 - `--instruction` adds operator guidance. `--rules` adds rules of engagement.
-- `--no-sandbox`, `--workspace-write` and `--no-agents` control the run.
+- `--no-sandbox`, `--workspace-write`, `--open-egress` and `--no-agents` control
+  the run.
 - Exit codes: 0 clean or below `--fail-on`, 1 error, 2 proven finding at or
   above `--fail-on` (default `info`; `--fail-on none` disables).
 - Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`: `report.md`,

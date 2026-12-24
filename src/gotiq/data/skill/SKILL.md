@@ -163,6 +163,8 @@ gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
   `--instruction` adds operator guidance to the task.
 - `--no-sandbox` runs without Docker terminal and Python tools. `--workspace-write`
   mounts the project read-write in the sandbox (read-only by default).
+  `--open-egress` lets sandbox commands reach hosts outside recorded scope; only
+  the authorising person can make that call.
 - Exit codes: `0` clean or below `--fail-on`, `1` error, `2` proven finding at or
   above `--fail-on` (default `info`; pass `--fail-on none` to always exit 0).
 - Every scan creates a fresh case and writes `.gotiq/runs/<run-id>/artifacts/report.md`,
@@ -207,8 +209,10 @@ The own loop uses the same tools and gates plus:
   endpoint in one compact logged batch and reports status, size, content type,
   record count and sensitive field names (never values). Replay a returned
   request id to inspect a suspect body.
-- `terminal` and `python_exec` in the Docker sandbox at `/workspace`
-- `browser` for headless Playwright checks with per-request scope blocking
+- `terminal` and `python_exec` in the Docker sandbox at `/workspace`, limited to
+  the hosts and ports in recorded scope
+- `browser` for headless Playwright checks. Requests, redirects and sockets
+  outside scope are blocked, and writes need the `http-write` approval
 - `load_skill` for built-in skill packs such as `expert-methodology`, `exploit-chaining`, `sql-injection` or `access-control-idor` (44 packs; load only the ones that fit)
 - `spawn_agent`, `wait_agent` and `list_agents` for read-only parallel helpers
 
