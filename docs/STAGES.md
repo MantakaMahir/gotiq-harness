@@ -221,6 +221,8 @@ Paths whose segment looks state-changing (for example `createdb`, `logout`,
   `gotiq_http_diff` expose the scope-checked HTTP engine to host agents. Every
   rule in the own-loop `http_request` description applies to them too.
 - The report gate (`report.surface`) blocks while any endpoint is `untested`.
+- `gotiq_close` refuses for the same reason, so an agent cannot report "nothing
+  found" with endpoints left. A person can still run `gotiq close`.
   `gotiq export --format coverage` and scan `coverage.json` include the counts.
 
 ## Worked example (CLI)

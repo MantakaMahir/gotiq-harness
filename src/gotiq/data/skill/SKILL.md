@@ -78,6 +78,7 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
    sitemap or JavaScript must be tested (one `http_request` each, or one `surface_sweep` /
    `gotiq_surface_sweep` batch) or skipped with a written reason
    (`gotiq_surface` shows the list, `gotiq_surface_skip` skips one).
+   `gotiq_close` refuses while an endpoint is untested.
 6. **fix**: proposal and owner. Optional for bounty.
 7. **retest**: run the old proof of concept and the security property check. Optional for bounty.
 8. **retro**: one learning and one reusable pattern, then close.

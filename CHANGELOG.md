@@ -21,6 +21,8 @@ own alpha track.
   interactive terminal and a typed confirmation, and MCP `gotiq_approve` returns
   the command for the user instead of recording an approval. The confirmation is
   tied to the exact test and scope that were shown.
+- An agent can no longer close a case while tracked endpoints are untested. Before
+  this it could end a scan as "nothing found" after reading only the home page.
 - The report gate scans every proven finding for secrets. Before this it scanned only
   the main one, although all of them are written to the report files.
 - Over MCP, scope cannot be widened after the scope stage. Adding deny entries and
@@ -39,6 +41,8 @@ own alpha track.
 - `evals/soak.py`: several processes share one case while some get killed, then
   every confirmed write is checked. It runs weekly in CI on Linux and Windows. The
   test suite now runs on Windows in CI too.
+- HTTP responses that are an almost empty page with scripts point the agent to
+  `js_routes`.
 - `gotiq prove` takes `--severity` and `--severity-reason` (also in `gotiq_prove`).
   The new `report.severity` gate warns when a high or critical finding has no reason.
   Reports and `findings.json` show the reason.
