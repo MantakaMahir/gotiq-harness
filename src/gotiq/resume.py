@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from gotiq.errors import HarnessError
+from gotiq.store import read_jsonl, read_shared
 
 if TYPE_CHECKING:
     from gotiq.service import Harness
@@ -93,7 +94,7 @@ def _load_run_json(store: Store, run_id: str) -> dict[str, Any]:
             f"run {run_id!r} has no run.json summary; it may not have finished recording."
         )
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_shared(path))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise HarnessError(f"broken run summary {path}: {exc}") from None
     if not isinstance(data, dict):
@@ -106,22 +107,10 @@ def _read_events(store: Store, run_id: str) -> list[dict[str, Any]]:
     path = store.run_path(run_id) / "events.jsonl"
     if not path.is_file():
         return []
-    events: list[dict[str, Any]] = []
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        return list(read_jsonl(path))
     except OSError:
         return []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            events.append(obj)
-    return events
 
 
 def run_case_id(store: Store, run_id: str) -> str:

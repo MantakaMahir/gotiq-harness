@@ -9,10 +9,10 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from gotiq.errors import HarnessError
 from gotiq.playbook import validate_mode, validate_track
@@ -25,6 +25,7 @@ EVIDENCE_DIR = "evidence"
 RUNS_DIR = "runs"
 CONFIG_FILE = "config.json"
 HTTP_EVIDENCE_FILE = "http.jsonl"
+SHARE_WAIT_SECONDS = 10.0
 SCHEMA_VERSION = "0.1.0"
 
 # Fields that only the harness commands may change. Approvals, usage and the
@@ -180,6 +181,65 @@ def _prepare_item(path: str, item: Any, existing: list[Any]) -> Any:
     return item
 
 
+_T = TypeVar("_T")
+
+
+def _when_free(action: Callable[[], _T]) -> _T:
+    """Retry while Windows reports a file as in use by another thread or process.
+
+    Windows cannot replace a file that someone is reading, or open one that is
+    being replaced. Both states last milliseconds. POSIX never needs the retry.
+    """
+    deadline = time.monotonic() + SHARE_WAIT_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
+
+
+def read_shared(path: Path) -> str:
+    """Read a state file that another thread or process may be replacing."""
+    return _when_free(lambda: path.read_text(encoding="utf-8"))
+
+
+def append_jsonl(path: Path, record: dict[str, Any]) -> None:
+    """Append one record to a private JSONL file."""
+    _private_dir(path.parent)
+    line = clean_text(json.dumps(record, ensure_ascii=False, default=str)) + "\n"
+    with _when_free(lambda: path.open("a+b")) as handle:
+        # A killed process can leave half a line. Do not glue this record to it.
+        torn = handle.seek(0, os.SEEK_END) > 0
+        if torn:
+            handle.seek(-1, os.SEEK_END)
+            torn = handle.read(1) != b"\n"
+        handle.write((b"\n" if torn else b"") + line.encode("utf-8"))
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)
+
+
+def read_jsonl(path: Path, containing: str = "") -> Iterator[dict[str, Any]]:
+    """Yield the readable records of a JSONL file one at a time, oldest first.
+
+    Lines end at a newline only. str.splitlines() would also split at characters
+    such as U+2028, which are valid inside a record. containing skips lines
+    without that text before they are parsed.
+    """
+    with _when_free(lambda: path.open(encoding="utf-8", errors="replace", newline="\n")) as handle:
+        for line in handle:
+            if containing not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except (json.JSONDecodeError, RecursionError):
+                continue
+            if isinstance(record, dict):
+                yield record
+
+
 class Store:
     """Read and write the project's Gotiq state under .gotiq/."""
 
@@ -315,7 +375,7 @@ class Store:
             raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
         self._check_state_symlinks(self.config_path)
         try:
-            config = json.loads(self.config_path.read_text(encoding="utf-8"))
+            config = json.loads(read_shared(self.config_path))
         except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
             raise HarnessError(f"broken config file {self.config_path}: {exc}") from None
         if not isinstance(config, dict) or not config.get("active_case"):
@@ -367,7 +427,7 @@ class Store:
             if is_link(path):
                 continue
             try:
-                case = json.loads(path.read_text(encoding="utf-8"))
+                case = json.loads(read_shared(path))
             except (json.JSONDecodeError, UnicodeDecodeError, OSError):
                 continue
             if isinstance(case, dict):
@@ -381,7 +441,7 @@ class Store:
         broken: list[str] = []
         for path in sorted(self.cases_dir.glob("*.json")):
             try:
-                case = json.loads(path.read_text(encoding="utf-8"))
+                case = json.loads(read_shared(path))
             except (json.JSONDecodeError, UnicodeDecodeError, OSError):
                 broken.append(path.name)
                 continue
@@ -396,7 +456,7 @@ class Store:
         if not path.is_file():
             raise HarnessError(f"no case {cid!r} in {self.cases_dir}")
         try:
-            case = json.loads(path.read_text(encoding="utf-8"))
+            case = json.loads(read_shared(path))
         except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
             raise HarnessError(f"broken case file {path}: {exc}") from None
         if not isinstance(case, dict):
@@ -461,13 +521,7 @@ class Store:
     def append_run_event(self, run_id: str, event: dict[str, Any]) -> None:
         path = self.run_path(run_id) / "events.jsonl"
         self._check_state_symlinks(path)
-        _private_dir(path.parent)
-        line = clean_text(json.dumps(event, ensure_ascii=False, default=str)) + "\n"
-        with path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(line)
-        if os.name == "posix":
-            with contextlib.suppress(OSError):
-                path.chmod(0o600)
+        append_jsonl(path, event)
 
     def save_run_summary(self, run_id: str, summary: dict[str, Any]) -> None:
         path = self.run_path(run_id) / "run.json"
@@ -489,13 +543,7 @@ class Store:
             raise HarnessError(f"invalid subagent id {child_id!r}")
         path = self.run_path(run_id) / "agents" / f"{child_id}.jsonl"
         self._check_state_symlinks(path)
-        _private_dir(path.parent)
-        line = clean_text(json.dumps(event, ensure_ascii=False, default=str)) + "\n"
-        with path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(line)
-        if os.name == "posix":
-            with contextlib.suppress(OSError):
-                path.chmod(0o600)
+        append_jsonl(path, event)
 
     def save_run_artifact(self, run_id: str, name: str, text: str) -> str:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
@@ -511,7 +559,7 @@ class Store:
         runs: list[dict[str, Any]] = []
         for path in sorted(self.runs_dir.glob("*/run.json")):
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(read_shared(path))
             except (OSError, json.JSONDecodeError):
                 continue
             if isinstance(data, dict):
@@ -616,14 +664,7 @@ class Store:
             if os.name == "posix":
                 with contextlib.suppress(OSError):
                     tmp.chmod(0o600)
-            for attempt in range(3):
-                try:
-                    tmp.replace(path)
-                    break
-                except PermissionError:
-                    if attempt == 2:
-                        raise
-                    time.sleep(0.05)
+            _when_free(lambda: tmp.replace(path))
         except BaseException:
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
