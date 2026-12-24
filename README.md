@@ -6,7 +6,7 @@
 
 **The open security harness for any AI agent.** One shared case, from scope to a verified fix.
 
-**Status:** v0.7.0 Alpha, the first public release. Usable for authorized testing with a human operator. Remaining production-readiness work is tracked in [GitHub issue #8](https://github.com/MantakaMahir/gotiq-harness/issues/8).
+**Status:** Alpha. The latest release is v0.7.0, and `main` holds 0.8.0, which is not released yet ([changes](CHANGELOG.md)). Usable for authorized testing with a human operator. Remaining production-readiness work is tracked in [GitHub issue #8](https://github.com/MantakaMahir/gotiq-harness/issues/8).
 
 Gotiq puts the working method of a careful security engineer into stages, gates and tools. It runs inside Claude Code, OpenCode, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf and any SKILL.md or MCP-capable agent. It also has its own agent loop and an autonomous `gotiq scan` command with a Docker sandbox, an optional scope-checked browser, skill packs and read-only subagents.
 
@@ -56,6 +56,8 @@ uv tool install ".[mcp]"              # add [all] for the browser too
 gotiq init --track engineer --mode guided
 gotiq install all
 ```
+
+Gotiq is not on PyPI yet, so install it from a checkout or from a [release](https://github.com/MantakaMahir/gotiq-harness/releases). [docs/RELEASING.md](docs/RELEASING.md) shows how to verify a downloaded release.
 
 The generated MCP config runs `python -P -m gotiq` with the interpreter that ran `install`, so it always starts the same install. `-P` stops a hostile project folder from shadowing `gotiq` or the standard library on `sys.path`. To use a specific command instead, set `GOTIQ_BIN` to its full path before running `install`.
 

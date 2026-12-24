@@ -28,6 +28,8 @@ uv run gotiq next
 uv run gotiq skills list
 ```
 
+Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Ground rules
 
 - The core package stays standard library only. The `mcp` and `browser` extras

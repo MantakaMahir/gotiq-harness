@@ -86,7 +86,8 @@ Everything below is direction, not shipped. Do not treat any of it as present.
 
 ### v0.4 and v0.5 leftovers (not built yet)
 
-- Published package on PyPI and a one-line install path (tracked in GitHub issue #5).
+- Published package on PyPI and a one-line install path. The release workflow is
+  ready; the PyPI publisher is not set up (GitHub issue #5).
 - `gotiq demo`: start the local range and run a guided quick scan from one
   command.
 - Auth profiles for dedicated test accounts, stored outside the case.
