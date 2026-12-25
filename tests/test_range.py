@@ -415,3 +415,8 @@ def test_main_flushes_startup_url_before_blocking() -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+def test_range_server_accept_queue_handles_concurrent_clients(range_server: MakeServer) -> None:
+    server = range_server("fixed")
+    assert server.server.request_queue_size >= 32
