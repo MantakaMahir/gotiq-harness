@@ -23,6 +23,7 @@ from gotiq.playbook import (
     stages,
     validate_mode,
 )
+from gotiq.redact import mask_exchange_snapshot
 from gotiq.report import render_report
 from gotiq.secretscan import find_secret_patterns
 from gotiq.store import (
@@ -87,6 +88,7 @@ def _log_entry_for(case: dict[str, Any], store: Store, request_id: str) -> dict[
 def _exchange_snapshot(entry: dict[str, Any]) -> dict[str, Any]:
     raw_request = entry.get("request")
     request = raw_request if isinstance(raw_request, dict) else {}
+    request_body = request.get("body")
     snapshot: dict[str, Any] = {
         "request": {
             "method": str(request.get("method") or ""),
@@ -94,20 +96,33 @@ def _exchange_snapshot(entry: dict[str, Any]) -> dict[str, Any]:
             "headers": dict(request.get("headers") or {})
             if isinstance(request.get("headers"), dict)
             else {},
-            "body": _clip(request.get("body")),
+            "body": request_body if isinstance(request_body, str) else "",
         }
     }
     raw_response = entry.get("response")
     if isinstance(raw_response, dict):
         headers = raw_response.get("headers")
+        response_body = raw_response.get("body")
         snapshot["response"] = {
             "status": raw_response.get("status"),
             "headers": dict(headers) if isinstance(headers, dict) else {},
-            "body": _clip(raw_response.get("body")),
+            "body": response_body if isinstance(response_body, str) else "",
         }
-    if entry.get("error"):
-        snapshot["error"] = _clip(entry.get("error"))
-    return snapshot
+    raw_error = entry.get("error")
+    if raw_error:
+        snapshot["error"] = raw_error if isinstance(raw_error, str) else ""
+    # Mask headers and bodies before clipping, so a secret can never reach the
+    # case file raw or cut in the middle.
+    masked = mask_exchange_snapshot(snapshot)
+    masked_request = masked.get("request")
+    if isinstance(masked_request, dict):
+        masked_request["body"] = _clip(masked_request.get("body"))
+    masked_response = masked.get("response")
+    if isinstance(masked_response, dict):
+        masked_response["body"] = _clip(masked_response.get("body"))
+    if "error" in masked:
+        masked["error"] = _clip(masked.get("error"))
+    return masked
 
 
 OBJECT_ROOTS = {"target", "scope", "map", "report", "fix", "retest", "retro"}

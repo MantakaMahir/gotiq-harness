@@ -32,6 +32,9 @@ from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rule
 from gotiq.oob import OutOfBandListener
 from gotiq.redact import (
     SECRET_HEADER_NAMES,
+    SENSITIVE_FIELD_WORDS,
+    SENSITIVE_TEXT_RE,
+    is_sensitive_field_name,
     redact_headers,
     scrub_secret_values,
 )
@@ -83,37 +86,8 @@ MAX_SCRIPT_BYTES = 2_000_000
 MAX_SCRIPTS = 25
 MAX_TRACKED_ROUTES = 40
 SWEEP_PLACEHOLDER = "1"
-_SENSITIVE_FIELD_WORDS = (
-    "password",
-    "passwd",
-    "pwd",
-    "secret",
-    "token",
-    "api_key",
-    "apikey",
-    "credential",
-    "authorization",
-    "cookie",
-    "session",
-    "admin",
-    "role",
-    "email",
-    "username",
-    "user_name",
-    "login",
-    "ssn",
-    "credit_card",
-    "card_number",
-    "phone",
-    "address",
-    "birth",
-    "private_key",
-    "user",
-)
-_SENSITIVE_TEXT_RE = re.compile(
-    r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization|cookie|session|"
-    r"admin|role|email|username|ssn|credit[_-]?card|phone)\b"
-)
+_SENSITIVE_FIELD_WORDS = SENSITIVE_FIELD_WORDS
+_SENSITIVE_TEXT_RE = SENSITIVE_TEXT_RE
 HTTP_TIMEOUT_SECONDS = 20
 STREAM_READ_SECONDS = 3.0
 READ_CHUNK_BYTES = 65_536
@@ -1354,8 +1328,7 @@ def _http_diff(harness: Harness, *, baseline_id: Any, comparison_id: Any) -> str
 
 
 def _sensitive_field_name(name: str) -> bool:
-    low = name.lower()
-    return any(word in low for word in _SENSITIVE_FIELD_WORDS)
+    return is_sensitive_field_name(name)
 
 
 def _body_signals(body: str) -> tuple[list[str], int | None]:
