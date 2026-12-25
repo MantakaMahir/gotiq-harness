@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from gotiq.errors import HarnessError
-from gotiq.playbook import stage_by_id
+from gotiq.playbook import index_of, stage_by_id, stage_ids
 from gotiq.secretscan import find_secret_patterns
 from gotiq.surface import label, ledger, untested
 
@@ -67,6 +67,38 @@ def _has_text(value: Any) -> bool:
 
 def _nonempty_list(value: Any) -> bool:
     return isinstance(value, list) and len(value) > 0
+
+
+def _nonempty_text_list(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) > 0
+        and all(isinstance(item, str) and bool(item.strip()) for item in value)
+    )
+
+
+def _severity_rank(value: str) -> int:
+    return {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}.get(value.lower(), 0)
+
+
+def _effective_severity(case: dict[str, Any], hyp: dict[str, Any]) -> str:
+    own = _text(hyp.get("severity")).lower()
+    report = _dict(case.get("report"))
+    if str(hyp.get("id", "")) == _text(report.get("hypothesis_id")):
+        stated = _text(report.get("severity")).lower()
+        if stated in SEVERITIES and _severity_rank(stated) > _severity_rank(own):
+            return stated
+    return own if own in SEVERITIES else "info"
+
+
+def _after_report_stage(item: dict[str, Any]) -> bool:
+    stage = _text(item.get("stage"))
+    if not stage:
+        return False
+    try:
+        return index_of(stage) > index_of("report")
+    except HarnessError:
+        return False
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -192,31 +224,31 @@ def scope_rules(case: dict[str, Any]) -> CheckResult:
 
 
 def map_assets(case: dict[str, Any]) -> CheckResult:
-    ok = _nonempty_list(_dict(case.get("map")).get("assets"))
+    ok = _nonempty_text_list(_dict(case.get("map")).get("assets"))
     return CheckResult(
         "map.assets",
         ok,
-        "Assets are listed." if ok else "List the assets you will test in map.assets.",
+        "Assets are listed." if ok else "List non-empty assets in map.assets.",
     )
 
 
 def map_entrypoints(case: dict[str, Any]) -> CheckResult:
-    ok = _nonempty_list(_dict(case.get("map")).get("entrypoints"))
+    ok = _nonempty_text_list(_dict(case.get("map")).get("entrypoints"))
     return CheckResult(
         "map.entrypoints",
         ok,
-        "Entry points are listed." if ok else "List reachable entry points in map.entrypoints.",
+        "Entry points are listed." if ok else "List non-empty entry points in map.entrypoints.",
     )
 
 
 def map_trust_boundaries(case: dict[str, Any]) -> CheckResult:
-    ok = _nonempty_list(_dict(case.get("map")).get("trust_boundaries"))
+    ok = _nonempty_text_list(_dict(case.get("map")).get("trust_boundaries"))
     return CheckResult(
         "map.trust_boundaries",
         ok,
         "Trust boundaries are marked."
         if ok
-        else "Mark at least one trust boundary in map.trust_boundaries.",
+        else "Mark at least one non-empty trust boundary in map.trust_boundaries.",
     )
 
 
@@ -313,9 +345,44 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
         if not isinstance(ids, list) or not ids:
             problems.append(f"{hid} has no evidence_ids")
             continue
+        owned = True
         for eid in ids:
-            if str(eid) not in by_id:
+            item = by_id.get(str(eid))
+            if item is None:
                 problems.append(f"{hid} points to missing evidence {eid}")
+                owned = False
+                continue
+            owner = _text(item.get("hypothesis_id"))
+            if owner and owner != hid:
+                problems.append(f"{hid} cites {eid}, which is linked to {owner}")
+                owned = False
+            if not _has_text(item.get("summary")):
+                problems.append(f"evidence {eid} on {hid} has no summary")
+        if _effective_severity(case, hyp) in ("high", "critical"):
+            recorded = [by_id.get(str(eid), {}) for eid in ids]
+            attack_ids = {
+                _text(item.get("request_id")).upper()
+                for item in recorded
+                if item.get("recorded") is True and _text(item.get("role")) == "attack"
+            }
+            control_ids = {
+                _text(item.get("request_id")).upper()
+                for item in recorded
+                if item.get("recorded") is True and _text(item.get("role")) == "control"
+            }
+            if owned and not (attack_ids and control_ids):
+                problems.append(
+                    f"{hid} is high or critical and needs a recorded attack request and a "
+                    "recorded control request (evidence with request_id and role attack/control)"
+                )
+            elif owned and not any(
+                first and second and first != second
+                for first in attack_ids
+                for second in control_ids
+            ):
+                problems.append(
+                    f"{hid} needs the attack and the control recorded from different requests"
+                )
     if problems:
         return CheckResult("prove.evidence", False, "; ".join(problems))
     return CheckResult(
@@ -387,12 +454,13 @@ def report_severity(case: dict[str, Any]) -> CheckResult:
             continue
         hid = str(hyp.get("id") or "")
         own = _text(hyp.get("severity")).lower()
-        final = own
+        final = _effective_severity(case, hyp)
         if hid == reported and _text(report.get("severity")):
-            final = _text(report.get("severity")).lower()
-            if own and own != final:
-                problems.append(f"{hid} is rated {own} but the report says {final}")
-        if final in ("critical", "high") and not _has_text(hyp.get("severity_reason")):
+            stated = _text(report.get("severity")).lower()
+            if own and stated and stated != own:
+                problems.append(f"{hid} is rated {own} but the report says {stated}")
+        reason = _text(report.get("severity_reason")) if hid == reported else ""
+        if final in ("critical", "high") and not (_has_text(hyp.get("severity_reason")) or reason):
             problems.append(
                 f"{hid} is rated {final} without a reason. Prove it again with severity_reason: "
                 "what was proven, and why it is not one level lower"
@@ -400,6 +468,32 @@ def report_severity(case: dict[str, Any]) -> CheckResult:
     if problems:
         return CheckResult("report.severity", False, "; ".join(problems) + ".", level="warn")
     return CheckResult("report.severity", True, "High and critical ratings have a reason.")
+
+
+def _triage_problems(case: dict[str, Any]) -> list[str]:
+    report = _dict(case.get("report"))
+    reported_id = _text(report.get("hypothesis_id"))
+    problems: list[str] = []
+    for hyp in _hypotheses(case):
+        if _text(hyp.get("status")) != "proven":
+            continue
+        hid = str(hyp.get("id") or "?")
+        is_reported = bool(reported_id) and hid == reported_id
+        missing: list[str] = []
+        steps = report.get("steps") if is_reported else hyp.get("steps")
+        if not (isinstance(steps, list) and steps and all(_has_text(step) for step in steps)):
+            missing.append("steps")
+        fix = _text(report.get("fix")) if is_reported else _text(hyp.get("fix"))
+        if not fix:
+            missing.append("fix")
+        verification = (
+            _text(report.get("verification")) if is_reported else _text(hyp.get("verification"))
+        )
+        if not verification:
+            missing.append("verification")
+        if missing:
+            problems.append(f"{hid} is missing {', '.join(missing)}")
+    return problems
 
 
 def report_fields(case: dict[str, Any]) -> CheckResult:
@@ -442,6 +536,13 @@ def report_fields(case: dict[str, Any]) -> CheckResult:
             False,
             "; ".join(leaks)
             + ". Prove it again with clean text and evidence, or resolve it as dropped.",
+        )
+    triage = _triage_problems(case)
+    if triage:
+        return CheckResult(
+            "report.fields",
+            False,
+            "Every proven finding needs steps, fix and verification: " + "; ".join(triage) + ".",
         )
     return CheckResult("report.fields", True, "Report fields are complete.")
 
@@ -512,7 +613,13 @@ def report_evidence(case: dict[str, Any]) -> CheckResult:
     if hyp is not None:
         hyp_ids = [str(eid) for eid in _list(hyp.get("evidence_ids"))]
         extra = [eid for eid in report_ids if eid not in hyp_ids]
-        missing = [eid for eid in hyp_ids if eid not in report_ids]
+        # Evidence recorded after the report stage (for example a retest) is not
+        # required in the original report and must not lock the case.
+        missing = [
+            eid
+            for eid in hyp_ids
+            if eid not in report_ids and not _after_report_stage(by_id.get(eid, {}))
+        ]
         if extra:
             problems.append(f"{', '.join(extra)} not linked to {hid}")
         if missing:
@@ -542,8 +649,22 @@ def report_private(case: dict[str, Any]) -> CheckResult:
 
 def report_surface(case: dict[str, Any]) -> CheckResult:
     remaining = untested(case)
+    surface = _dict(case.get("surface"))
+    raw_dropped = surface.get("dropped")
+    dropped = (
+        raw_dropped if isinstance(raw_dropped, int) and not isinstance(raw_dropped, bool) else 0
+    )
     if not remaining:
         total = len(ledger(case))
+        if dropped:
+            return CheckResult(
+                "report.surface",
+                False,
+                f"All {total} recorded endpoints are tested or skipped, but {dropped} not "
+                "recorded (the endpoint cap dropped them). Raise the cap or review the spec "
+                "manually.",
+                level="warn",
+            )
         return CheckResult(
             "report.surface",
             True,
@@ -554,31 +675,54 @@ def report_surface(case: dict[str, Any]) -> CheckResult:
     listed = ", ".join(label(ep) for ep in remaining[:MAX_LISTED_ENDPOINTS])
     extra = len(remaining) - MAX_LISTED_ENDPOINTS
     more = f", ... and {extra} more" if extra > 0 else ""
+    reached = [ep for ep in remaining if ep.get("status") == "reached"]
+    reached_note = (
+        f" ({len(reached)} answered but were not tested: refused, missing, rate-limited, "
+        "failed or fallback answers)"
+        if reached
+        else ""
+    )
+    dropped_note = (
+        f" Also {dropped} not recorded (the endpoint cap dropped them)." if dropped else ""
+    )
     return CheckResult(
         "report.surface",
         False,
-        f"{len(remaining)} read-only endpoint(s) from the API docs are untested: {listed}{more}. "
-        "Probe them with surface_sweep (one compact logged batch) or one read-only http_request "
-        "each (gotiq_surface shows the list; use a benign concrete segment in place of {...}), "
-        "or skip one with a reason via gotiq_surface_skip.",
+        f"{len(remaining)} read-only endpoint(s) from the API docs are untested{reached_note}: "
+        f"{listed}{more}. Probe them with surface_sweep (one compact logged batch) or one "
+        "read-only http_request each (gotiq_surface shows the list; use a benign concrete "
+        "segment in place of {...}), or skip one with a reason via gotiq_surface_skip."
+        + dropped_note,
     )
+
+
+def _recorded_check_ok(check: CheckResult) -> bool:
+    return check.ok or check.level == "warn"
 
 
 def report_recorded(case: dict[str, Any]) -> bool:
-    """True once a report is fully recorded: the fields, a proven hypothesis with
-    linked redacted evidence, report.private, and every discovered endpoint tested or
-    skipped. Stage-independent, so it is the signal for stopping an autonomous scan
-    once the report gate passes."""
-    return all(
-        check(case).ok
-        for check in (
-            report_fields,
-            report_hypothesis,
-            report_evidence,
-            report_private,
-            report_surface,
-        )
-    )
+    """True when every gate through the report stage passes.
+
+    That includes scope, map, pick and prove, not only the report fields, so a
+    final report and the autonomous scan stop rule need the whole case to hold.
+    """
+    skipped = {
+        str(item.get("stage")) for item in _list(case.get("skipped")) if isinstance(item, dict)
+    }
+    try:
+        through_report = stage_ids()[: index_of("report") + 1]
+    except HarnessError:
+        through_report = ["report"]
+    for stage_id in through_report:
+        if stage_id in skipped:
+            continue
+        for gate in stage_by_id(stage_id).get("gates", []):
+            checker = CHECKERS.get(gate["id"])
+            if checker is None:
+                return False
+            if not _recorded_check_ok(checker(case)):
+                return False
+    return True
 
 
 # ---- fix -----------------------------------------------------------------
@@ -638,14 +782,31 @@ def retest_fields(case: dict[str, Any]) -> CheckResult:
     if not isinstance(ids, list) or not ids:
         problems.append("evidence_ids")
     else:
+        fresh = False
         for eid in ids:
-            if str(eid) not in by_id:
+            item = by_id.get(str(eid))
+            if item is None:
                 problems.append(f"missing evidence {eid}")
+                continue
+            stage = _text(item.get("stage"))
+            is_fresh = False
+            if stage:
+                try:
+                    is_fresh = index_of(stage) >= index_of("retest")
+                except HarnessError:
+                    is_fresh = False
+            if is_fresh:
+                fresh = True
         report = _dict(case.get("report"))
         report_ids = {str(eid) for eid in _list(report.get("evidence_ids"))}
         if report_ids and all(str(eid) in report_ids for eid in ids):
             problems.append(
                 "evidence_ids needs fresh evidence recorded for the retest, not only the original report evidence"
+            )
+        elif not fresh and all(str(eid) in by_id for eid in ids):
+            problems.append(
+                "evidence_ids needs fresh evidence recorded for the retest in the retest stage, "
+                "not a note recorded before the fix"
             )
     if problems:
         return CheckResult("retest.fields", False, "Retest is missing: " + ", ".join(problems))

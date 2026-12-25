@@ -80,10 +80,18 @@ def case_brief(case: dict[str, Any]) -> str:
         lines += _more(proven)
     surface = summarize(case)
     if surface["total"]:
+        reached_note = (
+            f", {surface['reached']} reached (not tested)" if surface.get("reached") else ""
+        )
+        dropped_note = (
+            f" {surface['dropped']} not recorded (the endpoint cap dropped them)."
+            if surface.get("dropped")
+            else ""
+        )
         lines.append(
             f"API surface: {surface['total']} read-only endpoint(s) from API docs, "
-            f"{surface['tested']} tested, {surface['skipped']} skipped, "
-            f"{surface['untested']} untested."
+            f"{surface['tested']} tested{reached_note}, {surface['skipped']} skipped, "
+            f"{surface['untested']} untested.{dropped_note}"
         )
         remaining = untested(case)
         if remaining:

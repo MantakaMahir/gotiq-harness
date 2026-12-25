@@ -176,6 +176,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reference", default="", help="file:line, URL or path")
     p.add_argument("--hypothesis", default="", help="hypothesis id to link, for example H-1")
     p.add_argument("--redacted", action="store_true", help="set only after secrets are removed")
+    p.add_argument(
+        "--request-id",
+        default="",
+        help="recorded HTTP request id this evidence cites, for example REQ-1",
+    )
+    p.add_argument(
+        "--role",
+        default="",
+        choices=["", "normal", "attack", "control", "repeat"],
+        help="role of the recorded request: normal, attack, control or repeat",
+    )
 
     p = sub.add_parser("prove", help="mark a hypothesis proven with proof and evidence ids")
     _add_path(p)
@@ -605,6 +616,8 @@ def _cmd_evidence_add(args: argparse.Namespace) -> int:
             reference=args.reference,
             hypothesis_id=args.hypothesis,
             redacted=args.redacted,
+            request_id=getattr(args, "request_id", ""),
+            role=getattr(args, "role", ""),
         )
     )
     return EXIT_OK

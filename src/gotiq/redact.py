@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
+import hmac
 import json
 import urllib.parse
 from typing import Any
@@ -36,13 +38,24 @@ SECRET_HEADER_NAMES = frozenset(
 )
 
 
+def secret_digest(value: str, key: str | bytes) -> str:
+    """Short keyed digest of a secret, safe to store next to its mask."""
+    raw_key = key.encode("utf-8") if isinstance(key, str) else bytes(key)
+    raw_value = value.encode("utf-8", errors="replace")
+    return hmac.new(raw_key, raw_value, hashlib.sha256).hexdigest()[:16]
+
+
 def redact_headers(
-    headers: dict[str, Any] | None, extra_names: frozenset[str] = frozenset()
+    headers: dict[str, Any] | None,
+    extra_names: frozenset[str] = frozenset(),
+    hash_key: str | bytes | None = None,
 ) -> dict[str, Any]:
     """Copy headers for logging, masking credential values.
 
     Keeps the name and a short hint of the value's shape so the record stays
-    useful as evidence. ``extra_names`` adds run-specific secret header names.
+    useful as evidence. When a project key is given, a short keyed digest of
+    the real value is stored next to the mask so two secrets of equal length
+    can still be compared without storing either value.
     """
     if not isinstance(headers, dict):
         return {}
@@ -55,7 +68,8 @@ def redact_headers(
             prefix = (
                 f"{scheme} " if scheme and scheme.lower() in ("bearer", "basic", "digest") else ""
             )
-            masked[name] = f"{prefix}[redacted {len(text)} chars]"
+            suffix = f" h={secret_digest(text, hash_key)}" if hash_key else ""
+            masked[name] = f"{prefix}[redacted {len(text)} chars]{suffix}"
         else:
             masked[name] = value
     return masked

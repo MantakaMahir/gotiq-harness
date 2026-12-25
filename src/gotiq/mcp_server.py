@@ -273,8 +273,13 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         reference: str = "",
         hypothesis_id: str = "",
         redacted: bool = False,
+        request_id: str = "",
+        role: Literal["", "normal", "attack", "control", "repeat"] = "",
     ) -> str:
-        """Add evidence for a finding. Set redacted true only after secrets are removed."""
+        """Add evidence for a finding. Set redacted true only after secrets are removed.
+        Pass request_id (REQ-n) and role to cite a recorded request; Gotiq marks it
+        recorded and attaches the redacted exchange. Typed evidence without a recorded
+        request is labelled as an agent statement, not verified by Gotiq."""
         return run(
             lambda: harness.add_evidence(
                 kind=kind,
@@ -282,6 +287,8 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
                 reference=reference,
                 hypothesis_id=hypothesis_id,
                 redacted=redacted,
+                request_id=request_id,
+                role=role,
             )
         )
 
@@ -456,12 +463,14 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         headers: dict[str, str] | None = None,
         body: str | None = None,
         hypothesis_id: str = "",
+        identity: Literal["operator", "none", "custom"] = "operator",
     ) -> str:
         """Send one HTTP request through Gotiq's scope-checked tool. It enforces the
         recorded scope, deny rules, request budget, approvals and active leads, logs
         the exchange as REQ-n and updates the API surface ledger. Prefer this over
         your own curl or fetch tool for target traffic. Write methods, method
-        override headers and bodies need an http-write approval."""
+        override headers and bodies need an http-write approval. identity picks the
+        operator's configured headers, none (anonymous) or custom (your headers)."""
         from gotiq.tools import _http_request
 
         mark_network()
@@ -473,6 +482,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
                 headers=headers,
                 body=body,
                 hypothesis_id=hypothesis_id,
+                identity=identity,
             )
         )
 
@@ -484,10 +494,12 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         headers: dict[str, str] | None = None,
         body: str | None = None,
         hypothesis_id: str = "",
+        identity: Literal["operator", "none", "custom"] = "operator",
     ) -> str:
         """Repeat a recorded request by id (REQ-1, REQ-2, ...) with optional changes.
         The same scope, budget, approval, logging and surface tracking rules apply.
-        A redacted header placeholder must be supplied again in headers."""
+        A redacted header placeholder must be supplied again in headers. identity
+        picks operator, none or custom."""
         from gotiq.tools import _http_replay
 
         mark_network()
@@ -500,6 +512,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
                 headers=headers,
                 body=body,
                 hypothesis_id=hypothesis_id,
+                identity=identity,
             )
         )
 
@@ -524,8 +537,9 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
 
     @mcp.tool(annotations=reads)
     def gotiq_surface() -> str:
-        """Show API endpoint coverage as JSON: counts and every read-only endpoint
-        discovered from API docs with its status (untested, tested or skipped)."""
+        """Show API endpoint coverage as JSON: counts (including reached and dropped)
+        and every read-only endpoint discovered from API docs with its status
+        (untested, tested, reached or skipped)."""
         return run(lambda: _json(harness.surface_summary()))
 
     @mcp.tool(annotations=records)
@@ -541,15 +555,25 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         )
 
     @mcp.tool(annotations=networks)
-    def gotiq_surface_sweep(limit: int = 20, hypothesis_id: str = "") -> str:
+    def gotiq_surface_sweep(
+        limit: int = 20,
+        hypothesis_id: str = "",
+        identity: Literal["operator", "none", "custom"] = "operator",
+    ) -> str:
         """Probe untested read-only API endpoints in one logged batch and return a compact line
         per endpoint with its request id, status, size, record count and sensitive field names
-        (never values). Same scope, budget, approval, logging and surface rules as
+        (never values). Non-2xx, fallback and failed answers are marked reached, not tested, and
+        stay untested. A sensitive 2xx hit gets a random-path control; the same answer makes the
+        hit worthless. Same scope, budget, approval, identity, logging and surface rules as
         gotiq_http_request; replay a request id with gotiq_http_replay to inspect a suspect body."""
         from gotiq.tools import _surface_sweep
 
         mark_network()
-        return run(lambda: _surface_sweep(harness, limit=limit, hypothesis_id=hypothesis_id))
+        return run(
+            lambda: _surface_sweep(
+                harness, limit=limit, hypothesis_id=hypothesis_id, identity=identity
+            )
+        )
 
     @mcp.tool(annotations=networks)
     def gotiq_js_routes(

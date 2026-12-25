@@ -288,30 +288,54 @@ def _base_path(spec: dict[str, Any], document_url: str) -> str | None:
     return None
 
 
-def parse_openapi(text: str, document_url: str) -> list[dict[str, Any]]:
+_YAML_SPEC = re.compile(r"(?m)^\s*(?:openapi|swagger)\s*:")
+
+
+def _operation_expects_json(operation: dict[str, Any]) -> bool:
+    responses = operation.get("responses")
+    if isinstance(responses, dict):
+        for response in responses.values():
+            if not isinstance(response, dict):
+                continue
+            content = response.get("content")
+            if isinstance(content, dict) and any("json" in str(key).lower() for key in content):
+                return True
+    produces = operation.get("produces")
+    return bool(
+        isinstance(produces, list) and any("json" in str(item).lower() for item in produces)
+    )
+
+
+def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int, str]:
     """Read-only endpoints from an OpenAPI 3 or Swagger 2 JSON document.
 
-    Returns an empty list for anything that is not a usable spec. The path and url
-    include the base path and keep placeholders such as {id}.
+    Returns (endpoints, dropped_count, reason). The reason explains why nothing
+    was tracked when the text looks like an API spec.
     """
-    body = text.lstrip("\ufeff \t\r\n")
+    body = text.lstrip("\ufeff \t\r\n") if isinstance(text, str) else ""
     document = _split(document_url)
-    if not body.startswith("{") or document is None:
-        return []
+    if not body or document is None:
+        return [], 0, ""
+    if not body.startswith("{"):
+        if _YAML_SPEC.search(body):
+            return [], 0, "YAML API specs are not supported; send OpenAPI or Swagger JSON."
+        return [], 0, ""
     try:
         spec = json.loads(body)
     except (ValueError, RecursionError):
-        return []
+        return [], 0, ""
     if not isinstance(spec, dict) or not ("openapi" in spec or "swagger" in spec):
-        return []
+        return [], 0, ""
     paths = spec.get("paths")
     if not isinstance(paths, dict):
-        return []
+        return [], 0, ""
     base = _base_path(spec, document_url)
     if base is None:
-        return []
+        return [], 0, "API spec servers point to another origin; its endpoints were not tracked."
     origin = f"{document.scheme.lower()}://{document.netloc}"
     found: dict[tuple[str, str], dict[str, Any]] = {}
+    seen: set[tuple[str, str]] = set()
+    dropped = 0
     for raw_path, operations in paths.items():
         # Checked before joining, so a path without its leading "/" is refused.
         own_path = normalize_path(raw_path)
@@ -321,6 +345,13 @@ def parse_openapi(text: str, document_url: str) -> list[dict[str, Any]]:
         for key, operation in operations.items():
             method = key.upper()
             if method not in COVERAGE_METHODS or not isinstance(operation, dict):
+                continue
+            identity = (method, path)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if len(found) >= MAX_ENDPOINTS:
+                dropped += 1
                 continue
             entry: dict[str, Any] = {
                 "method": method,
@@ -332,10 +363,30 @@ def parse_openapi(text: str, document_url: str) -> list[dict[str, Any]]:
                 value = operation.get(source_key)
                 if isinstance(value, str) and value.strip():
                     entry[target_key] = value.strip()[:200]
-            found.setdefault((method, path), entry)
-            if len(found) >= MAX_ENDPOINTS:
-                return list(found.values())
-    return list(found.values())
+            if _operation_expects_json(operation):
+                entry["expects_json"] = True
+            found[identity] = entry
+    return list(found.values()), dropped, ""
+
+
+def parse_openapi(text: str, document_url: str) -> list[dict[str, Any]]:
+    """Read-only endpoints from an OpenAPI 3 or Swagger 2 JSON document."""
+    return parse_openapi_full(text, document_url)[0]
+
+
+def classify_http_result(
+    status: int | None, content_type: str = "", expects_json: bool = False
+) -> tuple[str, str]:
+    """Return (ledger status, status class) for one answer or failure."""
+    if not isinstance(status, int):
+        return "reached", "failed"
+    status_class = f"{status // 100}xx"
+    if not 200 <= status < 300:
+        return "reached", status_class
+    media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    if expects_json and media_type and "json" not in media_type:
+        return "reached", status_class
+    return "tested", status_class
 
 
 def _read_only(method: str, path: str, origin: str) -> dict[str, Any]:
@@ -354,17 +405,14 @@ def _document_origin(document_url: str) -> tuple[SplitResult, str] | None:
     return document, f"{document.scheme.lower()}://{document.netloc}"
 
 
-def parse_robots(text: str, document_url: str) -> list[dict[str, Any]]:
-    """GET paths named in a robots.txt Allow or Disallow directive.
-
-    Wildcards and anchors end the literal prefix; the prefix is what can be
-    requested. Only the document's own origin is used.
-    """
+def parse_robots_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int]:
     parsed = _document_origin(document_url)
     if parsed is None or not isinstance(text, str):
-        return []
+        return [], 0
     _, origin = parsed
     found: dict[tuple[str, str], dict[str, Any]] = {}
+    seen: set[tuple[str, str]] = set()
+    dropped = 0
     for line in text.splitlines():
         prefix, sep, value = line.partition(":")
         if not sep or prefix.strip().lower() not in ("allow", "disallow"):
@@ -376,25 +424,37 @@ def parse_robots(text: str, document_url: str) -> list[dict[str, Any]]:
         if not raw.startswith("/"):
             continue
         path = normalize_path(raw)
-        if not path or ("GET", path) in found:
+        if not path or ("GET", path) in seen:
+            continue
+        seen.add(("GET", path))
+        if len(found) >= MAX_ENDPOINTS:
+            dropped += 1
             continue
         found[("GET", path)] = _read_only("GET", path, origin)
-        if len(found) >= MAX_ENDPOINTS:
-            break
-    return list(found.values())
+    return list(found.values()), dropped
+
+
+def parse_robots(text: str, document_url: str) -> list[dict[str, Any]]:
+    """GET paths named in a robots.txt Allow or Disallow directive.
+
+    Wildcards and anchors end the literal prefix; the prefix is what can be
+    requested. Only the document's own origin is used.
+    """
+    return parse_robots_full(text, document_url)[0]
 
 
 _SITEMAP_LOC = re.compile(r"<loc>\s*(.*?)\s*</loc>", re.IGNORECASE | re.DOTALL)
 
 
-def parse_sitemap(text: str, document_url: str) -> list[dict[str, Any]]:
-    """GET paths from a sitemap XML document on the same origin."""
+def parse_sitemap_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int]:
     parsed = _document_origin(document_url)
     if parsed is None or not isinstance(text, str):
-        return []
+        return [], 0
     document, origin = parsed
     document_origin = _origin(document_url)
     found: dict[tuple[str, str], dict[str, Any]] = {}
+    seen: set[tuple[str, str]] = set()
+    dropped = 0
     for match in _SITEMAP_LOC.finditer(text):
         raw = html.unescape(match.group(1)).strip()
         if not raw:
@@ -407,12 +467,19 @@ def parse_sitemap(text: str, document_url: str) -> list[dict[str, Any]]:
         if parts is None or _origin(resolved) != document_origin:
             continue
         path = normalize_path(parts.path)
-        if not path or ("GET", path) in found:
+        if not path or ("GET", path) in seen:
+            continue
+        seen.add(("GET", path))
+        if len(found) >= MAX_ENDPOINTS:
+            dropped += 1
             continue
         found[("GET", path)] = _read_only("GET", path, origin)
-        if len(found) >= MAX_ENDPOINTS:
-            break
-    return list(found.values())
+    return list(found.values()), dropped
+
+
+def parse_sitemap(text: str, document_url: str) -> list[dict[str, Any]]:
+    """GET paths from a sitemap XML document on the same origin."""
+    return parse_sitemap_full(text, document_url)[0]
 
 
 def doc_source(kind: str, document_url: str) -> str:
@@ -550,11 +617,19 @@ def label(endpoint: dict[str, Any]) -> str:
 def summarize(case: dict[str, Any]) -> dict[str, Any]:
     endpoints = ledger(case)
     tested = sum(1 for ep in endpoints if ep.get("status") == "tested")
+    reached = sum(1 for ep in endpoints if ep.get("status") == "reached")
     open_count = len(untested(case))
+    surface = case.get("surface")
+    raw_dropped = surface.get("dropped") if isinstance(surface, dict) else 0
+    dropped = (
+        raw_dropped if isinstance(raw_dropped, int) and not isinstance(raw_dropped, bool) else 0
+    )
     return {
         "total": len(endpoints),
         "tested": tested,
+        "reached": reached,
         "skipped": len(endpoints) - tested - open_count,
         "untested": open_count,
+        "dropped": dropped,
         "endpoints": endpoints,
     }

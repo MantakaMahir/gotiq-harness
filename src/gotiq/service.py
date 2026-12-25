@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
+import re
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
@@ -23,11 +25,19 @@ from gotiq.playbook import (
 )
 from gotiq.report import render_report
 from gotiq.secretscan import find_secret_patterns
-from gotiq.store import RESERVED_FIELDS, Store, now_iso, parse_value, path_parts
+from gotiq.store import (
+    RESERVED_FIELDS,
+    Store,
+    now_iso,
+    parse_value,
+    path_parts,
+    read_jsonl,
+)
 from gotiq.surface import (
     MAX_ENDPOINTS,
     MAX_REASON_CHARS,
     auto_skip_reason,
+    classify_http_result,
     ledger,
     match_endpoints,
     summarize,
@@ -48,6 +58,57 @@ WIDE_APPROVALS = {
     ),
 }
 APPROVAL_FIELDS = ("title", "risk", "bug_class", "target", "why", "impact", "test_plan")
+EVIDENCE_ROLES = ("normal", "attack", "control", "repeat")
+_REQUEST_ID_TOKEN = re.compile(r"\bREQ-\d+\b", re.IGNORECASE)
+
+
+def _clip(text: Any, limit: int = 4000) -> str:
+    value = text if isinstance(text, str) else ""
+    return value[:limit] + ("... [cut]" if len(value) > limit else "")
+
+
+def _log_entry_for(case: dict[str, Any], store: Store, request_id: str) -> dict[str, Any] | None:
+    path = store.evidence_path()
+    if not path.is_file():
+        return None
+    store.assert_state_path(path)
+    wanted = request_id.strip().upper()
+    case_id = case.get("id")
+    found: dict[str, Any] | None = None
+    try:
+        for entry in read_jsonl(path, containing=json.dumps(wanted)):
+            if entry.get("id") == wanted and entry.get("case", case_id) == case_id:
+                found = entry
+    except OSError:
+        return None
+    return found
+
+
+def _exchange_snapshot(entry: dict[str, Any]) -> dict[str, Any]:
+    raw_request = entry.get("request")
+    request = raw_request if isinstance(raw_request, dict) else {}
+    snapshot: dict[str, Any] = {
+        "request": {
+            "method": str(request.get("method") or ""),
+            "url": str(request.get("url") or ""),
+            "headers": dict(request.get("headers") or {})
+            if isinstance(request.get("headers"), dict)
+            else {},
+            "body": _clip(request.get("body")),
+        }
+    }
+    raw_response = entry.get("response")
+    if isinstance(raw_response, dict):
+        headers = raw_response.get("headers")
+        snapshot["response"] = {
+            "status": raw_response.get("status"),
+            "headers": dict(headers) if isinstance(headers, dict) else {},
+            "body": _clip(raw_response.get("body")),
+        }
+    if entry.get("error"):
+        snapshot["error"] = _clip(entry.get("error"))
+    return snapshot
+
 
 OBJECT_ROOTS = {"target", "scope", "map", "report", "fix", "retest", "retro"}
 EDITABLE_ROOTS = {"title", *OBJECT_ROOTS}
@@ -384,6 +445,8 @@ class Harness:
         reference: str = "",
         hypothesis_id: str = "",
         redacted: bool = False,
+        request_id: str = "",
+        role: str = "",
     ) -> str:
         if not isinstance(redacted, bool):
             raise HarnessError("redacted must be true or false.")
@@ -403,12 +466,38 @@ class Harness:
                 + ", ".join(found)
                 + "). Remove the secret value before adding evidence."
             )
+        requested_id = request_id.strip().upper() if isinstance(request_id, str) else ""
+        role_text = role.strip().lower() if isinstance(role, str) else ""
+        if role_text and not requested_id:
+            raise HarnessError("role requires a recorded request_id.")
+        if role_text and role_text not in EVIDENCE_ROLES:
+            raise HarnessError(f"role must be one of: {', '.join(EVIDENCE_ROLES)}")
+        # Any request id named in free text must still exist in this case's log.
+        referenced_ids = sorted(
+            {token.upper() for token in _REQUEST_ID_TOKEN.findall(reference_text)}
+        )
+        for token in referenced_ids:
+            if token != requested_id and _log_entry_for(case, self.store, token) is None:
+                raise HarnessError(f"no recorded HTTP request {token} in this case.")
+        entry: dict[str, Any] | None = None
+        if requested_id:
+            entry = _log_entry_for(case, self.store, requested_id)
+            if entry is None:
+                raise HarnessError(f"no recorded HTTP request {requested_id} in this case.")
         item: dict[str, Any] = {
             "kind": self._require_text(kind, "kind"),
             "summary": summary_text,
             "reference": reference_text,
             "redacted": redacted,
+            "recorded": entry is not None,
+            "stage": str(case.get("stage", "")),
         }
+        if entry is not None:
+            item["request_id"] = requested_id
+            item["role"] = role_text or "normal"
+            item["exchange"] = _exchange_snapshot(entry)
+        elif role_text:
+            item["role"] = role_text
         if linked_id:
             item["hypothesis_id"] = linked_id
         added = self.store.add_item(case, "evidence", item)
@@ -449,16 +538,22 @@ class Harness:
             ids = []
         if not ids:
             raise HarnessError("proof needs at least one evidence id, for example --evidence E-1")
-        known = {
-            str(item.get("id"))
+        by_id = {
+            str(item.get("id")): item
             for item in case.get("evidence", [])
             if isinstance(item, dict) and item.get("id")
         }
-        missing = [eid for eid in ids if eid not in known]
+        missing = [eid for eid in ids if eid not in by_id]
         if missing:
             raise HarnessError(
                 f"cannot cite missing evidence {', '.join(missing)}. Add it with `gotiq evidence add` first."
             )
+        for eid in ids:
+            owner = by_id[eid].get("hypothesis_id")
+            if isinstance(owner, str) and owner.strip() and owner.strip() != hypothesis_id:
+                raise HarnessError(
+                    f"evidence {eid} is linked to {owner.strip()}, not {hypothesis_id}."
+                )
         hyp["status"] = "proven"
         hyp["proof"] = proof_text
         hyp["evidence_ids"] = list(dict.fromkeys(ids))
@@ -509,13 +604,17 @@ class Harness:
 
     def _add_endpoints(
         self, case: dict[str, Any], discovered: list[dict[str, Any]], source: str
-    ) -> int:
+    ) -> tuple[int, int]:
         known = {(ep.get("method"), ep.get("path")) for ep in ledger(case)}
         added = 0
+        dropped = 0
         for found in discovered:
             key = (found["method"], found["path"])
             # The cap covers the whole case, so many hostile specs cannot bloat it either.
-            if key in known or len(known) >= MAX_ENDPOINTS:
+            if key in known:
+                continue
+            if len(known) >= MAX_ENDPOINTS:
+                dropped += 1
                 continue
             reason = auto_skip_reason(found["path"], found)
             endpoint_item: dict[str, Any] = {
@@ -531,6 +630,8 @@ class Harness:
             for extra in ("operation_id", "summary"):
                 if isinstance(found.get(extra), str) and found[extra]:
                     endpoint_item[extra] = found[extra]
+            if found.get("expects_json") is True:
+                endpoint_item["expects_json"] = True
             self.store.add_item(
                 case,
                 "surface.endpoints",
@@ -539,20 +640,70 @@ class Harness:
             )
             known.add(key)
             added += 1
-        return added
+        return added, dropped
 
     @staticmethod
-    def _mark_probed(case: dict[str, Any], method: str, url: str, request_id: str) -> int:
+    def _mark_probed(
+        case: dict[str, Any],
+        method: str,
+        url: str,
+        request_id: str,
+        *,
+        status: int | None = None,
+        failed: bool = False,
+        content_type: str = "",
+        identity: str = "",
+    ) -> int:
         updated = 0
         for endpoint in match_endpoints(ledger(case), method, url):
             raw_ids = endpoint.get("request_ids")
             ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
-            if endpoint.get("status") == "tested" and request_id in ids:
-                continue
+            if failed:
+                result_status, status_class = "reached", "failed"
+            elif status is None:
+                # Direct record_surface calls without a response keep the legacy
+                # "a request covered this endpoint" behaviour.
+                result_status, status_class = "tested", ""
+            else:
+                result_status, status_class = classify_http_result(
+                    status, content_type, bool(endpoint.get("expects_json"))
+                )
+            previous = (
+                endpoint.get("status"),
+                list(ids),
+                endpoint.get("status_class"),
+                endpoint.get("http_status"),
+                endpoint.get("identity"),
+            )
             if request_id not in ids:
                 ids.append(request_id)
-            endpoint.update(status="tested", request_ids=ids, skip_reason="")
-            updated += 1
+            endpoint["request_ids"] = ids
+            if failed:
+                endpoint["http_status"] = None
+                endpoint["status_class"] = status_class
+            elif status is not None:
+                endpoint["http_status"] = status
+                endpoint["status_class"] = status_class
+            if identity:
+                endpoint["identity"] = identity
+            elif (status is not None or failed) and not endpoint.get("identity"):
+                endpoint["identity"] = "operator"
+            if endpoint.get("status") == "tested" and result_status != "tested":
+                # A later refused or failed request must not erase a real test.
+                pass
+            elif result_status == "tested":
+                endpoint.update(status="tested", skip_reason="")
+            else:
+                endpoint.update(status="reached", skip_reason="")
+            current = (
+                endpoint.get("status"),
+                list(ids),
+                endpoint.get("status_class"),
+                endpoint.get("http_status"),
+                endpoint.get("identity"),
+            )
+            if current != previous:
+                updated += 1
         return updated
 
     @_locked
@@ -564,22 +715,83 @@ class Harness:
         method: str = "",
         url: str = "",
         request_id: str = "",
+        status: int | None = None,
+        failed: bool = False,
+        content_type: str = "",
+        identity: str = "",
+        dropped: int = 0,
     ) -> dict[str, int]:
-        """Record endpoints from an API spec, a completed request, or both in one save.
-
-        Known endpoints keep their status. A completed request marks every matching
-        endpoint tested, even a skipped one, because a real test is stronger.
-        """
+        """Record endpoints from an API spec, a completed request, or both in one save."""
         case = self.case()
         added = updated = 0
+        cap_dropped = 0
+        parsed_dropped = (
+            dropped if isinstance(dropped, int) and not isinstance(dropped, bool) else 0
+        )
         # A request that was in flight when the case closed must not edit it.
         if case.get("status") != "closed":
-            added = self._add_endpoints(case, discovered or [], source)
+            added, cap_dropped = self._add_endpoints(case, discovered or [], source)
             if request_id:
-                updated = self._mark_probed(case, method, url, request_id)
-            if added or updated:
+                updated = self._mark_probed(
+                    case,
+                    method,
+                    url,
+                    request_id,
+                    status=status,
+                    failed=failed,
+                    content_type=content_type,
+                    identity=identity,
+                )
+            total_dropped = parsed_dropped + cap_dropped
+            if total_dropped:
+                surface = case.get("surface")
+                if not isinstance(surface, dict):
+                    surface = {}
+                    case["surface"] = surface
+                previous_dropped = surface.get("dropped")
+                if isinstance(previous_dropped, int) and not isinstance(previous_dropped, bool):
+                    surface["dropped"] = previous_dropped + total_dropped
+                else:
+                    surface["dropped"] = total_dropped
+            if added or updated or total_dropped:
                 self.store.save_case(case)
-        return {"added": added, "updated": updated, "untested": len(untested(case))}
+        return {
+            "added": added,
+            "updated": updated,
+            "untested": len(untested(case)),
+            "dropped": parsed_dropped + cap_dropped,
+        }
+
+    @_locked
+    def mark_surface_control(
+        self,
+        *,
+        method: str,
+        url: str,
+        request_id: str,
+        control_request_id: str,
+        same: bool,
+    ) -> int:
+        """Record a random-path control for the endpoint a request covered."""
+        case = self.case()
+        if case.get("status") == "closed":
+            return 0
+        changed = 0
+        for endpoint in match_endpoints(ledger(case), method, url):
+            raw_ids = endpoint.get("request_ids")
+            ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
+            if request_id and request_id not in ids:
+                continue
+            endpoint["control_request_id"] = control_request_id
+            endpoint["control_same"] = bool(same)
+            if same and endpoint.get("status") == "tested":
+                endpoint["status"] = "reached"
+                endpoint["skip_reason"] = ""
+                endpoint["status_class"] = endpoint.get("status_class") or "2xx"
+            changed += 1
+        if changed:
+            self.store.save_case(case)
+        return changed
 
     @_locked
     def skip_surface_endpoint(self, endpoint_id: str, reason: str) -> str:

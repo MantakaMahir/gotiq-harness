@@ -26,6 +26,8 @@ def _as_list(value: Any) -> list[Any]:
 def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
     """Summarize what was tested, skipped, proven and left open."""
     surface = summarize(case)
+    if surface.get("dropped"):
+        surface["dropped_note"] = f"{surface['dropped']} not recorded (endpoint cap)"
     raw_hyps = _as_list(case.get("hypotheses"))
     hypotheses: list[dict[str, Any]] = []
     counts = {"open": 0, "proven": 0, "not_reproduced": 0, "inconclusive": 0, "dropped": 0}

@@ -501,6 +501,19 @@ class Store:
     def evidence_path(self) -> Path:
         return self.evidence_dir / HTTP_EVIDENCE_FILE
 
+    def redact_key(self) -> str:
+        """Random per-project key for comparing redacted credential headers."""
+        path = self.state_dir / "redact.key"
+        self._check_state_symlinks(path)
+        if path.is_file():
+            text = read_shared(path).strip()
+            if len(text) >= 32:
+                return text
+        key = os.urandom(32).hex()
+        _private_dir(self.state_dir)
+        self._atomic_write(path, key + "\n")
+        return key
+
     # ---- runs ----------------------------------------------------------
 
     def run_path(self, run_id: str) -> Path:
