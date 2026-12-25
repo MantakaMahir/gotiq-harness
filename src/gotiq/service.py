@@ -984,13 +984,19 @@ class Harness:
                 self._apply_set(case, f"report.{key}", raw)
             messages.append("Set report fields: " + ", ".join(report_fields) + ".")
 
-        gate_preview = self.gate(case)
-        if proof_index >= 0 and _proof_refused_for(gate_preview, target_hid):
-            messages[proof_index] = (
-                f"Marked {target_hid} as proven, but the proof is not accepted yet. "
-                "Fix the blocker shown below, then run prove again."
-            )
-        return self._edit_result(case, "\n".join(messages))
+        self.store.save_case(case)
+        gate = self.gate(case)
+        if proof_index >= 0:
+            proof_gate = evaluate_stage({**case, "stage": "prove"})
+            if _proof_refused_for(proof_gate, target_hid):
+                messages[proof_index] = (
+                    f"Marked {target_hid} as proven, but the proof is not accepted yet. "
+                    "Fix the blocker shown below, then run prove again."
+                )
+                body = "\n".join(messages)
+                return f"{body}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
+        body = "\n".join(messages)
+        return f"{body}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
 
     @_locked
     def resolve_hypothesis(self, hypothesis_id: str, status: str, note: str = "") -> str:

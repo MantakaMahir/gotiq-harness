@@ -394,3 +394,25 @@ def test_sandbox_image_version_is_three_and_note_is_general():
     assert sb.IMAGE_VERSION == "3"
     assert "gotiq sandbox build" in sb.OUTDATED_NOTE
     assert "tools" in sb.OUTDATED_NOTE or "image" in sb.OUTDATED_NOTE
+
+
+def test_record_finding_reports_proof_gate_refusal_like_prove_hypothesis(tmp_path):
+    h = _scoped(tmp_path, ["http://app.test"])
+    out = h.record_finding(
+        **_lead(severity="high"),
+        evidence=[
+            {
+                "kind": "request",
+                "summary": "Attack: read another order.",
+                "request_id": "",
+                "redacted": True,
+            }
+        ],
+        proof="Read another order.",
+        severity_reason="Reads any customer order.",
+        fix="Check ownership.",
+        verification="Expect 403.",
+    )
+    assert "Marked H-1 as proven, but the proof is not accepted yet." in out
+    assert "attack" in out and "control" in out
+    assert "Gate: BLOCKED" in out
