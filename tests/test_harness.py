@@ -905,7 +905,8 @@ def test_install_keeps_extra_gotiq_entry_keys_and_skill_frontmatter_is_yaml(tmp_
     assert main(["install", "claude", "opencode", "--path", str(tmp_path)]) == EXIT_OK
     claude = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
     assert "env" not in claude["mcpServers"]["gotiq"]
-    assert set(claude["mcpServers"]["gotiq"]) == {"command", "args"}
+    assert set(claude["mcpServers"]["gotiq"]) == {"type", "command", "args"}
+    assert claude["mcpServers"]["gotiq"]["type"] == "stdio"
     opencode = json.loads((tmp_path / "opencode.json").read_text(encoding="utf-8"))
     assert "env" not in opencode["mcp"]["servers"]["gotiq"]
     assert "-I" in claude["mcpServers"]["gotiq"]["args"]
