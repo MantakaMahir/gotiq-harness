@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -114,6 +115,8 @@ _SENSITIVE_TEXT_RE = re.compile(
     r"admin|role|email|username|ssn|credit[_-]?card|phone)\b"
 )
 HTTP_TIMEOUT_SECONDS = 20
+STREAM_READ_SECONDS = 3.0
+READ_CHUNK_BYTES = 65_536
 
 SKIP_DIRS = {
     ".git",
@@ -700,6 +703,91 @@ def _track_surface(
     return note
 
 
+def _seconds_left_on_budget(case: dict[str, Any], usage: dict[str, Any]) -> float | None:
+    """Seconds left on the case time budget, or None when no valid budget is set."""
+    budget = case.get("scope", {}).get("budget", {})
+    minutes = budget.get("max_minutes") if isinstance(budget, dict) else None
+    if not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or minutes <= 0:
+        return None
+    started = usage.get("started_at")
+    if not isinstance(started, str):
+        return None
+    try:
+        start_time = datetime.fromisoformat(started)
+    except ValueError:
+        return None
+    if start_time.tzinfo is None:
+        start_time = start_time.replace(tzinfo=UTC)
+    elapsed = (datetime.now(UTC) - start_time).total_seconds()
+    return max(0.0, float(minutes) * 60.0 - elapsed)
+
+
+def _find_response_socket(response: Any) -> Any:
+    """Best-effort lookup of the socket behind a urllib/http.client response."""
+    seen: set[int] = set()
+    stack: list[Any] = [response]
+    while stack:
+        obj = stack.pop()
+        if obj is None or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        for attr in ("_sock", "socket"):
+            sock = getattr(obj, attr, None)
+            if sock is not None and hasattr(sock, "settimeout"):
+                return sock
+        for attr in ("fp", "raw", "_fp"):
+            child = getattr(obj, attr, None)
+            if child is not None and id(child) not in seen:
+                stack.append(child)
+    return None
+
+
+def _read_response_body(
+    response: Any, *, max_bytes: int, deadline: float, content_type: str
+) -> tuple[bytes, str]:
+    """Read a response in chunks against one total deadline; keep the partial body."""
+    stream = (content_type or "").split(";", 1)[0].strip().lower() == "text/event-stream"
+    if stream:
+        deadline = min(deadline, time.monotonic() + STREAM_READ_SECONDS)
+    chunks: list[bytes] = []
+    total = 0
+    error = ""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            error = (
+                "event stream stopped at the stream deadline; partial body kept"
+                if stream
+                else "request deadline reached; partial body kept"
+            )
+            break
+        sock = _find_response_socket(response)
+        if sock is not None:
+            with contextlib.suppress(Exception):
+                sock.settimeout(max(0.05, remaining))
+        size = min(READ_CHUNK_BYTES, max_bytes + 1 - total)
+        try:
+            read1 = getattr(response, "read1", None)
+            chunk = read1(size) if callable(read1) else response.read(size)
+        except Exception as exc:
+            if isinstance(exc, (TimeoutError, OSError)) or "timed out" in str(exc).lower():
+                error = (
+                    "event stream stopped at the stream deadline; partial body kept"
+                    if stream
+                    else "request deadline reached; partial body kept"
+                )
+            else:
+                error = f"response read failed: {type(exc).__name__}: {exc}"
+            break
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > max_bytes:
+            break
+    return b"".join(chunks), error
+
+
 @dataclass
 class HttpOutcome:
     """One completed or failed HTTP attempt, plus the text shown to the model."""
@@ -760,6 +848,10 @@ def _http_exchange(
         ):
             scrub_values.append(value)
     override_header = any(name.lower() in METHOD_OVERRIDE_HEADERS for name in clean_headers)
+    credentialed = any(name.lower() in secret_names for name in clean_headers)
+    # A login guard refusal must happen before the request is counted or logged.
+    if pacer is not None and hasattr(pacer, "ensure_allowed"):
+        pacer.ensure_allowed()
 
     with harness.store.edit_lock():
         case = harness.case()
@@ -865,6 +957,7 @@ def _http_exchange(
             usage = {}
             case["usage"] = usage
         _check_time_budget(case, usage)
+        budget_seconds_left = _seconds_left_on_budget(case, usage)
         used = int(usage.get("http_requests", 0) or 0)
         if used >= limit:
             raise HarnessError(f"refused: request budget reached ({limit})")
@@ -891,6 +984,12 @@ def _http_exchange(
     # Pace the request outside the store edit lock, so pacing never blocks case writes.
     if pacer is not None:
         pacer.wait()
+    # One total deadline per request: the smaller of 20 seconds and the time left
+    # on the case budget. Reads happen in chunks against this deadline.
+    total_timeout: float = float(HTTP_TIMEOUT_SECONDS)
+    if isinstance(budget_seconds_left, (int, float)):
+        total_timeout = min(float(HTTP_TIMEOUT_SECONDS), max(0.05, float(budget_seconds_left)))
+    deadline = time.monotonic() + total_timeout
 
     status: int | None = None
     resp_headers: dict[str, str] = {}
@@ -903,14 +1002,20 @@ def _http_exchange(
         proxy_map = {"http": proxy, "https": proxy} if proxy else {}
         opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler(proxy_map))
         try:
-            with opener.open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+            with opener.open(request, timeout=total_timeout) as response:
                 status = int(response.status)
                 resp_headers = {k: v for k, v in response.headers.items()}
                 try:
                     charset = response.headers.get_content_charset() or "utf-8"
                 except Exception:
                     charset = "utf-8"
-                raw = response.read(max_bytes + 1)
+                content_type = _content_type_of(resp_headers)
+                raw, read_error = _read_response_body(
+                    response,
+                    max_bytes=max_bytes,
+                    deadline=deadline,
+                    content_type=content_type,
+                )
         except urllib.error.HTTPError as exc:
             status = int(exc.code)
             resp_headers = {k: v for k, v in exc.headers.items()} if exc.headers else {}
@@ -918,10 +1023,17 @@ def _http_exchange(
                 charset = (exc.headers.get_content_charset() if exc.headers else None) or "utf-8"
             except Exception:
                 charset = "utf-8"
-            try:
-                raw = exc.read(max_bytes + 1)
-            except Exception as exc2:
-                read_error = f"response read failed: {type(exc2).__name__}: {scrub_secret_values(str(exc2), scrub_values)}"
+            reader = getattr(exc, "fp", None)
+            if reader is None or not hasattr(reader, "read1"):
+                reader = exc
+            raw, read_error = _read_response_body(
+                reader,
+                max_bytes=max_bytes,
+                deadline=deadline,
+                content_type=_content_type_of(resp_headers),
+            )
+            with contextlib.suppress(Exception):
+                exc.close()
     except Exception as exc:
         reason_obj = exc.reason if isinstance(exc, urllib.error.URLError) else exc
         reason = scrub_secret_values(str(reason_obj), scrub_values)
@@ -959,6 +1071,16 @@ def _http_exchange(
             identity=identity,
         )
 
+    if read_error:
+        read_error = scrub_secret_values(read_error, scrub_values)
+    if pacer is not None and hasattr(pacer, "observe"):
+        pacer.observe(
+            status,
+            resp_headers,
+            url=target_url,
+            method=verb,
+            credentialed=credentialed,
+        )
     truncated = len(raw) > max_bytes
     raw = raw[:max_bytes]
     try:
@@ -2072,7 +2194,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         Tool(
             "gotiq_surface_skip",
             "Skip one untested API endpoint with an honest reason. Use it only when the endpoint "
-            "cannot be tested safely. The reason is shown in the report.",
+            "cannot be tested safely. When the request budget is spent, pass endpoint_id 'rest' "
+            "to mark every remaining endpoint not reached in one call. The reason is shown in "
+            "the report.",
             _object_schema(
                 {"endpoint_id": {"type": "string"}, "reason": {"type": "string"}},
                 ["endpoint_id", "reason"],
