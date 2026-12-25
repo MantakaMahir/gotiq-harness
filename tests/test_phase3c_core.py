@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from gotiq.errors import HarnessError
 from gotiq.gates import evaluate_stage, prove_evidence
 from gotiq.range import FAKE_DEBUG_SECRET, make_range_server
 from gotiq.redact import (
@@ -14,9 +17,15 @@ from gotiq.redact import (
     mask_field_value,
     mask_sensitive_text,
 )
-from gotiq.report import findings_json, render_report
+from gotiq.report import (
+    export_content,
+    findings_csv,
+    findings_json,
+    render_report,
+    sarif_report,
+)
 from gotiq.service import Harness, _proof_refused_for
-from gotiq.tools import _http_replay, _http_request
+from gotiq.tools import _http_diff, _http_history, _http_replay, _http_request
 
 
 def _case(tmp_path, allow, budget=30) -> Harness:
@@ -355,6 +364,227 @@ def test_mask_sensitive_text_masks_malformed_or_truncated_json():
     assert secret not in with_digest
     assert " h=" in with_digest
     assert mask_sensitive_text(with_digest, hash_key=hash_key) == with_digest
+
+
+def test_mask_sensitive_text_masks_bom_dangling_and_json_like_forms():
+    secret = FAKE_DEBUG_SECRET
+    hint = secret[:2] + f"[masked {len(secret)} chars]"
+    hash_key = "project-key-0123456789abcdef0123456789abcdef"
+    variants = [
+        f'\ufeff{{"debug": true, "api_key": "{secret}"}}',
+        '{"debug": true, "api_key": "' + secret + "\\",
+        '{"api_key":"' + secret + "\\",
+        "{'api_key': '" + secret + "'}",
+        '{api_key: "' + secret + '"}',
+        "{api_key: '" + secret + "'}",
+        '{"api\\u005fkey": "' + secret + '"}',
+    ]
+    for raw in variants:
+        masked = mask_sensitive_text(raw)
+        assert secret not in masked, raw
+        assert hint in masked, raw
+        assert mask_sensitive_text(masked) == masked, raw
+        with_digest = mask_sensitive_text(raw, hash_key=hash_key)
+        assert secret not in with_digest, raw
+        assert " h=" in with_digest, raw
+        assert mask_sensitive_text(with_digest, hash_key=hash_key) == with_digest, raw
+
+
+def test_mask_sensitive_text_malformed_scalar_is_idempotent_and_store_stable(tmp_path):
+    raw = '{"api_key":12345678'
+    once = mask_sensitive_text(raw)
+    assert once == '{"api_key":12[masked 8 chars]'
+    assert mask_sensitive_text(once) == once
+
+    hash_key = "project-key-0123456789abcdef0123456789abcdef"
+    with_key = mask_sensitive_text(raw, hash_key=hash_key)
+    assert with_key.startswith('{"api_key":12[masked 8 chars] h=')
+    assert len(with_key.rsplit(" h=", 1)[1]) == 16
+    assert mask_sensitive_text(with_key, hash_key=hash_key) == with_key
+    assert mask_sensitive_text(with_key) == with_key
+
+    h = _case(tmp_path, ["http://127.0.0.1"], budget=10)
+    case = h.case()
+    exchange = {
+        "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1/api",
+            "headers": {},
+            "body": raw,
+        },
+        "response": {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": raw,
+        },
+    }
+    case["evidence"] = [
+        {
+            "id": "E-1",
+            "kind": "request",
+            "summary": "truncated scalar snapshot",
+            "redacted": True,
+            "recorded": True,
+            "request_id": "REQ-1",
+            "role": "attack",
+            "exchange": exchange,
+        }
+    ]
+    h.store.save_case(case)
+    first = h.store.load_case(str(case["id"]))["evidence"]
+    h.store.save_case(h.store.load_case(str(case["id"])))
+    second = h.store.load_case(str(case["id"]))["evidence"]
+    assert first == second
+    assert " h=" in first[0]["exchange"]["request"]["body"]
+    assert " h=" in first[0]["exchange"]["response"]["body"]
+
+
+def test_traffic_log_masks_request_and_evidence_and_replay_refuses_masked_values(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=12)
+        h.approve("http-write", "Write test approved on the lab", approved_by="Mantaka")
+        h.set_field("map.assets", [server.url])
+        h.set_field("map.entrypoints", ["GET /api/debug/config"])
+        h.set_field("map.trust_boundaries", ["browser -> api"])
+        h.advance()
+        h.add_hypothesis(
+            title="Debug config leaks an api_key",
+            bug_class="information disclosure",
+            target="GET /api/debug/config",
+            why="The debug endpoint prints configuration without auth.",
+            impact="A caller can read an API key.",
+            test_plan="Request /api/debug/config without a login.",
+            severity="medium",
+        )
+        h.advance()
+
+        secret = FAKE_DEBUG_SECRET
+        hint = secret[:2] + f"[masked {len(secret)} chars]"
+        out_url = _http_request(h, url=f"/api/debug/config?api_key={secret}")
+        assert "HTTP 200" in out_url
+        out_header = _http_request(
+            h, url="/api/debug/config", headers={"X-User": f"{secret} [masked 1 chars]"}
+        )
+        assert "HTTP 200" in out_header
+        body = json.dumps({"api_key": secret, "note": "keep-me"})
+        out_body = _http_request(h, method="POST", url="/api/debug/config", body=body)
+        assert "HTTP 404" in out_body
+        out_plain = _http_request(h, url="/api/debug/config")
+        assert "HTTP 200" in out_plain
+
+        log_text = h.store.evidence_path().read_text(encoding="utf-8")
+        assert secret not in log_text
+        entries = [json.loads(line) for line in log_text.splitlines() if line.strip()]
+        assert len(entries) == 4
+        req_url = entries[0]["request"]
+        assert f"api_key={hint} h=" in req_url["url"]
+        assert "?api_key=" in req_url["url"]
+        req_header = entries[1]["request"]
+        assert req_header["headers"]["X-User"].startswith("FA[masked 45 chars] h=")
+        assert secret not in json.dumps(req_header)
+        req_body = entries[2]["request"]
+        parsed_body = json.loads(req_body["body"])
+        assert parsed_body["api_key"].startswith(hint + " h=")
+        assert parsed_body["note"] == "keep-me"
+        assert entries[3]["request"]["url"].endswith("/api/debug/config")
+
+        history = _http_history(h)
+        assert secret not in history
+        assert f"api_key={hint}" in history
+        diff = _http_diff(h, baseline_id="REQ-1", comparison_id="REQ-4")
+        assert secret not in diff
+        assert "request_matches" in diff
+
+        with pytest.raises(HarnessError, match="redacted in the traffic log"):
+            _http_replay(h, request_id="REQ-1")
+        with pytest.raises(HarnessError, match="redacted in the traffic log"):
+            _http_replay(h, request_id="REQ-2")
+        with pytest.raises(HarnessError, match="redacted in the traffic log"):
+            _http_replay(h, request_id="REQ-3")
+        replay_url = _http_replay(h, request_id="REQ-1", url=f"/api/debug/config?api_key={secret}")
+        assert "HTTP 200" in replay_url
+        replay_header = _http_replay(h, request_id="REQ-2", headers={"X-User": "1"})
+        assert "HTTP 200" in replay_header
+        replay_body = _http_replay(h, request_id="REQ-3", body=body)
+        assert "HTTP 404" in replay_body
+        replay_plain = _http_replay(h, request_id="REQ-4")
+        assert "HTTP 200" in replay_plain
+
+        for index in range(1, 5):
+            h.add_evidence(
+                kind="request",
+                summary=f"Recorded request {index}.",
+                request_id=f"REQ-{index}",
+                role="attack",
+                hypothesis_id="H-1",
+                redacted=True,
+            )
+        proven = h.prove_hypothesis(
+            "H-1",
+            "An unauthenticated request returned debug configuration and an api_key.",
+            ["E-1"],
+            steps=["GET /api/debug/config"],
+            fix="Remove the debug endpoint from deployed builds.",
+            verification="Request /api/debug/config and expect 404.",
+            severity="medium",
+        )
+        assert "Marked H-1 as proven." in proven
+        case = h.case()
+        assert secret not in json.dumps(case)
+        case_file = h.store.case_path(str(case["id"])).read_text(encoding="utf-8")
+        assert secret not in case_file
+        assert secret not in h.store.evidence_path().read_text(encoding="utf-8")
+        for text in (
+            render_report(case),
+            findings_json(case),
+            findings_csv(case),
+            sarif_report(case),
+            export_content(case, "coverage"),
+        ):
+            assert secret not in text
+        assert secret not in h.report_markdown()
+
+
+def test_load_case_repairs_legacy_raw_case_file_on_disk(tmp_path):
+    h = _case(tmp_path, ["http://127.0.0.1"], budget=10)
+    case = h.case()
+    case["evidence"] = [
+        {
+            "id": "E-1",
+            "kind": "request",
+            "summary": "old raw snapshot",
+            "redacted": True,
+            "recorded": True,
+            "request_id": "REQ-1",
+            "role": "attack",
+            "exchange": _raw_debug_exchange(),
+        }
+    ]
+    path = h.store.case_path(str(case["id"]))
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+
+    loaded = h.store.load_case(str(case["id"]))
+    assert FAKE_DEBUG_SECRET not in json.dumps(loaded)
+    on_disk = path.read_text(encoding="utf-8")
+    assert FAKE_DEBUG_SECRET not in on_disk
+    parsed = json.loads(on_disk)
+    assert parsed["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+    assert " h=" in parsed["evidence"][0]["exchange"]["response"]["body"]
+
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    rendered = h.report_markdown()
+    assert FAKE_DEBUG_SECRET not in rendered
+    on_disk = path.read_text(encoding="utf-8")
+    assert FAKE_DEBUG_SECRET not in on_disk
+    assert json.loads(on_disk)["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    with h.store.edit_lock():
+        nested = h.store.load_case(str(case["id"]))
+        assert FAKE_DEBUG_SECRET not in json.dumps(nested)
+    on_disk = path.read_text(encoding="utf-8")
+    assert FAKE_DEBUG_SECRET not in on_disk
+    assert json.loads(on_disk)["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
 
 
 def test_header_masking_requires_a_whole_value_mask_match():

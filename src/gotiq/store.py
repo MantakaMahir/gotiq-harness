@@ -19,6 +19,16 @@ from gotiq.playbook import validate_mode, validate_track
 from gotiq.redact import mask_exchange_snapshot
 
 _PROCESS_LOCK = threading.RLock()
+_LOCK_STATE = threading.local()
+
+
+def _thread_lock_depths() -> dict[str, int]:
+    depths = getattr(_LOCK_STATE, "depths", None)
+    if depths is None:
+        depths = {}
+        _LOCK_STATE.depths = depths
+    return depths
+
 
 STATE_DIR = ".gotiq"
 CASES_DIR = "cases"
@@ -343,14 +353,27 @@ class Store:
     @contextlib.contextmanager
     def edit_lock(self) -> Iterator[None]:
         """Serialize case edits across threads and processes."""
+        lock_path = self.state_dir / ".lock"
+        lock_key = os.path.normcase(str(lock_path.resolve()))
+        depths = _thread_lock_depths()
+        if depths.get(lock_key, 0) > 0:
+            depths[lock_key] += 1
+            try:
+                yield
+            finally:
+                depths[lock_key] -= 1
+                if depths[lock_key] <= 0:
+                    depths.pop(lock_key, None)
+            return
         with _PROCESS_LOCK:
             self._check_state_symlinks(self.state_dir)
             _private_dir(self.state_dir)
-            lock_path = self.state_dir / ".lock"
             if is_link(lock_path):
                 raise HarnessError("refused: .gotiq/.lock is a symlink")
             handle = lock_path.open("a+b")
             locked = False
+            depths = _thread_lock_depths()
+            depths[lock_key] = depths.get(lock_key, 0) + 1
             try:
                 if os.name == "posix":
                     import fcntl
@@ -397,6 +420,11 @@ class Store:
                             handle.seek(0)
                             msvcrt_api.locking(handle.fileno(), msvcrt_api.LK_UNLCK, 1)
                 handle.close()
+                remaining = depths.get(lock_key, 1) - 1
+                if remaining <= 0:
+                    depths.pop(lock_key, None)
+                else:
+                    depths[lock_key] = remaining
 
     def load_config(self) -> dict[str, Any]:
         if not self.config_path.is_file():
@@ -489,7 +517,36 @@ class Store:
             raise HarnessError(f"broken case file {path}: {exc}") from None
         if not isinstance(case, dict):
             raise HarnessError(f"case file {path} is not a JSON object")
-        return _mask_evidence_snapshots(case, self.redact_key())
+        key = self.redact_key()
+        masked = _mask_evidence_snapshots(case, key)
+        if masked is not case:
+            repaired = self._repair_case_file(cid, key)
+            if repaired is not None:
+                return repaired
+        return masked
+
+    def _repair_case_file(self, case_id: str, key: str) -> dict[str, Any] | None:
+        """Rewrite a case file whose evidence snapshots still hold raw secrets.
+
+        Re-reads the file under the edit lock so a concurrent edit is kept, and
+        can be called while this thread already holds the same edit lock.
+        """
+        path = self.case_path(case_id)
+        with self.edit_lock():
+            self._check_state_symlinks(path)
+            if not path.is_file():
+                return None
+            try:
+                fresh = json.loads(read_shared(path))
+            except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+                return None
+            if not isinstance(fresh, dict):
+                return None
+            masked = _mask_evidence_snapshots(fresh, key)
+            if masked is fresh:
+                return fresh
+            self._atomic_write(path, json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
+            return masked
 
     def save_case(self, case: dict[str, Any]) -> None:
         case["updated_at"] = now_iso()

@@ -86,10 +86,11 @@ _FORM_PAIR_RE = re.compile(
     r"(?P<key>[A-Za-z0-9_.%+~\[\]-]+)=(?P<value>[^&;\r\n]*)"
 )
 _JSON_KEY_VALUE_RE = re.compile(
-    r'"(?P<key>(?:\\.|[^"\\])*)"\s*:\s*'
-    r"(?:(?P<quoted>\"(?:\\.|[^\"\\])*\")"
-    r'|(?P<open>"[^"\\]*(?:\\.[^"\\]*)*)\Z'
-    r"|(?P<scalar>(?![\[{\"])[^,\]\}\s]+))",
+    r"(?P<key>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[A-Za-z_][A-Za-z0-9_.-]*)\s*:\s*"
+    r"(?:(?P<quoted>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
+    r"|(?P<open>\"(?:\\.|[^\"\\])*\\?\Z|'(?:\\.|[^'\\])*\\?\Z)"
+    r"|(?P<scalar>[^\s,\]\}]{0,2}?\[masked \d+ chars\](?: h=[0-9a-f]{16})?"
+    r"|(?![\[{\"'])[^,\]\}\s]+))",
     re.DOTALL,
 )
 _SAFE_HEADER_NAMES = frozenset({"user-agent", "x-user-agent"})
@@ -297,7 +298,8 @@ def _mask_sensitive_form(text: str, hash_key: str | bytes | None = None) -> str 
     return output if changed else None
 
 
-def _mask_sensitive_url(url: str, hash_key: str | bytes | None = None) -> str:
+def mask_sensitive_url(url: str, hash_key: str | bytes | None = None) -> str:
+    """Mask sensitive query parameters in a URL, keeping non-sensitive parts."""
     if "?" not in url:
         return url
     base, sep, rest = url.partition("?")
@@ -328,7 +330,8 @@ def _mask_header_value(value: Any, hash_key: str | bytes | None = None) -> Any:
     return mask_field_value(value, hash_key=hash_key)
 
 
-def _mask_headers(headers: Any, hash_key: str | bytes | None = None) -> dict[str, Any]:
+def mask_sensitive_headers(headers: Any, hash_key: str | bytes | None = None) -> dict[str, Any]:
+    """Mask header values whose names look sensitive, keeping names intact."""
     if not isinstance(headers, dict):
         return {}
     masked: dict[str, Any] = {}
@@ -341,11 +344,23 @@ def _mask_headers(headers: Any, hash_key: str | bytes | None = None) -> dict[str
     return masked
 
 
+def _decode_json_key(raw_key: str) -> str:
+    if len(raw_key) >= 2 and raw_key.startswith('"') and raw_key.endswith('"'):
+        try:
+            decoded = json.loads(raw_key)
+        except (ValueError, TypeError):
+            return raw_key[1:-1]
+        return decoded if isinstance(decoded, str) else raw_key[1:-1]
+    if len(raw_key) >= 2 and raw_key.startswith("'") and raw_key.endswith("'"):
+        return raw_key[1:-1].replace("\\'", "'")
+    return raw_key
+
+
 def _mask_malformed_json(text: str, hash_key: str | bytes | None = None) -> str:
     """Mask sensitive pairs in text that looks like JSON but does not parse."""
 
     def replace(match: re.Match[str]) -> str:
-        key = match.group("key")
+        key = _decode_json_key(match.group("key"))
         if not is_sensitive_field_name(key):
             return match.group(0)
         quoted = match.group("quoted")
@@ -359,18 +374,32 @@ def _mask_malformed_json(text: str, hash_key: str | bytes | None = None) -> str:
             start = match.start("scalar")
         head = match.group(0)[: start - match.start()]
         if quoted is not None:
+            quote = quoted[0]
             inner = quoted[1:-1]
-            try:
-                decoded = json.loads(quoted)
-                value_text = decoded if isinstance(decoded, str) else inner
-            except (ValueError, TypeError):
-                value_text = inner
+            if quote == '"':
+                try:
+                    decoded = json.loads(quoted)
+                    value_text = decoded if isinstance(decoded, str) else inner
+                except (ValueError, TypeError):
+                    value_text = inner
+            else:
+                value_text = inner.replace("\\'", "'")
             masked = mask_field_value(value_text, hash_key=hash_key)
-            return f'{head}"{masked}"' if masked != value_text else match.group(0)
+            if masked == value_text:
+                return match.group(0)
+            return f"{head}{quote}{masked}{quote}"
         if open_value is not None:
+            quote = open_value[0]
             inner = open_value[1:]
+            trailing = ""
+            backslashes = len(inner) - len(inner.rstrip("\\"))
+            if backslashes % 2 == 1:
+                inner = inner[:-1]
+                trailing = "\\"
             masked = mask_field_value(inner, hash_key=hash_key)
-            return f'{head}"{masked}' if masked != inner else match.group(0)
+            if masked == inner:
+                return match.group(0)
+            return f"{head}{quote}{masked}{trailing}"
         masked = mask_field_value(raw_value, hash_key=hash_key)
         return head + masked if masked != raw_value else match.group(0)
 
@@ -381,10 +410,10 @@ def mask_sensitive_text(text: str, hash_key: str | bytes | None = None) -> str:
     """Mask sensitive fields in JSON or form text and known secret patterns."""
     if not isinstance(text, str) or not text:
         return text if isinstance(text, str) else ""
-    stripped = text.lstrip()
+    stripped = text.lstrip("\ufeff \t\r\n")
     if stripped.startswith(("{", "[")):
         try:
-            data = json.loads(text)
+            data = json.loads(stripped)
         except (ValueError, RecursionError):
             data = None
         if isinstance(data, (dict, list)):
@@ -422,9 +451,9 @@ def mask_exchange_snapshot(
         if not isinstance(part, dict):
             continue
         if isinstance(part.get("url"), str):
-            part["url"] = _mask_sensitive_url(part["url"], hash_key=hash_key)
+            part["url"] = mask_sensitive_url(part["url"], hash_key=hash_key)
         if "headers" in part:
-            part["headers"] = _mask_headers(part.get("headers"), hash_key=hash_key)
+            part["headers"] = mask_sensitive_headers(part.get("headers"), hash_key=hash_key)
         body = part.get("body")
         if isinstance(body, str):
             part["body"] = mask_sensitive_text(body, hash_key=hash_key)
