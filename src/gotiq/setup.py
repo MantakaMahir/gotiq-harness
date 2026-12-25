@@ -24,7 +24,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gotiq.errors import HarnessError
-from gotiq.install import HOSTS, host_configured, install_host, private_files_note
+from gotiq.install import (
+    GITHUB_INSTALL_COMMAND,
+    HOSTS,
+    host_configured,
+    install_host,
+    mcp_extra_warning,
+    private_files_note,
+)
 from gotiq.service import Harness
 
 # Markers that say a coding-agent host is used in this project, mapped to the
@@ -177,6 +184,10 @@ def setup_project(
         note = private_files_note(root)
         if note:
             result.actions.append(note)
+        if hosts:
+            warning = mcp_extra_warning()
+            if warning:
+                result.actions.append(warning)
 
     # --- next steps ---------------------------------------------------
     primary = hosts[0] if hosts else "<host>"
@@ -185,7 +196,14 @@ def setup_project(
         "Verify the setup: run `gotiq doctor`.",
         (
             "Scan something you own: `gotiq scan --target http://127.0.0.1:3000 "
-            '--authorized-by "<you>"`.'
+            '--authorized-by "<you>" --model <model> --no-sandbox`.'
         ),
     ]
+    warning = mcp_extra_warning()
+    if warning:
+        result.next_steps.insert(
+            0,
+            "Install the MCP server extra before restarting your agent: "
+            f"`uv sync --extra mcp` in this checkout, or `{GITHUB_INSTALL_COMMAND}`.",
+        )
     return result

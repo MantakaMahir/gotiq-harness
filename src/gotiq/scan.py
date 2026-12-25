@@ -139,6 +139,12 @@ def _normalize_target(raw: str) -> str:
         else:
             scheme = "https"
         return f"{scheme}://{text}"
+    if not Path(text).expanduser().exists():
+        raise HarnessError(
+            f"invalid target {raw!r}: not an http(s) URL, a host or host:port, or an "
+            "existing local path. Use a URL such as http://127.0.0.1:3000 or host:port, "
+            "or check the spelling."
+        )
     return text
 
 

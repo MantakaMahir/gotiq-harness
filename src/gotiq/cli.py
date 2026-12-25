@@ -13,7 +13,7 @@ from pathlib import Path
 from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
-from gotiq.gates import SEVERITIES, is_approved
+from gotiq.gates import SEVERITIES, is_approved, report_recorded
 from gotiq.install import HOSTS, install
 from gotiq.loop import SANDBOX_EGRESS_NOTE, run_loop
 from gotiq.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
@@ -49,6 +49,13 @@ EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_FINDINGS = 2
 EXIT_USAGE = 2
+EXIT_UNFINISHED = 3
+SCAN_EXIT_NOTE = (
+    "Exit codes: 0 clean or below --fail-on; 1 error (bad options, missing model or "
+    "key, Docker unavailable); 2 proven finding at or above --fail-on; 3 unfinished "
+    "scan (target did not answer preflight, report gate not recorded, case not "
+    "closed with a reason, or no HTTP answer)."
+)
 
 PROVIDER_CHOICES = ("anthropic", "openai", "openai-compatible", "openrouter", "ollama")
 FAIL_ON_CHOICES = ("none", "info", "low", "medium", "high", "critical")
@@ -246,7 +253,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip",
         default="",
         metavar="ENDPOINT_ID",
-        help="skip one untested endpoint (needs --reason)",
+        help="skip one untested endpoint, or 'rest' to mark remaining ones not reached when "
+        "the request budget is spent (needs --reason)",
     )
     p.add_argument("--reason", default="", help="why the endpoint cannot be tested safely")
 
@@ -298,8 +306,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--min-interval-ms",
         type=_interval_ms,
-        default=0,
-        help="minimum ms between HTTP requests (0-10000)",
+        default=None,
+        help="minimum ms between HTTP requests (0-10000); resume keeps the recorded value",
+    )
+    p.add_argument(
+        "--header-env",
+        action="append",
+        default=[],
+        metavar="HEADER=ENV_VAR",
+        help="attach HEADER to in-scope requests, reading its value from ENV_VAR "
+        "(repeatable; the value never lands in the case, logs or output)",
     )
     p.add_argument(
         "--workspace-write",
@@ -322,7 +338,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "scan",
         help="run an autonomous, scope-gated security scan against targets you own",
-        epilog=SANDBOX_EGRESS_NOTE,
+        epilog=SANDBOX_EGRESS_NOTE + "\n\n" + SCAN_EXIT_NOTE,
     )
     _add_path(p)
     p.add_argument(
@@ -397,7 +413,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-on",
         choices=FAIL_ON_CHOICES,
         default="info",
-        help="return exit code 2 when a proven finding reaches this severity (default: info; none disables)",
+        help="return exit code 2 when a proven finding reaches this severity "
+        "(default: info; none disables only code 2, not unfinished code 3)",
     )
     p.add_argument("--provider", choices=PROVIDER_CHOICES, default=None)
     p.add_argument("--model", default=None, help="model name (or set GOTIQ_MODEL)")
@@ -702,6 +719,7 @@ def _cmd_surface(args: argparse.Namespace) -> int:
         return EXIT_OK
     print(
         f"API surface: {summary['total']} endpoint(s), {summary['tested']} tested, "
+        f"{summary.get('reached', 0)} reached, {summary.get('not_reached', 0)} not reached, "
         f"{summary['skipped']} skipped, {summary['untested']} untested."
     )
     for ep in summary["endpoints"]:
@@ -823,6 +841,34 @@ def _prior_run_model_provider(harness: Harness, run_id: str) -> tuple[str, str]:
     return model, provider
 
 
+def _prior_run_resume_settings(harness: Harness, run_id: str) -> tuple[int, list[str]]:
+    """Rate limit and auth header names recorded in a prior run's run.json.
+
+    Header names only: values are never stored. Older runs without these fields
+    resume with interval 0 and no required headers.
+    """
+    path = harness.store.run_path(run_id) / "run.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0, []
+    raw_interval = data.get("min_interval_ms", 0)
+    interval = (
+        raw_interval
+        if isinstance(raw_interval, int)
+        and not isinstance(raw_interval, bool)
+        and 0 <= raw_interval <= 10000
+        else 0
+    )
+    raw_names = data.get("auth_header_names")
+    names = (
+        [str(item) for item in raw_names if isinstance(item, str) and item.strip()]
+        if isinstance(raw_names, list)
+        else []
+    )
+    return interval, names
+
+
 def _resolve_run_provider(
     args: argparse.Namespace, prior_model: str, prior_provider: str
 ) -> Provider:
@@ -841,6 +887,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     harness = _harness(args)
     if not harness.is_initialized():
         raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
+    default_headers, secret_header_names = resolve_header_env(getattr(args, "header_env", []) or [])
     if args.resume:
         # Resolve the run and enforce the case time budget before touching a
         # provider, so a missing run or a spent/invalid budget refuses first.
@@ -853,6 +900,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "the case time budget is spent; start a new authorized scan or close the case"
             )
         max_minutes = rem  # float remaining (sub-minute kept) or None when no budget
+        prior_interval, required_headers = _prior_run_resume_settings(harness, run_id)
+        supplied = {name.lower(): name for name in default_headers}
+        missing = [name for name in required_headers if name.lower() not in supplied]
+        if missing:
+            pairs = " ".join(f"{name}=ENV_VAR" for name in missing)
+            raise HarnessError(
+                "cannot resume: this run sent authentication header(s) "
+                + ", ".join(missing)
+                + ". Supply them again with --header-env "
+                + pairs
+                + " so the resumed run stays authenticated."
+            )
+        interval = args.min_interval_ms if args.min_interval_ms is not None else prior_interval
         if args.open_egress and not is_approved(scoped.case(), "shell-network"):
             raise HarnessError(
                 "--open-egress needs the shell-network approval. Ask the user to run "
@@ -868,7 +928,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             provider,
             task,
             max_turns=args.max_turns,
-            min_interval_ms=args.min_interval_ms,
+            min_interval_ms=interval,
             max_minutes=max_minutes,
             resumed_from=run_id,
             on_event=_event_printer(args.quiet),
@@ -879,8 +939,24 @@ def _cmd_run(args: argparse.Namespace) -> int:
             approach=args.approach,
             oob_allow_network=args.oob_network,
             proxy=args.proxy,
+            default_headers=default_headers,
+            secret_header_names=secret_header_names,
         )
     else:
+        # Apply the case time budget here too (resume already did): a spent or
+        # invalid budget refuses before a provider is called or a turn is spent.
+        case_now = harness.case()
+        scope_now = case_now.get("scope")
+        budget_now = scope_now.get("budget") if isinstance(scope_now, dict) else None
+        if isinstance(budget_now, dict) and budget_now.get("max_minutes") is not None:
+            harness.start_time_budget_clock()
+        rem = remaining_minutes(harness.case())
+        if rem is not None and rem <= 0:
+            raise HarnessError(
+                "the case time budget is spent; start a new authorized scan or close the case"
+            )
+        max_minutes = rem
+        interval = args.min_interval_ms if args.min_interval_ms is not None else 0
         if args.open_egress and not is_approved(harness.case(), "shell-network"):
             raise HarnessError(
                 "--open-egress needs the shell-network approval. Ask the user to run "
@@ -892,7 +968,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             provider,
             args.task,
             max_turns=args.max_turns,
-            min_interval_ms=args.min_interval_ms,
+            min_interval_ms=interval,
+            max_minutes=max_minutes,
             on_event=_event_printer(args.quiet),
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
@@ -901,6 +978,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             approach=args.approach,
             oob_allow_network=args.oob_network,
             proxy=args.proxy,
+            default_headers=default_headers,
+            secret_header_names=secret_header_names,
         )
     if result.final_text:
         print(result.final_text)
@@ -913,6 +992,25 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.resume:
         print(f"[Gotiq loop] resumed case {case_id} from run {run_id}", file=sys.stderr)
     return EXIT_OK
+
+
+def _scan_any_http_answer(harness: Harness) -> bool:
+    """True when at least one recorded request got an HTTP answer (not just a failure)."""
+    from gotiq.store import read_jsonl
+
+    path = harness.store.evidence_path()
+    if not path.is_file():
+        return False
+    try:
+        for entry in read_jsonl(path):
+            if not isinstance(entry, dict):
+                continue
+            response = entry.get("response")
+            if isinstance(response, dict) and isinstance(response.get("status"), int):
+                return True
+    except (HarnessError, OSError):
+        return False
+    return False
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -948,10 +1046,27 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         sandbox_enabled=not args.no_sandbox,
         auth_header_names=list(default_headers),
     )
+    # Check the model and provider key before Docker or any target work.
+    provider = resolve_provider(provider=args.provider, model=args.model)
+    # Check that the target answers before Docker builds or the model is paid for.
+    failed_targets = [
+        check for check in doctor.preflight_targets(plan.targets) if check.status == doctor.FAIL
+    ]
+    if failed_targets:
+        for check in failed_targets:
+            print(f"scan preflight: {check.detail}", file=sys.stderr)
+            if check.fix:
+                print(f"  fix: {check.fix}", file=sys.stderr)
+        print(
+            "[Gotiq scan] INCOMPLETE: target preflight failed, so nothing was tested "
+            "(exit code 3).",
+            file=sys.stderr,
+        )
+        return EXIT_UNFINISHED
+
     if plan.sandbox_enabled:
         manager = SandboxManager(harness.store.root, writable=plan.workspace_write)
         print(manager.ensure_ready(), file=sys.stderr)
-    provider = resolve_provider(provider=args.provider, model=args.model)
     scoped, case = create_scan_case(harness, plan)
     print(
         f"[Gotiq scan] case {case['id']} mode={plan.scan_mode} approach={plan.approach}",
@@ -1013,6 +1128,25 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     for path in artifacts:
         print(f"[Gotiq scan] artifact: {path}", file=sys.stderr)
     _print_run_footer("scan", result)
+    recorded = report_recorded(final_case)
+    closed_with_reason = str(final_case.get("status", "")) == "closed" and bool(
+        str(final_case.get("close_reason", "")).strip()
+    )
+    answered = _scan_any_http_answer(scoped)
+    unfinished: list[str] = []
+    if not (recorded or closed_with_reason):
+        unfinished.append(
+            f"stopped before the report gate passed (stage {result.stage}, turns {result.turns})"
+        )
+    if not answered:
+        unfinished.append("no HTTP request got an answer from the target")
+    if unfinished:
+        print(
+            "[Gotiq scan] INCOMPLETE: " + "; ".join(unfinished) + ". Results are partial "
+            "(exit code 3).",
+            file=sys.stderr,
+        )
+        return EXIT_UNFINISHED
     if args.fail_on != "none" and has_findings(final_case, args.fail_on):
         return EXIT_FINDINGS
     return EXIT_OK

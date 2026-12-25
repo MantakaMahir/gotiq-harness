@@ -30,6 +30,7 @@ import sys
 import tomllib
 import uuid
 from importlib import resources
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,19 @@ HOSTS = ("claude", "opencode", "codex", "cursor", "gemini", "copilot", "windsurf
 GITHUB_INSTALL_COMMAND = (
     'uv tool install "gotiq[all] @ git+https://github.com/MantakaMahir/gotiq-harness.git"'
 )
+
+
+def mcp_extra_warning() -> str:
+    """Warn when the optional mcp package is missing, since generated configs need it."""
+    if find_spec("mcp") is not None:
+        return ""
+    return (
+        "WARNING: the optional mcp package is not installed in this Python, so the "
+        "generated Gotiq MCP server config cannot start. Install it with "
+        '`uv sync --extra mcp` in a Gotiq checkout, or `uv tool install ".[mcp]"`, '
+        "then run setup again."
+    )
+
 
 _UNIVERSAL_SKILL = Path(".agents") / "skills" / "gotiq" / "SKILL.md"
 SKILL_PATHS = {
@@ -415,4 +429,8 @@ def install(root: str | Path, hosts: list[str], *, force: bool = False) -> list[
     note = private_files_note(root)
     if note:
         lines.append(note)
+    if any(host not in ("windsurf", "agents") for host in hosts):
+        warning = mcp_extra_warning()
+        if warning:
+            lines.append(warning)
     return lines

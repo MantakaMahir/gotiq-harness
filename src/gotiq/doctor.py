@@ -18,10 +18,13 @@ from __future__ import annotations
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
 
+from gotiq import __version__
 from gotiq.errors import HarnessError
 from gotiq.install import GITHUB_INSTALL_COMMAND, HOST_NAMES, configured_hosts
 from gotiq.sandbox import DEFAULT_IMAGE, docker_available, image_exists
@@ -210,6 +213,18 @@ def _check_browser() -> CheckResult:
     return CheckResult("browser", PASS, "Playwright is importable.")
 
 
+def _check_mcp_extra() -> CheckResult:
+    if find_spec("mcp") is None:
+        return CheckResult(
+            "mcp_extra",
+            WARN,
+            "The optional mcp package is not installed; generated MCP server configs cannot start.",
+            "Install it with `uv sync --extra mcp` (from a checkout) or "
+            f"`{GITHUB_INSTALL_COMMAND}`, then run `gotiq setup` again.",
+        )
+    return CheckResult("mcp_extra", PASS, "The optional mcp package is importable.")
+
+
 def _check_hosts(root: Path) -> CheckResult:
     # Config-based: only a host wired to the gotiq server through its OWN config
     # counts, so a shared `.agents` skill never yields a false pass.
@@ -264,9 +279,55 @@ def run_checks(root: Path) -> list[CheckResult]:
         _check_provider(),
         _check_docker(),
         _check_browser(),
+        _check_mcp_extra(),
         _check_hosts(root),
         _check_git(root),
     ]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def preflight_targets(targets: list[str], *, timeout: float = 5.0) -> list[CheckResult]:
+    """Check that HTTP(S) scan targets answer before Docker or the model is started.
+
+    One unauthenticated GET per HTTP(S) target, redirects not followed, short
+    timeout. Any HTTP answer (including 4xx/5xx) counts as answering; a
+    connection, DNS or TLS failure is a FAIL with the fix to apply.
+    """
+    results: list[CheckResult] = []
+    for target in targets:
+        if not isinstance(target, str) or not target.startswith(("http://", "https://")):
+            continue
+        request = urllib.request.Request(
+            target,
+            method="GET",
+            headers={"User-Agent": f"gotiq-harness/{__version__}"},
+        )
+        opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                code = int(response.status)
+        except urllib.error.HTTPError as exc:
+            code = int(exc.code)
+        except Exception as exc:
+            reason_obj = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            detail = str(reason_obj) or type(reason_obj).__name__
+            results.append(
+                CheckResult(
+                    "target_answer",
+                    FAIL,
+                    f"Target {target} did not answer: {detail}.",
+                    "Check the URL, host and port spelling and that the server is running; "
+                    "then run the scan again (exit code 3, nothing was tested). --no-sandbox "
+                    "does not skip this check.",
+                )
+            )
+            continue
+        results.append(CheckResult("target_answer", PASS, f"Target {target} answered HTTP {code}."))
+    return results
 
 
 # --- rendering and exit code -------------------------------------------
