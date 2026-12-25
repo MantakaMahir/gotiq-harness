@@ -27,12 +27,18 @@ class _TargetHandler(BaseHTTPRequestHandler):
             "body": body,
         }
         self.server.records.append(record)
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/api/orders" and self.command == "GET":
+            wants_order_2 = "id=2" in parsed.query
             self._send(
                 200,
                 {"Content-Type": "application/json"},
-                json.dumps({"order": 1, "owner": "user-1"}),
+                json.dumps(
+                    {"order": 2, "owner": "user-2"}
+                    if wants_order_2
+                    else {"order": 1, "owner": "user-1"}
+                ),
             )
         elif path == "/api/orders" and self.command == "POST":
             self._send(

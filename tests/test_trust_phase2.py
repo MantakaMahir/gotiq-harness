@@ -200,17 +200,23 @@ def test_evidence_requires_known_recorded_request_ids_and_marks_harness_proof(tm
 
 
 def test_high_finding_passes_with_recorded_attack_and_control(tmp_path):
-    lab = _serve(lambda m, p, h, b: (200, {"Content-Type": "application/json"}, b'{"owner":"bob"}'))
+    lab = _serve(
+        lambda m, p, h, b: (
+            200,
+            {"Content-Type": "application/json"},
+            b'{"owner":"bob"}' if p == "/orders/2" else b'{"owner":"alice"}',
+        )
+    )
     try:
         h = _case(tmp_path, [lab.url], budget=10)
         h.set_field("map.assets", [lab.url])
-        h.set_field("map.entrypoints", ["GET /orders/2"])
+        h.set_field("map.entrypoints", ["GET /orders/{id}"])
         h.set_field("map.trust_boundaries", ["browser -> api"])
         h.advance()
         h.add_hypothesis(
             title="IDOR",
             bug_class="broken access control",
-            target="GET /orders/2",
+            target="GET /orders/{id}",
             why="No ownership check.",
             impact="Read another user's order.",
             test_plan="Request order 2 as user 1.",

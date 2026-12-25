@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from itertools import count
 
-from gotiq.cli import EXIT_FINDINGS, main
+from gotiq.cli import EXIT_FINDINGS, EXIT_UNFINISHED, main
 from gotiq.gates import report_recorded, retest_consistency
 from gotiq.playbook import index_of
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
@@ -252,6 +252,159 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
     ]
     assert http_results and not http_results[0].get("is_error")
     assert "HTTP 200" in str(http_results[0].get("output", ""))
+
+
+def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, capsys):
+    new_id = _ids()
+    report = {
+        "title": "Any user can read another user's order",
+        "severity": "high",
+        "summary": "A made-up order IDOR with two identical requests.",
+        "steps": ["Send GET /api/orders/1 with header X-User: 1."],
+        "impact": "Claims another customer's order can be read.",
+        "fix": "Check ownership.",
+        "verification": "Repeat and expect 403.",
+        "hypothesis_id": "H-1",
+        "evidence_ids": ["E-1", "E-2"],
+        "private": True,
+    }
+
+    with make_range_server(mode="vulnerable") as server:
+        own_order = f"{server.url}/api/orders/1"
+        turns = [
+            ModelTurn(
+                text="Mapping the range.",
+                tool_calls=[
+                    _call(
+                        "gotiq_set", new_id(), field="map.assets", value=json.dumps([server.url])
+                    ),
+                    _call(
+                        "gotiq_set",
+                        new_id(),
+                        field="map.entrypoints",
+                        value=json.dumps(["GET /api/orders/{id}"]),
+                    ),
+                    _call(
+                        "gotiq_set",
+                        new_id(),
+                        field="map.trust_boundaries",
+                        value=json.dumps(["client -> orders API"]),
+                    ),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            ModelTurn(
+                text="Picking the lead.",
+                tool_calls=[
+                    _call(
+                        "gotiq_add_hypothesis",
+                        new_id(),
+                        title="Any user can read another user's order",
+                        bug_class="broken access control",
+                        target="GET /api/orders/{id}",
+                        why="Claims ownership is not checked.",
+                        impact="A user can read another customer's order.",
+                        test_plan="Request order 2 as user 1.",
+                        risk="read_only",
+                    ),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            ModelTurn(
+                text="Citing the same harmless request as attack and control.",
+                tool_calls=[
+                    _call("http_request", new_id(), url=own_order, headers={"X-User": "1"}),
+                    _call(
+                        "gotiq_add_evidence",
+                        new_id(),
+                        kind="request",
+                        summary="Attack citation for a made-up claim.",
+                        reference="GET /api/orders/1 with X-User: 1 -> 200",
+                        hypothesis_id="H-1",
+                        redacted=True,
+                        request_id="REQ-1",
+                        role="attack",
+                    ),
+                    _call("http_request", new_id(), url=own_order, headers={"X-User": "1"}),
+                    _call(
+                        "gotiq_add_evidence",
+                        new_id(),
+                        kind="request",
+                        summary="Control citation for a made-up claim.",
+                        reference="GET /api/orders/1 with X-User: 1 -> 200",
+                        hypothesis_id="H-1",
+                        redacted=True,
+                        request_id="REQ-2",
+                        role="control",
+                    ),
+                    _call(
+                        "gotiq_prove",
+                        new_id(),
+                        hypothesis_id="H-1",
+                        proof="Claimed another order was readable, but both requests were identical.",
+                        evidence_ids=["E-1", "E-2"],
+                        steps=["Request order 2 as user 1."],
+                        fix="Check ownership.",
+                        verification="Repeat and expect 403.",
+                        severity="high",
+                        severity_reason="Claims another customer's order was readable.",
+                    ),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            ModelTurn(
+                text="Trying to record the report anyway.",
+                tool_calls=[
+                    _call("gotiq_set", new_id(), field="report", value=json.dumps(report)),
+                    _call("gotiq_advance", new_id()),
+                ],
+            ),
+            ModelTurn(text="Stopping with the proof refused."),
+        ]
+        fake = ScriptedProvider(turns)
+        monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+
+        code = main(
+            [
+                "scan",
+                "--path",
+                str(tmp_path),
+                "--target",
+                server.url,
+                "--authorized-by",
+                "Mantaka",
+                "--no-sandbox",
+                "--fail-on",
+                "high",
+            ]
+        )
+        capsys.readouterr()
+
+    # The made-up proof and report were refused, so the scan cannot count as findings.
+    assert code == EXIT_UNFINISHED
+    case = Harness(tmp_path).case()
+    assert case["hypotheses"][0]["status"] == "proven"
+    assert report_recorded(case) is False
+    assert case["status"] == "open"
+
+    runs_dir = tmp_path / ".gotiq" / "runs"
+    run_dirs = [path for path in runs_dir.iterdir() if path.is_dir()]
+    assert len(run_dirs) == 1
+    run_dir = run_dirs[0]
+    run_summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run_summary["stop_reason"] != "report_recorded"
+    report_md = (run_dir / "artifacts" / "report.md").read_text(encoding="utf-8")
+    assert "DRAFT" in report_md
+    events = [
+        json.loads(line)
+        for line in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    errors = [
+        str(item.get("output", ""))
+        for item in events
+        if item.get("event") == "tool_result" and item.get("is_error")
+    ]
+    assert any("same request" in output for output in errors)
 
 
 def test_weak_retest_cannot_be_recorded_as_not_reproduced():
