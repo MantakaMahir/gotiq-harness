@@ -562,7 +562,7 @@ identical to `data/skill/SKILL.md`.
 
 ## Influences
 
-Gotiq is original code, built with lessons from public agent projects:
+Gotiq is built with lessons from public agent projects:
 
 - **Strix** (`usestrix/strix`): bounding oversized tool results with head and
   tail plus a saved path, marking and repairing malformed OpenAI tool-call
@@ -575,13 +575,14 @@ Gotiq is original code, built with lessons from public agent projects:
   requery after format errors.
 - **ARTEX** (`baarai/artex`): the API surface coverage ledger idea, identity
   diffing, deterministic SQL injection verification and batched probes, and a
-  local out-of-band callback listener. Rebuilt in stdlib Python with Gotiq's
-  scope, budget, approval, redaction and logging rules.
+  local out-of-band callback listener. All of it runs under Gotiq's scope,
+  budget, approval, redaction and logging rules.
 - **MCP Python SDK**: tool annotations and `ToolError` as the way to return a
   deliberate `is_error=True` result with a useful message.
 
-Nothing here is copied from those repositories. Their designs were read for
-patterns, then rewritten for a stdlib-only harness with a much smaller surface.
+Most of this is Gotiq's own code for a stdlib-only harness with a much smaller
+surface. A few files adapt code or text from Strix and ARTEX. They are listed
+with their licences in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Network boundary
 
