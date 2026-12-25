@@ -25,6 +25,31 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 3. Call `gotiq_next` (CLI: `gotiq next`) and follow the current stage. Do not skip
    a stage or a gate.
 
+## Which tool, when
+
+Use the sandbox command tool for these ten tools inside the Docker sandbox.
+Fill `{target_url}`, `{target_host}` and `{target_port}` with values recorded in
+scope. Scanner output is a lead, never proof. Proof needs a recorded attack and
+a distinct recorded control, or a code-decided check recorded by Gotiq. The
+`gotiq.toolbox` summary helper trims tool output and labels it as a lead.
+
+| Situation | Tool | Example command | What counts as proof |
+|---|---|---|---|
+| Find open ports and service versions | `nmap` | `nmap -sT -Pn -sV --version-light -p {target_port} {target_host}` | An open port or banner is only a lead. Proof is a recorded response or unauthorized access on that port, with a closed or filtered control port. |
+| Find paths and files under a URL | `ffuf` | `ffuf -s -u {target_url}/FUZZ -w /opt/gotiq/wordlists/small.txt -mc 200,204,301,302,401,403 -rate 10 -t 2` | A 200 or 403 is a lead. Proof is a recorded request showing data or behaviour, compared with a random-path control. |
+| Match known templates and CVEs | `nuclei` | `nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 2 -severity info,low,medium,high,critical` | A template match is a lead. Proof is a recorded manual attack request with its expected effect and a control, or a code-decided check. |
+| Probe one parameter for SQL injection | `sqlmap` | `sqlmap -u "{target_url}/api/orders/1?id=1" --batch --smart --level 1 --risk 1 --threads 1 --timeout 10 --retries 0 --flush-session --output-dir=/tmp/gotiq-sqlmap` | The injectable line is a lead. Proof is a recorded boolean or time difference against an escaped or removed control, or extracted data in the response. |
+| Check that a URL answers, its title and type | `httpx` | `httpx -u {target_url} -sc -title -ct -silent -nc -duc -timeout 5` | Status, title and technology are leads. Proof is the behaviour of a recorded request, not a fingerprint. |
+| Collect linked URLs and forms | `katana` | `katana -u {target_url} -d 1 -silent -nc -duc -rl 10 -c 2` | A crawled URL or parameter is a lead. Proof is a recorded request to it showing the issue, with a control. |
+| Scan the project for hardcoded secrets | `gitleaks` | `gitleaks dir /workspace --no-banner --redact --exit-code 0` | A candidate secret is a lead. Proof is a scoped use of the credential or the code path that consumes it, with the secret redacted and a control. |
+| Find vulnerable dependencies in lockfiles | `osv-scanner` | `osv-scanner scan source -r /workspace --format table` | A version match is a lead. Proof is a reachable vulnerable path or recorded impact, with the fixed version as control. Needs operator-approved egress or a local offline database. |
+| Find risky code patterns in source | `opengrep` | `opengrep scan --config /opt/gotiq/rules/opengrep-minimal.yml --quiet /workspace` | A pattern hit is a lead. Proof is the source-to-sink flow plus a recorded runtime attack and control, or a code-decided check. |
+| Read and filter JSON | `jq` | `curl -s {target_url}/openapi.json \| jq -r '.paths \| keys[]'` | It proves nothing by itself. Its output supports proof only when a recorded request or code-decided check uses it. |
+
+The image ships `/opt/gotiq/wordlists/small.txt` and
+`/opt/gotiq/rules/opengrep-minimal.yml`, so `ffuf` and `opengrep` work offline.
+`gitleaks` and `osv-scanner` scan the project mounted at `/workspace`.
+
 ## Tools
 
 | Job | MCP tool | CLI |
@@ -279,7 +304,7 @@ The own loop uses the same tools and gates plus:
   the hosts and ports in recorded scope
 - `browser` for headless Playwright checks. Requests, redirects and sockets
   outside scope are blocked, and writes need the `http-write` approval
-- `load_skill` for built-in skill packs such as `expert-methodology`, `exploit-chaining`, `sql-injection` or `access-control-idor` (44 packs; load only the ones that fit)
+- `load_skill` for built-in skill packs such as `expert-methodology`, `exploit-chaining`, `sql-injection` or `access-control-idor` (46 packs; load only the ones that fit)
 - `spawn_agent`, `wait_agent` and `list_agents` for read-only parallel helpers
 
 Host agents connected over MCP should send target HTTP through

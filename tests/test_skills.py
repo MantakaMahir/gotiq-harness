@@ -11,6 +11,7 @@ from gotiq.skills import list_skills, skill_index, skill_text
 
 EXPECTED = {
     "access-control-idor",
+    "ai-agent-security",
     "api-security",
     "api-surface-testing",
     "authentication-jwt",
@@ -35,6 +36,7 @@ EXPECTED = {
     "kubernetes-and-containers",
     "llm-and-ai-apps",
     "mass-assignment",
+    "mcp-servers",
     "nosql-injection",
     "oauth-sso-saml",
     "observability-and-desktop",

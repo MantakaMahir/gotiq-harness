@@ -1,8 +1,8 @@
 # Skill coverage map
 
-Last updated: 2026-12-24.
+Last updated: 2026-12-25.
 
-Gotiq has 44 built-in skill packs. During the methodology review we read the public Strix skills, the Shannon prompt set and the
+Gotiq has 46 built-in skill packs. During the methodology review we read the public Strix skills, the Shannon prompt set and the
 PentestGPT Supervisor/Executor design in the local evaluation checkouts. This
 file maps those source topics to the Gotiq pack that carries the method. The
 `fix-verification` pack is adapted from Strix. See
@@ -122,17 +122,24 @@ The Strix `README.md` is an index and maps to no single pack.
 | Memory and trace receipts, no reliance on chat memory | `planner-executor-discipline`, `exploit-chaining` |
 | Task formation and class boundaries | `source-audit-playbook`, `planner-executor-discipline` |
 
+## Agent and MCP security packs
+
+| Gotiq pack | Focus | Primary sources |
+|---|---|---|
+| `ai-agent-security` | Prompt injection, indirect injection through untrusted content, tool misuse and exfiltration, over-permissioned tools, approval and sandbox bypass | OWASP Top 10 for LLM Applications; OWASP Agentic AI Threats and Mitigations; OWASP Top 10 for Agentic Applications 2026 |
+| `mcp-servers` | Tool poisoning, token passthrough, tools changing after approval, config swaps, tool name clashes, MCP supply chain | MCP Security Best Practices; MCP Authorization and Tools specifications; OWASP MCP Top 10 |
+
 ## Complete pack index
 
-`access-control-idor`, `api-security`, `api-surface-testing`,
-`authentication-jwt`, `browser-security`, `business-logic-race`,
-`cache-host-header-redirect`, `cloud-and-secrets`, `cloud-providers`,
-`command-injection-rce`, `counterevidence-and-severity`, `csrf`,
-`expert-methodology`, `exploit-chaining`, `file-upload-path-traversal`,
+`access-control-idor`, `ai-agent-security`, `api-security`,
+`api-surface-testing`, `authentication-jwt`, `browser-security`,
+`business-logic-race`, `cache-host-header-redirect`, `cloud-and-secrets`,
+`cloud-providers`, `command-injection-rce`, `counterevidence-and-severity`,
+`csrf`, `expert-methodology`, `exploit-chaining`, `file-upload-path-traversal`,
 `fix-verification`, `framework-deep-dives`, `frameworks-and-source-review`,
 `graphql-and-websockets`, `http-request-smuggling`, `identity-platforms`,
 `information-disclosure`, `kubernetes-and-containers`, `llm-and-ai-apps`,
-`mass-assignment`, `nosql-injection`, `oauth-sso-saml`,
+`mass-assignment`, `mcp-servers`, `nosql-injection`, `oauth-sso-saml`,
 `observability-and-desktop`, `planner-executor-discipline`,
 `prototype-pollution`, `recon-and-attack-surface`, `recon-tooling`,
 `scan-strategies`, `session-mfa-ato`, `source-audit-playbook`,
