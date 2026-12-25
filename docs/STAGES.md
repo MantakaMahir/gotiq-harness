@@ -278,6 +278,8 @@ with a clear reason.
 
 ## Worked example (CLI)
 
+`gotiq next` prints one ready example command for each missing item at the current stage, and `gotiq set --help` lists the editable fields.
+
 ```bash
 gotiq init --track engineer --mode guided --name "Shop API review"
 

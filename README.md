@@ -38,7 +38,7 @@ uv run gotiq scan --target http://127.0.0.1:8765 --authorized-by "Your Name" \
 
 `--no-sandbox` is the way to scan without Docker; it skips Docker and the terminal/Python tools while keeping the HTTP, surface, browser and report tools. Drop it when you have built the sandbox image with `gotiq sandbox build`. The scan above hits the bundled practice range; it describes its own endpoints at `/openapi.json`, so the agent finds the surface and a real bug instead of guessing paths. `--model` (or `GOTIQ_MODEL`) and the provider key are checked before Docker is touched, and the target must answer before the scan starts.
 
-`setup` is idempotent: it creates a case if there is none and writes the Gotiq skill and MCP config for every coding agent it detects, without overwriting your config. Run it with `uv run --extra mcp` so the generated MCP config starts the same Python that has the `mcp` package. `setup`, `install` and `doctor` warn when the optional `mcp` package is missing. In a git project, `setup`, `install`, `init` and `new` warn when `.gotiq/` is not ignored and offer to add it to `.gitignore`. A differing `SKILL.md` is left in place with a warning; `gotiq install HOST --force` replaces it. `doctor` is read-only and offline; it reports the interpreter, the case, whether `.gotiq/` is git-ignored, and whether the provider key, Docker, the sandbox image, Playwright and the `mcp` package are present.
+`setup` is idempotent: it creates a case if there is none and writes the Gotiq skill and MCP config for every coding agent it detects, without overwriting your config. When it finds no host folder, it lists the supported hosts and the command form to run. Run it with `uv run --extra mcp` so the generated MCP config starts the same Python that has the `mcp` package. `setup`, `install` and `doctor` warn when the optional `mcp` package is missing. In a git project, `setup`, `install`, `init` and `new` warn when `.gotiq/` is not ignored and offer to add it to `.gitignore`. A differing `SKILL.md` is left in place with a warning; `gotiq install HOST --force` replaces it. `doctor` is read-only and offline; it reports the interpreter, the case, whether `.gotiq/` is git-ignored, and whether the provider key, Docker, the sandbox image, Playwright and the `mcp` package are present. It checks Docker when the selected context points at a local socket (including Docker Desktop's `desktop-linux` and `desktop-windows`) and skips remote or unknown contexts.
 
 To run the steps by hand instead:
 
@@ -47,6 +47,8 @@ uv sync --extra all                   # mcp and browser extras; both optional
 uv run gotiq init --track engineer --mode guided
 uv run gotiq next
 ```
+
+`gotiq next` prints one example command for each missing item, and `gotiq set --help` lists the editable fields and when to use JSON or plain text.
 
 Connect it to the assistant you use:
 
@@ -103,7 +105,7 @@ A fix that only blocks the original payload is not proof of a fix. `not_reproduc
 
 | Host | Skill file | MCP config |
 |---|---|---|
-| Claude Code | `.claude/skills/gotiq/SKILL.md` | `.mcp.json` (`mcpServers.gotiq`) |
+| Claude Code | `.claude/skills/gotiq/SKILL.md` | `.mcp.json` (`mcpServers.gotiq`, `type: "stdio"`) |
 | OpenCode | `.opencode/skills/gotiq/SKILL.md` | `opencode.json` (`mcp.servers.gotiq`) |
 | Codex | `.agents/skills/gotiq/SKILL.md` | `.codex/config.toml` (`[mcp_servers.gotiq]`) |
 | Cursor | `.agents/skills/gotiq/SKILL.md` | `.cursor/mcp.json` (`mcpServers.gotiq`) |
@@ -111,6 +113,8 @@ A fix that only blocks the original payload is not proof of a fix. `not_reproduc
 | GitHub Copilot | `.agents/skills/gotiq/SKILL.md` | `.mcp.json` (`mcpServers.gotiq`, `type: "stdio"`) |
 | Windsurf | `.agents/skills/gotiq/SKILL.md` | skill only; add the server in IDE settings |
 | Any SKILL.md agent | `.agents/skills/gotiq/SKILL.md` | point your MCP client at `gotiq mcp <project>` |
+
+Claude Code and GitHub Copilot share `.mcp.json`. The installer writes one `gotiq` entry there with `type: "stdio"`, which both hosts accept, and a connected entry counts for both hosts.
 
 Most agents read project skills from `.agents/skills`, so the installer writes the same skill there for those hosts. Any skills CLI agent can also install the skill directly from this repo:
 
