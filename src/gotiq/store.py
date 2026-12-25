@@ -243,7 +243,9 @@ def read_jsonl(path: Path, containing: str = "") -> Iterator[dict[str, Any]]:
                 yield record
 
 
-def _mask_evidence_snapshots(case: dict[str, Any]) -> dict[str, Any]:
+def _mask_evidence_snapshots(
+    case: dict[str, Any], hash_key: str | bytes | None = None
+) -> dict[str, Any]:
     """Return a case copy whose evidence exchange snapshots are masked.
 
     Old case files can hold raw snapshots. Saving cleans them without mutating
@@ -256,7 +258,7 @@ def _mask_evidence_snapshots(case: dict[str, Any]) -> dict[str, Any]:
     cleaned: list[Any] = []
     for item in raw_evidence:
         if isinstance(item, dict) and isinstance(item.get("exchange"), dict):
-            masked = mask_exchange_snapshot(item["exchange"])
+            masked = mask_exchange_snapshot(item["exchange"], hash_key=hash_key)
             if masked != item["exchange"]:
                 item = {**item, "exchange": masked}
                 changed = True
@@ -487,14 +489,14 @@ class Store:
             raise HarnessError(f"broken case file {path}: {exc}") from None
         if not isinstance(case, dict):
             raise HarnessError(f"case file {path} is not a JSON object")
-        return case
+        return _mask_evidence_snapshots(case, self.redact_key())
 
     def save_case(self, case: dict[str, Any]) -> None:
         case["updated_at"] = now_iso()
         path = self.case_path(case["id"])
         self._check_state_symlinks(path)
         self.cases_dir.mkdir(parents=True, exist_ok=True)
-        saved = _mask_evidence_snapshots(case)
+        saved = _mask_evidence_snapshots(case, self.redact_key())
         self._atomic_write(path, json.dumps(saved, indent=2, ensure_ascii=False) + "\n")
 
     def new_case(

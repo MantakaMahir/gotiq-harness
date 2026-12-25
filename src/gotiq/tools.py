@@ -35,6 +35,7 @@ from gotiq.redact import (
     SENSITIVE_FIELD_WORDS,
     SENSITIVE_TEXT_RE,
     is_sensitive_field_name,
+    mask_sensitive_text,
     redact_headers,
     scrub_secret_values,
 )
@@ -1067,6 +1068,8 @@ def _http_exchange(
         str(name): scrub_secret_values(str(value), scrub_values)
         for name, value in resp_headers.items()
     }
+    # Mask sensitive fields before truncating, so a cut-off secret cannot leak.
+    logged_resp_text = mask_sensitive_text(resp_text, hash_key=hash_key)
     log_entry: dict[str, Any] = {
         "id": request_id,
         "case": case["id"],
@@ -1075,7 +1078,7 @@ def _http_exchange(
         "response": {
             "status": status,
             "headers": redact_headers(cleaned_resp_headers, secret_header_names, hash_key),
-            "body": resp_text[:MAX_LOG_BODY],
+            "body": logged_resp_text[:MAX_LOG_BODY],
             "truncated": truncated or len(resp_text) > MAX_LOG_BODY,
         },
     }

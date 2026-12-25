@@ -74,9 +74,24 @@ SENSITIVE_TEXT_RE = re.compile(
 )
 
 MASKED_BY = "Gotiq"
-_MASKED_VALUE_RE = re.compile(r"^.{0,2}\[masked \d+ chars\]$")
-_ALREADY_MASKED_RE = re.compile(r"\[(?:redacted|masked)(?::[A-Za-z0-9_]+)?(?: \d+ chars)?\]")
-_FORM_KEY_RE = re.compile(r"^[A-Za-z0-9_.%+~\[\]-]+$")
+_DIGEST_SUFFIX = r"(?: h=[0-9a-f]{16})?"
+_MASKED_VALUE_RE = re.compile(rf"^.{{0,2}}\[masked \d+ chars\]{_DIGEST_SUFFIX}\Z")
+_ALREADY_MASKED_RE = re.compile(
+    rf"^(?:(?:Bearer|Basic|Digest) )?\[redacted(?: \d+ chars)?\]{_DIGEST_SUFFIX}\Z",
+    re.IGNORECASE,
+)
+_REDACTED_TOKEN_RE = re.compile(r"^\[redacted:[A-Za-z0-9_]+\]\Z")
+_FORM_PAIR_RE = re.compile(
+    r"(?P<lead>^|[&;\r\n]+)(?P<space>[ \t]*)"
+    r"(?P<key>[A-Za-z0-9_.%+~\[\]-]+)=(?P<value>[^&;\r\n]*)"
+)
+_JSON_KEY_VALUE_RE = re.compile(
+    r'"(?P<key>(?:\\.|[^"\\])*)"\s*:\s*'
+    r"(?:(?P<quoted>\"(?:\\.|[^\"\\])*\")"
+    r'|(?P<open>"[^"\\]*(?:\\.[^"\\]*)*)\Z'
+    r"|(?P<scalar>(?![\[{\"])[^,\]\}\s]+))",
+    re.DOTALL,
+)
 _SAFE_HEADER_NAMES = frozenset({"user-agent", "x-user-agent"})
 
 
@@ -203,64 +218,86 @@ def _value_text(value: Any) -> str:
         return str(value)
 
 
-def mask_field_value(value: Any) -> str:
+def _is_already_masked(text: str) -> bool:
+    """True only when the whole value is one of the mask formats."""
+    return bool(
+        _MASKED_VALUE_RE.match(text)
+        or _ALREADY_MASKED_RE.match(text)
+        or _REDACTED_TOKEN_RE.match(text)
+    )
+
+
+def mask_field_value(value: Any, hash_key: str | bytes | None = None) -> str:
     """Mask a sensitive value while keeping its length and first two characters.
 
     Short values do not show a prefix, so the full value never appears in the
-    mask. Values that already look masked are returned unchanged.
+    mask. Values that already look masked are returned unchanged. With a project
+    key, a short keyed digest is added so equal-length secrets can still be
+    compared without storing either value.
     """
     text = _value_text(value)
-    if not text or _MASKED_VALUE_RE.match(text):
+    if not text or _is_already_masked(text):
         return text
     prefix = text[:2] if len(text) > 2 else ""
-    return f"{prefix}[masked {len(text)} chars]"
+    suffix = f" h={secret_digest(text, hash_key)}" if hash_key else ""
+    return f"{prefix}[masked {len(text)} chars]{suffix}"
 
 
-def _mask_sensitive_data(value: Any, *, inside_sensitive: bool = False) -> Any:
+def _mask_sensitive_data(
+    value: Any,
+    *,
+    inside_sensitive: bool = False,
+    hash_key: str | bytes | None = None,
+) -> Any:
     if isinstance(value, dict):
         masked: dict[str, Any] = {}
         for key, item in value.items():
             key_text = str(key)
             sensitive = is_sensitive_field_name(key_text)
             if sensitive and not isinstance(item, (dict, list)):
-                masked[key_text] = item if item is None else mask_field_value(item)
+                masked[key_text] = (
+                    item if item is None else mask_field_value(item, hash_key=hash_key)
+                )
             else:
                 masked[key_text] = _mask_sensitive_data(
-                    item, inside_sensitive=inside_sensitive or sensitive
+                    item,
+                    inside_sensitive=inside_sensitive or sensitive,
+                    hash_key=hash_key,
                 )
         return masked
     if isinstance(value, list):
-        return [_mask_sensitive_data(item, inside_sensitive=inside_sensitive) for item in value]
+        return [
+            _mask_sensitive_data(item, inside_sensitive=inside_sensitive, hash_key=hash_key)
+            for item in value
+        ]
     if inside_sensitive:
-        return value if value is None else mask_field_value(value)
+        return value if value is None else mask_field_value(value, hash_key=hash_key)
     return value
 
 
-def _mask_sensitive_form(text: str) -> str | None:
-    if "=" not in text or "\n" in text or "\r" in text:
-        return None
-    parts = text.split("&")
-    if not parts or any(not part for part in parts):
-        return None
-    pairs: list[tuple[str, str]] = []
-    for part in parts:
-        key, sep, raw_value = part.partition("=")
-        if not sep or not _FORM_KEY_RE.match(key):
-            return None
-        pairs.append((key, raw_value))
+def _mask_sensitive_form(text: str, hash_key: str | bytes | None = None) -> str | None:
     changed = False
-    output: list[str] = []
-    for key, raw_value in pairs:
-        if is_sensitive_field_name(urllib.parse.unquote_plus(key)):
-            decoded = urllib.parse.unquote_plus(raw_value)
-            output.append(f"{key}={mask_field_value(decoded)}")
-            changed = True
-        else:
-            output.append(f"{key}={raw_value}")
-    return "&".join(output) if changed else None
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal changed
+        key = match.group("key")
+        if not is_sensitive_field_name(urllib.parse.unquote_plus(key)):
+            return match.group(0)
+        raw_value = match.group("value")
+        if not raw_value:
+            return match.group(0)
+        decoded = urllib.parse.unquote_plus(raw_value)
+        masked = mask_field_value(decoded, hash_key=hash_key)
+        if masked == decoded:
+            return match.group(0)
+        changed = True
+        return f"{match.group('lead')}{match.group('space')}{key}={masked}"
+
+    output = _FORM_PAIR_RE.sub(replace, text)
+    return output if changed else None
 
 
-def _mask_sensitive_url(url: str) -> str:
+def _mask_sensitive_url(url: str, hash_key: str | bytes | None = None) -> str:
     if "?" not in url:
         return url
     base, sep, rest = url.partition("?")
@@ -268,7 +305,7 @@ def _mask_sensitive_url(url: str) -> str:
     if "#" in rest:
         rest, marker, tail = rest.partition("#")
         fragment = marker + tail
-    query = _mask_sensitive_form(rest)
+    query = _mask_sensitive_form(rest, hash_key=hash_key)
     if query is None:
         query = rest
     return f"{base}{sep}{query}{fragment}"
@@ -281,30 +318,66 @@ def _is_sensitive_header_name(name: str) -> bool:
     return low in SECRET_HEADER_NAMES or is_sensitive_field_name(name)
 
 
-def _mask_header_value(value: Any) -> Any:
+def _mask_header_value(value: Any, hash_key: str | bytes | None = None) -> Any:
     if isinstance(value, str):
-        if not value or _ALREADY_MASKED_RE.search(value):
+        if not value or _is_already_masked(value):
             return value
-        return mask_field_value(value)
+        return mask_field_value(value, hash_key=hash_key)
     if value is None or value == "":
         return value
-    return mask_field_value(value)
+    return mask_field_value(value, hash_key=hash_key)
 
 
-def _mask_headers(headers: Any) -> dict[str, Any]:
+def _mask_headers(headers: Any, hash_key: str | bytes | None = None) -> dict[str, Any]:
     if not isinstance(headers, dict):
         return {}
     masked: dict[str, Any] = {}
     for name, value in headers.items():
         name_text = str(name)
         if _is_sensitive_header_name(name_text):
-            masked[name_text] = _mask_header_value(value)
+            masked[name_text] = _mask_header_value(value, hash_key=hash_key)
         else:
             masked[name_text] = value
     return masked
 
 
-def mask_sensitive_text(text: str) -> str:
+def _mask_malformed_json(text: str, hash_key: str | bytes | None = None) -> str:
+    """Mask sensitive pairs in text that looks like JSON but does not parse."""
+
+    def replace(match: re.Match[str]) -> str:
+        key = match.group("key")
+        if not is_sensitive_field_name(key):
+            return match.group(0)
+        quoted = match.group("quoted")
+        open_value = match.group("open")
+        scalar = match.group("scalar")
+        raw_value = quoted or open_value or scalar or ""
+        start = match.start("quoted")
+        if start < 0:
+            start = match.start("open")
+        if start < 0:
+            start = match.start("scalar")
+        head = match.group(0)[: start - match.start()]
+        if quoted is not None:
+            inner = quoted[1:-1]
+            try:
+                decoded = json.loads(quoted)
+                value_text = decoded if isinstance(decoded, str) else inner
+            except (ValueError, TypeError):
+                value_text = inner
+            masked = mask_field_value(value_text, hash_key=hash_key)
+            return f'{head}"{masked}"' if masked != value_text else match.group(0)
+        if open_value is not None:
+            inner = open_value[1:]
+            masked = mask_field_value(inner, hash_key=hash_key)
+            return f'{head}"{masked}' if masked != inner else match.group(0)
+        masked = mask_field_value(raw_value, hash_key=hash_key)
+        return head + masked if masked != raw_value else match.group(0)
+
+    return _JSON_KEY_VALUE_RE.sub(replace, text)
+
+
+def mask_sensitive_text(text: str, hash_key: str | bytes | None = None) -> str:
     """Mask sensitive fields in JSON or form text and known secret patterns."""
     if not isinstance(text, str) or not text:
         return text if isinstance(text, str) else ""
@@ -315,11 +388,14 @@ def mask_sensitive_text(text: str) -> str:
         except (ValueError, RecursionError):
             data = None
         if isinstance(data, (dict, list)):
-            masked_data = _mask_sensitive_data(data)
+            masked_data = _mask_sensitive_data(data, hash_key=hash_key)
             dumped = json.dumps(masked_data, ensure_ascii=False)
             return mask_secret_matches(dumped)[0]
+        malformed = _mask_malformed_json(text, hash_key=hash_key)
+        if malformed != text:
+            return mask_secret_matches(malformed)[0]
     form_text = text.strip()
-    form = _mask_sensitive_form(form_text)
+    form = _mask_sensitive_form(form_text, hash_key=hash_key)
     if form is not None:
         start = text.find(form_text)
         if start >= 0:
@@ -330,7 +406,9 @@ def mask_sensitive_text(text: str) -> str:
     return mask_secret_matches(text)[0]
 
 
-def mask_exchange_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+def mask_exchange_snapshot(
+    snapshot: dict[str, Any], hash_key: str | bytes | None = None
+) -> dict[str, Any]:
     """Return a masked copy of a recorded exchange snapshot.
 
     Masks sensitive headers, JSON and form bodies and known secret patterns,
@@ -344,16 +422,16 @@ def mask_exchange_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(part, dict):
             continue
         if isinstance(part.get("url"), str):
-            part["url"] = _mask_sensitive_url(part["url"])
+            part["url"] = _mask_sensitive_url(part["url"], hash_key=hash_key)
         if "headers" in part:
-            part["headers"] = _mask_headers(part.get("headers"))
+            part["headers"] = _mask_headers(part.get("headers"), hash_key=hash_key)
         body = part.get("body")
         if isinstance(body, str):
-            part["body"] = mask_sensitive_text(body)
+            part["body"] = mask_sensitive_text(body, hash_key=hash_key)
         elif isinstance(body, (dict, list)):
-            part["body"] = _mask_sensitive_data(body)
+            part["body"] = _mask_sensitive_data(body, hash_key=hash_key)
     error = masked.get("error")
     if isinstance(error, str):
-        masked["error"] = mask_sensitive_text(error)
+        masked["error"] = mask_sensitive_text(error, hash_key=hash_key)
     masked["masked_by"] = MASKED_BY
     return masked

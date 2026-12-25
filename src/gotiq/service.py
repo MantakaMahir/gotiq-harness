@@ -85,7 +85,9 @@ def _log_entry_for(case: dict[str, Any], store: Store, request_id: str) -> dict[
     return found
 
 
-def _exchange_snapshot(entry: dict[str, Any]) -> dict[str, Any]:
+def _exchange_snapshot(
+    entry: dict[str, Any], hash_key: str | bytes | None = None
+) -> dict[str, Any]:
     raw_request = entry.get("request")
     request = raw_request if isinstance(raw_request, dict) else {}
     request_body = request.get("body")
@@ -113,7 +115,7 @@ def _exchange_snapshot(entry: dict[str, Any]) -> dict[str, Any]:
         snapshot["error"] = raw_error if isinstance(raw_error, str) else ""
     # Mask headers and bodies before clipping, so a secret can never reach the
     # case file raw or cut in the middle.
-    masked = mask_exchange_snapshot(snapshot)
+    masked = mask_exchange_snapshot(snapshot, hash_key=hash_key)
     masked_request = masked.get("request")
     if isinstance(masked_request, dict):
         masked_request["body"] = _clip(masked_request.get("body"))
@@ -533,7 +535,7 @@ class Harness:
         if entry is not None:
             item["request_id"] = requested_id
             item["role"] = role_text or "normal"
-            item["exchange"] = _exchange_snapshot(entry)
+            item["exchange"] = _exchange_snapshot(entry, self.store.redact_key())
         elif role_text:
             item["role"] = role_text
         if linked_id:
@@ -1098,7 +1100,11 @@ class Harness:
         target = Path(out)
         if not target.is_absolute():
             target = self.store.root / target
-        Store._atomic_write(target, export_content(self.case(), fmt))
+        with self.store.edit_lock():
+            case = self.case()
+            content = export_content(case, fmt)
+            self.store.save_case(case)
+        Store._atomic_write(target, content)
         return target
 
 

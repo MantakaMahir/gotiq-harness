@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from gotiq.gates import prove_evidence
+from gotiq.gates import evaluate_stage, prove_evidence
 from gotiq.range import FAKE_DEBUG_SECRET, make_range_server
 from gotiq.redact import (
     SENSITIVE_FIELD_WORDS,
@@ -15,8 +15,8 @@ from gotiq.redact import (
     mask_sensitive_text,
 )
 from gotiq.report import findings_json, render_report
-from gotiq.service import Harness
-from gotiq.tools import _http_request
+from gotiq.service import Harness, _proof_refused_for
+from gotiq.tools import _http_replay, _http_request
 
 
 def _case(tmp_path, allow, budget=30) -> Harness:
@@ -261,3 +261,221 @@ def test_prove_message_still_accepts_a_valid_high_proof(tmp_path):
         assert "Marked H-1 as proven." in out
         assert "Gate: PASS" in out
         assert h.gate().passed
+
+
+def test_mask_sensitive_text_masks_odd_query_and_multiline_form_parts():
+    secret = FAKE_DEBUG_SECRET
+    hint = secret[:2] + f"[masked {len(secret)} chars]"
+    assert mask_sensitive_text(f"api_key={secret}&") == f"api_key={hint}&"
+    both = mask_sensitive_text(f"name=alice&&api_key={secret}&flag&page=2")
+    assert secret not in both
+    assert "name=alice" in both
+    assert f"api_key={hint}" in both
+    assert "flag" in both
+    assert "page=2" in both
+    trailing = mask_sensitive_text(f"name=alice&api_key={secret}&")
+    assert secret not in trailing
+    assert "name=alice" in trailing
+    assert f"api_key={hint}" in trailing
+    multiline = mask_sensitive_text(f"name=alice\napi_key={secret}")
+    assert secret not in multiline
+    assert multiline == f"name=alice\napi_key={hint}"
+    semicolons = mask_sensitive_text(f"name=alice; api_key={secret}; page=2")
+    assert secret not in semicolons
+    assert f"api_key={hint}" in semicolons
+    assert "name=alice" in semicolons and "page=2" in semicolons
+
+    snapshot = {
+        "request": {
+            "method": "GET",
+            "url": f"http://127.0.0.1/api/debug/config?api_key={secret}&",
+            "headers": {},
+            "body": f"name=alice&api_key={secret}&",
+        },
+        "response": {"status": 200, "headers": {}, "body": f"name=alice\napi_key={secret}"},
+    }
+    masked = mask_exchange_snapshot(snapshot)
+    assert secret not in json.dumps(masked)
+    assert f"api_key={hint}&" in masked["request"]["url"]
+    assert f"api_key={hint}" in masked["request"]["body"]
+    assert f"api_key={hint}" in masked["response"]["body"]
+
+    hash_key = "project-key-0123456789abcdef0123456789abcdef"
+    with_digest = mask_sensitive_text(f"api_key={secret}&", hash_key=hash_key)
+    assert with_digest.startswith(f"api_key={hint} h=")
+    assert with_digest.endswith("&")
+    assert mask_sensitive_text(with_digest, hash_key=hash_key) == with_digest
+    other = "Z" + secret[1:]
+    assert mask_sensitive_text(f"api_key={other}&", hash_key=hash_key) != with_digest
+    assert mask_field_value("1", hash_key=hash_key) != mask_field_value("2", hash_key=hash_key)
+    assert mask_field_value("1", hash_key=hash_key).startswith("[masked 1 chars] h=")
+    assert mask_field_value("true", hash_key=hash_key) != mask_field_value(
+        "truX", hash_key=hash_key
+    )
+    assert mask_field_value("true", hash_key=hash_key).startswith("tr[masked 4 chars] h=")
+
+    nested = json.dumps(
+        {
+            "api_key": secret,
+            "nested": {"items": [{"password": "hunter2-pass", "label": "keep-me"}]},
+        }
+    )
+    masked_nested = mask_sensitive_text(nested, hash_key=hash_key)
+    parsed = json.loads(masked_nested)
+    assert parsed["api_key"] == mask_field_value(secret, hash_key=hash_key)
+    assert parsed["nested"]["items"][0]["password"] == mask_field_value(
+        "hunter2-pass", hash_key=hash_key
+    )
+    assert parsed["nested"]["items"][0]["label"] == "keep-me"
+    assert "h=" in parsed["api_key"]
+    assert "h=" in parsed["nested"]["items"][0]["password"]
+    assert mask_sensitive_text(masked_nested, hash_key=hash_key) == masked_nested
+
+
+def test_mask_sensitive_text_masks_malformed_or_truncated_json():
+    secret = FAKE_DEBUG_SECRET
+    hint = secret[:2] + f"[masked {len(secret)} chars]"
+    variants = [
+        (f'{{"debug":true,"api_key":"{secret}"', f'{{"debug":true,"api_key":"{hint}"'),
+        (f'{{"api_key":"{secret}', f'{{"api_key":"{hint}'),
+        ('{"api_key":12345678', '{"api_key":12[masked 8 chars]'),
+        (f'{{"nested":[{{"password":"{secret}"', f'{{"nested":[{{"password":"{hint}"'),
+    ]
+    for raw, expected in variants:
+        masked = mask_sensitive_text(raw)
+        assert secret not in masked
+        assert masked == expected
+    key = "AKIAABCDEFGHIJKLMNOP"
+    with_pattern = mask_sensitive_text(f'{{"note":"{key}')
+    assert key not in with_pattern
+    assert "[redacted:aws_access_key]" in with_pattern
+
+    hash_key = "project-key-0123456789abcdef0123456789abcdef"
+    with_digest = mask_sensitive_text(f'{{"api_key":"{secret}"', hash_key=hash_key)
+    assert secret not in with_digest
+    assert " h=" in with_digest
+    assert mask_sensitive_text(with_digest, hash_key=hash_key) == with_digest
+
+
+def test_header_masking_requires_a_whole_value_mask_match():
+    secret = FAKE_DEBUG_SECRET
+    raw_user = f"{secret} [masked 1 chars]"
+    raw_cookie = "session=abc [redacted 3 chars]"
+    snapshot = {
+        "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1/api",
+            "headers": {
+                "X-User": raw_user,
+                "X-Admin": "true",
+                "Authorization": "Bearer [redacted 24 chars] h=0123456789abcdef",
+                "Cookie": raw_cookie,
+            },
+            "body": "",
+        }
+    }
+    masked = mask_exchange_snapshot(snapshot)
+    headers = masked["request"]["headers"]
+    assert secret not in json.dumps(masked)
+    assert headers["X-User"] == mask_field_value(raw_user)
+    assert headers["X-Admin"] == mask_field_value("true")
+    assert headers["Authorization"] == "Bearer [redacted 24 chars] h=0123456789abcdef"
+    assert headers["Cookie"] == mask_field_value(raw_cookie)
+
+
+def test_traffic_log_masks_sensitive_response_body_and_keeps_replay(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        out = _http_request(h, url="/api/debug/config")
+        assert "HTTP 200" in out
+        log_path = h.store.evidence_path()
+        log_text = log_path.read_text(encoding="utf-8")
+        assert FAKE_DEBUG_SECRET not in log_text
+        entry = json.loads(log_text.splitlines()[-1])
+        body = entry["response"]["body"]
+        hint = FAKE_DEBUG_SECRET[:2] + f"[masked {len(FAKE_DEBUG_SECRET)} chars]"
+        assert hint in body
+        assert " h=" in body
+        parsed = json.loads(body)
+        assert parsed["api_key"].startswith(hint + " h=")
+        assert parsed["debug"] is True
+        replayed = _http_replay(h, request_id="REQ-1")
+        assert "HTTP 200" in replayed
+        h.add_evidence(
+            kind="request",
+            summary="Debug config leak.",
+            request_id="REQ-1",
+            redacted=True,
+        )
+        exchange = h.case()["evidence"][0]["exchange"]
+        assert FAKE_DEBUG_SECRET not in json.dumps(exchange)
+        assert exchange["masked_by"] == "Gotiq"
+        assert mask_exchange_snapshot(exchange, hash_key=h.store.redact_key()) == exchange
+
+
+def test_traffic_log_masks_before_truncating_response_body(tmp_path, monkeypatch):
+    import gotiq.tools as tools_module
+
+    full = json.dumps({"debug": True, "db": "sqlite:///range.db", "api_key": FAKE_DEBUG_SECRET})
+    cutoff = full.index(FAKE_DEBUG_SECRET) + 10
+    monkeypatch.setattr(tools_module, "MAX_LOG_BODY", cutoff)
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        out = _http_request(h, url="/api/debug/config")
+        assert "HTTP 200" in out
+        entry = json.loads(h.store.evidence_path().read_text(encoding="utf-8").splitlines()[-1])
+        logged = entry["response"]["body"]
+        assert FAKE_DEBUG_SECRET[:10] not in logged
+        assert "FA[masked" in logged
+
+
+def _raw_debug_exchange() -> dict:
+    return {
+        "request": {
+            "method": "GET",
+            "url": f"http://127.0.0.1/api/debug/config?api_key={FAKE_DEBUG_SECRET}&",
+            "headers": {"X-Api-Key": FAKE_DEBUG_SECRET, "X-User": "1"},
+            "body": f"name=alice&api_key={FAKE_DEBUG_SECRET}&",
+        },
+        "response": {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"debug": True, "api_key": FAKE_DEBUG_SECRET}),
+        },
+    }
+
+
+def test_load_case_masks_raw_copy_and_export_rewrites_case_file(tmp_path):
+    h = _case(tmp_path, ["http://127.0.0.1"], budget=10)
+    case = h.case()
+    case["evidence"] = [
+        {
+            "id": "E-1",
+            "kind": "request",
+            "summary": "old raw snapshot",
+            "redacted": True,
+            "recorded": True,
+            "request_id": "REQ-1",
+            "role": "attack",
+            "exchange": _raw_debug_exchange(),
+        }
+    ]
+    path = h.store.case_path(str(case["id"]))
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    loaded = h.store.load_case(str(case["id"]))
+    assert FAKE_DEBUG_SECRET not in json.dumps(loaded)
+    exchange = loaded["evidence"][0]["exchange"]
+    assert exchange["masked_by"] == "Gotiq"
+    assert " h=" in exchange["response"]["body"]
+
+    out = h.export(tmp_path / "out.md", "md")
+    assert out.is_file()
+    assert FAKE_DEBUG_SECRET not in out.read_text(encoding="utf-8")
+    cleaned = path.read_text(encoding="utf-8")
+    assert FAKE_DEBUG_SECRET not in cleaned
+    assert '"masked_by": "Gotiq"' in cleaned
+    assert " h=" in cleaned
+    reloaded = h.store.load_case(str(case["id"]))
+    assert reloaded["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+
+
