@@ -71,7 +71,7 @@ def test_dockerfile_installs_and_wires_every_tool():
     assert toolbox.OPENGREP_RULES_PATH in dockerfile
     assert "printf" in dockerfile
     assert "USER pentester" in dockerfile
-    assert 'LABEL co.gotiq.sandbox.version="3"' in dockerfile
+    assert 'LABEL co.gotiq.sandbox.version="4"' in dockerfile
     assert "nuclei -update-templates" in dockerfile
 
 
@@ -321,3 +321,40 @@ def test_new_skill_packs_cover_agent_and_mcp_security():
         if name == "mcp-servers":
             assert any("modelcontextprotocol.io" in url for url in urls)
         assert "test steps" in lowered or "## test" in lowered
+
+
+def test_dockerfile_fixes_nmap_and_ships_small_nuclei_set():
+    dockerfile = _dockerfile()
+    assert "setcap -r /usr/lib/nmap/nmap" in dockerfile
+    assert 'exec /usr/lib/nmap/nmap "$@"' in dockerfile
+    assert 'LABEL co.gotiq.sandbox.version="4"' in dockerfile
+    assert toolbox.NUCLEI_TEMPLATES_PATH in dockerfile
+    assert "http-missing-security-headers.yaml" in dockerfile
+    for name in TOOL_NAMES:
+        if name in NETWORK_TOOLS:
+            assert any(
+                marker in toolbox.get_tool(name).example_command for marker in PLACEHOLDERS
+            ), name
+    assert "-t " + toolbox.NUCLEI_TEMPLATES_PATH in toolbox.get_tool("nuclei").example_command
+    assert "--verbose" in toolbox.get_tool("gitleaks").example_command
+
+
+def test_summary_handles_real_tool_output_lines():
+    real = {
+        "ffuf": "admin\napi/debug/config\napi/orders/1\nopenapi.json\n",
+        "sqlmap": "[19:24:07] [CRITICAL] not authorized, try to provide right HTTP authentication type and valid credentials (401).\n",
+        "gitleaks": "Finding:     token = 'REDACTED\nRuleID:      github-pat\nFile:        /tmp/gl/leak.txt\nLine:        1\n7:24PM WRN leaks found: 1\n",
+        "osv-scanner": "Error running vulnmatch/osvdev enricher: dial tcp: lookup api.osv.dev: network is unreachable\nTotal 0 packages affected by 0 known vulnerabilities (0 Critical, 0 High, 0 Medium, 0 Low, 0 Unknown) from 0 ecosystems.\n",
+        "opengrep": "/workspace/vuln.py\n\n  warn  opt.gotiq.rules.gotiq-python-eval\n  Review eval call for untrusted input.\n",
+    }
+    expected = {
+        "ffuf": "api/debug/config",
+        "sqlmap": "not authorized",
+        "gitleaks": "RuleID",
+        "osv-scanner": "Error running",
+        "opengrep": "/workspace/vuln.py",
+    }
+    for name, raw in real.items():
+        summary = toolbox.summarize_output(name, raw)
+        assert "Lead, not proof" in summary, (name, summary)
+        assert expected[name] in summary, (name, summary)

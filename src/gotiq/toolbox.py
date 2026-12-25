@@ -19,6 +19,7 @@ MAX_SUMMARY_LINES = 8
 MAX_LINE_CHARS = 160
 WORDLIST_PATH = "/opt/gotiq/wordlists/small.txt"
 OPENGREP_RULES_PATH = "/opt/gotiq/rules/opengrep-minimal.yml"
+NUCLEI_TEMPLATES_PATH = "/opt/gotiq/nuclei-templates"
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
@@ -50,7 +51,7 @@ TOOLS: dict[str, ToolInfo] = {
         purpose="Match bundled offline templates for known misconfigurations and CVEs.",
         example_command=(
             "nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 2 "
-            "-severity info,low,medium,high,critical"
+            f"-t {NUCLEI_TEMPLATES_PATH} -severity info,low,medium,high,critical"
         ),
     ),
     "sqlmap": ToolInfo(
@@ -75,7 +76,7 @@ TOOLS: dict[str, ToolInfo] = {
     "gitleaks": ToolInfo(
         name="gitleaks",
         purpose="Scan the mounted project in /workspace locally for hardcoded secrets.",
-        example_command="gitleaks dir /workspace --no-banner --redact --exit-code 0",
+        example_command=("gitleaks dir /workspace --no-banner --redact --exit-code 0 --verbose"),
     ),
     "osv-scanner": ToolInfo(
         name="osv-scanner",
@@ -105,10 +106,11 @@ _FILTERS: dict[str, re.Pattern[str]] = {
         r"Nmap scan report|Host is up|^\d+/(?:tcp|udp)\s+open|Service Info|MAC Address",
         re.IGNORECASE,
     ),
-    "ffuf": re.compile(r"\[Status:\s*\d+", re.IGNORECASE),
+    "ffuf": re.compile(r"\[Status:\s*\d+|^\S+$", re.IGNORECASE),
     "nuclei": re.compile(r"\[(?:info|low|medium|high|critical)\]\s+\S+", re.IGNORECASE),
     "sqlmap": re.compile(
-        r"\binjectable\b|vulnerable|back-end DBMS|Parameter:|Type:|Title:|Payload:|DBMS",
+        r"\binjectable\b|vulnerable|back-end DBMS|Parameter:|Type:|Title:|Payload:|DBMS|"
+        r"not authorized|does not appear to be injectable|all tested parameters",
         re.IGNORECASE,
     ),
     "httpx": re.compile(r"https?://\S+", re.IGNORECASE),
@@ -119,10 +121,13 @@ _FILTERS: dict[str, re.Pattern[str]] = {
     ),
     "osv-scanner": re.compile(
         r"Vulnerability|Package|Summary|CVE-\d{4}-\d+|GHSA-|OSV-|Total \d+|"
-        r"No issues found|Fixed",
+        r"No issues found|Fixed|Error running|network is unreachable|could not load db",
         re.IGNORECASE,
     ),
-    "opengrep": re.compile(r"gotiq-[a-z0-9-]+|\.\w+:\d+|findings?", re.IGNORECASE),
+    "opengrep": re.compile(
+        r"gotiq-[a-z0-9-]+|\.\w+:\d+|findings?|^/\S+\.(?:py|js|ts|jsx|tsx|go|java|rb|php)$",
+        re.IGNORECASE,
+    ),
     "jq": re.compile(r"\S"),
 }
 

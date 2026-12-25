@@ -3,7 +3,7 @@
 FROM kalilinux/kali-rolling:latest
 
 # Raise this together with IMAGE_VERSION in sandbox.py when users must rebuild.
-LABEL co.gotiq.sandbox.version="3"
+LABEL co.gotiq.sandbox.version="4"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -23,6 +23,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN test -x "$(command -v httpx-toolkit)" \
     && ln -sf "$(command -v httpx-toolkit)" /usr/local/bin/httpx \
     && test -x /usr/local/bin/httpx
+
+# The distro nmap binary carries file capabilities and its wrapper adds
+# --privileged, both of which fail under no-new-privileges as the non-root user.
+# Plain connect scans (-sT) need no capabilities, so replace the wrapper.
+RUN setcap -r /usr/lib/nmap/nmap \
+    && printf '#!/bin/sh\nexec /usr/lib/nmap/nmap "$@"\n' > /usr/bin/nmap \
+    && chmod 0755 /usr/bin/nmap \
+    && test -x /usr/lib/nmap/nmap
 
 # Pinned release binaries, selected by TARGETARCH and verified by sha256.
 RUN set -eux; \
@@ -96,13 +104,24 @@ RUN mkdir -p /opt/gotiq/wordlists /opt/gotiq/rules \
     && test -s /opt/gotiq/rules/opengrep-minimal.yml \
     && chmod 0644 /opt/gotiq/wordlists/small.txt /opt/gotiq/rules/opengrep-minimal.yml
 
-RUN useradd -m -s /bin/bash pentester
+RUN useradd -m -s /bin/bash pentester \
+    && mkdir -p /opt/gotiq/nuclei-templates \
+    && chown pentester:pentester /opt/gotiq/nuclei-templates
 
 USER pentester
 
 # Sandbox commands cannot download anything during a scan, so the templates ship
 # with the image. Rebuild with `gotiq sandbox build` to refresh them.
 RUN nuclei -update-templates -silent && test "$(nuclei -tl -silent -duc | wc -l)" -gt 1000
+
+# Keep a small offline set for fast sandbox scans in the default example command.
+RUN cp /home/pentester/.local/nuclei-templates/http/misconfiguration/http-missing-security-headers.yaml \
+        /home/pentester/.local/nuclei-templates/http/exposures/configs/git-config.yaml \
+        /home/pentester/.local/nuclei-templates/http/exposures/configs/debug-vars.yaml \
+        /opt/gotiq/nuclei-templates/ \
+    && test -s /opt/gotiq/nuclei-templates/http-missing-security-headers.yaml \
+    && test -s /opt/gotiq/nuclei-templates/git-config.yaml \
+    && test -s /opt/gotiq/nuclei-templates/debug-vars.yaml
 
 WORKDIR /workspace
 

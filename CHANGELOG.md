@@ -114,6 +114,12 @@ own alpha track.
 
 ### Fixed
 
+- Sandbox image version 4 makes the ten toolbox commands work in the real
+  container: nmap runs as a plain connect-scan wrapper without file capabilities
+  under `no-new-privileges`, the default nuclei command scans a small bundled
+  offline template set in `/opt/gotiq/nuclei-templates`, gitleaks runs verbose
+  so findings are readable, and the summary helper handles silent ffuf hits,
+  SQLMap auth refusals and offline osv-scanner errors.
 - When the proof gate refuses a high or critical finding, `prove` says that the
   proof is not accepted yet and shows the blocker. The equal-answer refusal now
   explains the right roles for an access bug: give the owner's request role
