@@ -56,7 +56,19 @@ def _paths(text: str, url: str = DOC) -> list[str]:
 # ---- parsing ---------------------------------------------------------------
 
 
-def test_parse_openapi3_keeps_only_read_only_methods():
+def _write(method: str, path: str) -> dict:
+    return {
+        "method": method,
+        "path": path,
+        "url": ORIGIN + path,
+        "template": "{" in path,
+        "needs_approval": True,
+        "action_class": "needs_approval",
+        "note": "write operation; needs approval before testing",
+    }
+
+
+def test_parse_openapi3_keeps_read_methods_and_flags_writes():
     text = _spec(
         {
             "/users/v1/_debug": {"get": {}, "post": {}, "parameters": []},
@@ -71,14 +83,18 @@ def test_parse_openapi3_keeps_only_read_only_methods():
             "url": f"{ORIGIN}/users/v1/_debug",
             "template": False,
         },
+        _write("POST", "/users/v1/_debug"),
         {
             "method": "GET",
             "path": "/users/v1/{username}",
             "url": f"{ORIGIN}/users/v1/{{username}}",
             "template": True,
         },
+        _write("DELETE", "/users/v1/{username}"),
+        _write("PUT", "/users/v1/{username}"),
         {"method": "HEAD", "path": "/health", "url": f"{ORIGIN}/health", "template": False},
         {"method": "OPTIONS", "path": "/health", "url": f"{ORIGIN}/health", "template": False},
+        _write("PATCH", "/health"),
     ]
 
 
@@ -315,7 +331,11 @@ def _discover(h: Harness, *paths: str) -> dict[str, int]:
 
 
 def _endpoints(h: Harness) -> dict[str, dict]:
-    return {ep["path"]: ep for ep in h.case()["surface"]["endpoints"]}
+    return {
+        ep["path"]: ep
+        for ep in h.case()["surface"]["endpoints"]
+        if ep["method"] in ("GET", "HEAD", "OPTIONS")
+    }
 
 
 def test_record_surface_assigns_ids_and_keeps_existing_status(tmp_path):
@@ -619,7 +639,7 @@ def test_http_request_discovers_then_covers_endpoints(tmp_path, api):
     h = _harness(tmp_path, api.url)
     out = _http_request(h, url="/openapi.json")
     assert out.startswith("HTTP 200")
-    assert "Discovered 4 read-only API endpoint(s) from API docs." in out
+    assert "Discovered 6 read-only API endpoint(s) from API docs." in out
     assert "3 endpoint(s) still untested" in out
     assert _endpoints(h)["/createdb"]["status"] == "skipped"
     assert _endpoints(h)["/users/v1"]["source"] == "openapi:/openapi.json"
@@ -807,7 +827,7 @@ def test_surface_tools_and_the_readonly_belt(tmp_path, api):
     # Discovery by a read-only subagent lands in the shared ledger.
     readonly["http_request"].handler(url="/openapi.json")
     shown = json.loads(root["gotiq_surface"].handler())
-    assert (shown["total"], shown["skipped"], shown["untested"]) == (4, 1, 3)
+    assert (shown["total"], shown["skipped"], shown["untested"]) == (6, 3, 3)
 
     for ep in shown["endpoints"]:
         if ep["status"] == "untested":

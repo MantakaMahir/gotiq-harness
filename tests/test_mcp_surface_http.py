@@ -120,16 +120,17 @@ def test_mcp_http_request_logs_tracks_surface_and_enforces_scope(tmp_path, lab):
             assert is_error is False, text
             assert "HTTP 200" in text
             assert "Request ID: REQ-1" in text
-            assert "Discovered 3 read-only API endpoint(s) from API docs." in text
+            assert "Discovered 4 read-only API endpoint(s) from API docs." in text
 
             is_error, text = await _call(client, "gotiq_surface")
             assert is_error is False, text
             summary = json.loads(text)
-            assert summary["total"] == 3
+            assert summary["total"] == 4
             by_path = {ep["path"]: ep for ep in summary["endpoints"]}
-            assert set(by_path) == {"/users/v1", "/users/v1/_debug", "/createdb"}
+            assert set(by_path) == {"/users/v1", "/users/v1/_debug", "/createdb", "/users/v1/login"}
             assert "/private" not in by_path
-            assert "/users/v1/login" not in by_path
+            assert by_path["/users/v1/login"]["status"] == "skipped"
+            assert "needs approval" in by_path["/users/v1/login"]["skip_reason"]
             assert by_path["/createdb"]["status"] == "skipped"
             assert by_path["/users/v1"]["status"] == "untested"
 
@@ -208,9 +209,9 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
             imported = json.loads(text)
             assert imported["kind"] == "openapi"
             assert imported["source"] == "openapi:/openapi.json"
-            assert imported["parsed"] == 4
-            assert imported["in_scope"] == 3
-            assert imported["added"] == 3
+            assert imported["parsed"] == 5
+            assert imported["in_scope"] == 4
+            assert imported["added"] == 4
             assert imported["untested"] == 2
             assert imported["note"] == ""
 

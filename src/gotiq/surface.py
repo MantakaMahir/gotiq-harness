@@ -1,8 +1,9 @@
-"""API surface ledger: which read-only endpoints were discovered, tested or skipped.
+"""API surface ledger: which endpoints were discovered, tested or skipped.
 
-Pure helpers over plain dicts. Specs come from the target, so every value is
-untrusted: sizes are capped, odd paths are dropped and no regex is ever built
-from a spec.
+Covers read-only endpoints, write operations that need approval, and GraphQL
+queries and mutations from introspection JSON or SDL. Pure helpers over plain
+dicts. Specs come from the target, so every value is untrusted: sizes are
+capped, odd paths are dropped and no regex is ever built from a spec.
 """
 
 from __future__ import annotations
@@ -14,6 +15,9 @@ from typing import Any
 from urllib.parse import SplitResult, unquote, urljoin, urlsplit
 
 COVERAGE_METHODS = ("GET", "HEAD", "OPTIONS")
+WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+ACTION_READ = "read"
+ACTION_NEEDS_APPROVAL = "needs_approval"
 MAX_ENDPOINTS = 300
 MAX_PATH_CHARS = 200
 MAX_REASON_CHARS = 300
@@ -308,11 +312,366 @@ def _operation_expects_json(operation: dict[str, Any]) -> bool:
     )
 
 
-def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int, str]:
-    """Read-only endpoints from an OpenAPI 3 or Swagger 2 JSON document.
+_SDL_LINE_START = re.compile(
+    r'(?m)^\s*(?:#|"""|(?:extend\s+)?(?:schema|type|interface|input|enum|union|scalar|directive)\b)'
+)
+_GRAPHQL_NAME = re.compile(r"^[_A-Za-z][_0-9A-Za-z]{0,99}$")
+_SDL_IDENT = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
+_GRAPHQL_META = frozenset({"__schema", "__type", "__typename"})
 
-    Returns (endpoints, dropped_count, reason). The reason explains why nothing
-    was tracked when the text looks like an API spec.
+
+def _graphql_roots(schema: dict[str, Any]) -> dict[str, str]:
+    roots: dict[str, str] = {}
+    for kind, default in (
+        ("query", "Query"),
+        ("mutation", "Mutation"),
+        ("subscription", "Subscription"),
+    ):
+        if kind + "Type" not in schema:
+            roots[kind] = default
+            continue
+        raw = schema.get(kind + "Type")
+        name = raw.get("name") if isinstance(raw, dict) else None
+        roots[kind] = name.strip() if isinstance(name, str) and name.strip() else ""
+    return roots
+
+
+def _graphql_entry(
+    document: SplitResult,
+    origin: str,
+    *,
+    kind: str,
+    name: str,
+    description: str,
+) -> dict[str, Any]:
+    path = normalize_path(document.path) or "/"
+    needs_approval = kind != "query"
+    note = (
+        "GraphQL mutation; needs approval before testing"
+        if kind == "mutation"
+        else "GraphQL subscription; needs approval before testing"
+        if kind == "subscription"
+        else "GraphQL query; read-only candidate"
+    )
+    entry: dict[str, Any] = {
+        "method": f"{kind.upper()} {name}",
+        "path": path,
+        "url": origin + path,
+        "template": is_template(path),
+        "operation_id": name,
+        "summary": description or f"GraphQL {kind} {name}",
+        "graphql_type": kind,
+        "graphql_field": name,
+        "needs_approval": needs_approval,
+        "action_class": ACTION_NEEDS_APPROVAL if needs_approval else ACTION_READ,
+        "note": note,
+    }
+    return entry
+
+
+def _graphql_entries(
+    document_url: str,
+    roots: dict[str, str],
+    type_fields: dict[str, list[tuple[str, str]]],
+) -> tuple[list[dict[str, Any]], int, str]:
+    parsed = _document_origin(document_url)
+    if parsed is None:
+        return [], 0, ""
+    document, origin = parsed
+    found: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    dropped = 0
+    for kind in ("query", "mutation", "subscription"):
+        root = roots.get(kind, "")
+        if not root:
+            continue
+        for name, description in type_fields.get(root, []):
+            identity = (kind, name)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if len(found) >= MAX_ENDPOINTS:
+                dropped += 1
+                continue
+            found.append(
+                _graphql_entry(document, origin, kind=kind, name=name, description=description)
+            )
+    return found, dropped, ""
+
+
+def _parse_graphql_introspection_full(
+    spec: dict[str, Any], document_url: str
+) -> tuple[list[dict[str, Any]], int, str]:
+    recognized = False
+    schema: Any = None
+    data = spec.get("data")
+    if isinstance(data, dict) and "__schema" in data:
+        recognized, schema = True, data.get("__schema")
+    elif "__schema" in spec:
+        recognized, schema = True, spec.get("__schema")
+    if not recognized:
+        return [], 0, ""
+    if not isinstance(schema, dict):
+        return [], 0, "GraphQL introspection JSON did not contain a usable schema."
+    roots = _graphql_roots(schema)
+    type_fields: dict[str, list[tuple[str, str]]] = {}
+    raw_types = schema.get("types")
+    if isinstance(raw_types, list) and len(raw_types) <= MAX_ENDPOINTS * 20:
+        for item in raw_types:
+            if not isinstance(item, dict):
+                continue
+            type_name = item.get("name")
+            fields = item.get("fields")
+            if not isinstance(type_name, str) or not isinstance(fields, list):
+                continue
+            parsed_fields: list[tuple[str, str]] = []
+            for field in fields[: MAX_ENDPOINTS * 4]:
+                if not isinstance(field, dict):
+                    continue
+                field_name = field.get("name")
+                if (
+                    not isinstance(field_name, str)
+                    or not _GRAPHQL_NAME.match(field_name)
+                    or field_name in _GRAPHQL_META
+                ):
+                    continue
+                description = field.get("description")
+                text = description.strip()[:200] if isinstance(description, str) else ""
+                parsed_fields.append((field_name, text))
+            type_fields[type_name] = parsed_fields
+    return _graphql_entries(document_url, roots, type_fields)
+
+
+def _strip_sdl_noise(text: str) -> str:
+    """Replace GraphQL comments and strings with spaces, keeping line breaks."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "#":
+            end = text.find("\n", i)
+            if end < 0:
+                end = n
+            out.append(" " * (end - i))
+            i = end
+            continue
+        if text.startswith('"""', i):
+            end = text.find('"""', i + 3)
+            end = n if end < 0 else end + 3
+            out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
+            i = end
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            end = min(j, n)
+            out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
+            i = end
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _skip_spaces(text: str, i: int) -> int:
+    n = len(text)
+    while i < n and text[i] in " \t\r\n,":
+        i += 1
+    return i
+
+
+def _skip_parens(text: str, i: int) -> int:
+    depth = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _skip_directive(text: str, i: int) -> int:
+    n = len(text)
+    if i < n and text[i] == "@":
+        i += 1
+    match = _SDL_IDENT.match(text, i)
+    if match:
+        i = match.end()
+    i = _skip_spaces(text, i)
+    if i < n and text[i] == "(":
+        i = _skip_parens(text, i)
+    return i
+
+
+def _skip_sdl_type(text: str, i: int) -> int:
+    i = _skip_spaces(text, i)
+    n = len(text)
+    if i < n and text[i] == "[":
+        i = _skip_spaces(text, i + 1)
+    match = _SDL_IDENT.match(text, i)
+    if match:
+        i = match.end()
+    i = _skip_spaces(text, i)
+    if i < n and text[i] == "!":
+        i = _skip_spaces(text, i + 1)
+    if i < n and text[i] == "]":
+        i = _skip_spaces(text, i + 1)
+    if i < n and text[i] == "!":
+        i += 1
+    return i
+
+
+def _sdl_fields(body: str) -> list[str]:
+    names: list[str] = []
+    i = 0
+    n = len(body)
+    while i < n:
+        i = _skip_spaces(body, i)
+        if i >= n:
+            break
+        if body[i] == "@":
+            i = _skip_directive(body, i)
+            continue
+        match = _SDL_IDENT.match(body, i)
+        if not match:
+            i += 1
+            continue
+        name = match.group(0)
+        i = _skip_spaces(body, match.end())
+        if i < n and body[i] == "(":
+            i = _skip_parens(body, i)
+            i = _skip_spaces(body, i)
+        while i < n and body[i] == "@":
+            i = _skip_directive(body, i)
+            i = _skip_spaces(body, i)
+        if i >= n or body[i] != ":":
+            continue
+        i = _skip_sdl_type(body, i + 1)
+        i = _skip_spaces(body, i)
+        while i < n and body[i] == "@":
+            i = _skip_directive(body, i)
+            i = _skip_spaces(body, i)
+        if _GRAPHQL_NAME.match(name) and name not in _GRAPHQL_META:
+            names.append(name)
+    return names
+
+
+def _sdl_root_types(clean: str) -> dict[str, str]:
+    roots = {"query": "Query", "mutation": "Mutation", "subscription": "Subscription"}
+    match = re.search(r"\bschema\s*\{([^{}]{0,4000})\}", clean)
+    if match:
+        block = match.group(1)
+        for kind in roots:
+            root = re.search(rf"\b{kind}\s*:\s*({_SDL_IDENT.pattern})", block)
+            roots[kind] = root.group(1) if root else ""
+    return roots
+
+
+def _sdl_type_blocks(clean: str, wanted: set[str]) -> dict[str, list[str]]:
+    bodies: dict[str, list[str]] = {}
+    if not wanted:
+        return bodies
+    pattern = re.compile(r"(?<![\w$])(?:extend\s+)?type\s+([_A-Za-z][_0-9A-Za-z]*)\b[^{}]{0,500}\{")
+    for match in pattern.finditer(clean):
+        name = match.group(1)
+        if name not in wanted:
+            continue
+        start = match.end() - 1
+        depth = 0
+        i = start
+        n = len(clean)
+        while i < n:
+            if clean[i] == "{":
+                depth += 1
+            elif clean[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        if depth == 0 and i < n:
+            bodies.setdefault(name, []).append(clean[start + 1 : i])
+    return bodies
+
+
+def _looks_like_graphql_sdl(body: str) -> bool:
+    head = body.lstrip("\ufeff \t\r\n")
+    if not head or head.startswith(("{", "[")):
+        return False
+    if _YAML_SPEC.search(body):
+        return False
+    if "{" not in body or ":" not in body:
+        return False
+    return bool(_SDL_LINE_START.search(body))
+
+
+def _parse_graphql_sdl_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int, str]:
+    if not _looks_like_graphql_sdl(text):
+        return [], 0, ""
+    clean = _strip_sdl_noise(text)
+    roots = _sdl_root_types(clean)
+    wanted = {value for value in roots.values() if value}
+    blocks = _sdl_type_blocks(clean, wanted)
+    type_fields: dict[str, list[tuple[str, str]]] = {}
+    for type_name, bodies in blocks.items():
+        fields = type_fields.setdefault(type_name, [])
+        known = {name for name, _ in fields}
+        for body in bodies:
+            for field_name in _sdl_fields(body):
+                if field_name not in known:
+                    known.add(field_name)
+                    fields.append((field_name, ""))
+    found, dropped, reason = _graphql_entries(document_url, roots, type_fields)
+    if not found and not dropped:
+        return [], 0, "GraphQL schema has no query or mutation fields."
+    return found, dropped, reason
+
+
+def parse_graphql_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int, str]:
+    """GraphQL introspection JSON or SDL into endpoint entries.
+
+    Queries are read-only candidates. Mutations and subscriptions need approval.
+    Returns (endpoints, dropped_count, reason).
+    """
+    body = text.lstrip("\ufeff \t\r\n") if isinstance(text, str) else ""
+    document = _split(document_url)
+    if not body or document is None:
+        return [], 0, ""
+    if body.startswith("{"):
+        try:
+            spec = json.loads(body)
+        except (ValueError, RecursionError):
+            return [], 0, ""
+        if not isinstance(spec, dict) or "openapi" in spec or "swagger" in spec:
+            return [], 0, ""
+        return _parse_graphql_introspection_full(spec, document_url)
+    if _YAML_SPEC.search(body):
+        return [], 0, ""
+    return _parse_graphql_sdl_full(body, document_url)
+
+
+def parse_graphql(text: str, document_url: str) -> list[dict[str, Any]]:
+    """GraphQL query mutation entries from introspection JSON or SDL text."""
+    return parse_graphql_full(text, document_url)[0]
+
+
+def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int, str]:
+    """Read and write endpoints from an OpenAPI 3 or Swagger 2 JSON document.
+
+    GraphQL introspection JSON and SDL are also recognized here so existing
+    document readers can surface them. Returns (endpoints, dropped_count, reason).
+    The reason explains why nothing was tracked when the text looks like a spec.
     """
     body = text.lstrip("\ufeff \t\r\n") if isinstance(text, str) else ""
     document = _split(document_url)
@@ -321,13 +680,15 @@ def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any
     if not body.startswith("{"):
         if _YAML_SPEC.search(body):
             return [], 0, "YAML API specs are not supported; send OpenAPI or Swagger JSON."
-        return [], 0, ""
+        return _parse_graphql_sdl_full(body, document_url)
     try:
         spec = json.loads(body)
     except (ValueError, RecursionError):
         return [], 0, ""
-    if not isinstance(spec, dict) or not ("openapi" in spec or "swagger" in spec):
+    if not isinstance(spec, dict):
         return [], 0, ""
+    if not ("openapi" in spec or "swagger" in spec):
+        return _parse_graphql_introspection_full(spec, document_url)
     paths = spec.get("paths")
     if not isinstance(paths, dict):
         return [], 0, ""
@@ -346,7 +707,7 @@ def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any
             continue
         for key, operation in operations.items():
             method = key.upper()
-            if method not in COVERAGE_METHODS or not isinstance(operation, dict):
+            if method not in (*COVERAGE_METHODS, *WRITE_METHODS) or not isinstance(operation, dict):
                 continue
             identity = (method, path)
             if identity in seen:
@@ -367,12 +728,16 @@ def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any
                     entry[target_key] = value.strip()[:200]
             if _operation_expects_json(operation):
                 entry["expects_json"] = True
+            if method in WRITE_METHODS:
+                entry["needs_approval"] = True
+                entry["action_class"] = ACTION_NEEDS_APPROVAL
+                entry["note"] = "write operation; needs approval before testing"
             found[identity] = entry
     return list(found.values()), dropped, ""
 
 
 def parse_openapi(text: str, document_url: str) -> list[dict[str, Any]]:
-    """Read-only endpoints from an OpenAPI 3 or Swagger 2 JSON document."""
+    """Read and write endpoints from an OpenAPI 3 or Swagger 2 JSON document."""
     return parse_openapi_full(text, document_url)[0]
 
 
@@ -502,7 +867,7 @@ def parse_sitemap(text: str, document_url: str) -> list[dict[str, Any]]:
 def doc_source(kind: str, document_url: str) -> str:
     """Short source label stored with discovered endpoints."""
     parts = _split(document_url)
-    label = kind if kind in ("robots", "sitemap", "javascript") else "openapi"
+    label = kind if kind in ("robots", "sitemap", "javascript", "graphql") else "openapi"
     return f"{label}:" + ((parts.path if parts else "") or "/")[:MAX_PATH_CHARS]
 
 
@@ -911,6 +1276,22 @@ def _leading_action(words: list[str]) -> str:
 
 def auto_skip_reason(path: str, endpoint: dict[str, Any] | None = None) -> str:
     """Why automation must not probe this path, or "" when it looks safe."""
+    explicit_read = False
+    if isinstance(endpoint, dict):
+        method = str(endpoint.get("method") or "").strip()
+        action = endpoint.get("action_class")
+        wants_approval = (
+            endpoint.get("needs_approval") is True
+            or action == ACTION_NEEDS_APPROVAL
+            or method.upper() in WRITE_METHODS
+        )
+        if wants_approval:
+            label = method or "write"
+            return (
+                f"state-changing method {label}; needs approval: http-write approval is "
+                "required before testing; not probed automatically"
+            )
+        explicit_read = action == ACTION_READ
     for segment in path.split("/"):
         decoded = unquote(segment)
         if decoded.startswith("{") and decoded.endswith("}"):
@@ -921,6 +1302,8 @@ def auto_skip_reason(path: str, endpoint: dict[str, Any] | None = None) -> str:
             hit = decoded.lower()
         if hit:
             return f"state-changing path segment '{segment}'; not probed automatically"
+    if explicit_read:
+        return ""
     if isinstance(endpoint, dict):
         operation_id = endpoint.get("operation_id")
         if isinstance(operation_id, str) and operation_id.strip():
@@ -1030,7 +1413,13 @@ def is_auto_skipped(endpoint: dict[str, Any]) -> bool:
     return (
         endpoint.get("status") == "skipped"
         and isinstance(reason, str)
-        and reason.startswith(("state-changing path segment ", "state-changing API description "))
+        and reason.startswith(
+            (
+                "state-changing path segment ",
+                "state-changing API description ",
+                "state-changing method ",
+            )
+        )
     )
 
 
