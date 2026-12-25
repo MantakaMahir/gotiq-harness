@@ -16,6 +16,7 @@ from typing import Any, TypeVar
 
 from gotiq.errors import HarnessError
 from gotiq.playbook import validate_mode, validate_track
+from gotiq.redact import mask_exchange_snapshot
 
 _PROCESS_LOCK = threading.RLock()
 
@@ -240,6 +241,29 @@ def read_jsonl(path: Path, containing: str = "") -> Iterator[dict[str, Any]]:
                 continue
             if isinstance(record, dict):
                 yield record
+
+
+def _mask_evidence_snapshots(case: dict[str, Any]) -> dict[str, Any]:
+    """Return a case copy whose evidence exchange snapshots are masked.
+
+    Old case files can hold raw snapshots. Saving cleans them without mutating
+    the caller's evidence list or changing any other field.
+    """
+    raw_evidence = case.get("evidence")
+    if not isinstance(raw_evidence, list):
+        return case
+    changed = False
+    cleaned: list[Any] = []
+    for item in raw_evidence:
+        if isinstance(item, dict) and isinstance(item.get("exchange"), dict):
+            masked = mask_exchange_snapshot(item["exchange"])
+            if masked != item["exchange"]:
+                item = {**item, "exchange": masked}
+                changed = True
+        cleaned.append(item)
+    if not changed:
+        return case
+    return {**case, "evidence": cleaned}
 
 
 class Store:
@@ -470,7 +494,8 @@ class Store:
         path = self.case_path(case["id"])
         self._check_state_symlinks(path)
         self.cases_dir.mkdir(parents=True, exist_ok=True)
-        self._atomic_write(path, json.dumps(case, indent=2, ensure_ascii=False) + "\n")
+        saved = _mask_evidence_snapshots(case)
+        self._atomic_write(path, json.dumps(saved, indent=2, ensure_ascii=False) + "\n")
 
     def new_case(
         self, *, title: str | None = None, track: str | None = None, mode: str | None = None
