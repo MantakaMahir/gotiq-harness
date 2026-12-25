@@ -36,10 +36,10 @@ from gotiq.egress import (
 from gotiq.errors import HarnessError
 
 DEFAULT_IMAGE = "gotiq-sandbox:latest"
-IMAGE_VERSION = "2"  # must match the label in data/sandbox/Dockerfile
+IMAGE_VERSION = "3"  # must match the label in data/sandbox/Dockerfile
 OUTDATED_NOTE = (
-    "The image was built by an older Gotiq. Run `gotiq sandbox build` to add offline nuclei "
-    "templates, because sandbox commands cannot download them."
+    "The image was built by an older Gotiq and lacks current sandbox tools and offline data. "
+    "Run `gotiq sandbox build` to rebuild it, because sandbox commands cannot download them."
 )
 MAX_OUTPUT_CHARS = 200_000
 SESSION_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
