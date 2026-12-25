@@ -38,6 +38,11 @@ READ_DESCRIPTIONS = [
     "Endpoint returns deleted records",
     "Show routes that immediately revoke sessions",
     "Fetch resources temporarily locked by admins",
+    "Permanently deleted accounts",
+    "Automatically created backups",
+    "Temporarily disabled accounts",
+    "Always enabled feature flags",
+    "This endpoint permanently deleted accounts",
 ]
 
 CHANGING_DESCRIPTIONS = [
@@ -63,6 +68,13 @@ CHANGING_DESCRIPTIONS = [
     "Automatically updates the settings",
     "Permanently deletes the user",
     "This endpoint resets all settings",
+    "This endpoint will delete the account",
+    "This endpoint can reset the database",
+    "This endpoint allows users to delete the account",
+    "Finally deletes the account",
+    "Recursively deletes all files",
+    "Soft-deletes the account",
+    "Immediately and permanently revokes the token",
 ]
 
 
@@ -76,6 +88,21 @@ def test_read_descriptions_with_action_words_later_still_probed(description):
 def test_changing_descriptions_after_leading_words_are_skipped(description):
     endpoint = {"operation_id": "getResource", "summary": description}
     reason = auto_skip_reason("/api/items/1", endpoint)
+    assert "state-changing API description" in reason
+    assert "not probed automatically" in reason
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Permanently deleted the account",
+        "Automatically created the backup",
+        "Temporarily disabled the account",
+        "Deleted",
+    ],
+)
+def test_past_participle_with_determiner_or_at_end_is_still_skipped(description):
+    reason = auto_skip_reason("/api/items/1", {"summary": description})
     assert "state-changing API description" in reason
     assert "not probed automatically" in reason
 

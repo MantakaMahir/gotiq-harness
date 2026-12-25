@@ -217,6 +217,8 @@ _ACTION_FORMS = frozenset(
         "demotes",
         "pauses",
         "resumes",
+        "puts",
+        "putting",
     }
 )
 
@@ -527,51 +529,244 @@ def _action_words(words: list[str], *, description: bool = False) -> str:
 # Safe words that can come before the verb in a spec summary.
 _LEADING_ADVERBS = frozenset(
     {
+        "actively",
+        "accidentally",
         "again",
-        "always",
+        "aggressively",
+        "already",
         "also",
+        "always",
         "automatically",
+        "carefully",
+        "cleanly",
+        "completely",
+        "currently",
+        "deliberately",
         "directly",
+        "effectively",
+        "eventually",
+        "explicitly",
+        "finally",
         "forcefully",
         "forcibly",
         "fully",
         "globally",
+        "gracefully",
+        "hard",
         "immediately",
         "instantly",
+        "intentionally",
         "irreversibly",
+        "just",
         "locally",
         "manually",
         "never",
+        "normally",
+        "not",
         "now",
+        "often",
         "only",
         "optionally",
         "partially",
         "permanently",
+        "previously",
         "quickly",
+        "quietly",
+        "recursively",
         "safely",
         "silently",
+        "simply",
+        "soft",
+        "still",
         "temporarily",
         "then",
+        "totally",
+        "unintentionally",
+        "usually",
     }
 )
+_LEADING_CONJUNCTIONS = frozenset({"and", "or"})
+_LEADING_AUXILIARIES = frozenset(
+    {
+        "be",
+        "been",
+        "being",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "had",
+        "has",
+        "have",
+        "is",
+        "are",
+        "may",
+        "might",
+        "must",
+        "shall",
+        "should",
+        "to",
+        "was",
+        "were",
+        "will",
+        "would",
+    }
+)
+_SUBJECT_NOUNS = (
+    "endpoint",
+    "method",
+    "route",
+    "handler",
+    "operation",
+    "api",
+    "service",
+    "function",
+    "resource",
+)
 _LEADING_PHRASES = (
-    ("this", "endpoint"),
-    ("this", "route"),
-    ("this", "operation"),
-    ("this", "api"),
-    ("the", "endpoint"),
-    ("the", "route"),
-    ("the", "operation"),
-    ("the", "api"),
-    ("endpoint",),
-    ("route",),
-    ("operation",),
+    tuple(("this", noun) for noun in _SUBJECT_NOUNS)
+    + tuple(("the", noun) for noun in _SUBJECT_NOUNS)
+    + tuple((noun,) for noun in _SUBJECT_NOUNS)
+)
+_ALLOW_VERBS = frozenset({"allows", "lets", "permits"})
+_PAST_PARTICIPLES = frozenset(
+    {
+        "added",
+        "approved",
+        "archived",
+        "assigned",
+        "attached",
+        "cancelled",
+        "canceled",
+        "charged",
+        "closed",
+        "cloned",
+        "confirmed",
+        "copied",
+        "created",
+        "deleted",
+        "demoted",
+        "deposited",
+        "detached",
+        "disabled",
+        "edited",
+        "enabled",
+        "flushed",
+        "granted",
+        "imported",
+        "installed",
+        "invited",
+        "linked",
+        "locked",
+        "merged",
+        "migrated",
+        "moved",
+        "paid",
+        "paused",
+        "promoted",
+        "published",
+        "put",
+        "redeemed",
+        "refreshed",
+        "refunded",
+        "rejected",
+        "removed",
+        "renamed",
+        "reset",
+        "restarted",
+        "restored",
+        "resumed",
+        "reviewed",
+        "revoked",
+        "rotated",
+        "saved",
+        "sent",
+        "set",
+        "started",
+        "stopped",
+        "submitted",
+        "subscribed",
+        "suspended",
+        "transferred",
+        "uninstalled",
+        "unlinked",
+        "unlocked",
+        "unsubscribed",
+        "updated",
+        "uploaded",
+        "verified",
+        "wiped",
+        "withdrawn",
+        "written",
+    }
+)
+_ACTION_DETERMINERS = frozenset(
+    {
+        "a",
+        "all",
+        "an",
+        "another",
+        "any",
+        "anybody",
+        "anyone",
+        "anything",
+        "both",
+        "each",
+        "either",
+        "every",
+        "everybody",
+        "everyone",
+        "everything",
+        "few",
+        "her",
+        "his",
+        "i",
+        "it",
+        "its",
+        "many",
+        "me",
+        "much",
+        "my",
+        "neither",
+        "no",
+        "nobody",
+        "nothing",
+        "one",
+        "other",
+        "our",
+        "several",
+        "she",
+        "some",
+        "somebody",
+        "someone",
+        "something",
+        "such",
+        "that",
+        "the",
+        "their",
+        "them",
+        "these",
+        "they",
+        "this",
+        "those",
+        "us",
+        "we",
+        "what",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "you",
+        "your",
+    }
 )
 
 
 def _skip_leading_word(words: list[str], index: int) -> int:
-    """Index after one safe leading adverb or subject phrase, or the same index."""
-    if words[index] in _LEADING_ADVERBS:
+    """Index after one safe leading word or subject phrase, or the same index."""
+    word = words[index]
+    if word in _LEADING_ADVERBS or word in _LEADING_CONJUNCTIONS or word in _LEADING_AUXILIARIES:
         return index + 1
     for phrase in _LEADING_PHRASES:
         if tuple(words[index : index + len(phrase)]) == phrase:
@@ -579,23 +774,54 @@ def _skip_leading_word(words: list[str], index: int) -> int:
     return index
 
 
+def _action_at(words: list[str], index: int, action_words: set[str] | frozenset[str]) -> str:
+    """Return the action word at index, resolving past-participle adjectives."""
+    if index >= len(words):
+        return ""
+    word = words[index]
+    if word in ("log", "logs", "sign", "signs") and words[index + 1 : index + 2] == ["out"]:
+        return "logout"
+    if word not in action_words:
+        return ""
+    if word in _PAST_PARTICIPLES:
+        next_word = words[index + 1] if index + 1 < len(words) else ""
+        if next_word and next_word not in _ACTION_DETERMINERS:
+            return ""
+    return word
+
+
+def _allowed_action(words: list[str], index: int, action_words: set[str] | frozenset[str]) -> str:
+    """Judge "allows/lets/permits [object up to 3 words] to <verb>"."""
+    stop = min(index + 5, len(words) - 1)
+    for cursor in range(index + 1, stop):
+        if words[cursor] != "to":
+            continue
+        after = cursor + 1
+        while after < len(words):
+            next_after = _skip_leading_word(words, after)
+            if next_after == after:
+                break
+            after = next_after
+        return _action_at(words, after, action_words)
+    return ""
+
+
 def _leading_action(words: list[str]) -> str:
     """Judge a summary by its leading verb only, not by words later in the sentence."""
     action_words = _STATE_HINT_WORDS | _ACTION_FORMS
     index = 0
     while index < len(words):
+        if words[index] in _ALLOW_VERBS:
+            return _allowed_action(words, index, action_words)
         next_index = _skip_leading_word(words, index)
         if next_index == index:
             break
         index = next_index
     if index >= len(words):
         return ""
-    first = words[index]
-    if first in action_words:
-        return first
-    if first in ("log", "logs", "sign", "signs") and words[index + 1 : index + 2] == ["out"]:
-        return "logout"
-    return ""
+    if words[index] in _ALLOW_VERBS:
+        return _allowed_action(words, index, action_words)
+    return _action_at(words, index, action_words)
 
 
 def auto_skip_reason(path: str, endpoint: dict[str, Any] | None = None) -> str:
