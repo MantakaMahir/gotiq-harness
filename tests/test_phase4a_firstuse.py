@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 import sys
@@ -100,9 +101,7 @@ def test_doctor_checks_docker_for_local_contexts(tmp_path, monkeypatch, context,
         ("no-host", [{"Name": "no-host", "Endpoints": {}}]),
     ],
 )
-def test_doctor_skips_docker_for_remote_or_unknown_contexts(
-    tmp_path, monkeypatch, context, metas
-):
+def test_doctor_skips_docker_for_remote_or_unknown_contexts(tmp_path, monkeypatch, context, metas):
     _docker_env(tmp_path, monkeypatch, context=context, metas=metas)
 
     def boom(*args, **kwargs):
@@ -486,3 +485,197 @@ def test_existing_shared_entry_without_type_counts_for_both_hosts(tmp_path):
     assert host_configured(tmp_path, "claude")
     assert host_configured(tmp_path, "copilot")
     assert configured_hosts(tmp_path) == ["claude", "copilot"]
+
+
+# --- 4A.7: host config end to end -------------------------------------------
+
+
+def _host_server_command(project: Path, host: str) -> tuple[str, list[str]]:
+    """Read the generated host config in its documented format and return its command."""
+    if host == "claude":
+        data = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
+        entry = data["mcpServers"]["gotiq"]
+        assert entry.get("type", "stdio") == "stdio"
+        command, args = entry["command"], entry["args"]
+        assert isinstance(command, str)
+        assert isinstance(args, list) and all(isinstance(arg, str) for arg in args)
+        return command, args
+    if host == "codex":
+        import tomllib
+
+        data = tomllib.loads((project / ".codex" / "config.toml").read_text(encoding="utf-8"))
+        entry = data["mcp_servers"]["gotiq"]
+        command, args = entry["command"], entry["args"]
+        assert isinstance(command, str)
+        assert isinstance(args, list) and all(isinstance(arg, str) for arg in args)
+        return command, args
+    if host == "opencode":
+        data = json.loads((project / "opencode.json").read_text(encoding="utf-8"))
+        entry = data["mcp"]["servers"]["gotiq"]
+        assert entry["type"] == "local"
+        command_list = entry["command"]
+        assert isinstance(command_list, list) and command_list
+        assert all(isinstance(part, str) for part in command_list)
+        return command_list[0], command_list[1:]
+    raise AssertionError(f"unexpected host {host}")
+
+
+async def _mcp_call(client, name: str, arguments: dict | None = None) -> str:
+    result = await client.call_tool(name, arguments or {})
+    text = "\n".join(getattr(item, "text", "") for item in result.content)
+    if result.is_error:
+        raise AssertionError(f"{name} failed: {text}")
+    return text
+
+
+async def _run_full_mcp_case(client, base_url: str) -> tuple[str, dict]:
+    names = {tool.name for tool in (await client.list_tools()).tools}
+    assert "gotiq_init" in names
+    await _mcp_call(client, "gotiq_init", {"name": "Host config case"})
+    for field, value in (
+        ("scope.authorization", "Self-owned local test range"),
+        ("scope.allow", json.dumps([base_url])),
+        ("scope.budget", json.dumps({"max_requests": 40, "max_minutes": 10})),
+        ("scope.rules", json.dumps(["Read-only tests on the local range"])),
+    ):
+        await _mcp_call(client, "gotiq_set", {"field": field, "value": value})
+    await _mcp_call(client, "gotiq_advance")
+    for field, value in (
+        ("map.assets", json.dumps([base_url, "orders API"])),
+        ("map.entrypoints", json.dumps(["GET /api/orders/{id}"])),
+        ("map.trust_boundaries", json.dumps(["client -> orders API"])),
+        ("map.summary", "A small orders API on the local range."),
+    ):
+        await _mcp_call(client, "gotiq_set", {"field": field, "value": value})
+    await _mcp_call(client, "gotiq_advance")
+    await _mcp_call(
+        client,
+        "gotiq_add_hypothesis",
+        {
+            "title": "Any user can read another user's order",
+            "bug_class": "broken access control",
+            "target": "GET /api/orders/{id}",
+            "why": "The handler trusts X-User and never checks ownership.",
+            "impact": "A signed-in user can read another customer's order.",
+            "test_plan": "As user 1, fetch order 2 and order 1 and compare owners.",
+            "risk": "read_only",
+            "severity": "high",
+        },
+    )
+    await _mcp_call(client, "gotiq_advance")
+    await _mcp_call(
+        client,
+        "gotiq_http_request",
+        {"url": "/api/orders/2", "headers": {"X-User": "1"}},
+    )
+    await _mcp_call(
+        client,
+        "gotiq_add_evidence",
+        {
+            "kind": "request",
+            "summary": "User 1 reading order 2 gets bob's order (bob owns order 2).",
+            "reference": "GET /api/orders/2 X-User: 1 -> 200 owner=bob",
+            "hypothesis_id": "H-1",
+            "redacted": True,
+            "request_id": "REQ-1",
+            "role": "attack",
+        },
+    )
+    await _mcp_call(
+        client,
+        "gotiq_http_request",
+        {"url": "/api/orders/1", "headers": {"X-User": "1"}},
+    )
+    await _mcp_call(
+        client,
+        "gotiq_add_evidence",
+        {
+            "kind": "request",
+            "summary": "Control: user 1 reading their own order 1 gets alice's order.",
+            "reference": "GET /api/orders/1 X-User: 1 -> 200 owner=alice",
+            "hypothesis_id": "H-1",
+            "redacted": True,
+            "request_id": "REQ-2",
+            "role": "control",
+        },
+    )
+    await _mcp_call(
+        client,
+        "gotiq_prove",
+        {
+            "hypothesis_id": "H-1",
+            "proof": "User 1 read order 2 owned by bob by changing the id, with no ownership check.",
+            "evidence_ids": ["E-1", "E-2"],
+            "steps": [
+                "Send GET /api/orders/2 with header X-User: 1.",
+                "Observe order 2, owned by bob, is returned to user 1.",
+            ],
+            "fix": "Check the order belongs to X-User before returning it.",
+            "verification": "Repeat as user 1 and expect 403 for order 2.",
+            "severity": "high",
+            "severity_reason": "Reads another customer's private order data with one header change.",
+        },
+    )
+    await _mcp_call(client, "gotiq_advance")
+    await _mcp_call(
+        client,
+        "gotiq_set",
+        {
+            "field": "report",
+            "value": json.dumps(
+                {
+                    "title": "Any user can read another customer's order",
+                    "severity": "high",
+                    "summary": "GET /api/orders/{id} returns another user's order for any X-User.",
+                    "steps": [
+                        "Send GET /api/orders/2 with header X-User: 1.",
+                        "Observe bob's order is returned to user 1.",
+                    ],
+                    "impact": "A user can read another customer's private order.",
+                    "fix": "Check the order owner matches X-User before returning it.",
+                    "verification": "Repeat as user 1 and expect 403.",
+                    "hypothesis_id": "H-1",
+                    "evidence_ids": ["E-1", "E-2"],
+                    "private": True,
+                }
+            ),
+        },
+    )
+    report = await _mcp_call(client, "gotiq_report")
+    check = json.loads(await _mcp_call(client, "gotiq_check"))
+    return report, check
+
+
+@pytest.mark.parametrize("host", ["claude", "codex", "opencode"])
+def test_host_config_starts_mcp_and_runs_full_case(tmp_path, host, monkeypatch):
+    pytest.importorskip("mcp")
+    from mcp import Client
+    from mcp.client.stdio import StdioServerParameters
+
+    from gotiq.range import make_range_server
+
+    monkeypatch.delenv("GOTIQ_BIN", raising=False)
+    project = tmp_path / f"project-{host}"
+    project.mkdir()
+    install_host(project, host)
+
+    command, args = _host_server_command(project, host)
+    assert command == sys.executable
+    assert args[:3] == ["-I", "-m", "gotiq"]
+    assert args[-2:] == ["mcp", str(project.resolve())]
+
+    with make_range_server(mode="vulnerable") as server:
+
+        async def scenario() -> tuple[str, dict]:
+            params = StdioServerParameters(command=command, args=args, cwd=str(project))
+            async with Client(params) as client:
+                return await _run_full_mcp_case(client, server.url)
+
+        report, check = asyncio.run(scenario())
+
+    assert check["passed"] is True, check
+    assert check["stage"] == "report", check
+    assert "DRAFT" not in report
+    assert "- **State:** complete" in report
+    assert "### H-1:" in report
+    assert "Any user can read another customer's order" in report
