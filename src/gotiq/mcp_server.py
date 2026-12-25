@@ -170,9 +170,13 @@ def build_server(
         if locked:
             return
         case = harness.case()
-        # A refused call before the scope is usable (no authorization, rules or
-        # targets) must not freeze the scope for later setup edits.
-        if not case_traffic_ready(case) or not scope_targets(case):
+        scope = case.get("scope")
+        budget = scope.get("budget") if isinstance(scope, dict) else None
+        limit = budget.get("max_requests") if isinstance(budget, dict) else None
+        has_budget = isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0
+        # A refused call before the scope is usable (no authorization, rules,
+        # targets or request budget) must not freeze the scope for later edits.
+        if not case_traffic_ready(case) or not scope_targets(case) or not has_budget:
             return
         locked = True
         with contextlib.suppress(HarnessError):

@@ -33,8 +33,9 @@ own alpha track.
   case past the scope stage starts locked, and the lock is stored with the case
   so a restart does not reopen it. The first case from `gotiq_init` can still set
   its scope, and adding deny entries or rules still works. A network tool called
-  before the scope is usable (missing authorization, rules or an allow target)
-  is refused without storing the scope lock, so setup edits still work.
+  before the scope is usable (missing authorization, rules, an allow target or a
+  request budget) is refused without storing the scope lock, so setup edits still
+  work.
 - An agent can no longer close a case while tracked endpoints are untested. Before
   this it could end a scan as "nothing found" after reading only the home page.
 - The report gate scans every proven finding for secrets. Before this it scanned only

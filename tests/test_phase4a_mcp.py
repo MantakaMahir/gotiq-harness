@@ -272,6 +272,9 @@ def test_mcp_network_call_before_scope_setup_does_not_lock_scope(tmp_path):
                 {"field": "scope.rules", "value": '["read-only payloads only"]'},
             )
             assert is_error is False, text
+            is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            assert is_error is True and "scope.budget.max_requests" in text
+            assert Harness(tmp_path).case().get("scope_locked") is not True
             is_error, text = await _call(
                 client,
                 "gotiq_set",
