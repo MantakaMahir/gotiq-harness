@@ -656,13 +656,25 @@ def report_surface(case: dict[str, Any]) -> CheckResult:
     )
     if not remaining:
         total = len(ledger(case))
-        if dropped:
+        not_reached = [ep for ep in ledger(case) if ep.get("status") == "not_reached"]
+        if dropped or not_reached:
+            notes = [
+                f"{len(not_reached)} endpoint(s) not reached: "
+                + "; ".join(
+                    sorted(
+                        {str(ep.get("skip_reason") or "no reason recorded") for ep in not_reached}
+                    )
+                )
+                if not_reached
+                else "",
+                f"{dropped} not recorded (the endpoint cap dropped them)" if dropped else "",
+            ]
+            detail = "; ".join(item for item in notes if item)
             return CheckResult(
                 "report.surface",
                 False,
-                f"All {total} recorded endpoints are tested or skipped, but {dropped} not "
-                "recorded (the endpoint cap dropped them). Raise the cap or review the spec "
-                "manually.",
+                f"All {total} recorded endpoints are tested, skipped or not reached, with "
+                f"limits: {detail}.",
                 level="warn",
             )
         return CheckResult(

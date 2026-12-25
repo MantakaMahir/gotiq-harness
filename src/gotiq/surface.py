@@ -443,7 +443,22 @@ def parse_robots(text: str, document_url: str) -> list[dict[str, Any]]:
     return parse_robots_full(text, document_url)[0]
 
 
-_SITEMAP_LOC = re.compile(r"<loc>\s*(.*?)\s*</loc>", re.IGNORECASE | re.DOTALL)
+def _sitemap_locs(text: str) -> list[str]:
+    """Find <loc>...</loc> values with str.find only, never a backtracking regex."""
+    lower = text.lower()
+    values: list[str] = []
+    pos = 0
+    while True:
+        start = lower.find("<loc>", pos)
+        if start < 0:
+            break
+        start += len("<loc>")
+        end = lower.find("</loc>", start)
+        if end < 0:
+            break
+        values.append(text[start:end])
+        pos = end + len("</loc>")
+    return values
 
 
 def parse_sitemap_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int]:
@@ -455,8 +470,8 @@ def parse_sitemap_full(text: str, document_url: str) -> tuple[list[dict[str, Any
     found: dict[tuple[str, str], dict[str, Any]] = {}
     seen: set[tuple[str, str]] = set()
     dropped = 0
-    for match in _SITEMAP_LOC.finditer(text):
-        raw = html.unescape(match.group(1)).strip()
+    for value in _sitemap_locs(text):
+        raw = html.unescape(value).strip()
         if not raw:
             continue
         try:
@@ -599,11 +614,15 @@ def ledger(case: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def is_covered(endpoint: dict[str, Any]) -> bool:
-    """True when the endpoint was tested, or skipped with a reason."""
+    """True when the endpoint was tested, skipped with a reason, or not reached with one."""
     if endpoint.get("status") == "tested":
         return True
     reason = endpoint.get("skip_reason")
-    return endpoint.get("status") == "skipped" and isinstance(reason, str) and bool(reason.strip())
+    return (
+        endpoint.get("status") in ("skipped", "not_reached")
+        and isinstance(reason, str)
+        and bool(reason.strip())
+    )
 
 
 def untested(case: dict[str, Any]) -> list[dict[str, Any]]:
@@ -618,6 +637,8 @@ def summarize(case: dict[str, Any]) -> dict[str, Any]:
     endpoints = ledger(case)
     tested = sum(1 for ep in endpoints if ep.get("status") == "tested")
     reached = sum(1 for ep in endpoints if ep.get("status") == "reached")
+    skipped = sum(1 for ep in endpoints if ep.get("status") == "skipped")
+    not_reached = sum(1 for ep in endpoints if ep.get("status") == "not_reached")
     open_count = len(untested(case))
     surface = case.get("surface")
     raw_dropped = surface.get("dropped") if isinstance(surface, dict) else 0
@@ -628,7 +649,8 @@ def summarize(case: dict[str, Any]) -> dict[str, Any]:
         "total": len(endpoints),
         "tested": tested,
         "reached": reached,
-        "skipped": len(endpoints) - tested - open_count,
+        "skipped": skipped,
+        "not_reached": not_reached,
         "untested": open_count,
         "dropped": dropped,
         "endpoints": endpoints,

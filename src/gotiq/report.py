@@ -93,14 +93,16 @@ def _surface_lines(case: dict[str, Any]) -> list[str]:
         "## API surface coverage",
         "",
         (
-            "Read-only endpoints found in the target's API docs. Tested means a request "
-            "completed, not that the endpoint is safe."
+            "Read-only endpoints found in the target's API docs. Tested means a valid 2xx "
+            "answer (JSON when the spec expects JSON), not that the endpoint is safe."
         ),
         "",
         f"- Tested: {summary['tested']}",
     ]
     if summary.get("reached", 0):
         lines.append(f"- Reached, not tested: {summary['reached']}")
+    if summary.get("not_reached", 0):
+        lines.append(f"- Not reached, budget spent: {summary['not_reached']}")
     lines += [
         f"- Skipped: {summary['skipped']}",
         f"- Untested: {summary['untested']}",
@@ -109,9 +111,10 @@ def _surface_lines(case: dict[str, Any]) -> list[str]:
     if dropped:
         lines.append(f"- {dropped} not recorded (the endpoint cap dropped them)")
     for ep in ledger(case):
-        if ep.get("status") == "skipped":
+        if ep.get("status") in ("skipped", "not_reached"):
             lines.append(
-                f"- Skipped `{ep.get('method')} {ep.get('path')}`: "
+                f"- {ep.get('status', 'skipped').replace('_', ' ').capitalize()} "
+                f"`{ep.get('method')} {ep.get('path')}`: "
                 f"{_text(ep.get('skip_reason')) or 'no reason recorded'}"
             )
         elif ep.get("status") == "reached":

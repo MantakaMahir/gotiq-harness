@@ -803,14 +803,47 @@ class Harness:
         if find_secret_patterns(text):
             raise HarnessError("reason looks like it contains a secret. Remove it first.")
         wanted = endpoint_id.strip() if isinstance(endpoint_id, str) else ""
+        if wanted.lower() in ("rest", "remaining", "all", "*"):
+            return self._skip_surface_rest(case, text)
         endpoint = next((ep for ep in ledger(case) if ep.get("id") == wanted), None)
         if endpoint is None:
             raise HarnessError(f"no endpoint {endpoint_id!r}. Use gotiq_surface for the list.")
-        if endpoint.get("status") in ("tested", "skipped"):
+        if endpoint.get("status") in ("tested", "skipped", "not_reached"):
             raise HarnessError(f"{wanted} is already {endpoint['status']}.")
         endpoint.update(status="skipped", skip_reason=text)
         self.store.append_audit(case, "skip_surface", f"{wanted}: {text[:120]}")
         return self._edit_result(case, f"Skipped {wanted}.")
+
+    def _skip_surface_rest(self, case: dict[str, Any], text: str) -> str:
+        """Bulk-mark every remaining endpoint not reached once the request budget is spent."""
+        scope = case.get("scope")
+        budget = scope.get("budget") if isinstance(scope, dict) else None
+        raw_limit = budget.get("max_requests") if isinstance(budget, dict) else None
+        usage = case.get("usage")
+        used = usage.get("http_requests") if isinstance(usage, dict) else 0
+        limit = (
+            int(raw_limit)
+            if isinstance(raw_limit, (int, float))
+            and not isinstance(raw_limit, bool)
+            and raw_limit > 0
+            else None
+        )
+        used_int = int(used) if isinstance(used, (int, float)) and not isinstance(used, bool) else 0
+        if limit is None or used_int < limit:
+            raise HarnessError(
+                "marking all remaining endpoints not reached is only for a spent request budget. "
+                "Test them with surface_sweep or skip each one with an honest reason."
+            )
+        pending = untested(case)
+        if not pending:
+            raise HarnessError("no endpoints are left untested.")
+        for endpoint in pending:
+            endpoint.update(status="not_reached", skip_reason=text)
+        self.store.append_audit(case, "not_reached_surface", f"{len(pending)}: {text[:120]}")
+        return self._edit_result(
+            case,
+            f"Marked {len(pending)} endpoint(s) not reached (request budget spent).",
+        )
 
     @_locked
     def mark_surface_tested(self, endpoint_id: str, reference: str) -> str:

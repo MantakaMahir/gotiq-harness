@@ -28,6 +28,8 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
     surface = summarize(case)
     if surface.get("dropped"):
         surface["dropped_note"] = f"{surface['dropped']} not recorded (endpoint cap)"
+    if surface.get("not_reached"):
+        surface["not_reached_note"] = f"{surface['not_reached']} not reached (request budget spent)"
     raw_hyps = _as_list(case.get("hypotheses"))
     hypotheses: list[dict[str, Any]] = []
     counts = {"open": 0, "proven": 0, "not_reproduced": 0, "inconclusive": 0, "dropped": 0}

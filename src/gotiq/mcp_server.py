@@ -595,7 +595,9 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
     @mcp.tool(annotations=records)
     def gotiq_surface_skip(endpoint_id: str, reason: str) -> str:
         """Skip one untested API endpoint with an honest reason. Use only when the
-        endpoint cannot be tested safely. The reason is shown in the report."""
+        endpoint cannot be tested safely. When the request budget is spent, pass
+        endpoint_id 'rest' to mark every remaining endpoint not reached in one call.
+        The reason is shown in the report."""
         return run(lambda: harness.skip_surface_endpoint(endpoint_id, reason))
 
     @mcp.tool(annotations=records)
