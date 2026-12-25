@@ -32,7 +32,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `mcp_server.py` | MCP server with 30 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
-| `doctor.py` | Read-only offline health check: Python, case, provider env, Docker, browser, host configs and git hygiene. Returns pass, warn or fail with fix hints. |
+| `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
 | `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
@@ -40,9 +40,9 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `oob.py` | Loopback-first out-of-band callback listener with per-URL tokens, header redaction and callback caps. |
 | `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries and `fork()`. |
 | `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
-| `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, keeps the preamble and the newest turns, drops the oldest first, and notes that earlier turns were compacted. Pure, no mutation. |
+| `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, shortens old tool results first so turns stay, drops the oldest turn groups only when needed, and notes that earlier results were shortened. Pure, no mutation. |
 | `resume.py` | Resume a recorded run: resolve the run id (or `last`), check it belongs to this project and is not closed, and build a bounded text brief from the recorded state. Never switches the active case. |
-| `pacing.py` | `RequestPacer`: a shared minimum-interval limiter for outgoing HTTP requests. Interval 0 never sleeps. |
+| `pacing.py` | `RequestPacer`: a shared adaptive minimum-interval limiter for outgoing HTTP requests. It honours `Retry-After` on 429, halves the rate, recovers slowly after successful answers and stops further requests for 30 minutes after two refused credentialed logins on a login-like path. Interval 0 never sleeps until the server asks. |
 | `scope.py` | URL and endpoint matching against `scope.allow` and `scope.deny`, and `ScopePolicy`, the live view used by the sandbox and browser. |
 | `egress.py` | Scope-checked network paths: the trusted end of the sandbox relay and the browser's loopback proxy. |
 | `_relay.py` | The relay protocol. Stdlib only and standalone, because its source also runs inside the container. |
@@ -69,7 +69,7 @@ Everything for a project sits under `.gotiq/`:
   evidence/http.jsonl         requests made by the own-loop HTTP tools, with REQ-n ids
   runs/<run-id>/
     events.jsonl              append-only turn, tool-call and tool-result log
-    run.json                  final summary, usage, agents and status
+    run.json                  status "running" at start, then final summary and usage
     tool-output/*.txt         full text for truncated tool results
     agents/agent-<n>.jsonl    subagent turns, tool results and finish state
     browser/shot-<nnn>.png    browser screenshots
@@ -244,10 +244,12 @@ Before each provider call the adapter estimates the message-history size and
 compacts it when it passes a character budget. The estimate is the length of the
 history's JSON serialization, a cheap stand-in for token pressure, not an exact
 token count. Compaction keeps the preamble (system prompt and first user
-message), keeps the newest whole turn groups that fit, drops the oldest first,
-and adds one note to the first user message so the model knows earlier turns were
-summarised away and the case file is the source of truth. The budget defaults to
-160,000 chars with the newest 6 turns kept; override per run or through
+message), shortens the oldest tool results first so every turn can stay, and
+only drops the oldest whole turn groups when shortening is not enough. A note on
+the first user message says earlier tool results were shortened and the case
+file is the source of truth; after each trim the adapter also injects a fresh
+case brief and recent request id list. The budget defaults to 160,000 chars with
+the newest 6 turns kept; override per run or through
 `GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`. Each pass appends a
 `context_compacted` event and `run.json` carries a `compaction` summary.
 
@@ -256,8 +258,12 @@ Request pacing:
 `run_loop` builds one `RequestPacer` from `min_interval_ms` and shares it with
 the root loop and every subagent. `wait()` runs immediately before each
 `http_request` and `http_replay` network call, outside the store edit lock, so
-pacing never blocks case writes. Interval 0 never sleeps. Browser asset requests
-do not go through the pacer or the HTTP request budget.
+pacing never blocks case writes. Interval 0 never sleeps unless the server asks.
+On HTTP 429 the pacer waits as long as `Retry-After` asks, halves its rate, then
+recovers slowly after successful 2xx/3xx answers. After two refused credentialed
+logins (401/403) on a login-like path it blocks a further 30 minutes to protect
+the account. Browser asset requests do not go through the pacer or the HTTP
+request budget.
 
 Run metrics:
 
@@ -273,14 +279,18 @@ summaries that lack these fields.
 recorded state, not hidden model memory. `resume.py` resolves the run (the newest
 run folder by id for `last`, even when its summary is missing), checks the run
 belongs to this project and its case is not closed, then builds a bounded text
-brief from the run's `run.json`, its `events.jsonl` and the live case. The brief
-holds the original task, the prior stage and status, the last assistant message,
-recent tool calls, the live budget and gate status, and instructions to continue
-the same case. The resumed run is a fresh loop over the same pinned case and
-records `resumed_from` in `run.json`. Its model and provider are chosen in order:
-command-line flags, then the environment (`GOTIQ_MODEL` and `GOTIQ_PROVIDER`),
-then the prior run's recorded model and provider. The case time budget is
-re-checked first, so a spent or invalid budget refuses before any provider call.
+brief from the run's `run.json`, its `events.jsonl` and the live case. A run
+writes `run.json` with status `running` as soon as it starts, so a killed run can
+be resumed. The brief holds the original task, the prior stage and status, the
+last assistant message, recent tool calls, the live budget and gate status, and
+instructions to continue the same case. The resumed run is a fresh loop over the
+same pinned case and records `resumed_from` in `run.json`. Its model and provider
+are chosen in order: command-line flags, then the environment (`GOTIQ_MODEL` and
+`GOTIQ_PROVIDER`), then the prior run's recorded model and provider. The case
+time budget is re-checked first, so a spent or invalid budget refuses before any
+provider call. The prior interval is restored from `run.json`; recorded auth
+header names must be supplied again with `--header-env` before the run resumes.
+Values are never stored.
 
 ## Subagents
 
@@ -309,8 +319,9 @@ providers fail cleanly inside the child thread.
 
 `SandboxManager` starts at most one `DockerSandbox` per run, lazily on first
 use, and closes it at the end. `ensure_ready()` checks Docker and the image
-without starting a container; `gotiq scan` calls it before creating the case or
-resolving the model. The default image is `gotiq-sandbox:latest`, built from
+without starting a container; `gotiq scan` checks target spelling, the provider
+key and model, and that each HTTP target answers before it calls `ensure_ready`
+or creates the case. The default image is `gotiq-sandbox:latest`, built from
 `data/sandbox/Dockerfile` when missing. `GOTIQ_SANDBOX_IMAGE` overrides the
 image name; a missing custom image is not built automatically.
 
@@ -399,11 +410,18 @@ requested scope-wide approvals with the authorising person's name. The CLI then
 runs the own loop with the plan's turn cap and flags. After the loop it writes
 `report.md`, `findings.json`, `findings.sarif` and `coverage.json` as run
 artifacts under `.gotiq/runs/<run-id>/artifacts/` and returns exit code 2 when a
-proven finding reaches `--fail-on`. The deterministic stop rule runs after each
-turn: once the report gate is recorded (including `report.surface`) or the case
-is closed the loop stops before another model call. Untested surface endpoints
-therefore block a normal scan finish; closing the case with a reason still ends
-the run and stays in the record.
+proven finding reaches `--fail-on`. Exit code 3 means the scan is unfinished:
+the target did not answer preflight, the report gate was not recorded, the case
+was not closed with a reason, or no HTTP request got an answer from the target. The deterministic stop rule runs
+after each turn: once the report gate is recorded (including `report.surface`)
+or the case is closed the loop stops before another model call. Untested surface
+endpoints therefore block a normal scan finish; closing the case with a reason
+still ends the run and stays in the record. When a model stops before the case is
+finished, one nudge turn lists the open gate items, leads, untested endpoints
+and request budget used; before stopping on a recorded report, unresolved open
+leads, untested endpoints and unused request budget are listed. A third
+identical tool call returns the earlier answer without running again, and three
+calls on one route that do not change the case add a note to switch route.
 
 ## Local range
 
@@ -480,6 +498,10 @@ patterns, and stops at 60 matches.
   credential headers are stripped) or `custom` (agent-supplied headers only);
   the output prints which identity was sent and the traffic log stores it;
 - redirects are not followed; the `Location` header is reported as text;
+- one total deadline covers each request, the smaller of 20 seconds and the time
+  left in the case budget; event streams (`text/event-stream`) stop after a few
+  seconds, the partial body is kept and logged, and the body is read in bounded
+  chunks;
 - a simple `User-Agent` is added, and request and response are appended to
   `.gotiq/evidence/http.jsonl` with an id `REQ-<n>`. Once the request counter
   goes up, exactly one log entry is written even for URL, decoding, redirect,
@@ -524,7 +546,11 @@ count the extras as dropped and show that count in the tool result, report and
 gate; YAML specs and other-origin server URLs return a clear reason. A direct
 `record_surface` call without a status keeps the legacy tested behaviour.
 `gotiq_surface` shows the ledger and `gotiq_surface_skip` records a written
-reason for an endpoint that cannot be tested safely.
+reason for an endpoint that cannot be tested safely. When the request budget is
+spent, one call with endpoint id `rest` (or `remaining`, `all`, `*`) marks every
+untested endpoint `not_reached`; the gate, report and coverage show the count and
+reason. Sitemap `<loc>` extraction uses literal string search, not a
+backtracking regular expression.
 
 `js_routes` (own loop) and `gotiq_js_routes` (MCP) read a page and up to 25 of
 its scripts. Each download goes through `_http_exchange` with a larger read

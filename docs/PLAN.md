@@ -128,14 +128,16 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   writes nothing.
 - **Offline doctor:** `gotiq doctor` is a read-only, offline health check. It
   reports the interpreter, the case, whether `.gotiq/` is git-ignored, and
-  whether a provider key, Docker and the sandbox image are present. It reports
-  only whether a provider variable is set, never its value. `--json` for CI.
+  whether a provider key, the MCP extra, Docker, the sandbox image and the
+  browser are present. It reports only whether a provider variable is set, never
+  its value. `--json` for CI.
 - **Run metrics:** each run records `duration_seconds`, `findings_proven` and
   `requests_used` in `run.json`, plus `provider` and `resumed_from` where they
   apply. `gotiq runs` shows `dur=<n>s` for recorded durations.
-- **Context compaction:** long own-loop runs trim old tool-result turns to fit
-  the context window, keeping the preamble and the newest turns and noting that
-  earlier turns were compacted. The case file stays the source of truth.
+- **Context compaction:** long own-loop runs shorten old tool results first to
+  fit the context window so turns stay, drop the oldest turn groups only when
+  needed, and add a fresh case brief after each trim. The case file stays the
+  source of truth.
 - **Wall-clock time budget:** the own loop stops when the minute budget elapses,
   not only when turns or requests run out, and records a budget stop in
   `run.json`.
@@ -143,6 +145,8 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   recorded run and continues on the same case.
 - **Request pacing:** `--min-interval-ms N` on `run` and `scan` spaces HTTP
   requests by at least N milliseconds (0 to 10000), shared across subagents.
+  Pacing waits as asked on HTTP 429, halves the rate, recovers slowly and stops
+  after two refused credentialed logins on a login-like path.
 - **Local vulnerable range:** `python -m gotiq.range` serves five known holes
   (IDOR, auth bypass, SSRF, a business-logic flaw and information disclosure) on
   loopback only, with `vulnerable`, `fixed` and `weak` modes, and never makes an
@@ -284,8 +288,10 @@ This version closes the gaps from the production-readiness list (issue #8).
   endpoint tested with a short secret-checked reference stored as
   `test_reference`. Both are agent attestations; `gotiq_http_request` remains
   the verifiable path.
-- **CLI surface skip:** `gotiq surface --skip EP-1 --reason "..."`. The ledger
-  view shows `reference=` for manually tested endpoints.
+- **CLI surface skip:** `gotiq surface --skip EP-1 --reason "..."`. When the
+  request budget is spent, `gotiq surface --skip rest --reason "..."` marks all
+  remaining endpoints `not_reached`. The ledger view shows `reference=` for
+  manually tested endpoints.
 - **Counts:** MCP exposes 28 tools (was 22). Own-loop and subagent counts are
   unchanged. Test suite 549 tests.
 

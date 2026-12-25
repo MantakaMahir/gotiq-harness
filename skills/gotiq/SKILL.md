@@ -57,7 +57,7 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 | Import endpoints from doc text you fetched | `gotiq_surface_import` | - |
 | Sweep untested read-only endpoints in one batch | `gotiq_surface_sweep` | - |
 | Mark an endpoint tested after your own request | `gotiq_surface_test` | - |
-| Skip one untested endpoint with a reason | `gotiq_surface_skip` | `gotiq surface --skip EP-1 --reason "..."` |
+| Skip one untested endpoint, or all remaining when the budget is spent | `gotiq_surface_skip` | `gotiq surface --skip EP-1 --reason "..."` |
 | Summarize coverage for the case | `gotiq_coverage` | `gotiq export --format coverage` |
 | Export md, json, csv, sarif or coverage | - | `gotiq export --out findings.sarif` |
 | List built-in skill packs | - | `gotiq skills list` |
@@ -86,7 +86,12 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
    each, or one `surface_sweep` / `gotiq_surface_sweep` batch) or skipped with a
    written reason (`gotiq_surface` shows the list, `gotiq_surface_skip` skips
    one). Refused, missing, fallback, error and failed answers are `reached, not
-   tested` and still block. `gotiq_close` refuses while an endpoint is untested.
+   tested` and still block. When the request budget is spent, mark every
+   remaining endpoint `not_reached` in one call:
+   `gotiq_surface_skip("rest", "request budget spent")` (CLI:
+   `gotiq surface --skip rest --reason "request budget spent"`); the report and
+   coverage show the count and reason. `gotiq_close` refuses while an endpoint
+   is untested.
 6. **fix**: proposal and owner. Optional for bounty.
 7. **retest**: run the old proof of concept and the security property check. Optional for bounty.
 8. **retro**: one learning and one reusable pattern, then close.
@@ -190,8 +195,28 @@ gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
   mounts the project read-write in the sandbox (read-only by default).
   `--open-egress` lets sandbox commands reach hosts outside recorded scope; it
   needs the `shell-network` approval, and only the authorising person can give it.
-- Exit codes: `0` clean or below `--fail-on`, `1` error, `2` proven finding at or
-  above `--fail-on` (default `info`; pass `--fail-on none` to always exit 0).
+- `--header-env HEADER=ENV_VAR` (repeatable) attaches auth headers without saving
+  their values. `--min-interval-ms N` spaces HTTP requests. Pacing adapts to the
+  server: on HTTP 429 it waits as asked, halves the rate and recovers slowly after
+  successful answers; after two refused credentialed logins on a login-like path
+  it stops further requests for 30 minutes.
+- Preflight checks run before Docker is touched or a model turn is spent: target
+  spelling (an http(s) URL, host or existing local path), the provider key and
+  model, and one short GET to each HTTP target to confirm it answers. Each
+  failure says what to fix; `--no-sandbox` does not skip these checks.
+- Exit codes: `0` clean or below `--fail-on` after a recorded report (or a case
+  closed with a reason), `1` error (bad options, missing model or provider key,
+  Docker unavailable), `2` proven finding at or above `--fail-on`, `3`
+  unfinished scan (target did not answer preflight, report gate not recorded,
+  case not closed with a reason, or no HTTP request got an answer). The default
+  threshold is `info`; `--fail-on none` disables only the finding exit code, not
+  the unfinished one.
+- When the model stops early the loop sends one nudge turn listing what is still
+  open. Before stopping on a recorded report it lists open leads, untested
+  endpoints and unused request budget.
+- Each HTTP request has one total deadline (the smaller of 20 seconds and the time
+  left in the case budget); event streams stop after a few seconds and keep the
+  partial body.
 - Every scan creates a fresh case and writes `.gotiq/runs/<run-id>/artifacts/report.md`,
   `findings.json`, `findings.sarif` and `coverage.json` next to the run transcript.
 
@@ -235,9 +260,10 @@ The own loop uses the same tools and gates plus:
   endpoint in one compact logged batch, accepts `identity` (`operator`, `none`
   or `custom`), and reports status, size, content type, record count and
   sensitive field names (never values). Non-2xx, fallback HTML and failed answers
-  are `reached, not tested` and still block. A sensitive 2xx hit gets a
-  random-path control; the same answer makes it worthless. Replay a returned
-  request id to inspect a suspect body.
+  are `reached, not tested` and still block. When the request budget is spent,
+  `gotiq_surface_skip("rest", reason)` marks every remaining endpoint
+  `not_reached`. A sensitive 2xx hit gets a random-path control; the same answer
+  makes it worthless. Replay a returned request id to inspect a suspect body.
 - `terminal` and `python_exec` in the Docker sandbox at `/workspace`, limited to
   the hosts and ports in recorded scope
 - `browser` for headless Playwright checks. Requests, redirects and sockets
@@ -260,7 +286,19 @@ The loop cannot edit scope or approvals. Each run pins its case, starts with the
 scope, rules, budget and open leads, and leaves a transcript in
 `.gotiq/runs/<run-id>/` (`events.jsonl`, `run.json`, child logs under `agents/`,
 screenshots under `browser/` and large results in `tool-output/`). List runs with
-`gotiq runs`.
+`gotiq runs`. `run.json` is written with status `running` at the start, so a
+killed run can be resumed. `gotiq run` applies the case time budget and refuses a
+spent or invalid budget before calling the provider.
+
+Resume an interrupted run with `gotiq run --resume last` (or a run id). The
+saved interval and auth header names are restored from `run.json` (values are
+never stored): resuming refuses until the same `--header-env HEADER=ENV_VAR`
+logins are supplied again. Context trimming shortens old tool results first so
+turns stay, drops oldest turns only when needed, and adds a fresh case brief
+after each trim. A third identical tool call returns the earlier answer with a
+note instead of running again; after three calls on one route with no change to
+the case, the result tells the agent to switch route or lead. When the model
+stops early it gets one nudge turn listing open work.
 
 Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`.
 Set `GOTIQ_MODEL` and optionally `GOTIQ_PROVIDER`, or pass `--model` and
@@ -276,9 +314,14 @@ builds on first use). The browser tool needs the `[browser]` extra and
 ## Install in a host
 
 ```
+uv sync --extra mcp                    # from a checkout; or uv tool install "gotiq[all] @ git+https://github.com/MantakaMahir/gotiq-harness.git"
 gotiq install claude opencode codex cursor gemini copilot windsurf agents
 gotiq install all
 ```
+
+The generated MCP server config needs the optional `mcp` package; `setup`,
+`install` and `doctor` warn when it is missing. `uv run --extra mcp gotiq setup`
+runs the setup with the same Python that has it.
 
 - Claude Code: `.mcp.json` and `.claude/skills/gotiq/SKILL.md`
 - OpenCode: `opencode.json` and `.opencode/skills/gotiq/SKILL.md`

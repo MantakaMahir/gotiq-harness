@@ -233,8 +233,11 @@ specs whose servers point to another origin are refused with a clear reason.
   `gotiq surface --skip EP-1 --reason "..."` skips an untested endpoint from
   the terminal. MCP: `gotiq_surface`. Own loop: `gotiq_surface`.
 - `gotiq_surface_skip(endpoint_id, reason)` records an honest reason for an
-  endpoint that cannot be tested safely. The own loop, CLI, and MCP all expose
-  it; `gotiq_surface_skip` is not in the read-only subagent belt.
+  endpoint that cannot be tested safely. When the request budget is spent, one
+  call with endpoint id `rest` (also `remaining`, `all` or `*`) marks every
+  untested endpoint `not_reached`; the gate, report and coverage show the count
+  and reason. The own loop, CLI, and MCP all expose it; `gotiq_surface_skip` is
+  not in the read-only subagent belt.
 - `js_routes` (own loop) and MCP `gotiq_js_routes` read a page's scripts and add
   the GET paths the code clearly sends to the site. Other paths, page routes and
   API hosts are listed as hints and are not tracked.
@@ -350,14 +353,16 @@ The own loop calls the same operations as tools. These differences matter:
   `write-tests` grants), does not follow redirects, and logs traffic to
   `.gotiq/evidence/http.jsonl` including failures. Each entry gets an id like
   `REQ-1`; `http_history` lists traffic and `http_replay` repeats a request with
-  changes under the same checks. The run pins its case id and puts scope, rules,
-  budget, open leads, the skill index and the sandbox mode in the first message.
+  changes under the same checks. One total deadline covers each request (the
+  smaller of 20 seconds and the time left), event streams stop early and keep
+  the partial body. The run pins its case id and puts scope, rules, budget, open
+  leads, the skill index and the sandbox mode in the first message.
 - `http_diff` compares two recorded requests. `oob_start`, `oob_new_url`,
   `oob_poll` and `oob_stop` run a local
   callback listener (loopback by default) for blind probes. `gotiq_surface`
   shows the API surface ledger, `surface_sweep` probes the untested read-only
   endpoints in one compact logged batch, and `gotiq_surface_skip` skips one
-  endpoint with a reason.
+  endpoint or marks all remaining `not_reached` when the budget is spent.
 - `terminal` and `python_exec` use the Docker sandbox. The project mounts at
   `/workspace` read-only unless `--workspace-write` is passed. Shell and Python
   traffic needs the `shell-network` approval, counts against the request budget,
@@ -396,15 +401,28 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 - `--allow-active` records `active-tests`. `--allow-write` records `write-tests`
   and `http-write`.
 - `--instruction` adds operator guidance. `--rules` adds rules of engagement.
+- `--header-env HEADER=ENV_VAR` attaches auth headers without saving values;
+  `--min-interval-ms N` spaces requests. Pacing waits on 429 `Retry-After`,
+  halves the rate, recovers slowly and stops for 30 minutes after two refused
+  credentialed logins on a login-like path.
 - `--no-sandbox`, `--workspace-write`, `--open-egress`, `--allow-shell-network`,
   `--proxy` and `--no-agents` control the run.
+- Before Docker is touched or a model turn is spent, the scan checks target
+  spelling, the provider key and model, and that each HTTP target answers. Each
+  failure says what to fix, and `--no-sandbox` does not skip these checks.
 - After the scope stage, `gotiq set` or `gotiq add` on `scope.allow`,
   `scope.budget` or `scope.authorization`, or replacing `scope.deny` to remove a
   rule, needs an interactive terminal and a typed `CONFIRM`.
-- Exit codes: 0 clean or below `--fail-on`, 1 error, 2 proven finding at or
-  above `--fail-on` (default `info`; `--fail-on none` disables).
-- Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`: `report.md`,
-  `findings.json`, `findings.sarif`, `coverage.json`.
+- Exit codes: `0` clean or below `--fail-on` after a recorded report (or a case
+  closed with a reason) with at least one answered request, `1` error (bad
+  options, missing model or key, Docker unavailable), `2` proven finding at or
+  above `--fail-on`, `3` unfinished scan (target did not answer preflight,
+  report gate not recorded, not closed with a reason, or no HTTP request got an
+  answer). `--fail-on none` disables only the finding code.
+- A model that stops early gets one nudge turn listing what is still open;
+  before stopping on a report the loop lists open leads, untested endpoints and
+  unused budget. Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`:
+  `report.md`, `findings.json`, `findings.sarif`, `coverage.json`.
 
 Example tasks:
 

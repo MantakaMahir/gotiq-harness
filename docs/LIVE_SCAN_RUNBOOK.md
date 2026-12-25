@@ -50,6 +50,11 @@ uv run gotiq run --help
 A `doctor` warning about Docker or the browser does not block a `--no-sandbox`
 scan. Fix only the failures it reports.
 
+Before Docker is touched or a model turn is spent, `gotiq scan` checks target
+spelling, the provider key and model, and sends one short GET to each HTTP target
+to confirm it answers. Each failure says what to change. `--no-sandbox` does not
+skip these checks.
+
 For an authenticated scan, pass target auth headers from environment variables
 with `--header-env HEADER=ENV_VAR` (repeatable). Resolve the value into the
 environment just before the scan, for example:
@@ -64,6 +69,8 @@ The header is attached only to in-scope requests; a denied or out-of-scope
 request never receives it. The value never lands in the case file, scope, rules,
 plan, events, traffic log, or stdout/stderr, and the agent is told only the
 header name, never its value. Do not put the token on the command line itself.
+`gotiq run` accepts the same flag and saves only the header names in `run.json`;
+resuming requires supplying the same `--header-env` logins again.
 
 ## 3. Authorization and scope
 
@@ -106,6 +113,13 @@ with a read-only pass even when active testing is authorized.
   sweeps and probes, `chain` for model-led prompt chaining with the
   `exploit-chaining` pack, or `hybrid` (default) for both. Scope, approvals,
   logging and proof rules are identical in every approach.
+
+Pacing reacts to the server: on HTTP 429 it waits as long as `Retry-After` asks,
+halves the rate and recovers slowly after successful answers. After two refused
+credentialed logins on a login-like path it stops further requests for 30 minutes
+to protect the account. Each HTTP request has one total deadline, the smaller of
+20 seconds and the time left in the case budget; event streams stop after a few
+seconds and keep the partial body.
 
 Pacing and the request budget apply to the HTTP tool. Browser page loads and
 sandbox commands are not counted in the request budget. Keep the rules
@@ -178,8 +192,11 @@ uv run gotiq surface --path $eng
   gate, and dropped endpoints are counted. The scan sweeps them with `surface_sweep` (or
   `gotiq_surface_sweep` over MCP); replay a request id for any endpoint whose
   line shows sensitive field names, and confirm each finding has its own
-  hypothesis and proof. Read every skip reason and confirm it is honest; a
-  tested endpoint is not automatically a safe one.
+  hypothesis and proof. When the request budget is spent, mark every remaining
+  endpoint `not_reached` in one call: `gotiq surface --skip rest --reason
+  "request budget spent"` (or `gotiq_surface_skip("rest", ...)`); the report and
+  coverage show the count and reason. Read every skip reason and confirm it is
+  honest; a tested endpoint is not automatically a safe one.
 - **Coverage honesty.** Keep the "not checked" list from the report. Do not
   upgrade it to a clean bill of health.
 
@@ -191,7 +208,9 @@ Continue an interrupted run on the same case:
 uv run gotiq run --path $eng --resume <run-id> --no-sandbox --max-turns 40 --provider $provider --model $model
 ```
 
-`--resume` also accepts `last`. Then write the final report:
+`--resume` also accepts `last`. The prior interval is restored from `run.json`;
+if the original run used `--header-env`, pass the same logins again or resume
+refuses before the model starts. Then write the final report:
 
 ```
 uv run gotiq export --path $eng --out ./report-final.md
@@ -199,4 +218,11 @@ uv run gotiq export --path $eng --out ./report-final.md
 
 ## 10. Exit codes
 
-Exit code 2 means a proven finding reached `--fail-on`. It is not a crash.
+- `0`: clean or below `--fail-on`, after the report gate was recorded or the
+  case was closed with a reason, and at least one HTTP request got an answer.
+- `1`: error (bad options, missing model or provider key, Docker unavailable).
+- `2`: a proven finding reached `--fail-on`. It is not a crash.
+- `3`: unfinished scan: the target did not answer preflight, the report gate
+  was not recorded, the case was not closed with a reason, or no HTTP request
+  got an answer from the target. `--fail-on none` disables only the finding
+  code, not this one.
