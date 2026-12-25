@@ -36,7 +36,7 @@ from gotiq.egress import (
 from gotiq.errors import HarnessError
 
 DEFAULT_IMAGE = "gotiq-sandbox:latest"
-IMAGE_VERSION = "4"  # must match the label in data/sandbox/Dockerfile
+IMAGE_VERSION = "5"  # must match the label in data/sandbox/Dockerfile
 OUTDATED_NOTE = (
     "The image was built by an older Gotiq and lacks current sandbox tools and offline data. "
     "Run `gotiq sandbox build` to rebuild it, because sandbox commands cannot download them."
@@ -156,6 +156,7 @@ class DockerSandbox:
         self.container_id = ""
         self.container_name = ""
         self._egress: SandboxEgress | None = None
+        self._plan: RoutePlan | None = None
 
     # ---- lifecycle -----------------------------------------------------
 
@@ -228,6 +229,7 @@ class DockerSandbox:
             except BaseException:
                 self.close()
                 raise
+        self._plan = plan
 
     def _route_plan(self) -> RoutePlan:
         """Hosts and ports the relay offers inside the container.
@@ -235,6 +237,9 @@ class DockerSandbox:
         With open egress only localhost targets need it: they live on this
         computer, so the container cannot reach them by itself.
         """
+        refresh = getattr(self.policy, "refresh", None)
+        if callable(refresh):
+            refresh()
         endpoints = self.policy.endpoints() if self.policy is not None else []
         if self.open_egress:
             endpoints = [(host, port) for host, port in endpoints if host in LOOPBACK_NAMES]
@@ -276,6 +281,7 @@ class DockerSandbox:
                 _call(["docker", "rm", "-f", container], timeout=20)
         self.container_id = ""
         self.container_name = ""
+        self._plan = None
 
     # ---- commands ------------------------------------------------------
 
@@ -286,6 +292,12 @@ class DockerSandbox:
         input_text: str | None = None,
         timeout: float = 120,
     ) -> CommandResult:
+        if self.container_id and self._plan != self._route_plan():
+            # A network approval or scope change alters which relay routes the
+            # container needs. Recreate it so a granted shell-network approval
+            # applies even after earlier offline commands, and a revoked one
+            # drops the relay immediately.
+            self.close()
         self.start()
         full = ["docker", "exec", "-i", self.container_id, *argv]
         guard = max(5.0, float(timeout) + 10.0)

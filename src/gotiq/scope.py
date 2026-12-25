@@ -510,6 +510,10 @@ class ShellNetworkPolicy:
         self._case: dict[str, Any] = {}
         self._loaded_at = float("-inf")
 
+    def refresh(self) -> None:
+        """Reload the case on the next check, so a new approval applies at once."""
+        self._loaded_at = float("-inf")
+
     def _current(self) -> dict[str, Any]:
         if time.monotonic() - self._loaded_at >= self.REFRESH_SECONDS:
             self._case = self._harness.case()

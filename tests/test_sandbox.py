@@ -416,3 +416,55 @@ def test_manager_passes_scope_to_the_sandbox_and_reports_it(tmp_path, monkeypatc
     assert described["connections"][0]["allowed"] == 2
     manager.close()
     assert sb.SandboxManager(tmp_path, open_egress=True).describe()["egress"] == "open"
+
+
+def test_sandbox_restarts_container_when_shell_network_approval_changes(tmp_path, monkeypatch):
+    docker = FakeDocker(tmp_path)
+    docker.install(monkeypatch)
+
+    class FakeEgress:
+        instances: ClassVar[list[FakeEgress]] = []
+
+        def __init__(self, command, policy, log):
+            self.command = command
+            self.policy = policy
+            self.log = log
+            self.running = False
+            self.unreachable: list[str] = []
+            FakeEgress.instances.append(self)
+
+        def start(self):
+            self.running = True
+
+        def close(self):
+            self.running = False
+
+    class Policy:
+        approved_flag = False
+
+        def endpoints(self):
+            return [("127.0.0.1", 8765)] if self.approved_flag else []
+
+    monkeypatch.setattr(sb, "SandboxEgress", FakeEgress)
+    policy = Policy()
+    sandbox = sb.DockerSandbox(tmp_path, policy=policy)
+    sandbox.run_shell("curl http://127.0.0.1:8765/")
+    runs = [c for c in docker.calls if c[:2] == ["docker", "run"]]
+    assert len(runs) == 1
+    assert not FakeEgress.instances
+
+    policy.approved_flag = True
+    sandbox.run_shell("curl http://127.0.0.1:8765/")
+    runs = [c for c in docker.calls if c[:2] == ["docker", "run"]]
+    assert len(runs) == 2
+    assert any(c[:3] == ["docker", "rm", "-f"] for c in docker.calls)
+    assert len(FakeEgress.instances) == 1
+    assert FakeEgress.instances[0].running is True
+
+    policy.approved_flag = False
+    sandbox.run_shell("curl http://127.0.0.1:8765/")
+    runs = [c for c in docker.calls if c[:2] == ["docker", "run"]]
+    assert len(runs) == 3
+    assert FakeEgress.instances[0].running is False
+    assert len(FakeEgress.instances) == 1
+    sandbox.close()
