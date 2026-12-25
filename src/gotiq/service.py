@@ -6,6 +6,7 @@ import contextlib
 import functools
 import hashlib
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Callable
@@ -158,6 +159,90 @@ ADDABLE_LISTS = {
     "report.steps",
     "report.coverage",
 }
+PLAIN_TEXT_LIST_FIELDS = {
+    "report.steps",
+    "report.evidence_ids",
+    "report.coverage",
+    "retest.evidence_ids",
+}
+BUDGET_FIELDS = ("max_requests", "max_minutes", "max_usd")
+EVIDENCE_ENTRY_FIELDS = {
+    "kind",
+    "summary",
+    "reference",
+    "request_id",
+    "role",
+    "hypothesis_id",
+    "redacted",
+}
+_LIST_BULLET = re.compile(r"^(?:[-*\u2022]+|\(?\d+[.)])\s+")
+
+
+def parse_text_list(value: Any) -> list[str]:
+    """Turn a list, a JSON list string or plain text lines into a list of strings.
+
+    Plain text is split on lines. Leading bullets such as "-", "*" and numbered
+    prefixes such as "1." or "1)" are removed.
+    """
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if not isinstance(value, str):
+        text = str(value).strip()
+        return [text] if text else []
+    raw = value.strip()
+    if not raw:
+        return []
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            return [str(item).strip() for item in parsed if str(item).strip()]
+    items: list[str] = []
+    for line in value.splitlines():
+        cleaned = _LIST_BULLET.sub("", line.strip()).strip()
+        if cleaned:
+            items.append(cleaned)
+    return items
+
+
+def parse_evidence_ids(value: Any) -> list[str]:
+    """Parse evidence ids from a list, JSON list, lines, comma or space separated text."""
+    ids: list[str] = []
+    for chunk in parse_text_list(value):
+        for part in chunk.replace(" ", ",").split(","):
+            part = part.strip()
+            if part and part not in ids:
+                ids.append(part)
+    return ids
+
+
+def _json_string_scalar(raw: Any) -> bool:
+    """True when raw text is a quoted JSON string scalar such as '\"text\"'."""
+    if not isinstance(raw, str):
+        return False
+    text = raw.strip()
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return False
+    try:
+        return isinstance(json.loads(text), str)
+    except json.JSONDecodeError:
+        return False
+
+
+def _normalize_report_lists(value: dict[str, Any]) -> dict[str, Any]:
+    out = dict(value)
+    for key, raw in value.items():
+        if key == "evidence_ids" and isinstance(raw, str):
+            out[key] = parse_evidence_ids(raw)
+        elif key in ("steps", "coverage") and isinstance(raw, str):
+            out[key] = parse_text_list(raw)
+        elif key == "private" and not isinstance(raw, bool):
+            raise HarnessError("report.private must be true or false.")
+    return out
 
 
 def _plain(value: Any) -> str:
@@ -352,10 +437,10 @@ class Harness:
         usage["started_at"] = now_iso()
         self.store.save_case(case)
 
-    @_locked
-    def set_field(self, field: str, value: Any) -> str:
-        case = self._editable_case()
-        parsed = parse_value(value) if isinstance(value, str) else value
+    def _apply_set(self, case: dict[str, Any], field: str, value: Any) -> str:
+        """Validate and apply one case field edit in memory. Returns the canonical path."""
+        raw_is_text = isinstance(value, str)
+        parsed = parse_value(value) if raw_is_text else value
         parts = path_parts(field)
         if not parts:
             raise HarnessError("empty field path")
@@ -377,20 +462,61 @@ class Harness:
             canonical = f"evidence.{parts[1]}.redacted"
             self.store.set_path(case, canonical, parsed)
             self.store.append_audit(case, "set", canonical)
-            return self._edit_result(case, f"Set {canonical}.")
+            return canonical
         if root not in EDITABLE_ROOTS:
-            raise HarnessError(f"unknown case field {root!r}")
+            valid = ", ".join(sorted(EDITABLE_ROOTS))
+            raise HarnessError(
+                f"unknown case field {root!r}. Valid editable fields: {valid}; "
+                "evidence.<id>.redacted; hypotheses use `gotiq hypothesis add`, `gotiq prove` and "
+                "`gotiq resolve`."
+            )
         canonical = ".".join(parts)
         if len(parts) == 1 and root in OBJECT_ROOTS and not isinstance(parsed, dict):
             raise HarnessError(f"{root} must be a JSON object.")
         if canonical == "scope.budget" and not isinstance(parsed, dict):
-            raise HarnessError("scope.budget must be a JSON object.")
-        if canonical in LIST_FIELDS and not isinstance(parsed, list):
-            raise HarnessError(f"{canonical} must be a list.")
+            raise HarnessError(
+                "scope.budget must be a JSON object. Pass a JSON object, or set one field with "
+                "`gotiq set scope.budget.max_requests 40`."
+            )
+        if canonical.startswith("scope.budget."):
+            if len(parts) != 3 or parts[2] not in BUDGET_FIELDS:
+                raise HarnessError(
+                    "scope.budget fields are: "
+                    + ", ".join(f"scope.budget.{key}" for key in BUDGET_FIELDS)
+                )
+            if isinstance(parsed, bool):
+                raise HarnessError(f"{canonical} must be a positive number, not true or false.")
+            if not isinstance(parsed, (int, float)) or not math.isfinite(parsed) or parsed <= 0:
+                raise HarnessError(f"{canonical} must be a positive number.")
+        if canonical in LIST_FIELDS:
+            if (
+                canonical in PLAIN_TEXT_LIST_FIELDS
+                and raw_is_text
+                and isinstance(value, str)
+                and not _json_string_scalar(value)
+            ):
+                parsed = (
+                    parse_evidence_ids(value)
+                    if canonical.endswith("evidence_ids")
+                    else parse_text_list(value)
+                )
+            if not isinstance(parsed, list):
+                if canonical in ADDABLE_LISTS:
+                    hint = (
+                        f' Pass a JSON list such as ["item"], or add one item with '
+                        f"`gotiq add {canonical} <value>`."
+                    )
+                else:
+                    hint = (
+                        ' Pass a JSON list such as ["item"], or plain text with one item per line.'
+                    )
+                raise HarnessError(f"{canonical} must be a list.{hint}")
         if canonical in BOOL_FIELDS and not isinstance(parsed, bool):
             raise HarnessError(f"{canonical} must be true or false.")
         if canonical == "title" and not isinstance(parsed, (str, int, float)):
             raise HarnessError("title must be text.")
+        if canonical == "report" and isinstance(parsed, dict):
+            parsed = _normalize_report_lists(parsed)
         if canonical == "scope.deny":
             from gotiq.scope import parse_deny_rules
 
@@ -401,6 +527,12 @@ class Harness:
             parse_deny_rules(parsed.get("deny"))
         self.store.set_path(case, canonical, parsed)
         self.store.append_audit(case, "set", canonical)
+        return canonical
+
+    @_locked
+    def set_field(self, field: str, value: Any) -> str:
+        case = self._editable_case()
+        canonical = self._apply_set(case, field, value)
         return self._edit_result(case, f"Set {canonical}.")
 
     @_locked
@@ -445,9 +577,9 @@ class Harness:
                 return hyp
         raise HarnessError(f"no hypothesis {hypothesis_id!r}")
 
-    @_locked
-    def add_hypothesis(
+    def _add_hypothesis_to(
         self,
+        case: dict[str, Any],
         *,
         title: str,
         bug_class: str,
@@ -457,8 +589,7 @@ class Harness:
         test_plan: str,
         risk: str = "read_only",
         severity: str = "",
-    ) -> str:
-        case = self._editable_case()
+    ) -> dict[str, Any]:
         risk_text = self._require_text(risk, "risk")
         if risk_text not in RISKS:
             raise HarnessError(f"risk must be one of: {', '.join(RISKS)}")
@@ -478,11 +609,38 @@ class Harness:
             item["severity"] = severity_text
         added = self.store.add_item(case, "hypotheses", item)
         self.store.append_audit(case, "add", f"hypothesis {added['id']}")
-        return self._edit_result(case, f"Added hypothesis {added['id']}.")
+        return added
 
     @_locked
-    def add_evidence(
+    def add_hypothesis(
         self,
+        *,
+        title: str,
+        bug_class: str,
+        target: str,
+        why: str,
+        impact: str,
+        test_plan: str,
+        risk: str = "read_only",
+        severity: str = "",
+    ) -> str:
+        case = self._editable_case()
+        added = self._add_hypothesis_to(
+            case,
+            title=title,
+            bug_class=bug_class,
+            target=target,
+            why=why,
+            impact=impact,
+            test_plan=test_plan,
+            risk=risk,
+            severity=severity,
+        )
+        return self._edit_result(case, f"Added hypothesis {added['id']}.")
+
+    def _add_evidence_to(
+        self,
+        case: dict[str, Any],
         *,
         kind: str,
         summary: str,
@@ -491,10 +649,9 @@ class Harness:
         redacted: bool = False,
         request_id: str = "",
         role: str = "",
-    ) -> str:
+    ) -> dict[str, Any]:
         if not isinstance(redacted, bool):
             raise HarnessError("redacted must be true or false.")
-        case = self._editable_case()
         linked_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
         if linked_id:
             # Fail before writing anything when the link points nowhere.
@@ -551,11 +708,36 @@ class Harness:
             if isinstance(ids, list) and added["id"] not in ids:
                 ids.append(added["id"])
         self.store.append_audit(case, "add", f"evidence {added['id']}")
-        return self._edit_result(case, f"Added evidence {added['id']}.")
+        return added
 
     @_locked
-    def prove_hypothesis(
+    def add_evidence(
         self,
+        *,
+        kind: str,
+        summary: str,
+        reference: str = "",
+        hypothesis_id: str = "",
+        redacted: bool = False,
+        request_id: str = "",
+        role: str = "",
+    ) -> str:
+        case = self._editable_case()
+        added = self._add_evidence_to(
+            case,
+            kind=kind,
+            summary=summary,
+            reference=reference,
+            hypothesis_id=hypothesis_id,
+            redacted=redacted,
+            request_id=request_id,
+            role=role,
+        )
+        return self._edit_result(case, f"Added evidence {added['id']}.")
+
+    def _prove_hypothesis_in(
+        self,
+        case: dict[str, Any],
         hypothesis_id: str,
         proof: str,
         evidence_ids: list[str] | str | None = None,
@@ -565,21 +747,13 @@ class Harness:
         verification: str = "",
         severity: str = "",
         severity_reason: str = "",
-    ) -> str:
-        case = self._editable_case()
+    ) -> dict[str, Any]:
         hyp = self._find_hypothesis(case, hypothesis_id)
         proof_text = self._require_text(proof, "proof")
         severity_text = severity.strip().lower() if isinstance(severity, str) else ""
         if severity_text and severity_text not in SEVERITIES:
             raise HarnessError(f"severity must be one of: {', '.join(SEVERITIES)}")
-        if isinstance(evidence_ids, str):
-            ids = [
-                part.strip() for part in evidence_ids.replace(" ", ",").split(",") if part.strip()
-            ]
-        elif isinstance(evidence_ids, list):
-            ids = [str(part).strip() for part in evidence_ids if str(part).strip()]
-        else:
-            ids = []
+        ids = parse_evidence_ids(evidence_ids)
         if not ids:
             raise HarnessError("proof needs at least one evidence id, for example --evidence E-1")
         by_id = {
@@ -602,12 +776,7 @@ class Harness:
         hyp["proof"] = proof_text
         hyp["evidence_ids"] = list(dict.fromkeys(ids))
         # Optional triage fields, so an additional finding reads like the primary one.
-        if isinstance(steps, str):
-            step_list = [line.strip() for line in steps.splitlines() if line.strip()]
-        elif isinstance(steps, list):
-            step_list = [str(s).strip() for s in steps if str(s).strip()]
-        else:
-            step_list = []
+        step_list = parse_text_list(steps)
         if step_list:
             hyp["steps"] = step_list
         fix_text = fix.strip() if isinstance(fix, str) else ""
@@ -623,6 +792,33 @@ class Harness:
         if reason_text:
             hyp["severity_reason"] = reason_text
         self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
+        return hyp
+
+    @_locked
+    def prove_hypothesis(
+        self,
+        hypothesis_id: str,
+        proof: str,
+        evidence_ids: list[str] | str | None = None,
+        *,
+        steps: list[str] | str | None = None,
+        fix: str = "",
+        verification: str = "",
+        severity: str = "",
+        severity_reason: str = "",
+    ) -> str:
+        case = self._editable_case()
+        hyp = self._prove_hypothesis_in(
+            case,
+            hypothesis_id,
+            proof,
+            evidence_ids,
+            steps=steps,
+            fix=fix,
+            verification=verification,
+            severity=severity,
+            severity_reason=severity_reason,
+        )
         self.store.save_case(case)
         gate = self.gate(case)
         proof_gate = evaluate_stage({**case, "stage": "prove"})
@@ -634,6 +830,167 @@ class Harness:
             )
             return f"{message}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
         return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
+
+    @_locked
+    def record_finding(
+        self,
+        *,
+        hypothesis_id: str = "",
+        title: str = "",
+        bug_class: str = "",
+        target: str = "",
+        why: str = "",
+        impact: str = "",
+        test_plan: str = "",
+        risk: str = "read_only",
+        severity: str = "",
+        evidence: list[dict[str, Any]] | str | None = None,
+        proof: str = "",
+        evidence_ids: list[str] | str | None = None,
+        steps: list[str] | str | None = None,
+        fix: str = "",
+        verification: str = "",
+        severity_reason: str = "",
+        report: dict[str, Any] | None = None,
+    ) -> str:
+        """Record a lead, evidence, proof and report fields in one transactional edit."""
+        case = self._editable_case()
+        report_fields: dict[str, Any] = {}
+        if report is not None:
+            if not isinstance(report, dict):
+                raise HarnessError("report must be an object.")
+            for key, raw in report.items():
+                if not isinstance(key, str) or not key.strip() or "." in key:
+                    raise HarnessError("report field names must be simple names without dots.")
+                if key in RESERVED_FIELDS:
+                    raise HarnessError(
+                        f"{key!r} is managed by the harness. Use `gotiq advance`, `gotiq close` "
+                        "or `gotiq mode`."
+                    )
+                report_fields[key] = raw
+
+        entries: list[dict[str, Any]] = []
+        if evidence is not None:
+            raw_evidence: Any = evidence
+            if isinstance(raw_evidence, str):
+                try:
+                    raw_evidence = json.loads(raw_evidence)
+                except json.JSONDecodeError:
+                    raise HarnessError("evidence must be a list of objects.") from None
+            if not isinstance(raw_evidence, list):
+                raise HarnessError("evidence must be a list of objects.")
+            for entry in raw_evidence:
+                if not isinstance(entry, dict):
+                    raise HarnessError("each evidence entry must be an object.")
+                unknown = sorted(set(entry) - EVIDENCE_ENTRY_FIELDS)
+                if unknown:
+                    raise HarnessError(
+                        f"unknown evidence field {unknown[0]!r}. Allowed fields: "
+                        + ", ".join(sorted(EVIDENCE_ENTRY_FIELDS))
+                    )
+                entries.append(entry)
+
+        hid = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
+        lead_values = (title, bug_class, target, why, impact, test_plan)
+        lead_given = any(str(value).strip() for value in lead_values if value is not None)
+        if hid and lead_given:
+            raise HarnessError("pass either hypothesis_id or the lead fields, not both.")
+        proof_text = proof.strip() if isinstance(proof, str) else ""
+        steps_list = parse_text_list(steps)
+        fix_text = fix.strip() if isinstance(fix, str) else ""
+        verification_text = verification.strip() if isinstance(verification, str) else ""
+        reason_text = severity_reason.strip() if isinstance(severity_reason, str) else ""
+        severity_text = severity.strip().lower() if isinstance(severity, str) else ""
+        explicit_ids = parse_evidence_ids(evidence_ids)
+        will_create = not hid and lead_given
+        if not proof_text and (
+            explicit_ids
+            or steps_list
+            or fix_text
+            or verification_text
+            or reason_text
+            or (severity_text and not will_create)
+        ):
+            raise HarnessError(
+                "proof text is required to set evidence_ids, steps, fix, verification, "
+                "severity or severity_reason."
+            )
+        if not (lead_given or entries or proof_text or report_fields):
+            raise HarnessError(
+                "nothing to record: pass hypothesis_id or the lead fields, evidence, proof or report."
+            )
+        if proof_text and not hid and not lead_given:
+            raise HarnessError(
+                "record_finding needs hypothesis_id or the lead fields (title, bug_class, target, "
+                "why, impact, test_plan) to record a proof."
+            )
+
+        messages: list[str] = []
+        target_hid = hid
+        if target_hid:
+            self._find_hypothesis(case, target_hid)
+        elif lead_given:
+            added = self._add_hypothesis_to(
+                case,
+                title=title,
+                bug_class=bug_class,
+                target=target,
+                why=why,
+                impact=impact,
+                test_plan=test_plan,
+                risk=risk,
+                severity=severity,
+            )
+            target_hid = str(added["id"])
+            messages.append(f"Added hypothesis {target_hid}.")
+
+        added_ids: list[str] = []
+        for entry in entries:
+            linked = entry.get("hypothesis_id")
+            linked_text = linked.strip() if isinstance(linked, str) else ""
+            item = self._add_evidence_to(
+                case,
+                kind=entry.get("kind", ""),
+                summary=entry.get("summary", ""),
+                reference=entry.get("reference", ""),
+                hypothesis_id=linked_text or target_hid,
+                redacted=entry.get("redacted", False),
+                request_id=entry.get("request_id", ""),
+                role=entry.get("role", ""),
+            )
+            added_ids.append(str(item["id"]))
+        if added_ids:
+            messages.append("Added evidence " + ", ".join(added_ids) + ".")
+
+        proof_index = -1
+        if proof_text:
+            ids = explicit_ids or added_ids
+            hyp = self._prove_hypothesis_in(
+                case,
+                target_hid,
+                proof_text,
+                ids,
+                steps=steps,
+                fix=fix,
+                verification=verification,
+                severity=severity,
+                severity_reason=severity_reason,
+            )
+            proof_index = len(messages)
+            messages.append(f"Marked {hyp['id']} as proven.")
+
+        if report_fields:
+            for key, raw in report_fields.items():
+                self._apply_set(case, f"report.{key}", raw)
+            messages.append("Set report fields: " + ", ".join(report_fields) + ".")
+
+        gate_preview = self.gate(case)
+        if proof_index >= 0 and _proof_refused_for(gate_preview, target_hid):
+            messages[proof_index] = (
+                f"Marked {target_hid} as proven, but the proof is not accepted yet. "
+                "Fix the blocker shown below, then run prove again."
+            )
+        return self._edit_result(case, "\n".join(messages))
 
     @_locked
     def resolve_hypothesis(self, hypothesis_id: str, status: str, note: str = "") -> str:
