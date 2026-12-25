@@ -50,6 +50,11 @@ own alpha track.
   not followed, and `install` and `setup` write a fresh MCP entry under `-I`
   isolation, warn when `.gotiq/` is not ignored, and leave a differing skill
   file untouched with a warning unless `--force` is passed.
+- Evidence snapshots mask values of sensitive field names in JSON, form and
+  header data before clipping, keeping the field name, length and first two
+  characters. Snapshots are labelled `masked by Gotiq`, separately from the
+  agent's redaction mark. Reports, exports and saved case files mask snapshots,
+  including raw snapshots written by older versions.
 
 ### Added
 
@@ -92,6 +97,14 @@ own alpha track.
 
 ### Fixed
 
+- When the proof gate refuses a high or critical finding, `prove` says that the
+  proof is not accepted yet and shows the blocker. The equal-answer refusal now
+  explains the right roles for an access bug: give the owner's request role
+  `normal` and use a request without login as the `control`.
+- Reports print each proven finding once; the main finding's steps, evidence,
+  impact, fix and verification are no longer repeated above the findings.
+- Surface sweeps skip leading adverbs and subject phrases such as `This endpoint`
+  before judging a summary's verb, so ordinary read endpoints stay in coverage.
 - Docs no longer say that nothing was adapted from other projects. The files and
   the skill pack that were are listed in `THIRD_PARTY_NOTICES.md`.
 - Saving a case on Windows no longer fails when another process has the file open.
