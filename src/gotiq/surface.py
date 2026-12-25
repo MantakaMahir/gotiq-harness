@@ -524,6 +524,19 @@ def _action_words(words: list[str], *, description: bool = False) -> str:
     return ""
 
 
+def _leading_action(words: list[str]) -> str:
+    """Judge a summary by its leading verb only, not by words later in the sentence."""
+    if not words:
+        return ""
+    action_words = _STATE_HINT_WORDS | _ACTION_FORMS
+    first = words[0]
+    if first in action_words:
+        return first
+    if first in ("log", "logs", "sign", "signs") and words[1:2] == ["out"]:
+        return "logout"
+    return ""
+
+
 def auto_skip_reason(path: str, endpoint: dict[str, Any] | None = None) -> str:
     """Why automation must not probe this path, or "" when it looks safe."""
     for segment in path.split("/"):
@@ -537,14 +550,20 @@ def auto_skip_reason(path: str, endpoint: dict[str, Any] | None = None) -> str:
         if hit:
             return f"state-changing path segment '{segment}'; not probed automatically"
     if isinstance(endpoint, dict):
-        for key in ("operation_id", "summary"):
-            text = endpoint.get(key)
-            if not isinstance(text, str) or not text.strip():
-                continue
-            hit = _action_words(_split_words(text), description=True)
+        operation_id = endpoint.get("operation_id")
+        if isinstance(operation_id, str) and operation_id.strip():
+            hit = _action_words(_split_words(operation_id), description=True)
             if hit:
                 return (
-                    f"state-changing API description ({key} contains '{hit}'); "
+                    f"state-changing API description (operation_id contains '{hit}'); "
+                    "not probed automatically"
+                )
+        summary = endpoint.get("summary")
+        if isinstance(summary, str) and summary.strip():
+            hit = _leading_action(_split_words(summary))
+            if hit:
+                return (
+                    f"state-changing API description (summary leads with '{hit}'); "
                     "not probed automatically"
                 )
     return ""
@@ -633,11 +652,22 @@ def label(endpoint: dict[str, Any]) -> str:
     return f"{endpoint.get('id', '?')} {endpoint.get('method', '?')} {endpoint.get('path', '?')}"
 
 
+def is_auto_skipped(endpoint: dict[str, Any]) -> bool:
+    """True when automation skipped an endpoint as state-changing."""
+    reason = endpoint.get("skip_reason")
+    return (
+        endpoint.get("status") == "skipped"
+        and isinstance(reason, str)
+        and reason.startswith(("state-changing path segment ", "state-changing API description "))
+    )
+
+
 def summarize(case: dict[str, Any]) -> dict[str, Any]:
     endpoints = ledger(case)
     tested = sum(1 for ep in endpoints if ep.get("status") == "tested")
     reached = sum(1 for ep in endpoints if ep.get("status") == "reached")
     skipped = sum(1 for ep in endpoints if ep.get("status") == "skipped")
+    auto_skipped = sum(1 for ep in endpoints if is_auto_skipped(ep))
     not_reached = sum(1 for ep in endpoints if ep.get("status") == "not_reached")
     open_count = len(untested(case))
     surface = case.get("surface")
@@ -650,6 +680,7 @@ def summarize(case: dict[str, Any]) -> dict[str, Any]:
         "tested": tested,
         "reached": reached,
         "skipped": skipped,
+        "auto_skipped": auto_skipped,
         "not_reached": not_reached,
         "untested": open_count,
         "dropped": dropped,

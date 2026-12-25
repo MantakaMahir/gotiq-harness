@@ -88,10 +88,15 @@ def case_brief(case: dict[str, Any]) -> str:
             if surface.get("dropped")
             else ""
         )
+        auto_note = (
+            f" {surface['auto_skipped']} skipped automatically as state-changing."
+            if surface.get("auto_skipped")
+            else ""
+        )
         lines.append(
             f"API surface: {surface['total']} read-only endpoint(s) from API docs, "
             f"{surface['tested']} tested{reached_note}, {surface['skipped']} skipped, "
-            f"{surface['untested']} untested.{dropped_note}"
+            f"{surface['untested']} untested.{auto_note}{dropped_note}"
         )
         remaining = untested(case)
         if remaining:
