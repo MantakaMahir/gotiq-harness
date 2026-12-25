@@ -46,6 +46,7 @@ RESERVED_FIELDS = {
     "skipped",
     "usage",
     "surface",
+    "scope_locked",
 }
 
 
@@ -120,6 +121,7 @@ def new_case(title: str, track: str, mode: str, case_id: str) -> dict[str, Any]:
         "mode": mode,
         "stage": "scope",
         "status": "open",
+        "scope_locked": False,
         "target": {"name": title, "kind": "", "revision": "", "url": ""},
         "scope": {"authorization": "", "allow": [], "deny": [], "budget": {}, "rules": []},
         "map": {"summary": "", "assets": [], "entrypoints": [], "trust_boundaries": []},

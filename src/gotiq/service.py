@@ -232,6 +232,20 @@ class Harness:
     def case(self) -> dict[str, Any]:
         return self.store.load_case(self.case_id)
 
+    @_locked
+    def lock_scope(self) -> None:
+        """Persist that this case's scope can no longer be edited by an agent.
+
+        A copied scope or a session that sent its first request keeps this lock
+        with the case, so a server restart does not open the scope again.
+        """
+        case = self.case()
+        if case.get("scope_locked") is True:
+            return
+        case["scope_locked"] = True
+        self.store.append_audit(case, "lock_scope", "scope locked")
+        self.store.save_case(case)
+
     # ---- read ----------------------------------------------------------
 
     def gate(self, case: dict[str, Any] | None = None) -> GateResult:

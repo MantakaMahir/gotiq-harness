@@ -8,6 +8,7 @@ exactly what is missing, instead of a generic crash.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -66,6 +67,10 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
     harness = Harness(Path(root).resolve())
     pinned_id: str | None = None
     locked = False
+
+    def case_scope_locked(case: dict[str, Any]) -> bool:
+        return case.get("scope_locked") is True or case.get("stage") != "scope"
+
     if harness.is_initialized():
         try:
             active_id = harness.store.active_case_id()
@@ -74,6 +79,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         if active_id:
             harness = harness.for_case(active_id)
             pinned_id = active_id
+            locked = case_scope_locked(harness.case())
     mcp = MCPServer("gotiq", instructions=INSTRUCTIONS, version=__version__)
     reads = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
     records = ToolAnnotations(
@@ -92,21 +98,27 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
             raise ToolError(f"{type(exc).__name__}: {exc}") from None
 
     def pin(case_id: str) -> None:
-        nonlocal harness, pinned_id
+        nonlocal harness, pinned_id, locked
         harness = harness.for_case(case_id)
         pinned_id = case_id
+        if case_scope_locked(harness.case()):
+            locked = True
 
     def mark_network() -> None:
         nonlocal locked
-        locked = True
+        if not locked:
+            locked = True
+            with contextlib.suppress(HarnessError):
+                harness.lock_scope()
 
     def check_scope_edit(field: str, *, adding: bool) -> None:
         """Keep an agent that read hostile content from widening its own scope later."""
         parts = path_parts(field)
         if parts[:1] != ["scope"]:
             return
-        in_scope_stage = harness.case().get("stage") == "scope"
-        if not locked and in_scope_stage:
+        case = harness.case()
+        in_scope_stage = case.get("stage") == "scope"
+        if not locked and case.get("scope_locked") is not True and in_scope_stage:
             return
         if adding and ".".join(parts) in ("scope.deny", "scope.rules"):
             return
@@ -358,6 +370,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         mode: Literal["guided", "pro"] | None = None,
     ) -> str:
         """Create another case in this project and make it active. Defaults copy the last track and mode."""
+        nonlocal locked
         old_scope = copy.deepcopy(
             harness.case().get("scope") if pinned_id and harness.is_initialized() else None
         )
@@ -368,6 +381,9 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
                 if key in old_scope:
                     value = copy.deepcopy(old_scope[key])
                     run(_bind_scope_setter(harness, f"scope.{key}", value))
+            # The copied scope is fixed from the start, even before a request.
+            run(harness.lock_scope)
+            locked = True
         return _json(
             {"ok": True, "case_id": case["id"], "track": case["track"], "mode": case["mode"]}
         )
