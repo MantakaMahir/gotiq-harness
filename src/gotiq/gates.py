@@ -167,6 +167,10 @@ def is_approved(case: dict[str, Any], scope: str) -> bool:
 _approved = is_approved
 
 
+def _approve_command(scope: str) -> str:
+    return f'`gotiq approve {scope} --by "YOUR NAME" --reason "WHY"`'
+
+
 # ---- scope ---------------------------------------------------------------
 
 
@@ -304,11 +308,13 @@ def pick_approval(case: dict[str, Any]) -> CheckResult:
             if not _approved(case, hid):
                 missing.append(hid)
     if missing:
+        commands = "; ".join(_approve_command(hid) for hid in missing)
         return CheckResult(
             "pick.approval",
             False,
-            "Active or write tests need recorded approval. A person must run `gotiq approve ID` in a "
-            f"terminal for: {', '.join(missing)}",
+            f"Active or write tests need recorded approval for: {', '.join(missing)}. "
+            f"A person must run {commands} in their own terminal. For a scope-wide grant, "
+            "use active-tests or write-tests as the scope. It asks for typed confirmation.",
         )
     return CheckResult(
         "pick.approval", True, "Active and write tests are approved or none are planned."
@@ -946,8 +952,8 @@ def fix_approval(case: dict[str, Any]) -> CheckResult:
         return CheckResult(
             "fix.approval",
             False,
-            "A fix is marked applied without a recorded approval. A person must run `gotiq approve fix` "
-            "in a terminal.",
+            "A fix is marked applied without a recorded approval. A person must run "
+            f"{_approve_command('fix')} in their own terminal. It asks for typed confirmation.",
         )
     return CheckResult(
         "fix.approval", True, "Check fix.applied is true only with recorded approval."
