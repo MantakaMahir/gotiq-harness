@@ -70,7 +70,7 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
     new_id = _ids()
     report = {
         "title": "Any user can read another user's card",
-        "severity": "high",
+        "severity": "medium",
         "summary": "The account endpoint trusts the user_id query parameter.",
         "steps": ["Sign in as user 1.", "Request /account?user_id=3.", "Observe user 3's card."],
         "impact": "A customer can read another customer's card number.",
@@ -785,6 +785,10 @@ def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):
     h.set_field("scope.authorization", "Self-owned test range")
     h.set_field("scope.allow", json.dumps(["http://127.0.0.1:3000"]))
     h.set_field("scope.budget", json.dumps({"max_requests": 40, "max_minutes": 30}))
+    h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+    h.set_field("map.assets", json.dumps(["http://127.0.0.1:3000"]))
+    h.set_field("map.entrypoints", json.dumps(["GET /account?user_id="]))
+    h.set_field("map.trust_boundaries", json.dumps(["browser -> api"]))
     h.add_hypothesis(
         title="Any user can read any order",
         bug_class="broken access control",
@@ -805,7 +809,7 @@ def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):
 
     report = {
         "title": "Any user can read any order",
-        "severity": "high",
+        "severity": "medium",
         "summary": "The account endpoint trusts the user_id parameter.",
         "steps": ["Sign in as user 1.", "Request user 3's account."],
         "impact": "Cross-account data exposure.",

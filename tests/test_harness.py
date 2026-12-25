@@ -47,13 +47,13 @@ def _add_and_prove(h: Harness) -> None:
     h.prove_hypothesis("H-1", "User 1 can read user 3's card by changing user_id.", ["E-1"])
 
 
-def _set_report(h: Harness) -> None:
+def _set_report(h: Harness, *, severity: str = "high") -> None:
     h.set_field(
         "report",
         json.dumps(
             {
                 "title": "Any user can read another user's card",
-                "severity": "high",
+                "severity": severity,
                 "summary": "The account endpoint trusts the user_id query parameter.",
                 "steps": [
                     "Sign in as user 1.",
@@ -222,7 +222,7 @@ def test_full_engineer_flow_to_verified_retest(tmp_path, capsys):
     h.add_evidence(kind="request", summary="User 1 reads user 3's card", hypothesis_id="H-1")
     h.prove_hypothesis("H-1", "User 1 reads user 3's card by changing user_id.", ["E-1"])
     h.advance()
-    _set_report(h)
+    _set_report(h, severity="medium")
     blocked = h.gate()
     assert not blocked.passed
     assert any("not marked redacted" in c.message for c in blocked.blockers)
@@ -309,6 +309,9 @@ def _prove(h: Harness, hid: str, bug: str, severity: str = "", **prove_kwargs) -
         redacted=True,
     )
     eid = h.case()["evidence"][-1]["id"]
+    prove_kwargs.setdefault("steps", [f"Probe {hid}."])
+    prove_kwargs.setdefault("fix", f"Fix {hid}.")
+    prove_kwargs.setdefault("verification", f"Verify {hid}.")
     h.prove_hypothesis(hid, f"{hid} is proven.", [eid], **prove_kwargs)
 
 
@@ -377,16 +380,17 @@ def test_multiple_proven_findings_each_keep_their_own_severity(tmp_path):
     h = Harness(tmp_path)
     h.init(track="bounty", mode="pro")
     _set_scope(h)
+    _set_map(h)
     _prove(h, "H-1", "broken access control", severity="low")
     _prove(h, "H-2", "auth bypass", severity="medium")
     _prove(h, "H-3", "info disclosure")  # no severity set
-    # The report covers H-1 and overrides its severity to high.
+    # The report covers H-1 and raises its effective severity to medium.
     h.set_field(
         "report",
         json.dumps(
             {
                 "title": "Three proven issues",
-                "severity": "high",
+                "severity": "medium",
                 "summary": "The app leaks and mis-authorises.",
                 "steps": ["Probe H-1.", "Probe H-2.", "Probe H-3."],
                 "impact": "Data exposure and account access.",
@@ -402,8 +406,8 @@ def test_multiple_proven_findings_each_keep_their_own_severity(tmp_path):
 
     found = {item["id"]: item for item in findings(case)}
     assert set(found) == {"H-1", "H-2", "H-3"}
-    # Reported finding keeps the report severity; others keep their own, info when unset.
-    assert found["H-1"]["severity"] == "high"
+    # The reported finding takes the higher of its own and the report rating.
+    assert found["H-1"]["severity"] == "medium"
     assert found["H-1"]["reported"] is True
     assert found["H-2"]["severity"] == "medium"
     assert found["H-2"]["reported"] is False
@@ -411,18 +415,17 @@ def test_multiple_proven_findings_each_keep_their_own_severity(tmp_path):
 
     data = json.loads(findings_json(case))
     sevs = {f["id"]: f["severity"] for f in data["findings"]}
-    assert sevs == {"H-1": "high", "H-2": "medium", "H-3": "info"}
+    assert sevs == {"H-1": "medium", "H-2": "medium", "H-3": "info"}
 
     sarif = json.loads(sarif_report(case))
     results = sarif["runs"][0]["results"]
     levels = {r["properties"]["hypothesis_id"]: r["level"] for r in results}
-    assert levels == {"H-1": "error", "H-2": "warning", "H-3": "note"}
+    assert levels == {"H-1": "warning", "H-2": "warning", "H-3": "note"}
 
     report = render_report(case)
-    assert "## Reported hypothesis" in report
-    assert "## Additional proven findings" in report
-    # Every proven finding appears with its real severity.
-    assert "**H-1** [proven] Lead H-1 (broken access control) severity high" in report
+    assert "## Findings" in report
+    # Every proven finding appears as its own section with its real severity.
+    assert "### H-1: Lead H-1 (medium)" in report
     assert "### H-2: Lead H-2 (medium)" in report
     assert "### H-3: Lead H-3 (info)" in report
     assert "H-2 is proven." in report
@@ -435,13 +438,14 @@ def test_single_finding_report_has_no_additional_findings_section(tmp_path):
     h = Harness(tmp_path)
     h.init(track="bounty", mode="pro")
     _set_scope(h)
+    _set_map(h)
     _prove(h, "H-1", "broken access control")
     h.set_field(
         "report",
         json.dumps(
             {
                 "title": "One issue",
-                "severity": "high",
+                "severity": "medium",
                 "summary": "s",
                 "steps": ["one"],
                 "impact": "i",
@@ -456,7 +460,7 @@ def test_single_finding_report_has_no_additional_findings_section(tmp_path):
     case = h.case()
     assert len(findings(case)) == 1
     report = render_report(case)
-    assert "## Reported hypothesis" in report
+    assert "## Findings" in report and "### H-1: Lead H-1 (medium)" in report
     assert "## Additional proven findings" not in report
 
 
@@ -493,7 +497,15 @@ def test_additional_finding_renders_steps_fix_and_verification_when_set(tmp_path
         fix="Enforce the check server-side.",
         verification="Repeat and expect 403.",
     )
-    _prove(h, "H-3", "info disclosure", severity="low")  # no triage fields
+    _prove(
+        h,
+        "H-3",
+        "info disclosure",
+        severity="low",
+        steps=None,
+        fix="",
+        verification="",
+    )  # no triage fields
     _report_for(h, "H-1")
     case = h.case()
 
@@ -504,16 +516,16 @@ def test_additional_finding_renders_steps_fix_and_verification_when_set(tmp_path
     assert by_id["H-3"]["steps"] == [] and by_id["H-3"]["fix"] == ""
 
     report = render_report(case)
-    section = report.split("## Additional proven findings", 1)[1]
-    assert "### H-2: Lead H-2 (medium)" in section
-    assert "- Steps to reproduce:" in section
+    start = report.index("### H-2: Lead H-2 (medium)")
+    section = report[start : report.index("### H-3", start)]
+    assert "- **Steps to reproduce:**" in section
     assert "  1. Send GET /H-2." in section
-    assert "- Fix: Enforce the check server-side." in section
-    assert "- Verification: Repeat and expect 403." in section
+    assert "- **Fix:** Enforce the check server-side." in section
+    assert "- **Verification:** Repeat and expect 403." in section
     # H-3 has no triage fields, so it renders without those labels.
-    h3 = section.split("### H-3", 1)[1]
+    h3 = report[report.index("### H-3: Lead H-3 (low)") :]
     assert "Steps to reproduce" not in h3
-    assert "Fix:" not in h3
+    assert "- **Fix:**" not in h3
 
 
 def test_report_coverage_renders_only_when_set(tmp_path):
@@ -616,7 +628,7 @@ def test_bounty_track_can_skip_optional_fix_and_retest(tmp_path):
     h.add_evidence(kind="request", summary="Read another account", hypothesis_id="H-1")
     h.prove_hypothesis("H-1", "Another account is readable.", "E-1")
     h.advance()
-    _set_report(h)
+    _set_report(h, severity="medium")
     h.set_field("evidence.E-1.redacted", "true")
     h.advance()
     assert h.case()["stage"] == "fix"
@@ -996,7 +1008,7 @@ def test_approval_fingerprint_history_recheck_and_close_guard(tmp_path):
     h.add_evidence(kind="request", summary="Total is negative", hypothesis_id="H-1")
     h.prove_hypothesis("H-1", "Negative quantity gives a negative total.", ["E-1"])
     h.advance()
-    _set_report(h)
+    _set_report(h, severity="medium")
     h.set_field("evidence.E-1.redacted", "true")
     h.advance()
     assert h.case()["stage"] == "fix"
@@ -1054,7 +1066,7 @@ def test_report_draft_withholds_unredacted_evidence_and_other_leads(tmp_path):
         test_plan="Try a quote.",
     )
     h.advance()
-    _set_report(h)
+    _set_report(h, severity="medium")
     draft = h.report_markdown()
     assert "DRAFT: gates not passed" in draft
     assert "summary withheld until redacted" in draft
@@ -1347,29 +1359,41 @@ def test_export_formats_json_csv_sarif(tmp_path, capsys):
     capsys.readouterr()
     import csv
 
-    rows = list(csv.reader(csv_path.read_text(encoding="utf-8").splitlines()))
-    assert rows[0] == [
+    rows = list(csv.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
+    assert list(rows[0].keys()) == [
         "id",
         "title",
         "severity",
         "status",
+        "severity_reason",
         "bug_class",
         "target",
         "impact",
         "proof",
+        "steps",
+        "fix",
+        "verification",
         "evidence_ids",
+        "evidence",
         "reported",
+        "retest_outcome",
+        "draft",
+        "tool_version",
+        "schema_version",
+        "generated_at",
     ]
-    assert rows[1][0] == "H-1"
-    assert rows[1][1] == "Any user can read any order"
-    assert rows[1][2] == "high"
-    assert rows[1][3] == "proven"
-    assert rows[1][4] == "broken access control"
-    assert rows[1][8] == "E-1"
-    assert rows[1][9] == "true"
-    assert rows[2][0] == "H-2"
-    assert rows[2][2] == "info"
-    assert rows[2][9] == "false"
+    assert rows[0]["id"] == "H-1"
+    assert rows[0]["title"] == "Any user can read any order"
+    assert rows[0]["severity"] == "high"
+    assert rows[0]["status"] == "proven"
+    assert rows[0]["bug_class"] == "broken access control"
+    assert rows[0]["evidence_ids"] == "E-1"
+    assert rows[0]["reported"] == "true"
+    assert rows[0]["draft"] == "true"
+    assert rows[0]["tool_version"] == __version__
+    assert rows[1]["id"] == "H-2"
+    assert rows[1]["severity"] == "info"
+    assert rows[1]["reported"] == "false"
 
     override = tmp_path / "out.txt"
     assert (

@@ -70,7 +70,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
         "fix": "Check the order belongs to the X-User before returning it.",
         "verification": "Repeat the request and expect 403.",
         "hypothesis_id": "H-1",
-        "evidence_ids": ["E-1"],
+        "evidence_ids": ["E-1", "E-2"],
         "private": True,
     }
 
@@ -118,7 +118,8 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                     _call("gotiq_advance", new_id()),
                 ],
             ),
-            # Stage 4 (prove): a REAL request to the live range, then advance pick -> prove.
+            # Stage 4 (prove): a REAL attack and control request to the live range,
+            # both cited as recorded evidence, then advance pick -> prove.
             ModelTurn(
                 text="Proving the lead against the live range.",
                 tool_calls=[
@@ -131,13 +132,40 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                         reference="GET /api/orders/2 with X-User: 1 -> 200, owner=bob",
                         hypothesis_id="H-1",
                         redacted=True,
+                        request_id="REQ-1",
+                        role="attack",
+                    ),
+                    _call(
+                        "http_request",
+                        new_id(),
+                        url=f"{server.url}/api/orders/1",
+                        headers={"X-User": "1"},
+                    ),
+                    _call(
+                        "gotiq_add_evidence",
+                        new_id(),
+                        kind="request",
+                        summary="Control: user 1 reading their own order 1 returns alice (HTTP 200).",
+                        reference="GET /api/orders/1 with X-User: 1 -> 200, owner=alice",
+                        hypothesis_id="H-1",
+                        redacted=True,
+                        request_id="REQ-2",
+                        role="control",
                     ),
                     _call(
                         "gotiq_prove",
                         new_id(),
                         hypothesis_id="H-1",
                         proof="User 1 read order 2 (owner bob) by changing the id, with no ownership check.",
-                        evidence_ids=["E-1"],
+                        evidence_ids=["E-1", "E-2"],
+                        steps=[
+                            "Send GET /api/orders/2 with header X-User: 1.",
+                            "Observe order 2, owned by bob, is returned to user 1.",
+                        ],
+                        fix="Check the order belongs to the X-User before returning it.",
+                        verification="Repeat the request and expect 403.",
+                        severity="high",
+                        severity_reason="Any user reads any customer's order by changing the id.",
                     ),
                     _call("gotiq_advance", new_id()),
                 ],

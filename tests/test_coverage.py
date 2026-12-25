@@ -37,13 +37,29 @@ def _base_case(**overrides) -> dict:
         "stage": "report",
         "track": "bounty",
         "mode": "pro",
+        "scope": {
+            "authorization": "Local lab",
+            "allow": ["http://127.0.0.1:3000"],
+            "budget": {"max_requests": 10},
+            "rules": ["read-only"],
+        },
+        "map": {
+            "assets": ["http://127.0.0.1:3000"],
+            "entrypoints": ["GET /users/v1/_debug"],
+            "trust_boundaries": ["browser -> API"],
+        },
         "hypotheses": [
             {
                 "id": "H-1",
                 "title": "Debug leak",
                 "bug_class": "information-disclosure",
                 "status": "proven",
-                "severity": "high",
+                "severity": "medium",
+                "target": "GET /users/v1/_debug",
+                "why": "Debug route is public.",
+                "impact": "Credentials leak.",
+                "test_plan": "Request the debug route.",
+                "risk": "read_only",
                 "proof": "GET /users/v1/_debug returned plaintext credentials.",
                 "evidence_ids": ["E-1"],
             }
@@ -54,7 +70,7 @@ def _base_case(**overrides) -> dict:
         ],
         "report": {
             "title": "Debug endpoint leaks credentials",
-            "severity": "high",
+            "severity": "medium",
             "summary": "A debug endpoint returns plaintext credentials.",
             "steps": ["GET /users/v1/_debug and read the response."],
             "impact": "An unauthenticated caller reads user passwords.",
@@ -124,6 +140,11 @@ def test_coverage_complete_when_surface_covered_and_report_recorded():
             "id": "H-2",
             "title": "Open lead",
             "bug_class": "idor",
+            "target": "GET /orders",
+            "why": "Maybe missing checks.",
+            "impact": "Possible data leak.",
+            "test_plan": "Send a request.",
+            "risk": "read_only",
             "status": "open",
             "evidence_ids": [],
         }

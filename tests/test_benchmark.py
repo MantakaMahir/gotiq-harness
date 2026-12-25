@@ -173,13 +173,14 @@ def test_a_secret_in_any_proven_finding_blocks_the_report(proven):
             "hypothesis_id": "H-1",
         },
     )
-    h.prove_hypothesis("H-1", "Proof.", ["E-1"])
-    h.prove_hypothesis("H-2", "The key is AKIAIOSFODNN7EXAMPLE.", ["E-2"])
+    triage = {"steps": ["one"], "fix": "f", "verification": "v"}
+    h.prove_hypothesis("H-1", "Proof.", ["E-1"], **triage)
+    h.prove_hypothesis("H-2", "The key is AKIAIOSFODNN7EXAMPLE.", ["E-2"], **triage)
     result = report_fields(h.case())
     assert not result.ok and result.level != "warn"
     assert "H-2 looks like it contains a secret" in result.message
     assert "AKIA" not in result.message
-    h.prove_hypothesis("H-2", "The key starts with AK.", ["E-2"])
+    h.prove_hypothesis("H-2", "The key starts with AK.", ["E-2"], **triage)
     assert report_fields(h.case()).ok
     with pytest.raises(HarnessError, match="secret"):
         h.add_evidence(
@@ -188,7 +189,7 @@ def test_a_secret_in_any_proven_finding_blocks_the_report(proven):
     h.add_evidence(
         kind="note", summary="The debug page exposes a key.", hypothesis_id="H-2", redacted=True
     )
-    h.prove_hypothesis("H-2", "The key starts with AK.", ["E-3"])
+    h.prove_hypothesis("H-2", "The key starts with AK.", ["E-3"], **triage)
     assert report_fields(h.case()).ok
     case = h.case()
     next(e for e in case["evidence"] if e["id"] == "E-3")["summary"] = "Key AKIAIOSFODNN7EXAMPLE"

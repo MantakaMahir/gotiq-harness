@@ -321,7 +321,12 @@ def _endpoints(h: Harness) -> dict[str, dict]:
 def test_record_surface_assigns_ids_and_keeps_existing_status(tmp_path):
     h = _harness(tmp_path)
     assert h.case()["surface"] == {"endpoints": []}
-    assert _discover(h, "/a", "/createdb") == {"added": 2, "updated": 0, "untested": 1}
+    assert _discover(h, "/a", "/createdb") == {
+        "added": 2,
+        "updated": 0,
+        "untested": 1,
+        "dropped": 0,
+    }
     assert _endpoints(h)["/a"] == {
         "id": "EP-1",
         "method": "GET",
@@ -338,7 +343,12 @@ def test_record_surface_assigns_ids_and_keeps_existing_status(tmp_path):
     probe = {"method": "GET", "url": f"{ORIGIN}/a", "request_id": "REQ-1"}
     assert h.record_surface(**probe)["updated"] == 1
     assert h.record_surface(**probe)["updated"] == 0  # same request, no duplicate id
-    assert _discover(h, "/a", "/b") == {"added": 1, "updated": 0, "untested": 1}
+    assert _discover(h, "/a", "/b") == {
+        "added": 1,
+        "updated": 0,
+        "untested": 1,
+        "dropped": 0,
+    }
     assert _endpoints(h)["/a"]["status"] == "tested"
     assert _endpoints(h)["/a"]["request_ids"] == ["REQ-1"]
     assert _endpoints(h)["/b"]["id"] == "EP-3"
@@ -453,6 +463,7 @@ def test_record_surface_document_validates_url_text_and_size(tmp_path):
         "added": 0,
         "updated": 0,
         "untested": 0,
+        "dropped": 0,
         "note": (
             "No read-only endpoints were parsed. Send OpenAPI 3 or Swagger 2 JSON text, "
             "robots.txt text or sitemap XML text."
@@ -620,12 +631,17 @@ def test_http_request_discovers_then_covers_endpoints(tmp_path, api):
     assert _endpoints(h)["/users/v1/{username}"]["status"] == "untested"
     assert not report_surface(h.case()).ok
 
-    # An HTTP error status is still a completed test.
+    # A 404 is a reached answer, not a tested endpoint; it still needs a skip or a real test.
     assert _http_request(h, url="/users/v1/nobody").startswith("HTTP 404")
-    assert _endpoints(h)["/users/v1/{username}"]["status"] == "tested"
+    missed = _endpoints(h)["/users/v1/{username}"]
+    assert missed["status"] == "reached"
+    assert missed["status_class"] == "4xx" and missed["http_status"] == 404
+    assert missed["identity"] == "operator"
+    assert not report_surface(h.case()).ok
+    h.skip_surface_endpoint("EP-4", "Placeholder id returns 404; no user object readable")
 
     assert "still untested" not in _http_request(h, url="/users/v1?page=1")
-    assert report_surface(h.case()).ok  # the skipped /createdb does not block
+    assert report_surface(h.case()).ok  # the skipped /createdb and EP-4 do not block
 
 
 def test_a_failed_connection_does_not_count_as_a_test(tmp_path, api):
@@ -634,7 +650,10 @@ def test_a_failed_connection_does_not_count_as_a_test(tmp_path, api):
     api.server.shutdown()
     api.server.server_close()
     assert _http_request(h, url="/users/v1").startswith("HTTP request failed")
-    assert _endpoints(h)["/users/v1"]["status"] == "untested"
+    failed = _endpoints(h)["/users/v1"]
+    assert failed["status"] == "reached" and failed["status_class"] == "failed"
+    assert failed["http_status"] is None
+    assert not report_surface(h.case()).ok
 
 
 def test_http_request_tracks_robots_and_sitemap_paths(tmp_path, api):
@@ -708,20 +727,35 @@ def test_surface_sweep_probes_in_one_batch_and_reports_signals(tmp_path, api):
     _http_request(h, url="/openapi.json")
     api.server.requests.clear()
     out = _surface_sweep(h, limit=MAX_SWEEP_ENDPOINTS)
-    assert "Swept 3 of 3 untested endpoint(s); 0 still untested." in out
+    assert "Swept 3 of 3 untested endpoint(s); 1 still untested." in out
     assert "Every request used the normal scope, budget and logging rules." in out
     assert "REQ-2  GET /users/v1 -> 200" in out
     assert "sensitive fields: username" in out
     assert "records=1" in out
-    assert "REQ-4  GET /users/v1/{username} -> 404" in out
+    assert "REQ-6  GET /users/v1/{username} -> 404" in out
+    assert "reached, not tested (4xx)" in out
+    assert out.count("random-path control") == 2
+    assert "random-path control REQ-3 answered differently" in out
+    assert "random-path control REQ-5 answered differently" in out
     assert "Sensitive field names are hints, not findings." in out
     assert "name1" not in out  # values never leave the HTTP log
     assert "/createdb" not in api.server.requests
-    assert sorted(api.server.requests) == ["/users/v1", "/users/v1/1", "/users/v1/_debug"]
+    real_paths = [p for p in api.server.requests if ".gotiq-control-" not in p]
+    assert sorted(real_paths) == ["/users/v1", "/users/v1/1", "/users/v1/_debug"]
+    assert len(api.server.requests) == 5  # each 200 hit also asked a random sibling path
     endpoints = _endpoints(h)
+    assert endpoints["/users/v1"]["status"] == "tested"
+    assert endpoints["/users/v1/_debug"]["status"] == "tested"
+    assert endpoints["/users/v1/{username}"]["status"] == "reached"
     assert endpoints["/users/v1"]["request_ids"] == ["REQ-2"]
-    assert endpoints["/users/v1/_debug"]["request_ids"] == ["REQ-3"]
-    assert endpoints["/users/v1/{username}"]["request_ids"] == ["REQ-4"]
+    assert endpoints["/users/v1"]["control_request_id"] == "REQ-3"
+    assert endpoints["/users/v1"]["control_same"] is False
+    assert endpoints["/users/v1/_debug"]["request_ids"] == ["REQ-4"]
+    assert endpoints["/users/v1/_debug"]["control_request_id"] == "REQ-5"
+    # The random control path also looks like the templated /users/v1/{username} route.
+    assert endpoints["/users/v1/{username}"]["request_ids"] == ["REQ-3", "REQ-6"]
+    assert not report_surface(h.case()).ok
+    h.skip_surface_endpoint("EP-4", "Placeholder id returns 404; nothing sensitive")
     assert report_surface(h.case()).ok
     assert (
         _surface_sweep(h)
@@ -801,6 +835,9 @@ class _Scripted(Provider):
 
 def test_scan_does_not_stop_until_every_endpoint_is_covered(tmp_path, api):
     h = _harness(tmp_path, api.url)
+    h.set_field("map.assets", json.dumps([api.url]))
+    h.set_field("map.entrypoints", json.dumps(["GET /users/v1"]))
+    h.set_field("map.trust_boundaries", json.dumps(["client -> API"]))
     h.add_hypothesis(
         title="Anyone can list users",
         bug_class="broken access control",

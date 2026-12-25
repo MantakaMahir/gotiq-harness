@@ -670,7 +670,8 @@ def test_http_request_redacts_secret_headers_in_the_traffic_log(tmp_path, http_s
     logged = record["request"]["headers"]
     assert "sk-secret-token-value-123456" not in json.dumps(record)
     assert logged["Authorization"].startswith("Bearer [redacted")
-    assert logged["Cookie"] == "[redacted 14 chars]"
+    assert logged["Cookie"].startswith("[redacted 14 chars] h=")
+    assert len(logged["Cookie"].rsplit(" h=", 1)[1]) == 16
     assert logged["X-Test"] == "ok"
 
     # Unit behaviour of the masker.

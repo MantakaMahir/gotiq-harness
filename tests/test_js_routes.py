@@ -342,7 +342,26 @@ def test_quick_scan_of_a_spa_maps_its_api_before_it_may_close(tmp_path, monkeypa
             ("js_routes", {}),
             ("gotiq_close", {"reason": "The page is empty."}),
             ("surface_sweep", {}),
-            ("gotiq_close", {"reason": "Every endpoint was tested. Leads go to a person."}),
+            (
+                "gotiq_surface_skip",
+                {"endpoint_id": "EP-1", "reason": "401 without credentials; reached only."},
+            ),
+            (
+                "gotiq_surface_skip",
+                {"endpoint_id": "EP-2", "reason": "401 without credentials; reached only."},
+            ),
+            (
+                "gotiq_surface_skip",
+                {"endpoint_id": "EP-3", "reason": "401 without credentials; reached only."},
+            ),
+            (
+                "gotiq_surface_skip",
+                {"endpoint_id": "EP-4", "reason": "404 for the placeholder id; reached only."},
+            ),
+            (
+                "gotiq_close",
+                {"reason": "Every endpoint was reached or skipped. Leads go to a person."},
+            ),
         ]
 
         def __init__(self):
@@ -384,14 +403,17 @@ def test_quick_scan_of_a_spa_maps_its_api_before_it_may_close(tmp_path, monkeypa
     server.server_close()
     capsys.readouterr()
     assert code == 0
-    home, routes, refused, sweep = model.results  # The accepted close ends the run.
+    home, routes, refused, sweep = model.results[:4]  # The accepted close ends the run.
     assert "js_routes" in home
     paths = {item["path"] for item in json.loads(routes)["api"]}
     assert {"/api/invoices/{invoiceId}", "/rest/v1/profiles"} <= paths
     assert "4 endpoint(s) are still untested" in refused and "EP-1 GET" in refused
     assert "Swept 4 of 4" in sweep and "/rest/v1/profiles -> 401" in sweep
+    assert "reached, not tested" in sweep
+    assert "reached, not tested (4xx)" in sweep
     case = Harness(tmp_path).case()
     assert case["status"] == "closed" and case["close_reason"].startswith("Every endpoint")
+    assert all(ep["status"] == "skipped" for ep in case["surface"]["endpoints"])
     coverage = next((tmp_path / ".gotiq/runs").glob("*/artifacts/coverage.json"))
     assert json.loads(coverage.read_text(encoding="utf-8"))["surface"]["untested"] == 0
 
