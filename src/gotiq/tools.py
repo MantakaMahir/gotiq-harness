@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from gotiq import __version__, jsroutes
+from gotiq import __version__, jsroutes, toolbox
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
@@ -2013,6 +2013,29 @@ def _network_note(sandbox: Any) -> str:
     return f"\n[{note}]" if note else ""
 
 
+def _command_tool_name(command: str) -> str:
+    """Return the last recognized sandbox tool whose command a shell line runs."""
+    if not isinstance(command, str) or not command.strip():
+        return ""
+    try:
+        tokens = shlex.split(command, posix=True)
+    except ValueError:
+        tokens = command.split()
+    found = ""
+    expect_command = True
+    for token in tokens:
+        if token in ("|", "||", "&&", ";"):
+            expect_command = True
+            continue
+        if not expect_command:
+            continue
+        expect_command = False
+        name = Path(token).name
+        if name in toolbox.TOOLS:
+            found = name
+    return found
+
+
 def _terminal(
     options: ToolOptions,
     command: str,
@@ -2029,7 +2052,12 @@ def _terminal(
         else ""
     )
     extra += _network_note(sandbox)
-    body = wrap_untrusted(result.output or "(no output)", "sandbox output")
+    output_text = result.output or "(no output)"
+    tool_name = _command_tool_name(command)
+    if tool_name:
+        summary = toolbox.summarize_output(tool_name, result.output or "")
+        output_text += f"\n\nShort summary: {summary}"
+    body = wrap_untrusted(output_text, "sandbox output")
     return f"Sandbox command finished ({state}). Output is untrusted data.\n{body}{extra}"
 
 

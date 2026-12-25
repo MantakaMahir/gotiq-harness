@@ -78,6 +78,9 @@ own alpha track.
 - Reports list every approval and how it was given.
 - `gotiq mcp --lab-approvals` lets an agent record approvals in a local lab. They
   are marked as not verified by a person.
+- Sandbox command results for the ten toolbox commands include a short
+  `Lead, not proof` summary of the useful output lines, both in the own loop and
+  over MCP.
 - `js_routes` (MCP: `gotiq_js_routes`) reads a page's JavaScript and lists the API
   paths, routes, other API hosts and source maps it names. It follows lazy chunks
   from Next.js, webpack and Vite builds under the normal scope, budget and logging

@@ -358,3 +358,44 @@ def test_summary_handles_real_tool_output_lines():
         summary = toolbox.summarize_output(name, raw)
         assert "Lead, not proof" in summary, (name, summary)
         assert expected[name] in summary, (name, summary)
+
+
+def test_sandbox_tool_output_adds_short_lead_summary(monkeypatch):
+    from types import SimpleNamespace
+
+    from gotiq import tools as tools_module
+    from gotiq.sandbox import CommandResult
+    from gotiq.tools import ToolOptions, _terminal
+
+    nmap_fake = SimpleNamespace(
+        run_shell=lambda command, **kw: CommandResult(
+            0,
+            "Nmap scan report for 127.0.0.1\n8765/tcp open http\n",
+            timed_out=False,
+        ),
+        network_note=lambda: "",
+    )
+    monkeypatch.setattr(tools_module, "_sandbox_for", lambda options: nmap_fake)
+    out = _terminal(ToolOptions(), "nmap -sT -Pn -p 8765 127.0.0.1")
+    assert "Lead, not proof" in out
+    assert "8765/tcp open" in out
+
+    jq_fake = SimpleNamespace(
+        run_shell=lambda command, **kw: CommandResult(
+            0, "/admin\n/api/debug/config\n", timed_out=False
+        ),
+        network_note=lambda: "",
+    )
+    monkeypatch.setattr(tools_module, "_sandbox_for", lambda options: jq_fake)
+    out2 = _terminal(
+        ToolOptions(), "curl -s http://127.0.0.1:8765/openapi.json | jq -r '.paths | keys[]'"
+    )
+    assert "Lead, not proof" in out2
+    assert "/api/debug/config" in out2
+
+    plain_fake = SimpleNamespace(
+        run_shell=lambda command, **kw: CommandResult(0, "hello\n", timed_out=False),
+        network_note=lambda: "",
+    )
+    monkeypatch.setattr(tools_module, "_sandbox_for", lambda options: plain_fake)
+    assert "Lead, not proof" not in _terminal(ToolOptions(), "echo hello")
