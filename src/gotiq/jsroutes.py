@@ -8,6 +8,7 @@ Results are hints. The text comes from the target, so it is untrusted.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
@@ -39,6 +40,30 @@ _PAGE_KEY = re.compile(
     r"|\b(?:push|replace|redirect|navigate|prefetch)\s*\(\s*)$"
 )
 _METHOD_KEY = re.compile(r"\b(?:method|type)[\"']?\s*:\s*(?:[\"'`](\w{3,7})[\"'`])?")
+_XHR_OPEN = re.compile(r"\.\s*open\s*\(\s*([\"'])(\w{3,7})\1\s*,\s*$", re.I)
+_RECEIVER_CALL = re.compile(
+    r"([A-Za-z_$][\w$]{0,40})\s*\.\s*(?:get|post|put|patch|delete|head|options)\s*\(\s*$",
+    re.I,
+)
+_BASE_KEY = re.compile(r"\bbaseURL[\"']?\s*[:=]\s*$", re.I)
+_VAR_ASSIGN = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]{0,40})\s*=\s*")
+_BASE_PROP = re.compile(
+    r"""\bbaseURL["']?\s*[:=]\s*(?:(["'])([^"'\n\r]{1,200})\1|`([^`$\n\r]{1,200})`)""", re.I
+)
+_CREATE_INSTANCE = re.compile(
+    r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]{0,40})\s*=\s*"
+    r"(?:[A-Za-z_$][\w$]*\s*\.\s*)?create\s*\(\s*\{([^{}]{0,1200})\}\s*\)"
+)
+_CONFIG_BASE = re.compile(
+    r"""\bbaseURL["']?\s*:\s*(?:(["'])([^"'\n\r]{1,200})\1|`([^`$\n\r]{1,200})`)""", re.I
+)
+_LEADING_TEMPLATE = re.compile(r"`\$\{\s*([A-Za-z_$][\w$]{0,60})\s*\}([^`]{0,300})`")
+_ARROW_DEF = re.compile(
+    r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]{0,40})\s*=\s*(?:async\s+)?"
+    r"(?:\(([^()]{0,120})\)|([A-Za-z_$][\w$]{0,40}))\s*=>"
+)
+_FUNCTION_DEF = re.compile(r"\bfunction\s+([A-Za-z_$][\w$]{0,40})\s*\(([^()]{0,120})\)\s*\{")
+_ACTION_SEGMENTS = {"logout", "login", "signin", "delete", "remove", "transfer"}
 _DOCUMENTED = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[\w\-./{}:]{1,200})")
 _MANIFEST_PAGE = re.compile(r"[\"'](/[\w\-./\[\]]{0,150})[\"']\s*:\s*\[\s*[\"'][^\"']*static/")
 _SCRIPT_REF = re.compile(r"[\"'`]([\w\-./\[\]()%~@]{1,200}\.m?js)[\"'`]")
@@ -60,7 +85,8 @@ _SHARED_CODE = re.compile(r"framework|polyfill|webpack|vendor|runtime|react|main
 class Route:
     method: str  # "" when the code does not show it
     path: str
-    kind: str  # "fetch", "client", "api" or "page"
+    kind: str  # "fetch", "client", "api", "page", "base-unknown" or "observed"
+    base_unknown: bool = False
 
 
 @dataclass
@@ -70,6 +96,11 @@ class ScriptHints:
     api_hosts: set[str] = field(default_factory=set)
     scripts: list[str] = field(default_factory=list)
     source_map: str = ""
+
+    def add_observed(self, observed: Iterable[object], page_origin: str = "") -> list[Route]:
+        """Merge browser-observed page-load requests into routes. Returns the new list."""
+        self.routes = merge_observed(self.routes, observed, page_origin=page_origin)
+        return self.routes
 
 
 class _Page(HTMLParser):
@@ -161,15 +192,214 @@ def _placeholder(expression: str) -> str:
     return "{" + (names[-1] if names else "param") + "}"
 
 
-def _tail(js: str, end: int) -> str:
-    """Continue a path that is built with + or .concat() after its first literal."""
+_MAX_CONST = 200
+
+
+def _string_at(text: str, pos: int) -> tuple[str, int] | None:
+    """Read one quoted or template string starting at pos, bounded in size."""
+    n = len(text)
+    if pos >= n or text[pos] not in "\"'`":
+        return None
+    quote = text[pos]
+    limit = min(n, pos + 1 + 320)
+    out: list[str] = []
+    i = pos + 1
+    while i < limit:
+        ch = text[i]
+        if ch == "\\":
+            if i + 1 < limit:
+                out.append(text[i + 1])
+            i += 2
+            continue
+        if ch == quote:
+            return "".join(out), i + 1
+        if quote != "`" and ch in "\n\r":
+            return None
+        out.append(ch)
+        i += 1
+    return None
+
+
+def _skip_blanks(text: str, pos: int) -> int:
+    n = len(text)
+    while pos < n and text[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _resolve_constants_in_template(raw: str, constants: dict[str, str]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        name = match.group(1).strip()
+        value = constants.get(name)
+        if value is None or any(ch in value for ch in "\"'`\\\n\r"):
+            return match.group(0)
+        return value
+
+    if "${" not in raw:
+        return raw
+    return re.sub(r"\$\{\s*([A-Za-z_$][\w$]{0,60})\s*\}", replace, raw)
+
+
+def _atom_value(
+    text: str, pos: int, constants: dict[str, str], *, allow_dynamic: bool = False
+) -> tuple[str, int] | None:
+    pos = _skip_blanks(text, pos)
+    if pos >= len(text):
+        return None
+    quote = text[pos]
+    if quote in "\"'`":
+        parsed = _string_at(text, pos)
+        if parsed is None:
+            return None
+        raw, end = parsed
+        if quote == "`":
+            raw = _resolve_constants_in_template(raw, constants)
+            if not allow_dynamic and "${" in raw:
+                return None
+        elif "${" in raw and not allow_dynamic:
+            return None
+        return raw, end
+    match = re.match(r"[A-Za-z_$][\w$]{0,60}", text[pos:])
+    if match and match.group(0) in constants:
+        value = constants[match.group(0)]
+        return value, pos + match.end()
+    return None
+
+
+def _eval_concat(text: str, pos: int, constants: dict[str, str]) -> tuple[str, int] | None:
+    parsed = _atom_value(text, pos, constants)
+    if parsed is None:
+        return None
+    value, end = parsed
+    for _ in range(4):
+        cursor = _skip_blanks(text, end)
+        if cursor >= len(text) or text[cursor] != "+":
+            break
+        nxt = _atom_value(text, cursor + 1, constants)
+        if nxt is None:
+            return None
+        value += nxt[0]
+        end = nxt[1]
+        if len(value) > _MAX_CONST:
+            return None
+    after = _skip_blanks(text, end)
+    if after < len(text) and text[after] not in ";,\n\r)}":
+        return None
+    return value, end
+
+
+def _collect_constants(text: str) -> dict[str, str]:
+    assignments: list[tuple[str, int]] = []
+    for match in _VAR_ASSIGN.finditer(text):
+        if len(assignments) >= 500:
+            break
+        assignments.append((match.group(1), match.end()))
+    values: dict[str, str] = {}
+    conflicts: set[str] = set()
+    for _ in range(3):
+        changed = False
+        for name, pos in assignments:
+            if name in conflicts:
+                continue
+            parsed = _eval_concat(text, pos, values)
+            if parsed is None:
+                continue
+            value, _end = parsed
+            if not value or len(value) > _MAX_CONST:
+                continue
+            if any(ch in value for ch in "\"'`\\\n\r"):
+                continue
+            previous = values.get(name)
+            if previous is None:
+                values[name] = value
+                changed = True
+            elif previous != value:
+                conflicts.add(name)
+                values.pop(name, None)
+                changed = True
+        if not changed:
+            break
+    for name in conflicts:
+        values.pop(name, None)
+    return values
+
+
+def _base_path(raw: str, page_origin: str) -> str | None:
+    """Same-origin base path, "" for the root, None for foreign or unusable values."""
+    raw = raw.strip()
+    if not raw or len(raw) > 200 or any(ch.isspace() for ch in raw):
+        return None
+    if raw.startswith("/") and not raw.startswith("//"):
+        path = raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+        if not path:
+            return ""
+        clean = clean_path(path)
+        return clean if clean else None
+    if raw.startswith(("http://", "https://")):
+        if origin_of(raw) != page_origin:
+            return None
+        path = urlsplit(raw).path.rstrip("/")
+        if not path:
+            return ""
+        clean = clean_path(path)
+        return clean if clean else None
+    return None
+
+
+def _collect_bases(text: str, page_origin: str) -> tuple[str, dict[str, str | None]]:
+    candidates: list[str] = []
+    for match in _BASE_PROP.finditer(text):
+        raw = match.group(2) if match.group(2) is not None else match.group(3)
+        if raw is None:
+            continue
+        parsed = _base_path(raw, page_origin)
+        if parsed is not None and parsed not in candidates:
+            candidates.append(parsed)
+    global_base = candidates[0] if len(candidates) == 1 else ""
+    instances: dict[str, str | None] = {}
+    for match in _CREATE_INSTANCE.finditer(text):
+        name, config = match.group(1), match.group(2)
+        base_match = _CONFIG_BASE.search(config)
+        if base_match is None:
+            continue
+        raw = base_match.group(2) if base_match.group(2) is not None else base_match.group(3)
+        if raw is None:
+            continue
+        parsed = _base_path(raw, page_origin)
+        instances[name] = parsed if parsed is not None else None
+    return global_base, instances
+
+
+def _join_base(base: str | None, path: str) -> str:
+    if not base or not path.startswith("/"):
+        return path
+    if path == base or path.startswith(base + "/"):
+        return path
+    return clean_path(base.rstrip("/") + path)
+
+
+def _client_base(before: str, bases: tuple[str, dict[str, str | None]]) -> str:
+    global_base, instances = bases
+    receiver = _RECEIVER_CALL.search(before)
+    if receiver and receiver.group(1) in instances:
+        return instances[receiver.group(1)] or ""
+    return global_base
+
+
+def _tail_with_end(js: str, end: int, constants: dict[str, str]) -> tuple[str, int]:
     path = ""
     concat = re.compile(r"\s*\.concat\(([^()]{0,150}(?:\([^()]{0,80}\)[^()]{0,80})?)\)").match(
         js, end
     )
     if concat:
         parts = re.findall(r"[\"'`]([^\"'`]*)[\"'`]|([^,\"'`]+)", concat.group(1))
-        return "".join(text if text else _placeholder(code) for text, code in parts if text or code)
+        for literal, code in parts:
+            if literal:
+                path += literal
+            elif code:
+                stripped = code.strip()
+                path += constants.get(stripped, _placeholder(code))
+        return path, concat.end()
     piece = re.compile(
         r"\s*\+\s*(?:[\"'`]([^\"'`\s]{0,100})[\"'`]|((?:[\w$.]|\([\w$.]{0,60}\)){1,80}))"
     )
@@ -177,9 +407,18 @@ def _tail(js: str, end: int) -> str:
         match = piece.match(js, end)
         if match is None:
             break
-        path += match.group(1) if match.group(1) is not None else _placeholder(match.group(2))
+        if match.group(1) is not None:
+            path += match.group(1)
+        else:
+            code = match.group(2)
+            path += constants.get(code.strip(), _placeholder(code))
         end = match.end()
-    return path
+    return path, end
+
+
+def _tail(js: str, end: int) -> str:
+    """Continue a path that is built with + or .concat() after its first literal."""
+    return _tail_with_end(js, end, {})[0]
 
 
 def _method_near(js: str, start: int, end: int, default: str) -> str:
@@ -196,11 +435,22 @@ def _method_near(js: str, start: int, end: int, default: str) -> str:
     return default
 
 
-def _classify(js: str, start: int, end: int, path: str) -> tuple[str, str] | None:
+def _classify(
+    js: str, start: int, end: int, path: str, before: str | None = None
+) -> tuple[str, str] | None:
     """(kind, method) for a literal, or None when it is not clearly a route."""
-    before = js[max(0, start - 60) : start]
-    if re.search(r"\bfetch\(\s*$", before) or re.search(r"\bEventSource\(\s*$", before):
+    if before is None:
+        before = js[max(0, start - 60) : start]
+    if (
+        re.search(r"\bfetch\(\s*$", before)
+        or re.search(r"\bEventSource\(\s*$", before)
+        or re.search(r"\bnew\s+Request\s*\(\s*$", before)
+    ):
         return "fetch", _method_near(js, start, end, "GET")
+    xhr = _XHR_OPEN.search(before)
+    if xhr:
+        method = xhr.group(2).upper()
+        return "fetch", method if method in METHODS else ""
     call = _CLIENT_CALL.search(before)
     if call:
         return "client", call.group(1).upper()
@@ -213,50 +463,513 @@ def _classify(js: str, start: int, end: int, path: str) -> tuple[str, str] | Non
     return None
 
 
+def _first_arg(js: str, open_pos: int) -> str | None:
+    n = len(js)
+    i = open_pos + 1
+    start = i
+    limit = min(n, start + 220)
+    depth = 0
+    quote = ""
+    while i < limit:
+        ch = js[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in "\"'`":
+            quote = ch
+            i += 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return js[start:i].strip()
+            depth -= 1
+        elif ch == "," and depth == 0:
+            return js[start:i].strip()
+        i += 1
+    return None
+
+
+def _split_plus(expression: str) -> list[str] | None:
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    quote = ""
+    i = 0
+    n = len(expression)
+    while i < n:
+        ch = expression[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in "\"'`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "+" and depth == 0:
+            parts.append(expression[start:i].strip())
+            start = i + 1
+        i += 1
+    parts.append(expression[start:].strip())
+    if len(parts) > 5 or any(not part for part in parts):
+        return None
+    return parts
+
+
+def _wrapper_shape(
+    arg: str, params: set[str], constants: dict[str, str]
+) -> tuple[str, str, str] | None:
+    arg = arg.strip()
+    if not arg:
+        return None
+    if arg.startswith("`") and arg.endswith("`") and len(arg) >= 2:
+        inner = arg[1:-1]
+        marker = "\x00"
+        param_name = ""
+        pieces: list[str] = []
+        pos = 0
+        for match in re.finditer(r"\$\{\s*([^{}]{1,80})\s*\}", inner):
+            pieces.append(inner[pos : match.start()])
+            code = match.group(1).strip()
+            if code in params:
+                if param_name:
+                    return None
+                param_name = code
+                pieces.append(marker)
+            elif code in constants:
+                value = constants[code]
+                if "${" in value or "`" in value:
+                    return None
+                pieces.append(value)
+            else:
+                return None
+            pos = match.end()
+        pieces.append(inner[pos:])
+        template_text = "".join(pieces)
+        if not param_name or "${" in template_text or template_text.count(marker) != 1:
+            return None
+        tpl_prefix, tpl_suffix = template_text.split(marker, 1)
+        return param_name, tpl_prefix, tpl_suffix
+    parts = _split_plus(arg)
+    if parts is None:
+        return None
+    prefix: list[str] = []
+    suffix: list[str] = []
+    param_name = ""
+    for part in parts:
+        if part and part[0] in "\"'`" and part[-1] == part[0]:
+            parsed = _string_at(part, 0)
+            if parsed is None or parsed[1] != len(part):
+                return None
+            value = parsed[0]
+            if part[0] == "`":
+                value = _resolve_constants_in_template(value, constants)
+                if "${" in value:
+                    return None
+        elif re.fullmatch(r"[A-Za-z_$][\w$]{0,60}", part):
+            if part in params:
+                if param_name:
+                    return None
+                param_name = part
+                value = ""
+            elif part in constants:
+                value = constants[part]
+            else:
+                return None
+        else:
+            return None
+        if part in params and param_name and not value:
+            continue
+        if param_name:
+            suffix.append(value)
+        else:
+            prefix.append(value)
+    if not param_name:
+        return None
+    return param_name, "".join(prefix), "".join(suffix)
+
+
+def _collect_wrappers(text: str, constants: dict[str, str]) -> dict[str, tuple[str, str, str, str]]:
+    wrappers: dict[str, tuple[str, str, str, str]] = {}
+    reserved = {"if", "for", "while", "switch", "catch", "function", "fetch", "return"}
+    definitions: list[tuple[str, str, int]] = []
+    for match in _ARROW_DEF.finditer(text):
+        if len(definitions) >= 200:
+            break
+        name = match.group(1)
+        params_str = match.group(2) if match.group(2) is not None else (match.group(3) or "")
+        definitions.append((name, params_str, match.end()))
+    for match in _FUNCTION_DEF.finditer(text):
+        if len(definitions) >= 400:
+            break
+        definitions.append((match.group(1), match.group(2), match.end()))
+    for name, params_str, body_start in definitions:
+        if not name or name in reserved or name in wrappers or name == "fetch":
+            continue
+        params: set[str] = set()
+        for piece in params_str.split(","):
+            found = re.match(r"\s*([A-Za-z_$][\w$]{0,40})", piece)
+            if found:
+                params.add(found.group(1))
+        if not params:
+            continue
+        snippet = text[body_start : body_start + 400]
+        fetch = re.search(r"\bfetch\s*\(", snippet)
+        if fetch is None:
+            continue
+        arg = _first_arg(snippet, fetch.end() - 1)
+        if arg is None:
+            continue
+        shape = _wrapper_shape(arg, params, constants)
+        if shape is None:
+            continue
+        method = "GET"
+        method_match = _METHOD_KEY.search(snippet[fetch.end() - 1 : fetch.end() + 220])
+        if method_match and method_match.group(1):
+            candidate = method_match.group(1).upper()
+            method = candidate if candidate in METHODS else "GET"
+        wrappers[name] = (shape[0], shape[1], shape[2], method)
+    return wrappers
+
+
+def _call_arg_value(text: str, pos: int, constants: dict[str, str]) -> tuple[str, int] | None:
+    pos = _skip_blanks(text, pos)
+    if pos >= len(text):
+        return None
+    quote = text[pos]
+    if quote in "\"'`":
+        parsed = _string_at(text, pos)
+        if parsed is None:
+            return None
+        raw, end = parsed
+        if quote == "`":
+            raw = _resolve_constants_in_template(raw, constants)
+        return raw, end
+    match = re.match(r"[A-Za-z_$][\w$]{0,60}", text[pos:])
+    if match and match.group(0) in constants:
+        return constants[match.group(0)], pos + match.end()
+    return None
+
+
+def _join_strings(left: str, right: str) -> str:
+    if left.endswith("/") and right.startswith("/"):
+        return left.rstrip("/") + right
+    return left + right
+
+
+def _left_plus_context(text: str, start: int) -> tuple[str, str] | None:
+    """For a literal after '+', return (left_expression, text before the expression)."""
+    window_start = max(0, start - 200)
+    before = text[window_start:start]
+    plus = re.search(r"\+\s*$", before)
+    if plus is None:
+        return None
+    left = before[: plus.start()].rstrip()
+    tail_slice = left[-140:]
+    operand = re.search(
+        r"(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*|[\w$]+\([^()]{0,60}\))\s*$", tail_slice
+    )
+    if operand is None:
+        return "", text[max(0, start - 160) : start]
+    expr = operand.group(0).strip()
+    operand_start = (len(left) - len(tail_slice)) + operand.start()
+    context_end = window_start + operand_start
+    return expr, text[max(0, context_end - 150) : context_end]
+
+
+def _route_key(method: str, path: str) -> tuple[str, str]:
+    return ((method or "GET").upper(), path.rstrip("/") or "/")
+
+
+def merge_observed(
+    routes: Iterable[Route],
+    observed: Iterable[object],
+    page_origin: str = "",
+) -> list[Route]:
+    """Merge browser-observed page-load requests with discovered routes.
+
+    Deduplicates by method/path and URL. Same-origin and scope filtering stay
+    with the caller.
+    """
+    merged = list(routes)
+    seen: set[tuple[str, str]] = {
+        _route_key(route.method, route.path) for route in merged if route.path
+    }
+
+    def from_item(item: object) -> tuple[str, str]:
+        method = "GET"
+        raw = ""
+        if isinstance(item, str):
+            raw = item
+        elif isinstance(item, dict):
+            method = str(item.get("method") or "GET")
+            value = item.get("url") or item.get("path") or ""
+            raw = value if isinstance(value, str) else ""
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            method = str(item[0] or "GET")
+            raw = str(item[1] or "")
+        if not raw:
+            return "", ""
+        candidate = raw.strip()
+        if page_origin and not candidate.startswith(("/", "http://", "https://")):
+            candidate = join_url(page_origin + "/", candidate) or candidate
+        if candidate.startswith(("http://", "https://")):
+            try:
+                parts = urlsplit(candidate)
+            except ValueError:
+                return "", ""
+            path = parts.path or "/"
+        elif candidate.startswith("/"):
+            path = candidate.split("?", 1)[0].split("#", 1)[0]
+        else:
+            return "", ""
+        clean = clean_path(path)
+        if not clean:
+            return "", ""
+        upper = method.strip().upper()
+        return (upper if upper in METHODS else upper[:20], clean)
+
+    for item in observed:
+        method, path = from_item(item)
+        if not method or not path:
+            continue
+        key = _route_key(method, path)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(Route(method, path, "observed"))
+        if len(merged) >= MAX_ITEMS:
+            break
+    return merged
+
+
 def extract(js: str, script_url: str, page_origin: str) -> ScriptHints:
     """Read one script. page_origin decides which absolute URLs are the site's own."""
     hints = ScriptHints()
     # Escapes used by JSON inside HTML and by the Next.js build manifest.
     text = js.replace("\\u002F", "/").replace("\\/", "/").replace('\\"', '"')
     seen: set[Route] = set()
+    constants = _collect_constants(text)
+    bases = _collect_bases(text, page_origin)
+    wrappers = _collect_wrappers(text, constants)
 
     def add(route: Route) -> None:
         if route.path not in ("", "/") and route not in seen and len(seen) < MAX_ITEMS:
             seen.add(route)
             hints.routes.append(route)
 
-    for match in _LITERAL.finditer(text):
-        start, end = match.span()
-        if match.group(2) == "/" and text[end : end + 1] not in ("+", " ", "."):
-            continue
-        if text[max(0, start - 3) : start].rstrip().endswith("+"):
-            continue  # The middle of a joined path, already handled with its start.
-        raw = match.group(2) + _tail(text, end)
-        raw = re.sub(r"\$\{([^{}]*)\}", lambda m: _placeholder(m.group(1)), raw)
+    def add_route(
+        raw: str,
+        *,
+        start: int,
+        end: int,
+        before: str | None = None,
+        kind: str | None = None,
+        method: str | None = None,
+        force_base_unknown: bool = False,
+        is_base_def: bool = False,
+    ) -> None:
+        placeholdered = re.sub(r"\$\{([^{}]*)\}", lambda m: _placeholder(m.group(1)), raw)
         origin = page_origin
-        path = raw
-        if not raw.startswith("/") or raw.startswith("//"):
-            absolute = raw if not raw.startswith("//") else "https:" + raw
+        path = placeholdered
+        if not placeholdered.startswith("/") or placeholdered.startswith("//"):
+            absolute = (
+                placeholdered if not placeholdered.startswith("//") else "https:" + placeholdered
+            )
             origin = origin_of(absolute)
             if not origin:
-                continue
+                return
             path = "/" + absolute.split("://", 1)[1].partition("/")[2]
         clean = clean_path(path)
-        found = _classify(text, start, end, clean)
+        if before is None:
+            before = text[max(0, start - 60) : start]
+        found = _classify(text, start, end, clean, before=before)
+        if kind is not None:
+            found = (kind, method if method is not None else (found[1] if found else ""))
         if origin != page_origin:
             host = urlsplit(origin).hostname or ""
             # Library code is full of placeholders such as "https://a".
             real = "." in host or ":" in host or host == "localhost"
             if not real or _NOISE_HOSTS.search(host) or len(hints.hosts) >= 200:
-                continue
+                return
             paths = hints.hosts.setdefault(origin, set())
             if clean and clean != "/" and len(paths) < 200:
                 paths.add(clean)
             called = found is not None and found[0] != "page"
             if called or re.match(r"(?:api|graphql|gateway|backend)[.-]", host):
                 hints.api_hosts.add(origin)
-        elif clean and found:
-            add(Route(found[1], clean, found[0]))
+            return
+        if not clean or is_base_def or not found:
+            return
+        route_kind, route_method = found
+        if force_base_unknown:
+            add(Route(route_method, clean, "base-unknown", True))
+            return
+        if route_kind == "client":
+            clean = _join_base(_client_base(before, bases), clean)
+            if not clean:
+                return
+        add(Route(route_method, clean, route_kind))
+
+    skip_until = -1
+    for match in _LITERAL.finditer(text):
+        start, end = match.span()
+        if start < skip_until:
+            continue
+        if match.group(2) == "/" and text[end : end + 1] not in ("+", " ", "."):
+            continue
+        quote = match.group(1)
+        body = match.group(2)
+        if quote == "`":
+            body = _resolve_constants_in_template(body, constants)
+        tail, tail_end = _tail_with_end(text, end, constants)
+        base_def = bool(_BASE_KEY.search(text[max(0, start - 40) : start]))
+        plus_context = _left_plus_context(text, start)
+        if plus_context is not None:
+            left_expr, context_before = plus_context
+            joined = constants.get(left_expr)
+            if joined is not None:
+                raw = _join_strings(joined, body) + tail
+                add_route(
+                    raw,
+                    start=start,
+                    end=end,
+                    before=context_before,
+                    is_base_def=base_def,
+                )
+            else:
+                raw = body + tail
+                add_route(
+                    raw,
+                    start=start,
+                    end=end,
+                    before=context_before,
+                    force_base_unknown=True,
+                    is_base_def=base_def,
+                )
+            skip_until = tail_end
+            continue
+        raw = body + tail
+        add_route(raw, start=start, end=end, is_base_def=base_def)
+        skip_until = tail_end
+
+    for match in _LEADING_TEMPLATE.finditer(text):
+        start, end = match.span()
+        ident, suffix = match.group(1), match.group(2)
+        tail, tail_end = _tail_with_end(text, end, constants)
+        before = text[max(0, start - 60) : start]
+        if ident in constants:
+            raw = _join_strings(constants[ident], suffix) + tail
+            add_route(raw, start=start, end=end, before=before)
+        elif suffix + tail:
+            add_route(
+                suffix + tail,
+                start=start,
+                end=end,
+                before=before,
+                force_base_unknown=True,
+            )
+
+    for match in re.finditer(r"\bfetch\s*\(\s*([A-Za-z_$][\w$]{0,60})\s*[,)]", text):
+        name = match.group(1)
+        if name in constants:
+            method = _method_near(text, match.start(1), match.end(1), "GET")
+            add_route(
+                constants[name],
+                start=match.start(1),
+                end=match.end(1),
+                before=text[max(0, match.start() - 60) : match.start()],
+                kind="fetch",
+                method=method,
+            )
+
+    for match in re.finditer(r"\bnew\s+Request\s*\(\s*([A-Za-z_$][\w$]{0,60})\s*[,)]", text):
+        name = match.group(1)
+        if name in constants:
+            method = _method_near(text, match.start(1), match.end(1), "GET")
+            add_route(
+                constants[name],
+                start=match.start(1),
+                end=match.end(1),
+                before=text[max(0, match.start() - 60) : match.start()],
+                kind="fetch",
+                method=method,
+            )
+
+    for match in re.finditer(
+        r"(?:\.\s*(get|post|put|patch|delete|head|options)\s*\(\s*|"
+        r"\b(?:axios|request|ky|got)\s*\(\s*)([A-Za-z_$][\w$]{0,60})\s*[,)]",
+        text,
+        re.I,
+    ):
+        name = match.group(2)
+        if name not in constants:
+            continue
+        method = (
+            match.group(1).upper()
+            if match.group(1)
+            else _method_near(text, match.start(2), match.end(2), "")
+        )
+        before = text[max(0, match.start() - 60) : match.start()]
+        add_route(
+            constants[name],
+            start=match.start(2),
+            end=match.end(2),
+            before=before,
+            kind="client",
+            method=method,
+        )
+
+    for match in re.finditer(
+        r"\.\s*open\s*\(\s*([\"'])(\w{3,7})\1\s*,\s*([A-Za-z_$][\w$]{0,60})\s*\)",
+        text,
+        re.I,
+    ):
+        name = match.group(3)
+        if name not in constants:
+            continue
+        method = match.group(2).upper()
+        add_route(
+            constants[name],
+            start=match.start(3),
+            end=match.end(3),
+            before=text[max(0, match.start() - 60) : match.start()],
+            kind="fetch",
+            method=method if method in METHODS else "",
+        )
+
+    for name, (_param, prefix, suffix, method) in wrappers.items():
+        pattern = re.compile(rf"(?<![\w$.]){re.escape(name)}\s*\(\s*")
+        for match in pattern.finditer(text):
+            parsed = _call_arg_value(text, match.end(), constants)
+            if parsed is None:
+                continue
+            value, arg_end = parsed
+            after = _skip_blanks(text, arg_end)
+            if after < len(text) and text[after] not in ",)":
+                continue
+            raw = _join_strings(prefix, _join_strings(value, suffix))
+            add_route(
+                raw,
+                start=match.start(),
+                end=arg_end,
+                before=text[max(0, match.start() - 60) : match.start()],
+                kind="fetch",
+                method=method,
+            )
 
     for match in _DOCUMENTED.finditer(text):
         add(Route(match.group(1), clean_path(match.group(2).rstrip(".,")), "api"))

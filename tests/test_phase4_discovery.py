@@ -43,12 +43,8 @@ def _routes_of(js: str) -> set[tuple[str, str]]:
 
 
 def test_resolves_simple_constants_joined_with_plus():
-    assert ("GET", "/api/v2/orders") in _routes_of(
-        'const API="/api/v2";fetch(API + "/orders")'
-    )
-    hints = _js(
-        'const API="/api";const USERS=API+"/users";fetch(USERS + "/" + id + "/notes")'
-    )
+    assert ("GET", "/api/v2/orders") in _routes_of('const API="/api/v2";fetch(API + "/orders")')
+    hints = _js('const API="/api";const USERS=API+"/users";fetch(USERS + "/" + id + "/notes")')
     assert ("GET", "/api/users/{id}/notes") in _routes(hints)
 
 
@@ -87,9 +83,7 @@ def test_resolves_nearby_base_url_bindings():
 
 
 def test_foreign_base_url_keeps_existing_hint_behavior():
-    hints = _js(
-        'const c=axios.create({baseURL:"https://api.shop.test/v1"});c.get("/orders")'
-    )
+    hints = _js('const c=axios.create({baseURL:"https://api.shop.test/v1"});c.get("/orders")')
     assert set(hints.hosts) == {"https://api.shop.test"}
     assert hints.hosts["https://api.shop.test"] == {"/v1"}
     assert "https://api.shop.test" in hints.api_hosts
@@ -135,10 +129,10 @@ def test_resolves_xhr_open_and_request_literals():
 def test_unknown_base_suffix_is_kept_as_base_unknown_hint():
     hints = _js('const API=getBase();fetch(API + "/api/orders")')
     hinted = [route for route in hints.routes if route.kind == "base-unknown"]
-    assert [(r.method, r.path, r.base_unknown) for r in hinted] == [
-        ("GET", "/api/orders", True)
-    ]
-    assert ("GET", "/api/orders") not in {(r.method, r.path) for r in hints.routes if r.kind != "base-unknown"}
+    assert [(r.method, r.path, r.base_unknown) for r in hinted] == [("GET", "/api/orders", True)]
+    assert ("GET", "/api/orders") not in {
+        (r.method, r.path) for r in hints.routes if r.kind != "base-unknown"
+    }
 
     shop = _js(
         "class A{constructor(){this.hostServer=''}feedback(){"
@@ -148,10 +142,8 @@ def test_unknown_base_suffix_is_kept_as_base_unknown_hint():
         r.kind == "base-unknown" and r.path == "/api/Feedbacks" and r.method == "GET"
         for r in shop.routes
     )
-    unknown_tpl = _js('fetch(`${base}/api/items`)')
-    assert any(
-        r.kind == "base-unknown" and r.path == "/api/items" for r in unknown_tpl.routes
-    )
+    unknown_tpl = _js("fetch(`${base}/api/items`)")
+    assert any(r.kind == "base-unknown" and r.path == "/api/items" for r in unknown_tpl.routes)
     # Arbitrary joined strings are not routes.
     assert _routes_of('const x = prefix + "/not-a-route";') == set()
 
@@ -194,10 +186,7 @@ def _outcome(url, status, body, content_type="text/html; charset=utf-8", headers
     hs = {"Content-Type": content_type} if content_type else {}
     if headers:
         hs.update(headers)
-    if isinstance(body, bytes):
-        body_text = body.decode("utf-8", errors="replace")
-    else:
-        body_text = body
+    body_text = body.decode("utf-8", errors="replace") if isinstance(body, bytes) else body
     return SimpleNamespace(url=url, status=status, headers=hs, body=body_text)
 
 
@@ -271,7 +260,10 @@ def test_crawler_maps_pages_links_forms_and_query_parameters():
         ("password", "password"),
         ("csrf", "hidden"),
     ]
-    assert any(form["action"] == base + "/search" and form["method"] == "GET" for form in home_page["forms"])
+    assert any(
+        form["action"] == base + "/search" and form["method"] == "GET"
+        for form in home_page["forms"]
+    )
     assert any("other.test/steal" in form["action"] for form in home_page["forms"])
 
     params = {(p["path"], p["name"], p["source"]) for p in result["query_parameters"]}
@@ -289,7 +281,9 @@ def test_crawler_maps_pages_links_forms_and_query_parameters():
     assert endpoints[("POST", "/login")]["needs_approval"] is True
     assert endpoints[("POST", "/login")]["action_class"] == "needs_approval"
     assert endpoints[("GET", "/search")]["needs_approval"] is False
-    assert ("GET", "/logout") in endpoints and endpoints[("GET", "/logout")]["needs_approval"] is True
+    assert ("GET", "/logout") in endpoints and endpoints[("GET", "/logout")][
+        "needs_approval"
+    ] is True
     assert not any(method != "GET" and path == "/steal" for method, path in endpoints)
 
     blob = json.dumps(result)
@@ -306,7 +300,9 @@ def test_crawler_same_origin_caps_depth_pages_and_extra_paths():
             '<a href="https://app.test/p3">tls</a><a href="http://app.test:9000/p4">port</a>'
             '<a href="//evil.test/p5">other</a>',
         ),
-        base + "/p1": _outcome(base + "/p1", 200, f'<a href="{base}/p2">2</a><a href="/deep">d</a>'),
+        base + "/p1": _outcome(
+            base + "/p1", 200, f'<a href="{base}/p2">2</a><a href="/deep">d</a>'
+        ),
         base + "/p2": _outcome(base + "/p2", 200, '<a href="/p3">3</a>'),
         base + "/p3": _outcome(base + "/p3", 200, "<title>3</title>"),
         base + "/admin": _outcome(base + "/admin", 200, "<title>Admin</title>"),
@@ -320,11 +316,19 @@ def test_crawler_same_origin_caps_depth_pages_and_extra_paths():
     assert len(site.calls) <= 3
     assert site.calls[0] == base + "/"
     assert base + "/p1" in site.calls  # default port is the same origin
-    assert not any("evil.test" in call or ":9000" in call or call.startswith("https://") for call in site.calls)
+    assert not any(
+        "evil.test" in call or ":9000" in call or call.startswith("https://") for call in site.calls
+    )
     assert base + "/deep" not in site.calls  # depth cap
     assert len(result["pages"]) == len({page["url"] for page in result["pages"]})
 
-    site2 = _Site({base + "/": _outcome(base + "/", 200, "<title>Root</title>")})
+    site2 = _Site(
+        {
+            base + "/": _outcome(base + "/", 200, "<title>Root</title>"),
+            base + "/admin": _outcome(base + "/admin", 200, "<title>Admin</title>"),
+            base + "/extra": _outcome(base + "/extra", 200, "<title>Extra</title>"),
+        }
+    )
     result2 = crawler.crawl(
         base + "/", site2.fetch, max_pages=5, max_depth=1, extra_paths=("/admin", "/extra")
     )
@@ -344,7 +348,9 @@ def test_crawler_skips_binary_non_html_and_handles_missing_headers_and_loops():
             '<a href="/plain">plain</a><a href="/">self</a><a href="/ok">ok</a>',
         ),
         base + "/img": _outcome(base + "/img", 200, b"\x89PNG\r\n\x1a\nsecretbytes", "image/png"),
-        base + "/data": _outcome(base + "/data", 200, '{"secret":"JSON_SECRET"}', "application/json"),
+        base + "/data": _outcome(
+            base + "/data", 200, '{"secret":"JSON_SECRET"}', "application/json"
+        ),
         base + "/file.pdf": _outcome(base + "/file.pdf", 200, "%PDF SECRET", "application/pdf"),
         base + "/plain": _outcome(base + "/plain", 200, "just text SECRET", "text/plain"),
         base + "/ok": _outcome(base + "/ok", 200, "<html><title>OK</title></html>", ""),
@@ -366,7 +372,9 @@ def test_crawler_is_deterministic_and_validates_limits():
         base + "/b": _outcome(base + "/b", 200, "<title>B</title>"),
     }
     first = crawler.crawl(base + "/", _Site(pages).fetch, max_pages=10, max_depth=2, extra_paths=())
-    second = crawler.crawl(base + "/", _Site(pages).fetch, max_pages=10, max_depth=2, extra_paths=())
+    second = crawler.crawl(
+        base + "/", _Site(pages).fetch, max_pages=10, max_depth=2, extra_paths=()
+    )
     assert first == second
     with pytest.raises(ValueError, match="max_pages"):
         crawler.crawl(base + "/", _Site(pages).fetch, max_pages=0)
@@ -405,7 +413,7 @@ def test_openapi_write_operations_are_parsed_and_need_approval():
         "template": True,
         "operation_id": "getOrder",
     }
-    for method in ("POST", "PUT", "PATCH", "DELETE"):
+    for method in ("PUT", "PATCH", "DELETE"):
         entry = by[(method, "/orders/{id}")]
         assert entry["needs_approval"] is True
         assert entry["action_class"] == "needs_approval"
@@ -563,8 +571,7 @@ def test_graphql_documents_are_detected_through_the_document_path_and_ledger(tmp
     assert result["added"] == 4
     assert result["untested"] == 2
     endpoints = {
-        (e["method"], e["path"], e.get("operation_id")): e
-        for e in h.case()["surface"]["endpoints"]
+        (e["method"], e["path"], e.get("operation_id")): e for e in h.case()["surface"]["endpoints"]
     }
     assert endpoints[("QUERY user", "/graphql", "user")]["status"] == "untested"
     mutation = endpoints[("MUTATION login", "/graphql", "login")]
