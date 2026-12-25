@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 from typing import Any
 
 from gotiq.gates import GateResult
@@ -85,9 +87,27 @@ EXAMPLE_COMMANDS: dict[str, str] = {
 }
 
 
-def example_command(check_id: str) -> str:
-    """One ready example command for a missing gate item, or '' when none fits."""
-    return EXAMPLE_COMMANDS.get(check_id, "")
+def _quoted_path(path: str) -> str:
+    return f'"{path}"' if os.name == "nt" else shlex.quote(path)
+
+
+def example_command(check_id: str, *, command: str = "", path: str = "") -> str:
+    """One ready example command for a missing gate item, or '' when none fits.
+
+    Uses the usable command form and the project path, so a copy-paste works
+    from any folder. render_next passes the real project root.
+    """
+    template = EXAMPLE_COMMANDS.get(check_id, "")
+    if not template:
+        return ""
+    if not command:
+        from gotiq.setup import gotiq_command
+
+        command = gotiq_command()
+    rest = template[len("gotiq ") :] if template.startswith("gotiq ") else template
+    if not path:
+        path = os.getcwd()
+    return f"{command} {rest} --path {_quoted_path(path)}"
 
 
 def _cut(value: Any, limit: int) -> str:
@@ -211,10 +231,17 @@ def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
         lines.append(f"  - {item.message}")
     for item in gate.warnings:
         lines.append(f"  ! {item.message}")
+    from gotiq.setup import gotiq_command
+
+    command = gotiq_command()
+    path = _quoted_path(str(store.root))
     if gate.passed:
-        lines.append("Next: run `gotiq advance` to move to the next stage.")
+        lines.append(f"Next: run `{command} advance --path {path}` to move to the next stage.")
     else:
-        lines.append("Next: run `gotiq next` for the checklist, fill the case, then `gotiq check`.")
+        lines.append(
+            f"Next: run `{command} next --path {path}` for the checklist, fill the case, "
+            f"then `{command} check --path {path}`."
+        )
     return "\n".join(lines)
 
 
@@ -273,25 +300,33 @@ def render_next(
             lines += ["", f"Pro note: {stage['pro']}"]
     lines += ["", "Gate:"]
     lines += _gate_lines(case, gate)
+    from gotiq.setup import gotiq_command
+
+    command = gotiq_command()
+    root = str(store.root)
+    path = _quoted_path(root)
     if case.get("status") != "closed":
         if gate.passed:
-            lines += ["", "The gate passes. Run `gotiq advance` to continue."]
+            lines += ["", f"The gate passes. Run `{command} advance --path {path}` to continue."]
         else:
             lines += ["", "What is missing:"]
             for item in gate.blockers:
                 lines.append(f"  - {item.message}")
-                example = example_command(item.id)
+                example = example_command(item.id, command=command, path=root)
                 if example:
                     lines.append(f"      Try: {example}")
             for item in gate.warnings:
                 lines.append(f"  ! {item.message}")
-                example = example_command(item.id)
+                example = example_command(item.id, command=command, path=root)
                 if example:
                     lines.append(f"      Try: {example}")
     lines += [
         "",
         f"Case file: {store.case_file(str(case.get('id', '')))}",
-        "Commands: gotiq check  |  gotiq advance  |  gotiq report  |  gotiq status",
+        (
+            f"Commands: {command} check --path {path}  |  {command} advance --path {path}  |  "
+            f"{command} report --path {path}  |  {command} status --path {path}"
+        ),
     ]
     return "\n".join(lines)
 

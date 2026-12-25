@@ -266,7 +266,9 @@ def _skipped_stages(case: dict[str, Any]) -> set[str]:
     return {str(item.get("stage")) for item in items if isinstance(item, dict)}
 
 
-def _history_blockers(case: dict[str, Any], current: str) -> list[str]:
+def _history_blockers(
+    case: dict[str, Any], current: str, *, root: str | Path | None = None
+) -> list[str]:
     skipped = _skipped_stages(case)
     problems: list[str] = []
     for stage_id in stage_ids():
@@ -274,7 +276,7 @@ def _history_blockers(case: dict[str, Any], current: str) -> list[str]:
             break
         if stage_id in skipped:
             continue
-        result = evaluate_stage({**case, "stage": stage_id})
+        result = evaluate_stage({**case, "stage": stage_id}, root=root)
         for blocker in result.blockers:
             problems.append(f"stage {stage_id}: {blocker.message}")
     return problems
@@ -364,7 +366,7 @@ class Harness:
     # ---- read ----------------------------------------------------------
 
     def gate(self, case: dict[str, Any] | None = None) -> GateResult:
-        return evaluate_stage(case or self.case())
+        return evaluate_stage(case or self.case(), root=self.store.root)
 
     def status(self) -> dict[str, Any]:
         case = self.case()
@@ -821,7 +823,7 @@ class Harness:
         )
         self.store.save_case(case)
         gate = self.gate(case)
-        proof_gate = evaluate_stage({**case, "stage": "prove"})
+        proof_gate = evaluate_stage({**case, "stage": "prove"}, root=self.store.root)
         message = f"Marked {hyp['id']} as proven."
         if _proof_refused_for(proof_gate, str(hyp["id"])):
             message = (
@@ -987,7 +989,7 @@ class Harness:
         self.store.save_case(case)
         gate = self.gate(case)
         if proof_index >= 0:
-            proof_gate = evaluate_stage({**case, "stage": "prove"})
+            proof_gate = evaluate_stage({**case, "stage": "prove"}, root=self.store.root)
             if _proof_refused_for(proof_gate, target_hid):
                 messages[proof_index] = (
                     f"Marked {target_hid} as proven, but the proof is not accepted yet. "
@@ -1373,7 +1375,7 @@ class Harness:
         stage = stage_by_id(current)
         track = str(case.get("track", "engineer"))
         nxt = next_stage_id(current)
-        history = _history_blockers(case, current)
+        history = _history_blockers(case, current, root=self.store.root)
 
         if skip.strip():
             if not is_optional_for(current, track):

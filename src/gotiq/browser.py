@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlsplit
 from gotiq.egress import Policy, ScopeProxy
 from gotiq.errors import HarnessError
 from gotiq.install import GITHUB_INSTALL_COMMAND
-from gotiq.scope import METHOD_OVERRIDE_HEADERS
+from gotiq.scope import METHOD_OVERRIDE_HEADERS, time_budget_error
 from gotiq.untrusted import break_fake_markers, wrap_untrusted
 
 BROWSER_INSTALL_HINT = (
@@ -470,6 +470,15 @@ class BrowserSession:
             self._worker = None
 
 
+def ensure_case_usable(case: dict[str, Any]) -> None:
+    """Refuse browser actions on a closed case or a spent time budget."""
+    if case.get("status") == "closed":
+        raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
+    spent = time_budget_error(case)
+    if spent:
+        raise HarnessError(spent)
+
+
 class BrowserManager:
     """Lazily start one browser per run and close it at the end."""
 
@@ -479,10 +488,12 @@ class BrowserManager:
         policy: Policy,
         *,
         enabled: bool = True,
+        guard: Callable[[], None] | None = None,
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir)
         self.policy = policy
         self.enabled = enabled
+        self.guard = guard
         self._session: BrowserSession | None = None
         self._blocked: list[str] = []
         self._lock = threading.Lock()
@@ -496,6 +507,8 @@ class BrowserManager:
             return self._session
 
     def act(self, action: str, **kwargs: Any) -> str:
+        if self.guard is not None:
+            self.guard()
         return self.get().act(action, **kwargs)
 
     def close(self) -> None:

@@ -1960,9 +1960,11 @@ def _user_only(field: str) -> bool:
 
 def _approval_command(harness: Harness, scope: str) -> str:
     """The full CLI command a person can run to record an approval."""
+    from gotiq.setup import gotiq_command
+
     root = str(harness.store.root)
     path = f'"{root}"' if os.name == "nt" else shlex.quote(root)
-    return f'gotiq approve {scope} --path {path} --by "YOUR NAME" --reason "WHY"'
+    return f'{gotiq_command()} approve {scope} --path {path} --by "YOUR NAME" --reason "WHY"'
 
 
 # ---- sandbox, browser, skills and subagent tools ---------------------------

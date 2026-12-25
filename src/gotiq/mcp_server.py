@@ -26,7 +26,7 @@ from gotiq import skills as skills_module
 from gotiq.coverage import coverage_report
 from gotiq.errors import HarnessError
 from gotiq.gates import is_approved
-from gotiq.scope import ScopePolicy, ShellNetworkPolicy
+from gotiq.scope import ScopePolicy, ShellNetworkPolicy, case_traffic_ready, scope_targets
 from gotiq.service import WIDE_APPROVALS, Harness
 from gotiq.store import path_parts
 
@@ -69,9 +69,11 @@ def _bind_scope_setter(harness: Harness, field: str, value: Any) -> Callable[[],
 
 def _approval_command(harness: Harness, scope: str) -> str:
     # Only fixed text and the project path: a person will paste this into a shell.
+    from gotiq.setup import gotiq_command
+
     root = str(harness.store.root)
     path = f'"{root}"' if os.name == "nt" else shlex.quote(root)
-    return f'gotiq approve {scope} --path {path} --by "YOUR NAME" --reason "WHY"'
+    return f'{gotiq_command()} approve {scope} --path {path} --by "YOUR NAME" --reason "WHY"'
 
 
 def build_server(
@@ -165,10 +167,16 @@ def build_server(
 
     def mark_network() -> None:
         nonlocal locked
-        if not locked:
-            locked = True
-            with contextlib.suppress(HarnessError):
-                harness.lock_scope()
+        if locked:
+            return
+        case = harness.case()
+        # A refused call before the scope is usable (no authorization, rules or
+        # targets) must not freeze the scope for later setup edits.
+        if not case_traffic_ready(case) or not scope_targets(case):
+            return
+        locked = True
+        with contextlib.suppress(HarnessError):
+            harness.lock_scope()
 
     def check_scope_edit(field: str, *, adding: bool) -> None:
         """Keep an agent that read hostile content from widening its own scope later."""
@@ -773,7 +781,9 @@ def build_server(
             mark_network()
             if browser_manager is None:
                 browser_manager = browser_module.BrowserManager(
-                    harness.store.state_dir, ScopePolicy(harness)
+                    harness.store.state_dir,
+                    ScopePolicy(harness),
+                    guard=lambda: browser_module.ensure_case_usable(harness.case()),
                 )
             return str(
                 browser_manager.act(

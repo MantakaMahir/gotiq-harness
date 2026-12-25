@@ -123,3 +123,47 @@ def test_fix_approval_passes_when_fix_is_not_applied():
     check = fix_approval(case)
     assert check.id == "fix.approval"
     assert check.ok is True
+
+
+def test_harness_gate_approval_command_includes_path_and_parses(tmp_path):
+    import shlex
+
+    from gotiq.cli import build_parser
+    from gotiq.service import Harness
+    from gotiq.setup import gotiq_command
+
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned local range")
+    h.set_field("scope.allow", ["http://127.0.0.1:3000"])
+    h.set_field("scope.budget", {"max_requests": 10})
+    h.set_field("scope.rules", ["Read-only"])
+    h.advance()
+    h.set_field("map.assets", ["http://127.0.0.1:3000"])
+    h.set_field("map.entrypoints", ["POST /orders"])
+    h.set_field("map.trust_boundaries", ["client -> API"])
+    h.advance()
+    h.add_hypothesis(
+        title="Negative quantity",
+        bug_class="business logic",
+        target="POST /orders",
+        why="Quantity is not checked.",
+        impact="Negative price.",
+        test_plan="Send quantity -1.",
+        risk="active",
+        severity="medium",
+    )
+    gate = h.gate()
+    messages = [blocker.message for blocker in gate.blockers if blocker.id == "pick.approval"]
+    assert messages
+    message = messages[0]
+    command = message.split("`")[1]
+    tokens = shlex.split(command)
+    prefix = shlex.split(gotiq_command())
+    assert tokens[: len(prefix)] == prefix
+    parsed = build_parser().parse_args(tokens[len(prefix) :])
+    assert parsed.command == "approve"
+    assert parsed.scope == "H-1"
+    assert parsed.path == str(tmp_path)
+    assert parsed.by == "YOUR NAME"
+    assert parsed.reason == "WHY"

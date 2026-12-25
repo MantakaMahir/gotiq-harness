@@ -215,12 +215,14 @@ def test_mcp_browser_refuses_out_of_scope_closed_case_and_time_budget(tmp_path, 
             assert is_error is True and "http(s) url" in text
 
             Harness(tmp_path).close("Case done.")
+            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            assert is_error is True and "case is closed" in text
             is_error, text = await _call(
                 client,
                 "gotiq_browser",
                 {"action": "goto", "url": "http://127.0.0.1:3000/login"},
             )
-            assert is_error is True and "outside recorded scope" in text
+            assert is_error is True and "case is closed" in text
 
     asyncio.run(out_of_scope_and_closed())
 
@@ -240,9 +242,49 @@ def test_mcp_browser_refuses_out_of_scope_closed_case_and_time_budget(tmp_path, 
                 "gotiq_browser",
                 {"action": "goto", "url": "http://127.0.0.1:3000/login"},
             )
-            assert is_error is True and "outside recorded scope" in text
+            assert is_error is True and "time budget reached" in text
 
     asyncio.run(time_budget())
+
+
+def test_mcp_network_call_before_scope_setup_does_not_lock_scope(tmp_path):
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            is_error, _text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            assert is_error is True
+            assert Harness(tmp_path).case().get("scope_locked") is not True
+            is_error, text = await _call(
+                client,
+                "gotiq_set",
+                {"field": "scope.authorization", "value": "Self-owned local lab"},
+            )
+            assert is_error is False, text
+            is_error, text = await _call(
+                client,
+                "gotiq_set",
+                {"field": "scope.allow", "value": '["http://127.0.0.1:3000"]'},
+            )
+            assert is_error is False, text
+            is_error, text = await _call(
+                client,
+                "gotiq_set",
+                {"field": "scope.rules", "value": '["read-only payloads only"]'},
+            )
+            assert is_error is False, text
+            is_error, text = await _call(
+                client,
+                "gotiq_set",
+                {"field": "scope.budget", "value": '{"max_requests": 10}'},
+            )
+            assert is_error is False, text
+            is_error, _text = await _call(
+                client, "gotiq_http_request", {"url": "http://evil.test/"}
+            )
+            assert is_error is True
+            assert Harness(tmp_path).case().get("scope_locked") is True
+
+    asyncio.run(scenario())
 
 
 def test_mcp_browser_reports_missing_playwright(tmp_path, monkeypatch):
@@ -970,3 +1012,17 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
     assert calls["ran"] is True
     assert calls["cleanup"] == 1
     assert calls["build"] == (tmp_path, True, True)
+
+
+def test_mcp_tool_list_size_is_measured_and_bounded(tmp_path):
+    server = build_server(tmp_path)
+    tools = getattr(asyncio.run(server.list_tools()), "tools", None)
+    if tools is None:
+        tools = asyncio.run(server.list_tools())
+    payload = json.dumps([tool.model_dump(mode="json", exclude_none=True) for tool in tools])
+    assert len(tools) == 35
+    assert len(payload) <= 27000, len(payload)
+    assert len(INSTRUCTIONS) <= 700, len(INSTRUCTIONS)
+    changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "19,832" in changelog and "26,172" in changelog
+    assert "30 tools" in changelog and "35 tools" in changelog

@@ -9,8 +9,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import re
+import shlex
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -165,10 +168,25 @@ def is_approved(case: dict[str, Any], scope: str) -> bool:
 
 
 _approved = is_approved
+_APPROVE_ROOT: ContextVar[str | None] = ContextVar("gotiq_approve_root", default=None)
+
+
+def _command_root() -> str:
+    return str(_APPROVE_ROOT.get() or "")
+
+
+def _quote_cli_path(root: str) -> str:
+    if os.name == "nt":
+        return f'"{root}"'
+    return shlex.quote(root)
 
 
 def _approve_command(scope: str) -> str:
-    return f'`gotiq approve {scope} --by "YOUR NAME" --reason "WHY"`'
+    from gotiq.setup import gotiq_command
+
+    root = _command_root()
+    path_arg = f" --path {_quote_cli_path(root)}" if root else ""
+    return f'`{gotiq_command()} approve {scope}{path_arg} --by "YOUR NAME" --reason "WHY"`'
 
 
 # ---- scope ---------------------------------------------------------------
@@ -1117,13 +1135,19 @@ CHECKERS: dict[str, Callable[[dict[str, Any]], CheckResult]] = {
 }
 
 
-def evaluate_stage(case: dict[str, Any]) -> GateResult:
-    stage = stage_by_id(str(case.get("stage", "scope")))
-    result = GateResult(stage=stage["id"])
-    for gate in stage.get("gates", []):
-        gate_id = gate["id"]
-        checker = CHECKERS.get(gate_id)
-        if checker is None:
-            raise HarnessError(f"playbook names gate {gate_id!r} but no checker exists")
-        result.checks.append(checker(case))
-    return result
+def evaluate_stage(
+    case: dict[str, Any], *, root: str | os.PathLike[str] | None = None
+) -> GateResult:
+    token = _APPROVE_ROOT.set(str(root) if root else None)
+    try:
+        stage = stage_by_id(str(case.get("stage", "scope")))
+        result = GateResult(stage=stage["id"])
+        for gate in stage.get("gates", []):
+            gate_id = gate["id"]
+            checker = CHECKERS.get(gate_id)
+            if checker is None:
+                raise HarnessError(f"playbook names gate {gate_id!r} but no checker exists")
+            result.checks.append(checker(case))
+        return result
+    finally:
+        _APPROVE_ROOT.reset(token)

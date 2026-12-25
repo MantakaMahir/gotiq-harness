@@ -178,12 +178,16 @@ def host_configured(root: str | Path, host: str) -> bool:
     """True when this host's own config already connects the gotiq server.
 
     Config-based, so a shared `.agents` skill never counts as a connected host.
-    Claude and Copilot share `.mcp.json`, and one gotiq entry with type "stdio"
-    connects both hosts.
+    Claude and Copilot share `.mcp.json`. A gotiq entry with type "stdio"
+    connects both hosts; a legacy entry without the type still counts for Claude
+    but not for Copilot, so installing Copilot upgrades the shared entry.
     """
     root = Path(root)
-    if host in ("claude", "copilot"):
+    if host == "claude":
         return _mcp_gotiq_entry(root / ".mcp.json", "mcpServers") is not None
+    if host == "copilot":
+        entry = _mcp_gotiq_entry(root / ".mcp.json", "mcpServers")
+        return entry is not None and entry.get("type") == "stdio"
     if host == "cursor":
         return _mcp_gotiq_entry(root / ".cursor" / "mcp.json", "mcpServers") is not None
     if host == "gemini":

@@ -16,7 +16,7 @@ from gotiq.errors import HarnessError
 from gotiq.gates import CHECKERS
 from gotiq.install import HOST_NAMES, HOSTS, configured_hosts, host_configured, install_host
 from gotiq.service import Harness
-from gotiq.setup import setup_project
+from gotiq.setup import gotiq_command, setup_project
 
 # --- doctor: Docker contexts -------------------------------------------------
 
@@ -242,10 +242,17 @@ def test_next_prints_example_command_for_each_scope_blocker(tmp_path):
 
     tries = _try_lines(text)
     assert len(tries) == 4
-    assert 'gotiq set scope.authorization "YOUR AUTHORIZATION NOTE"' in tries
-    assert 'gotiq add scope.allow "http://127.0.0.1:3000"' in tries
-    assert "gotiq set scope.budget.max_requests 40" in tries
-    assert any(cmd.startswith("gotiq add scope.rules ") for cmd in tries)
+    prefix = gotiq_command()
+    parser = build_parser()
+    for cmd in tries:
+        tokens = shlex.split(cmd)
+        assert cmd.startswith(prefix + " ")
+        parsed = parser.parse_args(tokens[len(shlex.split(prefix)) :])
+        assert parsed.path == str(tmp_path)
+    assert any('set scope.authorization "YOUR AUTHORIZATION NOTE"' in cmd for cmd in tries)
+    assert any('add scope.allow "http://127.0.0.1:3000"' in cmd for cmd in tries)
+    assert any("set scope.budget.max_requests 40" in cmd for cmd in tries)
+    assert any(" add scope.rules " in cmd for cmd in tries)
     lines = text.splitlines()
     for blocker in h.gate().blockers:
         index = next(i for i, line in enumerate(lines) if blocker.message in line)
@@ -266,9 +273,10 @@ def test_next_prints_example_commands_for_map_and_pick_stages(tmp_path):
 
     map_tries = _try_lines(h.next_text())
     assert len(map_tries) == 3
-    assert any(cmd.startswith("gotiq add map.assets ") for cmd in map_tries)
-    assert any(cmd.startswith("gotiq add map.entrypoints ") for cmd in map_tries)
-    assert any(cmd.startswith("gotiq add map.trust_boundaries ") for cmd in map_tries)
+    assert any(" add map.assets " in cmd for cmd in map_tries)
+    assert any(" add map.entrypoints " in cmd for cmd in map_tries)
+    assert any(" add map.trust_boundaries " in cmd for cmd in map_tries)
+    assert all(str(tmp_path) in cmd for cmd in map_tries)
 
     for field, value in (
         ("map.assets", json.dumps(["http://127.0.0.1:3000"])),
@@ -281,20 +289,24 @@ def test_next_prints_example_commands_for_map_and_pick_stages(tmp_path):
 
     pick_tries = _try_lines(h.next_text())
     assert pick_tries
-    assert any(cmd.startswith("gotiq hypothesis add --title ") for cmd in pick_tries)
+    assert any(" hypothesis add --title " in cmd for cmd in pick_tries)
+    assert all(str(tmp_path) in cmd for cmd in pick_tries)
 
 
 def test_every_gate_check_has_a_parseable_example_command():
     from gotiq.coach import example_command
 
     parser = build_parser()
+    prefix = shlex.split(gotiq_command())
     for check_id in CHECKERS:
-        command = example_command(check_id)
+        command = example_command(check_id, path=str(Path.cwd()))
         assert command, check_id
-        assert command.startswith("gotiq "), check_id
+        tokens = shlex.split(command)
+        assert tokens[: len(prefix)] == prefix, check_id
         assert "\n" not in command, check_id
-        parsed = parser.parse_args(shlex.split(command)[1:])
+        parsed = parser.parse_args(tokens[len(prefix) :])
         assert parsed.command, check_id
+        assert parsed.path == str(Path.cwd()), check_id
     assert example_command("not.a.check") == ""
 
 
@@ -476,15 +488,15 @@ def test_shared_mcp_invalid_json_is_untouched_and_setup_preflights_it(tmp_path):
     assert (tmp_path / ".mcp.json").read_text(encoding="utf-8") == bad
 
 
-def test_existing_shared_entry_without_type_counts_for_both_hosts(tmp_path):
+def test_existing_shared_entry_without_type_counts_for_claude_only(tmp_path):
     (tmp_path / ".mcp.json").write_text(
         json.dumps({"mcpServers": {"gotiq": {"command": "gotiq", "args": ["mcp", "."]}}}),
         encoding="utf-8",
     )
 
     assert host_configured(tmp_path, "claude")
-    assert host_configured(tmp_path, "copilot")
-    assert configured_hosts(tmp_path) == ["claude", "copilot"]
+    assert not host_configured(tmp_path, "copilot")
+    assert configured_hosts(tmp_path) == ["claude"]
 
 
 # --- 4A.7: host config end to end -------------------------------------------
@@ -679,3 +691,28 @@ def test_host_config_starts_mcp_and_runs_full_case(tmp_path, host, monkeypatch):
     assert "- **State:** complete" in report
     assert "### H-1:" in report
     assert "Any user can read another customer's order" in report
+
+
+def test_host_configured_copilot_needs_stdio_type_and_install_upgrades_legacy_entry(tmp_path):
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "other": {"command": "x", "args": []},
+                    "gotiq": {"command": "gotiq", "args": ["mcp", "."]},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert host_configured(tmp_path, "claude")
+    assert not host_configured(tmp_path, "copilot")
+    assert configured_hosts(tmp_path) == ["claude"]
+
+    install_host(tmp_path, "copilot")
+    assert host_configured(tmp_path, "claude")
+    assert host_configured(tmp_path, "copilot")
+    data = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
+    assert set(data["mcpServers"]["gotiq"]) == {"type", "command", "args"}
+    assert data["mcpServers"]["gotiq"]["type"] == "stdio"
+    assert "other" in data["mcpServers"]

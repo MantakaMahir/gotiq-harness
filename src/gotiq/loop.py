@@ -18,7 +18,7 @@ from typing import Any
 
 from gotiq.agents import CHILD_TURNS, MAX_AGENTS, AgentPool
 from gotiq.bounding import bound_output
-from gotiq.browser import BrowserManager
+from gotiq.browser import BrowserManager, ensure_case_usable
 from gotiq.coach import case_brief
 from gotiq.context import load_compaction_settings
 from gotiq.errors import HarnessError
@@ -648,6 +648,7 @@ def run_loop(
         run_dir / "browser",
         policy,
         enabled=browser_enabled,
+        guard=lambda: ensure_case_usable(pinned.case()),
     )
     tool_options = ToolOptions(
         sandbox=sandbox_manager,
