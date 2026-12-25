@@ -1119,3 +1119,26 @@ def test_readonly_legacy_case_still_exports(tmp_path):
         assert secret not in out.read_text(encoding="utf-8")
     finally:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_mid_sentence_plain_pair_masks_secret_but_not_prose():
+    secret = FAKE_DEBUG_SECRET
+    key = "k" * 40
+    leaked = (
+        f"The response contains api_key: {secret}",
+        f'{{"message": "The response contains api_key: {secret}", "debug": true}}',
+        f'{{"error": {{"detail": "leaked token: {secret}"}}}}',
+    )
+    for raw in leaked:
+        masked = mask_sensitive_text(raw, hash_key=key)
+        assert secret not in masked, raw
+        assert mask_sensitive_text(masked, hash_key=key) == masked, raw
+    for prose in (
+        "api_key: leaked in response",
+        "api_key: present in the response",
+        "secret: exposed in log",
+        "password: required length is 12",
+        "Note role: normal",
+        "Note user: alice",
+    ):
+        assert mask_sensitive_text(prose, hash_key=key) == prose, prose

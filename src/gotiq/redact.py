@@ -634,6 +634,20 @@ def _matching_loose_container(text: str, start: int) -> int:
     return n
 
 
+def _looks_like_secret_value(token: str) -> bool:
+    if not token:
+        return False
+    if "[masked" in token or "[redacted" in token:
+        return True
+    if len(token) < 4 or (token.isdigit() and len(token) <= 3):
+        return False
+    if any(ch.isupper() or ch.isdigit() for ch in token):
+        return True
+    if any(ch in "-_./+=@#$%^&*~?" for ch in token):
+        return True
+    return len(token) >= 12
+
+
 def _mask_loose_value(
     text: str,
     i: int,
@@ -641,6 +655,7 @@ def _mask_loose_value(
     hash_key: str | bytes | None,
     *,
     mask_known: bool = True,
+    colon: bool = False,
 ) -> tuple[str, int]:
     n = len(text)
     if i >= n:
@@ -654,6 +669,8 @@ def _mask_loose_value(
         return _mask_quoted_token(text[i:end], closed, hash_key), end
 
     def maybe_mask(token: str) -> str:
+        if colon and not _looks_like_secret_value(token):
+            return token
         if token.isdigit() and len(token) <= 3:
             return token
         if not mask_known and mask_secret_matches(token)[0] != token:
@@ -747,6 +764,11 @@ def _loose_key_before(text: str, sep_index: int) -> tuple[int, str, int] | None:
         boundary_ok = prefix in ("%3b", "%26")
     if not boundary_ok:
         return None
+    value_start = sep_index + 1
+    trailing = 0
+    while value_start < len(text) and text[value_start] in " \t" and trailing < 32:
+        value_start += 1
+        trailing += 1
     if text[sep_index] == ":" and not quote:
         line_start = text.rfind("\n", 0, key_start) + 1
         line_prefix = text[line_start:key_start]
@@ -756,7 +778,7 @@ def _loose_key_before(text: str, sep_index: int) -> tuple[int, str, int] | None:
             while prev_start >= 0 and text[prev_start] not in " \t":
                 prev_start -= 1
             prev_word = text[prev_start + 1 : key_start - 1].lower()
-            if prev_word not in {
+            allowed_prefix = prev_word in {
                 "access",
                 "api",
                 "auth",
@@ -767,13 +789,15 @@ def _loose_key_before(text: str, sep_index: int) -> tuple[int, str, int] | None:
                 "secret",
                 "session",
                 "x",
-            }:
+            }
+            value_token = ""
+            if value_start < len(text) and text[value_start] not in "\"'":
+                end = value_start
+                while end < len(text) and text[end] not in " \t\r\n,;\"'#]}":
+                    end += 1
+                value_token = text[value_start:end]
+            if not allowed_prefix and not _looks_like_secret_value(value_token):
                 return None
-    value_start = sep_index + 1
-    trailing = 0
-    while value_start < len(text) and text[value_start] in " \t" and trailing < 32:
-        value_start += 1
-        trailing += 1
     return key_start, key, value_start
 
 
@@ -811,7 +835,12 @@ def _mask_loose_text(
                 continue
         out.append(text[pos:value_start])
         value_text, next_pos = _mask_loose_value(
-            text, value_start, key, hash_key, mask_known=mask_known
+            text,
+            value_start,
+            key,
+            hash_key,
+            mask_known=mask_known,
+            colon=text[sep_index] == ":",
         )
         out.append(value_text)
         pos = next_pos
