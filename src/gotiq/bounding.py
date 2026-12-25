@@ -1,3 +1,4 @@
+# Adapted from Strix (Apache-2.0) and changed. See THIRD_PARTY_NOTICES.md.
 """Bound oversized tool output before it enters the model's history.
 
 A long tool result is replaced by its head and tail plus an exact count of what

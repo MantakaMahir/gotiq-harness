@@ -1,3 +1,5 @@
+# Tool-call argument repair adapted from Strix (Apache-2.0) and changed.
+# See THIRD_PARTY_NOTICES.md.
 """Small model provider adapters for Gotiq's own loop.
 
 No third-party SDKs. Anthropic Messages and OpenAI Chat Completions use their

@@ -68,6 +68,17 @@ def test_relative_links_in_docs_resolve():
     assert broken == []
 
 
+def test_adapted_files_and_notices_name_each_other():
+    listed = set(re.findall(r"^\| `(src/[^`]+)`", _read("THIRD_PARTY_NOTICES.md"), re.MULTILINE))
+    marked = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "src").rglob("*")
+        if path.suffix in {".py", ".md"}
+        and "THIRD_PARTY_NOTICES.md" in path.read_text(encoding="utf-8")
+    }
+    assert listed == marked != set()
+
+
 def test_actions_are_pinned_to_a_commit():
     for path in (ROOT / ".github/workflows").glob("*.yml"):
         used = re.findall(r"uses: (\S+)(.*)", path.read_text(encoding="utf-8"))

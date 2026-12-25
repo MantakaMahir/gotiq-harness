@@ -1,3 +1,5 @@
+# Adapted from ARTEX and changed. This file is licensed under the AGPL-3.0, not
+# under Apache-2.0. See THIRD_PARTY_NOTICES.md.
 """Deterministic request probing and response comparison helpers.
 
 Pure helpers over plain requests and injected send callbacks. The runner never

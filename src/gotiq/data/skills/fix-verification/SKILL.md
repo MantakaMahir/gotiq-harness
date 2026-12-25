@@ -59,3 +59,5 @@ Never trade an earlier property for a later one. A shorter, cleaner patch that l
 ## Reporting
 - Show the broken path, the fix at the control point and the evidence that the old proof fails while the legitimate flow passes.
 - Note any unfixed sibling, residual risk or untested environment honestly.
+
+<!-- Adapted from Strix (Apache-2.0) and changed. See THIRD_PARTY_NOTICES.md. -->
