@@ -19,6 +19,9 @@ Host auto-detection uses simple project markers mapped to the real host ids in
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +49,17 @@ HOST_MARKERS: dict[str, tuple[str, ...]] = {
     "windsurf": (".windsurf",),
 }
 
+# Command-line tools that suggest each host is installed, mapped to host ids.
+HOST_COMMANDS: dict[str, tuple[str, ...]] = {
+    "claude": ("claude",),
+    "opencode": ("opencode",),
+    "codex": ("codex",),
+    "cursor": ("cursor", "cursor-agent"),
+    "gemini": ("gemini",),
+    "copilot": ("copilot",),
+    "windsurf": ("windsurf",),
+}
+
 # The config file each host would edit, and how to parse it. A host missing here
 # (windsurf, agents) writes only the non-destructive skill, so there is nothing
 # to pre-check.
@@ -67,6 +81,32 @@ class SetupResult:
     host: str = "auto"
     hosts: list[str] = field(default_factory=list)
     dry_run: bool = False
+
+
+def gotiq_command() -> str:
+    """The command form a person can run in their own shell to invoke Gotiq."""
+    if os.environ.get("UV") or os.environ.get("UV_RUN_RECURSION_DEPTH"):
+        if shutil.which("uv"):
+            return "uv run gotiq"
+    if shutil.which("gotiq"):
+        return "gotiq"
+    if os.environ.get("VIRTUAL_ENV"):
+        return "python -m gotiq"
+    if shutil.which("uv"):
+        return "uv run gotiq"
+    if " " in sys.executable:
+        return f'"{sys.executable}" -m gotiq'
+    return f"{sys.executable} -m gotiq"
+
+
+def detect_host_commands() -> list[str]:
+    """Supported hosts whose command-line tool is on PATH, in HOSTS order."""
+    found: list[str] = []
+    for host in HOSTS:
+        commands = HOST_COMMANDS.get(host, ())
+        if any(shutil.which(command) for command in commands):
+            found.append(host)
+    return found
 
 
 def detect_hosts(root: Path) -> list[str]:
@@ -137,6 +177,7 @@ def setup_project(
     """
     root = Path(root)
     hosts = _resolve_hosts(root, host)
+    command = gotiq_command()
     result = SetupResult(host=host, hosts=list(hosts), dry_run=dry_run)
 
     harness = Harness(root)
@@ -166,13 +207,24 @@ def setup_project(
         result.actions.append(f"Created case {case.get('id')} (track {track}, mode {mode}).")
 
     # --- hosts --------------------------------------------------------
+    detected = detect_host_commands()
     if not hosts:
+        picks = detected[:2] if detected else ["claude"]
+        examples = " or ".join(f"`{command} install {name}`" for name in picks)
+        if detected:
+            lead = (
+                "No coding-agent host folder detected in this project. Agent commands found "
+                f"on PATH: {', '.join(detected)}."
+            )
+        else:
+            lead = "No coding-agent host detected in this project."
         result.actions.append(
-            "No coding-agent host detected. Run `gotiq install <host>` to connect one."
+            f"{lead} Connect one with {examples}, or `{command} install all`. "
+            f"Hosts: {', '.join(HOSTS)}."
         )
     elif dry_run:
         for item in hosts:
-            result.actions.append(f"Would connect host {item} (`gotiq install {item}`).")
+            result.actions.append(f"Would connect host {item} (`{command} install {item}`).")
     else:
         for item in hosts:
             if item in configured:
@@ -190,13 +242,23 @@ def setup_project(
                 result.actions.append(warning)
 
     # --- next steps ---------------------------------------------------
-    primary = hosts[0] if hosts else "<host>"
+    if hosts:
+        primary = hosts[0]
+        connect = f"Connect your coding agent: reload it, or run `{command} install {primary}`."
+    else:
+        primary = detected[0] if detected else "claude"
+        others = ", ".join(item for item in HOSTS if item != primary)
+        connect = (
+            f"Connect your coding agent: run `{command} install {primary}` "
+            f"(other hosts: {others}), then reload it."
+        )
     result.next_steps = [
-        f"Connect your coding agent: reload it, or run `gotiq install {primary}`.",
-        "Verify the setup: run `gotiq doctor`.",
+        connect,
+        f"Verify the setup: run `{command} doctor`.",
         (
-            "Scan something you own: `gotiq scan --target http://127.0.0.1:3000 "
-            '--authorized-by "<you>" --model <model> --no-sandbox`.'
+            "Scan something you own: "
+            f'`{command} scan --target http://127.0.0.1:3000 --authorized-by "YOUR NAME" '
+            "--model YOUR-MODEL --no-sandbox`."
         ),
     ]
     warning = mcp_extra_warning()
