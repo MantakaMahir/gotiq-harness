@@ -22,6 +22,14 @@ OPENGREP_RULES_PATH = "/opt/gotiq/rules/opengrep-minimal.yml"
 NUCLEI_TEMPLATES_PATH = "/opt/gotiq/nuclei-templates"
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_OSV_DB_ERROR = re.compile(
+    r"Error running|could not load db|network is unreachable|"
+    r"no offline version of the OSV database|failed resolution",
+    re.IGNORECASE,
+)
+# OSV table rows for alternate IDs (GHSA next to PYSEC) carry empty columns;
+# skip them so the summary keeps the rows that show CVSS and fixed versions.
+_OSV_ALIAS_ROW = re.compile(r"^\|\s*https?://\S+\s*\|[\s|]*$")
 
 
 @dataclass(frozen=True)
@@ -58,8 +66,8 @@ TOOLS: dict[str, ToolInfo] = {
         name="sqlmap",
         purpose="Probe one parameter for SQL injection with low-risk batch flags.",
         example_command=(
-            'sqlmap -u "{target_url}/api/orders/1?id=1" --batch --smart '
-            "--level 1 --risk 1 --threads 1 --timeout 10 --retries 0 "
+            'sqlmap -u "{target_url}/api/orders/1?id=1" --headers="X-User: 1" '
+            "--batch --smart --level 1 --risk 1 --threads 1 --timeout 10 --retries 0 "
             "--flush-session --output-dir=/tmp/gotiq-sqlmap"
         ),
     ),
@@ -81,10 +89,12 @@ TOOLS: dict[str, ToolInfo] = {
     "osv-scanner": ToolInfo(
         name="osv-scanner",
         purpose=(
-            "Scan project lockfiles in /workspace for known dependency advisories. "
-            "Needs operator-approved egress or a local offline database."
+            "Scan project lockfiles in /workspace for known dependency advisories using "
+            "the bundled offline database. If the database is missing, the summary says so."
         ),
-        example_command="osv-scanner scan source -r /workspace --format table",
+        example_command=(
+            "osv-scanner scan source -r /workspace --offline-vulnerabilities --offline --format table"
+        ),
     ),
     "opengrep": ToolInfo(
         name="opengrep",
@@ -120,8 +130,9 @@ _FILTERS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "osv-scanner": re.compile(
-        r"Vulnerability|Package|Summary|CVE-\d{4}-\d+|GHSA-|OSV-|Total \d+|"
-        r"No issues found|Fixed|Error running|network is unreachable|could not load db",
+        r"Vulnerability|Package|Summary|CVE-\d{4}-\d+|GHSA-|PYSEC-|OSV-|Total \d+|"
+        r"https://osv\.dev/\S+|No issues found|Fixed|Error running|network is unreachable|"
+        r"could not load db",
         re.IGNORECASE,
     ),
     "opengrep": re.compile(
@@ -174,11 +185,30 @@ def summarize_output(tool: str, output: str, limit: int = MAX_SUMMARY_CHARS) -> 
     prefix = f"{LEAD_LABEL}: "
     raw_text = output if isinstance(output, str) else str(output)
     text = _ANSI.sub("", raw_text)
+    if tool == "osv-scanner" and _OSV_DB_ERROR.search(text):
+        errors: list[str] = []
+        for raw_line in text.splitlines():
+            line = " ".join(raw_line.strip().split())
+            if not line or not _OSV_DB_ERROR.search(line):
+                continue
+            if len(line) > MAX_LINE_CHARS:
+                line = line[: MAX_LINE_CHARS - 3].rstrip() + "..."
+            errors.append(line)
+            if len(errors) >= 3:
+                break
+        detail = " | ".join(errors) if errors else "vulnerability database error"
+        body = f"{detail} (results incomplete; do not treat as clean)"
+        budget = limit - len(prefix)
+        if len(body) > budget:
+            body = body[: max(0, budget - 3)].rstrip() + "..."
+        return prefix + body
     pattern = _FILTERS[tool]
     picked: list[str] = []
     seen: set[str] = set()
     for raw_line in text.splitlines():
         line = " ".join(raw_line.strip().split())
+        if tool == "osv-scanner" and _OSV_ALIAS_ROW.match(line):
+            continue
         if not line or line in seen or not pattern.search(line):
             continue
         seen.add(line)

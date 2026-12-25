@@ -71,7 +71,7 @@ def test_dockerfile_installs_and_wires_every_tool():
     assert toolbox.OPENGREP_RULES_PATH in dockerfile
     assert "printf" in dockerfile
     assert "USER pentester" in dockerfile
-    assert 'LABEL co.gotiq.sandbox.version="4"' in dockerfile
+    assert 'LABEL co.gotiq.sandbox.version="5"' in dockerfile
     assert "nuclei -update-templates" in dockerfile
 
 
@@ -327,7 +327,7 @@ def test_dockerfile_fixes_nmap_and_ships_small_nuclei_set():
     dockerfile = _dockerfile()
     assert "setcap -r /usr/lib/nmap/nmap" in dockerfile
     assert 'exec /usr/lib/nmap/nmap "$@"' in dockerfile
-    assert 'LABEL co.gotiq.sandbox.version="4"' in dockerfile
+    assert 'LABEL co.gotiq.sandbox.version="5"' in dockerfile
     assert toolbox.NUCLEI_TEMPLATES_PATH in dockerfile
     assert "http-missing-security-headers.yaml" in dockerfile
     for name in TOOL_NAMES:
@@ -399,3 +399,36 @@ def test_sandbox_tool_output_adds_short_lead_summary(monkeypatch):
     )
     monkeypatch.setattr(tools_module, "_sandbox_for", lambda options: plain_fake)
     assert "Lead, not proof" not in _terminal(ToolOptions(), "echo hello")
+
+
+def test_sqlmap_and_osv_commands_work_against_the_range_offline():
+    dockerfile = _dockerfile()
+    sqlmap = toolbox.get_tool("sqlmap").example_command
+    assert '--headers="X-User: 1"' in sqlmap
+    osv = toolbox.get_tool("osv-scanner").example_command
+    assert "--offline-vulnerabilities" in osv
+    assert "--offline" in osv
+    assert "--download-offline-databases" in dockerfile
+    assert "osv-seed" in dockerfile
+    honest = toolbox.summarize_output(
+        "osv-scanner",
+        "Scanned /workspace/requirements.txt file and found 1 package\n"
+        "Error running vulnmatch/osvdev enricher: dial tcp: lookup api.osv.dev: "
+        "network is unreachable\n"
+        "Total 0 packages affected by 0 known vulnerabilities (0 Critical, 0 High, "
+        "0 Medium, 0 Low, 0 Unknown) from 0 ecosystems.\n",
+    )
+    assert "Lead, not proof" in honest
+    assert "Error running" in honest or "network is unreachable" in honest
+    assert "do not treat as clean" in honest
+    assert "Total 0 packages affected" not in honest
+    table = toolbox.summarize_output(
+        "osv-scanner",
+        "Total 1 package affected by 2 known vulnerabilities from 1 ecosystem.\n"
+        "+---------+\n"
+        "| https://osv.dev/GHSA-aaaa-bbbb-cccc |      |         |\n"
+        "| https://osv.dev/PYSEC-2018-2        | 6.1  | PyPI    |\n",
+    )
+    assert "GHSA-aaaa-bbbb-cccc" not in table
+    assert "PYSEC-2018-2" in table
+    assert "6.1" in table

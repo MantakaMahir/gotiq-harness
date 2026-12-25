@@ -22,7 +22,8 @@ own alpha track.
   checks scope again.
 - Browser requests with state-changing methods now need the `http-write`
   approval, the same as `http_request`. Before this, a form post in the browser
-  skipped it.
+  skipped it. Browser actions on a closed case or a spent time budget are refused
+  before they run, including a snapshot of an already open page.
 - An agent can no longer approve its own tests. `gotiq approve` needs an
   interactive terminal and a typed confirmation, and MCP `gotiq_approve` returns
   the command for the user instead of recording an approval. The confirmation is
@@ -31,7 +32,9 @@ own alpha track.
   `gotiq_new_case` starts with its copied scope locked, a session pinned to a
   case past the scope stage starts locked, and the lock is stored with the case
   so a restart does not reopen it. The first case from `gotiq_init` can still set
-  its scope, and adding deny entries or rules still works.
+  its scope, and adding deny entries or rules still works. A network tool called
+  before the scope is usable (missing authorization, rules or an allow target)
+  is refused without storing the scope lock, so setup edits still work.
 - An agent can no longer close a case while tracked endpoints are untested. Before
   this it could end a scan as "nothing found" after reading only the home page.
 - The report gate scans every proven finding for secrets. Before this it scanned only
@@ -61,6 +64,11 @@ own alpha track.
 
 ### Added
 
+- Tool-list size was measured with `json.dumps([tool.model_dump(mode="json",
+  exclude_none=True) for tool in server.list_tools()])` plus the instructions:
+  30 tools / 19,832 chars -> 35 tools / 26,172 chars (+6,340, +32.0%), while
+  instructions shrank from 1,157 to 668 chars (total 20,989 -> 26,840). Nineteen
+  new actions were grouped into five tools to keep the list small.
 - MCP server exposes 35 tools (was 30). New grouped toolbox tools:
   `gotiq_browser` (headless browser actions with own-loop scope, approval,
   closed-case and time-budget checks; one browser per session, closed at
@@ -117,12 +125,22 @@ own alpha track.
 
 ### Fixed
 
-- Sandbox image version 4 makes the ten toolbox commands work in the real
+- Sandbox image version 5 makes the ten toolbox commands work in the real
   container: nmap runs as a plain connect-scan wrapper without file capabilities
   under `no-new-privileges`, the default nuclei command scans a small bundled
   offline template set in `/opt/gotiq/nuclei-templates`, gitleaks runs verbose
-  so findings are readable, and the summary helper handles silent ffuf hits,
-  SQLMap auth refusals and offline osv-scanner errors.
+  so findings are readable, the SQLMap example sends the range's `X-User` header
+  and tests the parameter, and osv-scanner uses a seeded offline PyPI database.
+  The summary helper handles silent ffuf hits, SQLMap results and network errors
+  without presenting a failed database lookup as a clean result.
+- The sandbox recreates its container when the `shell-network` approval or the
+  scope's reachable endpoints change, so approving after an earlier offline
+  sandbox command takes effect on the next command, and revoking removes the
+  relay at once.
+- Gate approval blockers and `gotiq next` examples use the usable command form
+  and include `--path` for the project, so copy-paste works from another folder.
+- Copilot no longer counts a legacy `.mcp.json` entry without `type: "stdio"` as
+  configured; installing Copilot upgrades the shared entry for both hosts.
 - When the proof gate refuses a high or critical finding, `prove` says that the
   proof is not accepted yet and shows the blocker. The equal-answer refusal now
   explains the right roles for an access bug: give the owner's request role

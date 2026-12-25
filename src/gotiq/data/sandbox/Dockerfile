@@ -3,7 +3,7 @@
 FROM kalilinux/kali-rolling:latest
 
 # Raise this together with IMAGE_VERSION in sandbox.py when users must rebuild.
-LABEL co.gotiq.sandbox.version="4"
+LABEL co.gotiq.sandbox.version="5"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -122,6 +122,16 @@ RUN cp /home/pentester/.local/nuclei-templates/http/misconfiguration/http-missin
     && test -s /opt/gotiq/nuclei-templates/http-missing-security-headers.yaml \
     && test -s /opt/gotiq/nuclei-templates/git-config.yaml \
     && test -s /opt/gotiq/nuclei-templates/debug-vars.yaml
+
+# Seed the offline OSV vulnerability database (PyPI, ~40 MB) so package checks
+# work without network. A seed package with known advisories makes the scan exit
+# 1, which is expected; any other status fails the build.
+RUN mkdir -p /tmp/osv-seed \
+    && printf 'django==2.0.0\n' > /tmp/osv-seed/requirements.txt \
+    && { osv-scanner scan source --offline-vulnerabilities --download-offline-databases \
+        -r /tmp/osv-seed --format table >/dev/null 2>&1 || test $? -eq 1; } \
+    && rm -rf /tmp/osv-seed \
+    && test -n "$(find /home/pentester/.cache/osv-scalibr -type f | head -n 1)"
 
 WORKDIR /workspace
 
