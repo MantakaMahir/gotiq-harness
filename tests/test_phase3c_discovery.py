@@ -1,0 +1,137 @@
+"""Phase 3c discovery fixes: summaries with safe leading words before the verb."""
+
+from __future__ import annotations
+
+import pytest
+
+from gotiq.surface import auto_skip_reason
+
+READ_DESCRIPTIONS = [
+    "List orders created by the user",
+    "Returns enabled features",
+    "Get links",
+    "List all users",
+    "Retrieve archived items",
+    "Get deleted records",
+    "Returns configured settings",
+    "List subscribed plans",
+    "Get available updates",
+    "View payment methods",
+    "Search published documents",
+    "Fetch approved requests",
+    "Read queued jobs",
+    "Get restored snapshots",
+    "List locked accounts",
+    "Returns transferred balances",
+    "Get merged records",
+    "List assigned tasks",
+    "Fetch submitted forms",
+    "Returns saved preferences",
+    "List accounts permanently deleted last week",
+    "List orders automatically created by the system",
+    "Resources automatically created by admins",
+    "This endpoint returns enabled features",
+    "This operation lists accounts created by admins",
+    "This route gets archived snapshots",
+    "This API lists merged records",
+    "The endpoint lists accounts created by admins",
+    "Endpoint returns deleted records",
+    "Show routes that immediately revoke sessions",
+    "Fetch resources temporarily locked by admins",
+]
+
+CHANGING_DESCRIPTIONS = [
+    "Permanently deletes the account",
+    "Automatically deletes expired sessions",
+    "Immediately revokes all sessions",
+    "Temporarily disables the account",
+    "This endpoint resets the database",
+    "This route deletes the resource",
+    "This operation creates a new order",
+    "This API updates the profile",
+    "This endpoint permanently deletes the account",
+    "The endpoint deletes the cache",
+    "Endpoint resets the database",
+    "Automatically sends a welcome email",
+    "Immediately cancels the subscription",
+    "Temporarily locks the user",
+    "Permanently removes the record",
+    "This endpoint immediately revokes the token",
+    "Automatically creates a backup",
+    "Temporarily suspends the workspace",
+    "Permanently logs out the user",
+    "Automatically updates the settings",
+    "Permanently deletes the user",
+    "This endpoint resets all settings",
+]
+
+
+@pytest.mark.parametrize("description", READ_DESCRIPTIONS)
+def test_read_descriptions_with_action_words_later_still_probed(description):
+    endpoint = {"operation_id": "getResource", "summary": description}
+    assert auto_skip_reason("/api/items/1", endpoint) == ""
+
+
+@pytest.mark.parametrize("description", CHANGING_DESCRIPTIONS)
+def test_changing_descriptions_after_leading_words_are_skipped(description):
+    endpoint = {"operation_id": "getResource", "summary": description}
+    reason = auto_skip_reason("/api/items/1", endpoint)
+    assert "state-changing API description" in reason
+    assert "not probed automatically" in reason
+
+
+def test_at_least_fifteen_read_and_changing_descriptions_are_covered():
+    assert len(READ_DESCRIPTIONS) >= 15
+    assert len(CHANGING_DESCRIPTIONS) >= 15
+    assert "Permanently deletes the account" in CHANGING_DESCRIPTIONS
+    assert "This endpoint resets the database" in CHANGING_DESCRIPTIONS
+
+
+def test_leading_adverb_and_phrase_report_the_action_verb():
+    assert auto_skip_reason("/api/account", {"summary": "Permanently deletes the account"}) == (
+        "state-changing API description (summary leads with 'deletes'); not probed automatically"
+    )
+    assert auto_skip_reason(
+        "/api/admin/settings", {"summary": "This endpoint resets the database"}
+    ) == ("state-changing API description (summary leads with 'resets'); not probed automatically")
+    assert auto_skip_reason("/api/session", {"summary": "Permanently logs out the user"}) == (
+        "state-changing API description (summary leads with 'logout'); not probed automatically"
+    )
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Deletes one record",
+        "Updates the settings",
+        "Removes the item",
+        "Log out the session",
+        "Create an order",
+        "Reset the password",
+        "This endpoint",
+        "Permanently",
+    ],
+)
+def test_existing_leading_verb_behaviour_is_kept(description):
+    reason = auto_skip_reason("/api/items/1", {"summary": description})
+    if description in ("This endpoint", "Permanently"):
+        assert reason == ""
+    else:
+        assert "state-changing API description" in reason
+
+
+def test_wide_action_list_still_applies_to_paths_and_operation_ids():
+    assert "state-changing path segment" in auto_skip_reason("/api/orders/1/cancel")
+    assert "state-changing path segment" in auto_skip_reason("/api/orders/clear")
+    assert "state-changing API description" in auto_skip_reason(
+        "/api/items/1", {"operation_id": "deleteUser", "summary": "Looks harmless"}
+    )
+    assert "state-changing API description" in auto_skip_reason(
+        "/api/items/1", {"operation_id": "getUserCreatedItems", "summary": "Looks harmless"}
+    )
+    assert (
+        auto_skip_reason(
+            "/api/items/1", {"operation_id": "listOrders", "summary": "Looks harmless"}
+        )
+        == ""
+    )
