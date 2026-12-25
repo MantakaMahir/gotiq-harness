@@ -6,16 +6,20 @@ stage; this module decides whether they pass.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from gotiq.errors import HarnessError
 from gotiq.playbook import index_of, stage_by_id, stage_ids
 from gotiq.secretscan import find_secret_patterns
 from gotiq.surface import label, ledger, untested
+from gotiq.trafficdiff import body_equal
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 RISKS = ("read_only", "active", "write")
@@ -332,6 +336,191 @@ def prove_proven(case: dict[str, Any]) -> CheckResult:
     )
 
 
+def _normalized_request_path(raw: Any) -> str:
+    text = raw if isinstance(raw, str) else ""
+    with contextlib.suppress(Exception):
+        text = unquote(text)
+    text = re.sub(r"/{2,}", "/", text or "/")
+    if not text.startswith("/"):
+        text = "/" + text
+    return text.rstrip("/") or "/"
+
+
+_METHOD_TOKENS = {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}
+
+
+def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
+    """True when a recorded request fits the address named by the finding target."""
+    text = _text(target)
+    url = _text(request.get("url"))
+    if not text or not url:
+        return False
+    try:
+        parsed_request = urlsplit(url)
+    except ValueError:
+        return False
+    words = text.split(None, 1)
+    if len(words) == 2 and words[0].upper() in _METHOD_TOKENS:
+        method = _text(request.get("method")).upper()
+        if method and method != words[0].upper():
+            return False
+        text = words[1].strip()
+    if "://" in text:
+        try:
+            candidate = urlsplit(text)
+            candidate_port = candidate.port
+        except ValueError:
+            return False
+        if (
+            candidate.hostname
+            and candidate.hostname.lower() != (parsed_request.hostname or "").lower()
+        ):
+            return False
+        if candidate_port is not None:
+            scheme = (parsed_request.scheme or "").lower()
+            request_port = parsed_request.port or (443 if scheme == "https" else 80)
+            if candidate_port != request_port:
+                return False
+        raw_path = candidate.path or "/"
+    else:
+        match = re.search(r"(/[^\s?#]*)", text)
+        if not match:
+            return False
+        raw_path = match.group(1)
+    wanted = [part for part in _normalized_request_path(raw_path).split("/") if part]
+    actual = [part for part in _normalized_request_path(parsed_request.path).split("/") if part]
+    if not wanted:
+        return True
+    if len(actual) < len(wanted):
+        return False
+    for want, got in zip(wanted, actual, strict=False):
+        if want.startswith("{") and want.endswith("}"):
+            if not got:
+                return False
+            continue
+        if want != got:
+            return False
+    return True
+
+
+def _headers_equal(first: Any, second: Any) -> bool:
+    """Compare request headers, including the keyed digest stored for redacted ones."""
+    if not isinstance(first, dict):
+        first = {}
+    if not isinstance(second, dict):
+        second = {}
+    left = {str(name).lower(): str(value) for name, value in first.items()}
+    right = {str(name).lower(): str(value) for name, value in second.items()}
+    return left == right
+
+
+def _requests_differ(first: Any, second: Any) -> bool:
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return False
+    if _text(first.get("method")).upper() != _text(second.get("method")).upper():
+        return True
+    if _text(first.get("url")) != _text(second.get("url")):
+        return True
+    if not body_equal(first.get("body"), second.get("body")):
+        return True
+    return not _headers_equal(first.get("headers"), second.get("headers"))
+
+
+def _got_answer(exchange: Any) -> bool:
+    if not isinstance(exchange, dict):
+        return False
+    response = exchange.get("response")
+    if not isinstance(response, dict):
+        return False
+    status = response.get("status")
+    return isinstance(status, int) and not isinstance(status, bool)
+
+
+def _location(exchange: dict[str, Any]) -> str:
+    response = exchange.get("response")
+    headers = response.get("headers") if isinstance(response, dict) else {}
+    if not isinstance(headers, dict):
+        return ""
+    for name, value in headers.items():
+        if str(name).lower() == "location":
+            return str(value).strip()
+    return ""
+
+
+def _answers_differ(first: Any, second: Any) -> bool:
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return False
+    first_response = first.get("response")
+    second_response = second.get("response")
+    if not isinstance(first_response, dict) or not isinstance(second_response, dict):
+        return False
+    if first_response.get("status") != second_response.get("status"):
+        return True
+    if not body_equal(first_response.get("body"), second_response.get("body")):
+        return True
+    return _location(first) != _location(second)
+
+
+def _proof_pair_problem(
+    hid: str,
+    target: Any,
+    attacks: list[dict[str, Any]],
+    controls: list[dict[str, Any]],
+) -> str:
+    reasons: list[str] = []
+    for attack in attacks:
+        for control in controls:
+            attack_id = _text(attack.get("request_id")).upper()
+            control_id = _text(control.get("request_id")).upper()
+            if not attack_id or not control_id or attack_id == control_id:
+                reasons.append(
+                    f"{hid} needs the attack and the control recorded from different requests"
+                )
+                continue
+            attack_exchange = attack.get("exchange")
+            control_exchange = control.get("exchange")
+            if not _got_answer(attack_exchange) or not _got_answer(control_exchange):
+                reasons.append(
+                    f"{hid} attack request {attack_id} or control request {control_id} "
+                    "has no recorded answer"
+                )
+                continue
+            attack_request = (
+                attack_exchange.get("request") if isinstance(attack_exchange, dict) else None
+            )
+            control_request = (
+                control_exchange.get("request") if isinstance(control_exchange, dict) else None
+            )
+            if not isinstance(attack_request, dict) or not isinstance(control_request, dict):
+                reasons.append(
+                    f"{hid} attack request {attack_id} or control request {control_id} "
+                    "has no recorded request"
+                )
+                continue
+            if not _request_fits_target(target, attack_request) or not _request_fits_target(
+                target, control_request
+            ):
+                reasons.append(
+                    f"{hid} attack request {attack_id} or control request {control_id} "
+                    f"does not fit the finding target {target!r}"
+                )
+                continue
+            if not _requests_differ(attack_request, control_request):
+                reasons.append(
+                    f"{hid} attack request {attack_id} and control request {control_id} "
+                    "are the same request; they must be different requests"
+                )
+                continue
+            if not _answers_differ(attack_exchange, control_exchange):
+                reasons.append(
+                    f"{hid} attack request {attack_id} and control request {control_id} "
+                    "got the same answer; the answers must differ"
+                )
+                continue
+            return ""
+    return reasons[0] if reasons else ""
+
+
 def prove_evidence(case: dict[str, Any]) -> CheckResult:
     by_id = _evidence_by_id(case)
     problems: list[str] = []
@@ -358,31 +547,27 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                 owned = False
             if not _has_text(item.get("summary")):
                 problems.append(f"evidence {eid} on {hid} has no summary")
-        if _effective_severity(case, hyp) in ("high", "critical"):
+        if _effective_severity(case, hyp) in ("high", "critical") and owned:
             recorded = [by_id.get(str(eid), {}) for eid in ids]
-            attack_ids = {
-                _text(item.get("request_id")).upper()
+            attacks = [
+                item
                 for item in recorded
                 if item.get("recorded") is True and _text(item.get("role")) == "attack"
-            }
-            control_ids = {
-                _text(item.get("request_id")).upper()
+            ]
+            controls = [
+                item
                 for item in recorded
                 if item.get("recorded") is True and _text(item.get("role")) == "control"
-            }
-            if owned and not (attack_ids and control_ids):
+            ]
+            if not (attacks and controls):
                 problems.append(
                     f"{hid} is high or critical and needs a recorded attack request and a "
                     "recorded control request (evidence with request_id and role attack/control)"
                 )
-            elif owned and not any(
-                first and second and first != second
-                for first in attack_ids
-                for second in control_ids
-            ):
-                problems.append(
-                    f"{hid} needs the attack and the control recorded from different requests"
-                )
+            else:
+                problem = _proof_pair_problem(hid, hyp.get("target"), attacks, controls)
+                if problem:
+                    problems.append(problem)
     if problems:
         return CheckResult("prove.evidence", False, "; ".join(problems))
     return CheckResult(

@@ -23,6 +23,8 @@ SCHEMA_VERSION = "1.0"
 _SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 _CSV_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 AGENT_STATEMENT_LABEL = "agent statement, not verified by Gotiq"
+RECORDED_AGENT_LABEL = "recorded by Gotiq, conclusion by the agent"
+RECORDED_CODE_LABEL = "recorded by Gotiq, conclusion by code"
 
 
 def _text(value: Any) -> str:
@@ -107,6 +109,8 @@ def _surface_lines(case: dict[str, Any]) -> list[str]:
         f"- Skipped: {summary['skipped']}",
         f"- Untested: {summary['untested']}",
     ]
+    if summary.get("auto_skipped", 0):
+        lines.append(f"- Skipped automatically (state-changing): {summary['auto_skipped']}")
     dropped = summary.get("dropped", 0)
     if dropped:
         lines.append(f"- {dropped} not recorded (the endpoint cap dropped them)")
@@ -257,6 +261,12 @@ def _approval_lines(case: dict[str, Any]) -> list[str]:
     return [*lines, ""]
 
 
+def _recorded_statement(item: dict[str, Any]) -> str:
+    if item.get("decided_by_code") is True:
+        return RECORDED_CODE_LABEL
+    return RECORDED_AGENT_LABEL
+
+
 def _evidence_rendered(item: dict[str, Any]) -> dict[str, Any]:
     redacted = item.get("redacted") is True
     recorded = item.get("recorded") is True
@@ -269,7 +279,7 @@ def _evidence_rendered(item: dict[str, Any]) -> dict[str, Any]:
         "recorded": recorded,
         "request_id": _text(item.get("request_id")) if recorded else "",
         "role": _text(item.get("role")) if recorded else "",
-        "statement": "recorded by Gotiq" if recorded else AGENT_STATEMENT_LABEL,
+        "statement": _recorded_statement(item) if recorded else AGENT_STATEMENT_LABEL,
         "exchange": item.get("exchange")
         if recorded and isinstance(item.get("exchange"), dict)
         else None,
@@ -398,6 +408,7 @@ def _render_evidence_block(item: dict[str, Any], indent: str = "") -> list[str]:
         request_id = item.get("request_id") or "recorded"
         role = item.get("role") or "normal"
         lines.append(f"{indent}  - Recorded by Gotiq: {request_id}, role {role}")
+        lines.append(f"{indent}  - {item.get('statement') or RECORDED_AGENT_LABEL}")
     else:
         lines.append(f"{indent}  - {AGENT_STATEMENT_LABEL}")
     if item.get("reference"):
@@ -489,6 +500,10 @@ def render_report(case: dict[str, Any]) -> str:
             "## Findings",
             "",
             "Worst first. Every proven finding is listed with its own severity and reason.",
+            (
+                "Recorded requests are recorded by Gotiq; the conclusion is the agent's unless "
+                "code decided it."
+            ),
             "",
             "| ID | Severity | Status | Title | Reason |",
             "|---|---|---|---|---|",
