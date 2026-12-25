@@ -524,15 +524,76 @@ def _action_words(words: list[str], *, description: bool = False) -> str:
     return ""
 
 
+# Safe words that can come before the verb in a spec summary.
+_LEADING_ADVERBS = frozenset(
+    {
+        "again",
+        "always",
+        "also",
+        "automatically",
+        "directly",
+        "forcefully",
+        "forcibly",
+        "fully",
+        "globally",
+        "immediately",
+        "instantly",
+        "irreversibly",
+        "locally",
+        "manually",
+        "never",
+        "now",
+        "only",
+        "optionally",
+        "partially",
+        "permanently",
+        "quickly",
+        "safely",
+        "silently",
+        "temporarily",
+        "then",
+    }
+)
+_LEADING_PHRASES = (
+    ("this", "endpoint"),
+    ("this", "route"),
+    ("this", "operation"),
+    ("this", "api"),
+    ("the", "endpoint"),
+    ("the", "route"),
+    ("the", "operation"),
+    ("the", "api"),
+    ("endpoint",),
+    ("route",),
+    ("operation",),
+)
+
+
+def _skip_leading_word(words: list[str], index: int) -> int:
+    """Index after one safe leading adverb or subject phrase, or the same index."""
+    if words[index] in _LEADING_ADVERBS:
+        return index + 1
+    for phrase in _LEADING_PHRASES:
+        if tuple(words[index : index + len(phrase)]) == phrase:
+            return index + len(phrase)
+    return index
+
+
 def _leading_action(words: list[str]) -> str:
     """Judge a summary by its leading verb only, not by words later in the sentence."""
-    if not words:
-        return ""
     action_words = _STATE_HINT_WORDS | _ACTION_FORMS
-    first = words[0]
+    index = 0
+    while index < len(words):
+        next_index = _skip_leading_word(words, index)
+        if next_index == index:
+            break
+        index = next_index
+    if index >= len(words):
+        return ""
+    first = words[index]
     if first in action_words:
         return first
-    if first in ("log", "logs", "sign", "signs") and words[1:2] == ["out"]:
+    if first in ("log", "logs", "sign", "signs") and words[index + 1 : index + 2] == ["out"]:
         return "logout"
     return ""
 
