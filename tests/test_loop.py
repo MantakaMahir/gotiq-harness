@@ -44,6 +44,10 @@ class ScriptedProvider(Provider):
         self.tool_schemas = tools
         return self._next()
 
+    def note(self, *, text: str, tools: list[dict]) -> ModelTurn:
+        self.tool_schemas = tools
+        return ModelTurn(text="")
+
 
 def _ids():
     counter = count(1)
@@ -391,7 +395,9 @@ def test_loop_malformed_arguments_unknown_tool_and_tool_errors(tmp_path):
 def test_loop_limits_tool_calls_per_turn(tmp_path):
     h = Harness(tmp_path)
     h.init()
-    calls = [_call("gotiq_status", f"c{i}") for i in range(1, 11)]
+    for i in range(1, 11):
+        (tmp_path / f"f{i}.txt").write_text(f"file {i}\n", encoding="utf-8")
+    calls = [_call("read_file", f"c{i}", path=f"f{i}.txt") for i in range(1, 11)]
     provider = ScriptedProvider([ModelTurn(tool_calls=calls), ModelTurn(text="Done.")])
     result = run_loop(h, provider, "Too many calls", max_tools_per_turn=3)
 
@@ -612,7 +618,7 @@ def test_cli_run_and_runs_listing(tmp_path, capsys, monkeypatch):
     assert captured.out.strip() == "Nothing to do yet."
     assert "[Gotiq loop] run=run-" in captured.err
     assert "transcript: .gotiq/runs/" in captured.err
-    assert "turns=1 tool_calls=0" in captured.err
+    assert "turns=2 tool_calls=0" in captured.err
 
     assert main(["runs", "--path", str(tmp_path)]) == EXIT_OK
     listing = capsys.readouterr().out

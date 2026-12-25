@@ -43,6 +43,10 @@ class ScriptedProvider(Provider):
         self.tool_schemas = tools
         return self._next()
 
+    def note(self, *, text: str, tools: list[dict]) -> ModelTurn:
+        self.tool_schemas = tools
+        return ModelTurn(text="")
+
 
 class ForkableProvider(ScriptedProvider):
     def __init__(self, turns: list[ModelTurn | Exception], children: list[ScriptedProvider]):

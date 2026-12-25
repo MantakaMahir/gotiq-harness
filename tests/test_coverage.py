@@ -222,7 +222,10 @@ def test_cli_surface_command_and_coverage_export(tmp_path, capsys):
 
     assert main(["surface", "--path", str(project)]) == EXIT_OK
     out = capsys.readouterr().out
-    assert "API surface: 2 endpoint(s), 0 tested, 1 skipped, 1 untested." in out
+    assert (
+        "API surface: 2 endpoint(s), 0 tested, 0 reached, 0 not reached, 1 skipped, 1 untested."
+        in out
+    )
     assert "EP-1" in out and "GET /users/v1/_debug" in out
     assert "reason=state-changing path segment 'createdb'" in out
 

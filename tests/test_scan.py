@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from gotiq.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, main
+from gotiq.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, EXIT_UNFINISHED, main
 from gotiq.errors import HarnessError
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
 from gotiq.resume import remaining_minutes
@@ -50,6 +50,10 @@ class ScriptedProvider(Provider):
         self.tool_schemas = tools
         return self._next()
 
+    def note(self, *, text: str, tools: list[dict]) -> ModelTurn:
+        self.tool_schemas = tools
+        return ModelTurn(text="")
+
 
 def _plan(tmp_path, **overrides):
     args = {
@@ -64,7 +68,7 @@ def _call(tool_name: str, call_id: str, **arguments) -> ToolCall:
     return ToolCall(id=call_id, name=tool_name, arguments=arguments)
 
 
-def _finding_turns() -> list[ModelTurn]:
+def _finding_turns(base: str) -> list[ModelTurn]:
     report = {
         "title": "Any user can read any order",
         "severity": "high",
@@ -74,10 +78,29 @@ def _finding_turns() -> list[ModelTurn]:
         "fix": "Check that the order belongs to the session.",
         "verification": "Repeat the request and expect 403.",
         "hypothesis_id": "H-1",
-        "evidence_ids": ["E-1"],
+        "evidence_ids": ["E-1", "E-2"],
         "private": True,
     }
     return [
+        ModelTurn(
+            tool_calls=[
+                _call("gotiq_set", "m1", field="map.assets", value=json.dumps([base])),
+                _call(
+                    "gotiq_set",
+                    "m2",
+                    field="map.entrypoints",
+                    value=json.dumps(["GET /api/orders"]),
+                ),
+                _call(
+                    "gotiq_set",
+                    "m3",
+                    field="map.trust_boundaries",
+                    value=json.dumps(["client -> API"]),
+                ),
+                _call("gotiq_set", "m4", field="map.summary", value="A small orders API."),
+                _call("gotiq_advance", "m5"),
+            ]
+        ),
         ModelTurn(
             tool_calls=[
                 _call(
@@ -91,27 +114,54 @@ def _finding_turns() -> list[ModelTurn]:
                     test_plan="Request order 2 as user 1.",
                     risk="read_only",
                 ),
+                _call("gotiq_advance", "c1b"),
+            ]
+        ),
+        ModelTurn(
+            tool_calls=[
+                _call("http_request", "r1", url=f"{base}/api/orders?id=2"),
                 _call(
                     "gotiq_add_evidence",
                     "c2",
                     kind="request",
                     summary="User 1 got order 2",
-                    reference="GET /api/orders/2",
+                    reference="GET /api/orders?id=2 -> 200",
                     hypothesis_id="H-1",
+                    redacted=True,
+                    request_id="REQ-1",
+                    role="attack",
+                ),
+                _call("http_request", "r2", url=f"{base}/api/echo"),
+                _call(
+                    "gotiq_add_evidence",
+                    "c2b",
+                    kind="request",
+                    summary="Control request answered normally",
+                    reference="GET /api/echo -> 200",
+                    hypothesis_id="H-1",
+                    redacted=True,
+                    request_id="REQ-2",
+                    role="control",
                 ),
                 _call(
                     "gotiq_prove",
                     "c3",
                     hypothesis_id="H-1",
                     proof="User 1 can read order 2 by changing the id.",
-                    evidence_ids=["E-1"],
+                    evidence_ids=["E-1", "E-2"],
+                    steps=["Request order 2 as user 1.", "Observe the order is returned."],
+                    fix="Check the order belongs to the session.",
+                    verification="Repeat the request and expect 403.",
+                    severity="high",
+                    severity_reason="Any user can read another customer's order.",
                 ),
-                _call(
-                    "gotiq_set",
-                    "c4",
-                    field="report",
-                    value=json.dumps(report),
-                ),
+                _call("gotiq_advance", "c3b"),
+            ]
+        ),
+        ModelTurn(
+            tool_calls=[
+                _call("gotiq_set", "c4", field="report", value=json.dumps(report)),
+                _call("gotiq_advance", "c5"),
             ]
         ),
         ModelTurn(text="Found one proven issue."),
@@ -418,7 +468,8 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
         ]
     )
     out = capsys.readouterr()
-    assert code == EXIT_OK
+    assert code == EXIT_UNFINISHED
+    assert "INCOMPLETE" in out.err
 
     # The header reached the wire on the in-scope request.
     echo = [r for r in http_server.records if r["path"].startswith("/api/echo")]
@@ -446,7 +497,7 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
     assert secret not in fake.users[0]
 
 
-def test_scan_cli_records_approach(tmp_path, monkeypatch, capsys):
+def test_scan_cli_records_approach(tmp_path, monkeypatch, capsys, http_server):
     fake = ScriptedProvider([ModelTurn(text="Done.")])
     monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
     code = main(
@@ -455,7 +506,7 @@ def test_scan_cli_records_approach(tmp_path, monkeypatch, capsys):
             "--path",
             str(tmp_path),
             "--target",
-            "http://127.0.0.1:9",
+            http_server.url,
             "--authorized-by",
             "Mantaka",
             "--approach",
@@ -467,7 +518,7 @@ def test_scan_cli_records_approach(tmp_path, monkeypatch, capsys):
         ]
     )
     out = capsys.readouterr()
-    assert code == EXIT_OK
+    assert code == EXIT_UNFINISHED
     assert "Approach (chain):" in fake.systems[0]
     assert "Approach: prompt-chaining." in fake.users[0]
     assert "approach=chain" in out.err
@@ -556,7 +607,7 @@ def test_create_scan_case_prefills_scope_and_approvals(tmp_path):
     assert is_approved(write_scoped.case(), "http-write") is True
 
 
-def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeypatch):
+def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeypatch, http_server):
     fake = ScriptedProvider([ModelTurn(text="No proven issues found.")])
     monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
     code = main(
@@ -565,7 +616,7 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
             "--path",
             str(tmp_path),
             "--target",
-            "http://127.0.0.1:9",
+            http_server.url,
             "--authorized-by",
             "Mantaka",
             "--no-sandbox",
@@ -574,9 +625,9 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
             "--name",
             "Nightly scan",
             "--allow",
-            "http://127.0.0.1:9/api",
+            f"{http_server.url}/api",
             "--deny",
-            "http://127.0.0.1:9/admin",
+            f"{http_server.url}/admin",
             "--rules",
             "No brute force",
             "--allow-write",
@@ -590,7 +641,7 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
             "3",
         ]
     )
-    assert code == EXIT_OK
+    assert code == EXIT_UNFINISHED
     captured = capsys.readouterr()
     assert "No proven issues found." in captured.out
     assert "[Gotiq scan] case=" in captured.err
@@ -606,8 +657,8 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
     assert case["title"] == "Nightly scan"
     assert (case["track"], case["mode"]) == ("bounty", "pro")
     assert case["scope"]["authorization"] == "Authorised by Mantaka for an automated security scan"
-    assert case["scope"]["allow"] == ["http://127.0.0.1:9", "http://127.0.0.1:9/api"]
-    assert case["scope"]["deny"] == ["http://127.0.0.1:9/admin"]
+    assert case["scope"]["allow"] == [http_server.url, f"{http_server.url}/api"]
+    assert case["scope"]["deny"] == [f"{http_server.url}/admin"]
     assert case["scope"]["budget"] == {"max_requests": 7, "max_minutes": 3}
     assert "No brute force" in case["scope"]["rules"]
     assert [a["scope"] for a in case["approvals"]] == ["write-tests", "http-write"]
@@ -639,9 +690,11 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
     assert coverage["hypotheses"]["counts"]["open"] == 0
 
 
-def test_cli_scan_returns_findings_exit_code_and_writes_exports(tmp_path, capsys, monkeypatch):
+def test_cli_scan_returns_findings_exit_code_and_writes_exports(
+    tmp_path, capsys, monkeypatch, http_server
+):
     def run_scan(*extra: str) -> tuple[int, ScriptedProvider]:
-        fake = ScriptedProvider(_finding_turns())
+        fake = ScriptedProvider(_finding_turns(http_server.url))
         monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
         code = main(
             [
@@ -649,7 +702,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(tmp_path, capsys
                 "--path",
                 str(tmp_path),
                 "--target",
-                "http://127.0.0.1:9",
+                http_server.url,
                 "--authorized-by",
                 "Mantaka",
                 "--no-sandbox",
@@ -684,7 +737,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(tmp_path, capsys
         assert item["id"] == "H-1"
         assert item["severity"] == "high"
         assert item["proof"] == "User 1 can read order 2 by changing the id."
-        assert item["evidence_ids"] == ["E-1"]
+        assert item["evidence_ids"] == ["E-1", "E-2"]
         sarif = json.loads((run_dir / "artifacts" / "findings.sarif").read_text(encoding="utf-8"))
         result = sarif["runs"][0]["results"][0]
         assert sarif["version"] == "2.1.0"
@@ -696,7 +749,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(tmp_path, capsys
 
 
 def test_cli_scan_preflight_sandbox_failure_happens_before_case_and_model(
-    tmp_path, capsys, monkeypatch
+    tmp_path, capsys, monkeypatch, http_server
 ):
     called: list[str] = []
 
@@ -707,25 +760,31 @@ def test_cli_scan_preflight_sandbox_failure_happens_before_case_and_model(
             "or pass --no-sandbox."
         )
 
-    def fail_provider(provider=None, model=None):
+    class Provider:
+        def first_turn(self, **kwargs):  # pragma: no cover - never reached
+            called.append("model")
+            raise AssertionError("model must not run when sandbox preflight fails")
+
+    def resolve(provider=None, model=None):
         called.append("provider")
-        raise AssertionError("provider must not be resolved when sandbox preflight fails")
+        return Provider()
 
     monkeypatch.setattr("gotiq.cli.SandboxManager.ensure_ready", fail_ready)
-    monkeypatch.setattr("gotiq.cli.resolve_provider", fail_provider)
+    monkeypatch.setattr("gotiq.cli.resolve_provider", resolve)
     code = main(
         [
             "scan",
             "--path",
             str(tmp_path),
             "--target",
-            "http://127.0.0.1:9",
+            http_server.url,
             "--authorized-by",
             "Mantaka",
         ]
     )
     assert code == EXIT_ERROR
-    assert called == ["ensure_ready"]
+    # The model/provider check and target preflight come first, then Docker.
+    assert called == ["provider", "ensure_ready"]
     assert "Docker sandbox is unavailable" in capsys.readouterr().err
     assert not (tmp_path / ".gotiq").exists()
 

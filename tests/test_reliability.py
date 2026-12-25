@@ -174,6 +174,9 @@ class Scripted(Provider):
     def next_turn(self, *, results, tools):
         return self._play()
 
+    def note(self, *, text, tools):
+        return ModelTurn(text="")
+
     def _play(self):
         turn = self.turns.pop(0)
         if isinstance(turn, BaseException):

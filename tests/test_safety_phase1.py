@@ -1149,11 +1149,13 @@ class _OneTurnProvider(Provider):
         return ModelTurn(text="No proven issues found.")
 
 
-def test_scan_deny_rejects_unparseable_and_labels_entries(tmp_path, capsys, monkeypatch):
+def test_scan_deny_rejects_unparseable_and_labels_entries(
+    tmp_path, capsys, monkeypatch, http_server
+):
     from gotiq.scan import build_scan_plan
 
     with pytest.raises(HarnessError, match=r"cannot understand scope\.deny"):
-        build_scan_plan(targets=["http://127.0.0.1:3000"], authorized_by="Owner", deny=["/admin*"])
+        build_scan_plan(targets=[http_server.url], authorized_by="Owner", deny=["/admin*"])
     monkeypatch.setattr(
         "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
     )
@@ -1161,7 +1163,7 @@ def test_scan_deny_rejects_unparseable_and_labels_entries(tmp_path, capsys, monk
         [
             "scan",
             "--target",
-            "http://127.0.0.1:3000",
+            http_server.url,
             "--authorized-by",
             "Owner",
             "--deny",
@@ -1173,7 +1175,7 @@ def test_scan_deny_rejects_unparseable_and_labels_entries(tmp_path, capsys, monk
             str(tmp_path),
         ]
     )
-    assert result in (cli.EXIT_OK, cli.EXIT_ERROR)
+    assert result == cli.EXIT_UNFINISHED
     err = capsys.readouterr().err
     assert "/admin (enforced)" in err
     assert "leave production alone (note only)" in err

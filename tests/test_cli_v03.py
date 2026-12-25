@@ -7,7 +7,14 @@ import types
 
 import pytest
 
-from gotiq.cli import EXIT_OK, _print_run_footer, _resolve_run_provider, build_parser, main
+from gotiq.cli import (
+    EXIT_OK,
+    EXIT_UNFINISHED,
+    _print_run_footer,
+    _resolve_run_provider,
+    build_parser,
+    main,
+)
 from gotiq.errors import HarnessError
 from gotiq.loop import SANDBOX_EGRESS_NOTE
 from gotiq.providers import ModelTurn, Provider
@@ -226,7 +233,7 @@ def test_run_resume_starts_new_run_and_preserves_old(tmp_path, capsys, monkeypat
     assert (project / ".gotiq" / "config.json").read_bytes() == config_before
 
 
-def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch):
+def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch, http_server):
     project = tmp_path / "proj"
     project.mkdir()
     monkeypatch.setattr(
@@ -238,13 +245,13 @@ def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch):
             "--path",
             str(project),
             "--target",
-            "http://127.0.0.1:9",
+            http_server.url,
             "--authorized-by",
             "Mantaka",
             "--no-sandbox",
             "--no-agents",
             "--deny",
-            "http://127.0.0.1:9/private",
+            f"{http_server.url}/private",
             "--max-requests",
             "5",
             "--min-interval-ms",
@@ -253,7 +260,7 @@ def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch):
             "none",
         ]
     )
-    assert code == EXIT_OK
+    assert code == EXIT_UNFINISHED
     err = capsys.readouterr().err
     assert "[Gotiq scan] allow:" in err
     assert "[Gotiq scan] deny:" in err
