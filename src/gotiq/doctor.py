@@ -136,23 +136,64 @@ def _check_provider() -> CheckResult:
     )
 
 
-def _non_default_docker_context() -> bool:
-    """True when the Docker CLI config selects a context other than `default`.
+# Docker Desktop's built-in local contexts; both talk to a local socket.
+_LOCAL_DOCKER_CONTEXT_NAMES = frozenset({"desktop-linux", "desktop-windows"})
+_LOCAL_DOCKER_TRANSPORTS = ("unix://", "npipe://", "fd://")
 
-    A non-default context can point `docker info` at a remote daemon, so reading
-    it keeps doctor offline. Any read/parse problem means no context selected.
-    """
+
+def _docker_config_dir() -> Path:
     config_dir = os.environ.get("DOCKER_CONFIG")
     if config_dir:
-        config = Path(config_dir) / "config.json"
-    else:
-        config = Path.home() / ".docker" / "config.json"
+        return Path(config_dir)
+    return Path.home() / ".docker"
+
+
+def _current_docker_context() -> str:
+    config = _docker_config_dir() / "config.json"
     try:
         data = json.loads(config.read_text(encoding="utf-8"))
     except Exception:
-        return False
+        return ""
     context = data.get("currentContext") if isinstance(data, dict) else None
-    return isinstance(context, str) and context not in ("", "default")
+    return context.strip() if isinstance(context, str) else ""
+
+
+def _context_docker_host(context: str) -> str:
+    """The docker endpoint host recorded for a named Docker context, or '' when unknown."""
+    meta_root = _docker_config_dir() / "contexts" / "meta"
+    try:
+        meta_files = sorted(meta_root.glob("*/meta.json"))
+    except OSError:
+        return ""
+    for meta_file in meta_files:
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(meta, dict) or meta.get("Name") != context:
+            continue
+        endpoints = meta.get("Endpoints")
+        docker = endpoints.get("docker") if isinstance(endpoints, dict) else None
+        host = docker.get("Host") if isinstance(docker, dict) else None
+        return host.strip() if isinstance(host, str) else ""
+    return ""
+
+
+def _docker_context_is_local() -> bool:
+    """True when the selected Docker CLI context points at a local daemon.
+
+    The default context and Docker Desktop's known contexts are local. Any other
+    context is local only when its metadata names a local transport (unix, npipe
+    or fd). A missing or unreadable metadata entry is treated as unknown, so
+    doctor never runs a docker probe that could reach a remote daemon.
+    """
+    context = _current_docker_context()
+    if context in ("", "default"):
+        return True
+    if context in _LOCAL_DOCKER_CONTEXT_NAMES:
+        return True
+    host = _context_docker_host(context).lower()
+    return host.startswith(_LOCAL_DOCKER_TRANSPORTS)
 
 
 def _check_docker() -> CheckResult:
@@ -165,13 +206,15 @@ def _check_docker() -> CheckResult:
             "Skipped Docker probe: DOCKER_HOST/DOCKER_CONTEXT is set (doctor stays offline).",
             "Unset DOCKER_HOST/DOCKER_CONTEXT and re-run doctor, or check the sandbox manually.",
         )
-    # A Docker CLI context can also select a remote daemon; honor it the same way.
-    if _non_default_docker_context():
+    # A Docker CLI context can also select a remote daemon; allow only local
+    # socket contexts and keep the probe offline.
+    if not _docker_context_is_local():
         return CheckResult(
             "docker",
             WARN,
-            "Skipped Docker probe: a non-default Docker context is selected (doctor stays offline).",
-            "Switch to the default context (`docker context use default`) and re-run, "
+            "Skipped Docker probe: the selected Docker context is not a local socket "
+            "context (doctor stays offline).",
+            "Select a local Docker context (`docker context use default`) and re-run, "
             "or check the sandbox manually.",
         )
     try:
