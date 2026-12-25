@@ -10,7 +10,13 @@ own alpha track.
 - Sandbox network access is limited to recorded scope. The container runs with
   no network of its own, and a relay in the Gotiq process checks scope before it
   opens each connection. DNS, other hosts, other ports, the host machine, the
-  local network and cloud metadata addresses are not reachable.
+  local network and cloud metadata addresses are not reachable. Shell and Python
+  traffic needs the `shell-network` approval, and each relayed connection counts
+  toward the request budget.
+- Scope and deny matching normalizes encoded, repeated-slash and dot-segment
+  paths and refuses malformed entries. Requests ignore system proxy settings
+  unless `--proxy` is passed, and path-override headers are refused while path
+  rules exist.
 - The browser no longer leaves scope through redirects, service workers,
   WebSockets or WebRTC. All Chromium traffic goes through a loopback proxy that
   checks scope again.
@@ -21,12 +27,29 @@ own alpha track.
   interactive terminal and a typed confirmation, and MCP `gotiq_approve` returns
   the command for the user instead of recording an approval. The confirmation is
   tied to the exact test and scope that were shown.
+- Over MCP, scope cannot be widened after the scope stage. A case made by
+  `gotiq_new_case` starts with its copied scope locked, a session pinned to a
+  case past the scope stage starts locked, and the lock is stored with the case
+  so a restart does not reopen it. The first case from `gotiq_init` can still set
+  its scope, and adding deny entries or rules still works.
 - An agent can no longer close a case while tracked endpoints are untested. Before
   this it could end a scan as "nothing found" after reading only the home page.
 - The report gate scans every proven finding for secrets. Before this it scanned only
   the main one, although all of them are written to the report files.
-- Over MCP, scope cannot be widened after the scope stage. Adding deny entries and
-  rules still works.
+- Evidence is grounded in the traffic log. Unknown request IDs are refused, and
+  recorded evidence keeps a redacted request and response snapshot. High and
+  critical findings need a recorded attack request and a distinct recorded
+  control request that both got answers, fit the finding target, differ as
+  requests (redacted identity headers are compared by keyed hash) and have
+  different answers; otherwise the proof gate refuses the report. Typed evidence
+  stays labelled `agent statement, not verified by Gotiq`, and recorded evidence
+  says `recorded by Gotiq, conclusion by the agent` unless code decided the
+  result.
+- File reads and search results mask secret matches and skip secret-like files.
+  Out-of-band callbacks are bounded and redact sensitive headers, redirects are
+  not followed, and `install` and `setup` write a fresh MCP entry under `-I`
+  isolation, warn when `.gotiq/` is not ignored, and leave a differing skill
+  file untouched with a warning unless `--force` is passed.
 
 ### Added
 
@@ -36,8 +59,13 @@ own alpha track.
 - `js_routes` (MCP: `gotiq_js_routes`) reads a page's JavaScript and lists the API
   paths, routes, other API hosts and source maps it names. It follows lazy chunks
   from Next.js, webpack and Vite builds under the normal scope, budget and logging
-  rules. GET paths that clearly belong to the site join the surface ledger. MCP
-  now has 30 tools and the own loop has 33.
+  rules. GET paths that clearly belong to the site join the surface ledger.
+- The surface summary, report, coverage and CLI show how many endpoints were
+  skipped automatically as state-changing. Path segments and `operationId`
+  values keep the wide action list, while a `summary` is judged by its leading
+  verb only so ordinary read descriptions are still swept.
+- `gotiq run` and `gotiq scan` check target spelling, provider key, model and
+  target answer before Docker or a model call, and each failure says what to fix.
 - `evals/soak.py`: several processes share one case while some get killed, then
   every confirmed write is checked. It runs weekly in CI on Linux and Windows. The
   test suite now runs on Windows in CI too.
@@ -77,12 +105,41 @@ own alpha track.
 - Subagents can use the shared browser. Playwright only works on the thread that
   started it, so every browser call from a subagent failed before.
 - A page script that never returns no longer hangs the run.
+- Reports and exports share one finding model: every proven finding needs steps,
+  fix and verification, every proven finding is scanned for secrets, fixed
+  findings are marked fixed, CSV cells that look like formulas are quoted, and
+  finding lists use the same worst-first order and effective severity with
+  reason.
+- Surface sweeps only mark a valid 2xx answer as tested; refused, missing,
+  fallback, error and failed answers are split into `reached` and failure
+  states. A sensitive-looking hit is checked against a random-path control, and
+  a matching answer does not count as coverage.
+- When the request budget is spent, all remaining endpoints can be marked
+  `not_reached` in one call, and the report and coverage show the count and
+  reason. Large specs are capped with the dropped count shown, and sitemap
+  parsing no longer uses a backtracking expression.
+- Long runs bound each request by one deadline, stop event streams early, and
+  trim old tool results first so turns and the refreshed case brief survive.
+  Repeated identical calls return the old answer with a note, and no progress on
+  a route tells the agent to switch. Pacing waits on HTTP 429, halves the rate,
+  recovers slowly and stops after two refused credentialed logins.
+- `gotiq run --resume` restores the request interval, records the auth header
+  names it used (values are never saved) and refuses until the same
+  `--header-env` logins are supplied. Finishing a run edits only
+  `usage.turns` under the case lock and stops helpers first.
+- Scan and run exit codes and artifacts distinguish preflight failures, budget
+  stops, timeouts, resume, closed cases and completed reports.
 
 ### Changed
 
+- MCP now has 30 tools and the own loop has 31 tools, 34 with the three subagent
+  tools.
 - Tools that need other hosts, such as `subfinder`, `whois` and `pip`, only work
   in the sandbox with `--open-egress`.
 - Popups are reported with their URL and not opened.
+- README, architecture, stages, scan runbook, plan and the bundled skill describe
+  the locked scope, grounded proof checks, surface skip counts and report
+  labels.
 
 ## 0.7.0 (alpha) - first public release
 

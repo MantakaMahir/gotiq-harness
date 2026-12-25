@@ -74,8 +74,11 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
    Cite recorded requests with `request_id` and `role` (`normal`, `attack`,
    `control` or `repeat`). Typed evidence without a request is labelled an agent
    statement, not verified by Gotiq. High and critical findings need a recorded
-   attack request and a distinct recorded control request. Give every proven
-   finding its own `steps`, `fix` and `verification`.
+   attack request and a distinct recorded control request; both must have
+   answers, fit the finding target, differ as requests and have different
+   answers, or the proof gate refuses them. Recorded evidence says `recorded by
+   Gotiq, conclusion by the agent` unless code decided the result. Give every
+   proven finding its own `steps`, `fix` and `verification`.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
    Rate what was proven. Give `high` and `critical` a `severity_reason` in
    `gotiq_prove`: what was proven, and why it is not one level lower. The report
@@ -85,8 +88,11 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
    sitemap or JavaScript must be tested (a valid 2xx answer; one `http_request`
    each, or one `surface_sweep` / `gotiq_surface_sweep` batch) or skipped with a
    written reason (`gotiq_surface` shows the list, `gotiq_surface_skip` skips
-   one). Refused, missing, fallback, error and failed answers are `reached, not
-   tested` and still block. When the request budget is spent, mark every
+   one). State-changing paths and `operationId` values are skipped automatically
+   and counted in the surface summary; a `summary` is judged by its leading verb
+   only, so normal read descriptions are still probed. Refused, missing,
+   fallback, error and failed answers are `reached, not tested` and still block.
+   When the request budget is spent, mark every
    remaining endpoint `not_reached` in one call:
    `gotiq_surface_skip("rest", "request budget spent")` (CLI:
    `gotiq surface --skip rest --reason "request budget spent"`); the report and
@@ -111,7 +117,11 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
   `role` (`normal`, `attack`, `control` or `repeat`; role needs a request id).
   Gotiq assigns the id (`E-1`, ...) and sets `recorded` and a redacted `exchange`
   snapshot only when a known request is cited; typed evidence is labelled `agent
-  statement, not verified by Gotiq` in every export. `redacted` starts false. Set
+  statement, not verified by Gotiq` in every export, while recorded evidence
+  says `recorded by Gotiq, conclusion by the agent` unless code decided the
+  result. High and critical findings need recorded attack and control requests
+  that have answers, fit the target, differ as requests and have different
+  answers. `redacted` starts false. Set
   it to true only after you actually removed secrets from the evidence, for
   example `gotiq_set("evidence.E-1.redacted", "true")`.
 - Report object: `title`, `severity` (`critical`, `high`, `medium`, `low`, `info`),
@@ -146,8 +156,9 @@ gotiq hypothesis add --title "Any user can read any invoice" --bug-class "broken
 ```
 
 Add evidence and prove the lead. When the HTTP tool recorded the request, cite it
-with `--request-id REQ-1 --role attack` (and a distinct control request for high or
-critical findings); without a request id the evidence is a labelled agent statement:
+with `--request-id REQ-1 --role attack` (and a distinct control request that fits
+the target and gets a different answer for high or critical findings); without a
+request id the evidence is a labelled agent statement:
 
 ```
 gotiq evidence add --kind request --summary "User A's session got user B's invoice 200" \
@@ -346,7 +357,8 @@ runs the setup with the same Python that has it.
    that hypothesis before you run them. `gotiq_approve` returns the command. Show
    it to the user and explain what the test can change. They run it in their own
    terminal and confirm. Never run `gotiq approve` yourself. Scope is fixed after
-   the scope stage; only the user can widen it.
+   the scope stage; only the user can widen it. Over MCP, a new case and a session
+   pinned past the scope stage start locked, and the lock survives a restart.
    Never delete or corrupt data. Stop if a test needs to change the target or
    leave scope.
 4. **Redact secrets.** Never put passwords, tokens, cookies or personal data in a

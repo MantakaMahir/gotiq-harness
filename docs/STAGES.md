@@ -10,7 +10,7 @@ through `Harness`; the gates decide when the case can move on.
 | 1 | `scope` | engineer, bounty | `scope.authorization` has text; `scope.allow` has at least one text item; `scope.budget` has a positive `max_requests`, `max_minutes` or `max_usd`; `scope.rules` has at least one text rule. |
 | 2 | `map` | engineer, bounty | `map.assets`, `map.entrypoints`, `map.trust_boundaries` each have at least one item. `map.summary` is recommended but not gated. |
 | 3 | `pick` | engineer, bounty | At least one hypothesis (`pick.hypotheses`). Every hypothesis has `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk` (`read_only`, `active` or `write`) and a valid status (`pick.complete`). Every non-dropped hypothesis with risk `active` or `write` has an approval whose `scope` is its id, e.g. `H-1`, with a fingerprint of the current hypothesis fields (`pick.approval`). |
-| 4 | `prove` | engineer, bounty | At least one hypothesis is `proven` (`prove.proven`). Every proven hypothesis has a proof sentence and `evidence_ids` that exist (`prove.evidence`), each linked evidence item has a summary (`prove.evidence_summary`), proven active or write tests have a current approval (`prove.approval`). Open leads left when all leads are resolved give a warning (`prove.open_leads`). |
+| 4 | `prove` | engineer, bounty | At least one hypothesis is `proven` (`prove.proven`). Every proven hypothesis has a proof sentence and `evidence_ids` that exist (`prove.evidence`), each linked evidence item has a summary (`prove.evidence_summary`), proven active or write tests have a current approval (`prove.approval`). High and critical findings also need recorded attack and control requests that got answers, fit the target, differ as requests and have different answers (`prove.evidence`). Open leads left when all leads are resolved give a warning (`prove.open_leads`). |
 | 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`); every read-only endpoint in the API surface ledger is `tested` or `skipped` with a reason (`report.surface`). The text of every other proven finding and its redacted evidence is scanned for secrets too. A `high` or `critical` finding without a `severity_reason`, or a report severity that differs from its hypothesis, gives a warning (`report.severity`). |
 | 6 | `fix` | engineer (optional for bounty) | `fix.proposal` and `fix.owner` are text (`fix.proposal`). If `fix.applied` is true (strict boolean), an approval with `scope: "fix"` exists (`fix.approval`). |
 | 7 | `retest` | engineer (optional for bounty) | `retest.security_property`, `retest.revision`, valid `outcome`, boolean `poc_passed`, boolean `property_passed`, and `evidence_ids` that exist and include fresh retest evidence, not only the report evidence (`retest.fields`); the outcome matches the booleans (`retest.consistency`); a contradiction warns (`retest.weak_property`). |
@@ -86,10 +86,16 @@ assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
 Evidence added without a `request_id` is typed text. Every export labels it
 `agent statement, not verified by Gotiq`, and old case files load with
 `recorded: false`. High and critical findings need a recorded `attack` request
-and a recorded `control` request from different request IDs. A coding agent that
-uses its own HTTP client can still add typed evidence, but it stays labelled and
-cannot satisfy that high/critical requirement; send those requests through the
-Gotiq HTTP tools so they are logged and can be cited.
+and a recorded `control` request from different request IDs. Both requests must
+have a recorded answer, fit the target of the finding, differ as requests
+(comparing method, URL, body and headers, including the keyed hash stored for
+redacted identity headers), and have different answers (status, body or
+`Location`); otherwise `prove.evidence` refuses the proof. Recorded evidence is
+labelled `recorded by Gotiq, conclusion by the agent` in reports and exports
+unless code decided the result. A coding agent that uses its own HTTP client can
+still add typed evidence, but it stays labelled and cannot satisfy that
+high/critical requirement; send those requests through the Gotiq HTTP tools so
+they are logged and can be cited.
 
 ### Report object
 
@@ -216,11 +222,15 @@ Swagger 2 JSON document, `/robots.txt` or a sitemap XML document. MCP
 text a host agent fetched with its own tools. Only read-only methods are
 tracked. Paths outside the recorded scope or under a deny rule are dropped.
 Paths whose segments split (on `-`, `_` and capitals) or whose API
-`operationId` or `summary` names a state-changing action (for example
-`createdb`, `logout`, `deleteUser`, `reset`) are skipped automatically with a
-reason. The cap is 300 tracked endpoints per case; extra endpoints are counted
-and shown as not recorded in the tool result, report and gate. YAML specs and
-specs whose servers point to another origin are refused with a clear reason.
+`operationId` contains a state-changing action word (for example `createdb`,
+`logout`, `deleteUser`, `reset`) are skipped automatically with a reason. A
+`summary` is judged by its leading verb only, so read descriptions such as
+"List orders created by the user" are still probed. The surface summary reports
+`auto_skipped`, the count skipped automatically as state-changing, and the
+report, coverage and CLI show it. The cap is 300 tracked endpoints per case;
+extra endpoints are counted and shown as not recorded in the tool result, report
+and gate. YAML specs and specs whose servers point to another origin are refused
+with a clear reason.
 
 - Only a valid 2xx HTTP answer marks the endpoint `tested` with the request id
   (JSON when the spec's operation expects JSON). Refused (3xx/4xx), missing,
@@ -296,6 +306,8 @@ gotiq advance
 # When the HTTP tool recorded the requests, cite them: --request-id REQ-1 --role attack
 # (and a distinct REQ-2 with --role control for high or critical findings). Typed
 # evidence without --request-id is labelled an agent statement in every export.
+# Recorded evidence says "recorded by Gotiq, conclusion by the agent" unless code
+# decided the result; high/critical also need fitting, different answers.
 gotiq evidence add --kind request --summary "User A got user B's invoice 200" \
   --reference "GET /invoices/2" --hypothesis H-1
 gotiq prove H-1 --proof "User A can read user B's invoice by changing the id." --evidence E-1 \
@@ -342,7 +354,11 @@ The own loop calls the same operations as tools. These differences matter:
 
 - `gotiq_set` and `gotiq_add` refuse `scope` and `approvals`. The loop cannot
   record approvals or widen scope. The user fills scope with the CLI or the host
-  agent does it through MCP after asking.
+  agent does it through MCP after asking. Over MCP, a session pinned to a case
+  past the scope stage starts locked, a case made by `gotiq_new_case` starts
+  with its copied scope locked, and the lock is stored in the case so a restart
+  does not reopen it. Adding deny rules or rules stays allowed; a first case from
+  `gotiq_init` can still set its scope.
 - The loop has `gotiq_case` for a full read-only view, plus `read_file`,
   `search_files` and `http_request`. The HTTP tool requires the
   `scope.authorization` and `scope.rules` gates to pass, checks scope and deny

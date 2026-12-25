@@ -122,7 +122,10 @@ same rules, but the rules do not depend on the model following them:
   or rules, copies the current scope into a new case, and refuses `gotiq_use_case`
   when the target case has a wider allow scope, looser deny rules or rules, a
   higher or missing budget cap, or a write grant or an `active-tests` grant the
-  session does not already hold.
+  session does not already hold. A case made by `gotiq_new_case` starts with its
+  copied scope locked, a session pinned to a case past the scope stage starts
+  locked, and the lock is stored on the case (`scope_locked`) so a restart does
+  not reopen it. A first case from `gotiq_init` can still set its scope.
 - **CLI:** the same checks apply to a person at a terminal. After the scope
   stage, changing `scope.allow`, `scope.budget` or `scope.authorization`, or
   removing a deny rule, needs an interactive terminal and a typed `CONFIRM`.
@@ -159,7 +162,13 @@ text and evidence of every proven finding for secret patterns, require cited
 evidence to belong to the reported hypothesis, and require every proven finding
 to have steps, fix and verification. `prove.evidence` refuses evidence linked to
 another hypothesis and requires high or critical findings to cite a recorded
-`attack` request and a recorded `control` request from distinct request IDs.
+`attack` request and a recorded `control` request from distinct request IDs;
+both must have a recorded answer, fit the finding target (including `{param}`
+templates), differ as requests (comparing method, URL, body and headers,
+including the keyed hash stored for redacted identity headers), and have
+different answers (status, body or `Location`). Reports and exports label
+recorded evidence `recorded by Gotiq, conclusion by the agent` unless code
+decided the result.
 Evidence added after the report stage (for example during a retest) is exempt
 from the report's evidence completeness check. `report.surface` requires every
 read-only endpoint in the API surface ledger to be tested or skipped with a
@@ -545,6 +554,11 @@ and `gotiq_close`. Specs over 1 MB are refused; specs over 300 tracked endpoints
 count the extras as dropped and show that count in the tool result, report and
 gate; YAML specs and other-origin server URLs return a clear reason. A direct
 `record_surface` call without a status keeps the legacy tested behaviour.
+Automatic skip rules use the wide action list for path segments and
+`operation_id`, and judge a `summary` by its leading verb only so normal read
+descriptions still enter the sweep. `summarize` reports `auto_skipped`, the
+count skipped as state-changing; the report, coach brief, CLI and MCP surface
+output show it.
 `gotiq_surface` shows the ledger and `gotiq_surface_skip` records a written
 reason for an endpoint that cannot be tested safely. When the request budget is
 spent, one call with endpoint id `rest` (or `remaining`, `all`, `*`) marks every

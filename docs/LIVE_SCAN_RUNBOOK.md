@@ -121,9 +121,9 @@ to protect the account. Each HTTP request has one total deadline, the smaller of
 20 seconds and the time left in the case budget; event streams stop after a few
 seconds and keep the partial body.
 
-Pacing and the request budget apply to the HTTP tool. Browser page loads and
-sandbox commands are not counted in the request budget. Keep the rules
-conservative.
+Pacing and the request budget apply to the HTTP tool, and each sandbox relay
+connection uses one request from the same budget. Browser page loads are not
+counted in the request budget. Keep the rules conservative.
 
 ## 6. First scan: quick, read-only, no sandbox
 
@@ -180,7 +180,10 @@ uv run gotiq surface --path $eng
   evidence. A finding without a reproducible proof stays out of the report.
   Typed evidence is labelled `agent statement, not verified by Gotiq`; high and
   critical findings need a recorded attack request and a distinct recorded
-  control request. Fixed findings export as fixed.
+  control request, both with answers, fitting the finding target, differing as
+  requests and with different answers. Recorded evidence says `recorded by
+  Gotiq, conclusion by the agent` unless code decided the result. Fixed findings
+  export as fixed.
 - **Redaction.** Evidence is unredacted until marked otherwise. `http.jsonl`
   masks common secret headers, but bodies and custom headers may hold tokens,
   cookies or personal data. Only the case owner marks evidence redacted. Share
@@ -189,7 +192,9 @@ uv run gotiq surface --path $eng
 - **Surface coverage.** `gotiq surface` and `coverage.json` list the read-only
   API endpoints found in API docs, `robots.txt`, sitemaps and the site's
   JavaScript. Untested and reached-but-not-tested endpoints block the report
-  gate, and dropped endpoints are counted. The scan sweeps them with `surface_sweep` (or
+  gate, and dropped endpoints are counted. The report and coverage also show how
+  many were skipped automatically as state-changing; read those skip reasons.
+  The scan sweeps them with `surface_sweep` (or
   `gotiq_surface_sweep` over MCP); replay a request id for any endpoint whose
   line shows sensitive field names, and confirm each finding has its own
   hypothesis and proof. When the request budget is spent, mark every remaining

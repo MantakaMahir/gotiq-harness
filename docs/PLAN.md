@@ -205,20 +205,36 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 This version closes the gaps from the production-readiness list (issue #8).
 
 - **Scoped sandbox network:** sandbox commands reach only the hosts and ports in recorded
-  scope. The browser checks redirects, workers and WebSockets too.
+  scope and need the `shell-network` approval. The browser checks redirects, workers and
+  WebSockets too.
 - **Approvals by a person:** `gotiq approve` needs a terminal and a typed confirmation.
-  An agent over MCP cannot record an approval or widen scope after the scope stage.
+  An agent over MCP cannot record an approval or widen scope after the scope stage. A new
+  MCP case starts with its copied scope locked, a session pinned past the scope stage
+  starts locked, and the lock is stored with the case so a restart keeps it.
+- **Grounded proof:** unknown request IDs are refused, recorded evidence keeps a redacted
+  request/response snapshot, and high or critical findings need recorded attack and
+  control requests that got answers, fit the target, differ as requests and have
+  different answers. Recorded evidence says `recorded by Gotiq, conclusion by the agent`
+  unless code decided the result.
 - **JavaScript routes:** `js_routes` lists what a front end calls and feeds the ledger.
+- **Surface accuracy:** a `summary` is judged by its leading verb only, while path
+  segments and `operationId` keep the wide action list. The number skipped automatically
+  as state-changing is shown in the summary, report, coverage and CLI.
 - **Severity with a reason:** high and critical findings say why. Every proven finding is
-  scanned for secrets before a report leaves the draft state.
+  scanned for secrets before a report leaves the draft state, and reports and exports
+  share one finding model with CSV formula quoting and fixed-finding markers.
+- **Run checks and recovery:** preflight checks run before Docker or a model call,
+  requests have one deadline, pacing reacts to rate limits, resume restores interval and
+  auth header names, context trimming keeps turns, and stuck-agent checks stop repeated
+  calls.
 - **Shared cases that hold up:** a soak test kills processes at random and checks that no
   confirmed write is lost.
 - **Benchmark table from raw runs**, a Next.js and Supabase style lab, and a release
   workflow with checksums, an SBOM and attestations.
-- **Counts:** 30 MCP tools, 31 own-loop tools plus 3 subagent tools (15-tool
-  read-only belt), 28 gates, 44 skill packs, 693 tests.
+- **Counts:** 30 MCP tools, 31 own-loop tools plus 3 subagent tools, 28 gates, 44 skill
+  packs.
 - **Still open:** a fresh benchmark with several runs per target, the PyPI publisher, and
-  scope checks by path or request count inside the sandbox.
+  scope checks by path or method inside the sandbox.
 
 ## What v0.7.0 adds
 
