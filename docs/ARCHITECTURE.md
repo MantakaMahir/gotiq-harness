@@ -33,10 +33,9 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, Docker, browser, host configs and git hygiene. Returns pass, warn or fail with fix hints. |
-| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, bounded probe tools, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
+| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
-| `probe.py` | Deterministic request mutation for query, form, JSON, path, cookie and header parameters; reflection-aware comparison; `verify_sqli` and `batch_probe`. |
 | `trafficdiff.py` | Compares two recorded exchanges and reports credential class, request match, body/status change and changed JSON fields. |
 | `oob.py` | Loopback-first out-of-band callback listener with per-URL tokens, header redaction and callback caps. |
 | `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries and `fork()`. |
@@ -454,21 +453,11 @@ request by id (case-insensitive), merges optional header, body, method and URL
 changes and calls `http_request`, so every scope, budget, approval and logging
 rule applies again.
 
-`verify_sqli` and `batch_probe` reuse the same `_http_exchange` path as
-`http_request`: every request they send goes through the scope check, budget
-counter, approval check, pacer, default-header injection, secret scrubbing and
-traffic log, and gets its own `REQ-n` id. `verify_sqli` is capped at 16 requests
-per call and returns a verdict (`confirmed`, `likely`, `filtered`,
-`not_detected`, `inconclusive`) with the request id of every step.
-`batch_probe` is capped at 25 probes and stops early on HTTP 429 or two
-transport errors. Both remove reflected input before comparing responses and
-return leads, not security verdicts. Recorded requests that carry a redacted
-header placeholder are refused unless a default header supplies the value.
-
 `http_diff` reads two traffic log entries, checks whether the request matched,
 classifies the credentials without printing header values, diffs status, body
 and JSON fields, and ignores reflected values so an echoed input does not look
-like a change.
+like a change. Recorded requests that carry a redacted header placeholder are
+refused unless a default header supplies the value.
 
 The OOB tools share one `OutOfBandListener` per run through
 `ToolOptions.oob_listener`. It binds loopback by default, can advertise a public
@@ -575,15 +564,14 @@ Gotiq is built with lessons from public agent projects:
   trajectory records for every run, hooks/events around the loop, bounded
   requery after format errors.
 - **ARTEX** (`baarai/artex`): the API surface coverage ledger idea, identity
-  diffing, deterministic SQL injection verification and batched probes, and a
-  local out-of-band callback listener. All of it runs under Gotiq's scope,
-  budget, approval, redaction and logging rules.
+  diffing, and a local out-of-band callback listener. All of it runs under
+  Gotiq's scope, budget, approval, redaction and logging rules.
 - **MCP Python SDK**: tool annotations and `ToolError` as the way to return a
   deliberate `is_error=True` result with a useful message.
 
 Most of this is Gotiq's own code for a stdlib-only harness with a much smaller
-surface. A few files adapt code or text from Strix and ARTEX. They are listed
-with their licences in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+surface. A few files adapt code or text from Strix. They are listed with
+their licence in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Network boundary
 
@@ -706,9 +694,6 @@ There is no rotation: the traffic log grows for the life of a project. Put
   from the host agent. Gotiq parses the supplied text and filters by scope, but
   it cannot verify a request the agent sent with its own HTTP tool. Use
   `gotiq_http_request` when verification by the harness matters.
-- `verify_sqli` and `batch_probe` produce leads, not proof. Error strings, timing
-  and WAF behavior vary by target; `not_detected` does not prove an input is
-  safe. Confirming a finding still needs recorded evidence and a written proof.
 - The OOB listener binds loopback by default. A public URL works only when the
   target can reach it, and a missing callback does not prove an input is safe.
   Callback headers and queries are untrusted data.

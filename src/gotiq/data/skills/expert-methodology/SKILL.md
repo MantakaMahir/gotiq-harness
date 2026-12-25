@@ -41,7 +41,7 @@ description: "Load at the start of an assessment for planning, source-aware thin
 - Keep every link in the chain as its own observation with its own request id before claiming the combined impact.
 
 ## Token and time discipline
-- One compact batch beats many single calls: use `surface_sweep` for the untested read-only surface, `batch_probe` for parameter values and `http_diff` for two-request comparisons.
+- One compact batch beats many single calls: use `surface_sweep` for the untested read-only surface and `http_diff` for two-request comparisons.
 - Do not ask the model to paste large bodies it does not need. Replay a specific request id when a body is suspect.
 - Keep state in the case fields, hypotheses and evidence, not in a hidden scratchpad.
 - Test the strongest two or three leads fully. Record the rest in coverage instead of drifting through low-value paths.

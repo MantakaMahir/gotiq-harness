@@ -297,8 +297,8 @@ APPROACH_TASK_LINES: dict[str, str] = {
         "chaining to the interesting results. Keep both streams in the case."
     ),
     "tool": (
-        "Approach: tool-first. Let the deterministic tools drive: js_routes, surface_sweep, batch_probe, "
-        "verify_sqli, http_diff, http_replay, http_history and the OOB listener in compact "
+        "Approach: tool-first. Let the deterministic tools drive: js_routes, surface_sweep, "
+        "http_diff, http_replay, http_history and the OOB listener in compact "
         "batches. Replay only the request IDs whose compact result suggests sensitive data or "
         "unusual behavior, and keep reasoning concise. Proof, coverage and gates still apply."
     ),
@@ -398,14 +398,11 @@ def plan_task(plan: ScanPlan) -> str:
         "sensitive data with no hypothesis is an unrecorded finding, not coverage."
     )
     lines.append(
-        "Use the deterministic probe tools instead of eyeballing pages. batch_probe tries up to "
-        "25 values for one parameter of a request and groups the answers after removing "
-        "reflected input; use it to find which values change behavior and what error text "
-        "appears. verify_sqli gives a bounded verdict on a suspected SQL injection parameter "
-        "with the request IDs of its steps. http_diff compares two recorded requests sent with "
-        "different sessions, identities or roles and reports status changes, body changes and "
-        "changed JSON fields. Each tool's result is a lead until you record a hypothesis, the "
-        "evidence and a written proof that names the observed effect and the request IDs."
+        "Use compact deterministic tools instead of eyeballing pages. http_diff compares two "
+        "recorded requests sent with different sessions, identities or roles and reports status "
+        "changes, body changes and changed JSON fields. Each tool's result is a lead until you "
+        "record a hypothesis, the evidence and a written proof that names the observed effect and "
+        "the request IDs."
     )
     lines.append(
         "Enumerate the read-only endpoints and leads you discover, and add one hypothesis "

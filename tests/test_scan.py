@@ -251,7 +251,7 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     # Approach chooses between compact tool work and model-led chaining.
     tool_task = plan_task(_plan(tmp_path, approach="tool"))
     assert "Approach: tool-first." in tool_task
-    assert "surface_sweep, batch_probe" in tool_task
+    assert "surface_sweep, http_diff" in tool_task
     chain_task = plan_task(_plan(tmp_path, approach="chain"))
     assert "Approach: prompt-chaining." in chain_task
     assert "exploit-chaining" in chain_task

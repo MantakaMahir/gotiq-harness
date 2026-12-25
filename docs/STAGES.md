@@ -309,9 +309,8 @@ The own loop calls the same operations as tools. These differences matter:
   `REQ-1`; `http_history` lists traffic and `http_replay` repeats a request with
   changes under the same checks. The run pins its case id and puts scope, rules,
   budget, open leads, the skill index and the sandbox mode in the first message.
-- `http_diff` compares two recorded requests, and `verify_sqli` / `batch_probe`
-  send bounded parameter probes through the same HTTP checks, each with its own
-  request id. `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` run a local
+- `http_diff` compares two recorded requests. `oob_start`, `oob_new_url`,
+  `oob_poll` and `oob_stop` run a local
   callback listener (loopback by default) for blind probes. `gotiq_surface`
   shows the API surface ledger, `surface_sweep` probes the untested read-only
   endpoints in one compact logged batch, and `gotiq_surface_skip` skips one

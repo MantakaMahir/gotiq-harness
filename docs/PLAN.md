@@ -176,11 +176,6 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   gate blocks the report and the deterministic scan stop until every endpoint is
   tested or skipped with a written reason. Surfaces: `gotiq surface`,
   `gotiq_surface` / `gotiq_surface_skip` own-loop tools and MCP tools.
-- **Deterministic probe tools:** `verify_sqli` runs a bounded baseline and
-  repair check on one parameter and returns a verdict with every step's request
-  ID; `batch_probe` sends up to 25 values, removes reflected input and clusters
-  the answers with SQL error signatures. Both go through the same scope, budget,
-  approval, default-header and logging path as `http_request`.
 - **Traffic diff:** `http_diff` compares two recorded exchanges from different
   sessions or identities and reports status/body changes, changed JSON fields,
   credential class and request match without exposing header values.
@@ -213,7 +208,7 @@ This version closes the gaps from the production-readiness list (issue #8).
   confirmed write is lost.
 - **Benchmark table from raw runs**, a Next.js and Supabase style lab, and a release
   workflow with checksums, an SBOM and attestations.
-- **Counts:** 30 MCP tools, 33 own-loop tools plus 3 subagent tools (15-tool
+- **Counts:** 30 MCP tools, 31 own-loop tools plus 3 subagent tools (15-tool
   read-only belt), 28 gates, 44 skill packs, 693 tests.
 - **Still open:** a fresh benchmark with several runs per target, the PyPI publisher, and
   scope checks by path or request count inside the sandbox.

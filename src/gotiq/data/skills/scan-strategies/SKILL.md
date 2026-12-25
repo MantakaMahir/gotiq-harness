@@ -17,7 +17,7 @@ description: "Load when choosing scan depth or approach: quick, standard, deep, 
 - **Diff:** restrict attention to changed routes, files, dependencies and config. Trace the diff to its callers and data paths, test the new or changed behavior and run the affected security regression. Do not re-audit the whole system unless the diff reaches a shared control.
 
 ## Approach modes
-- **Tool-first (`--approach tool`):** use compact deterministic tools as the engine: `surface_sweep`, `batch_probe`, `verify_sqli`, `http_diff`, `http_history`, `http_replay`, OOB listener and short-lived subagents. Read the compact result, replay only suspicious IDs and keep turns short. Best for known target types, recurring scans and tight token budgets.
+- **Tool-first (`--approach tool`):** use compact deterministic tools as the engine: `surface_sweep`, `http_diff`, `http_history`, `http_replay`, OOB listener and short-lived subagents. Read the compact result, replay only suspicious IDs and keep turns short. Best for known target types, recurring scans and tight token budgets.
 - **Chain (`--approach chain`):** reason from evidence like an expert tester. Load `exploit-chaining` and the relevant bug-class packs, build hypotheses about how small observations combine, and test one link at a time with request IDs. Use tools to confirm each link. Best for ambiguous apps, business logic, auth flows and multi-step impact.
 - **Hybrid (`--approach hybrid`, default):** run surface sweep and probes to map cheaply, then use chain reasoning on the interesting lines and keep both streams in the case. Best default for unfamiliar targets.
 - The approach changes guidance, not safety. Scope, budget, approvals, surface ledger, logging and proof gate apply in every mode.

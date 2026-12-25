@@ -104,113 +104,6 @@ def _tools(h: Harness, **options):
     return {tool.name: tool for tool in build_tools(h, ToolOptions(**options))}
 
 
-def test_verify_sqli_tool_confirms_and_logs_every_step(tmp_path, probe_server):
-    h = _harness(tmp_path, [probe_server.url])
-    tools = _tools(h)
-    result = json.loads(
-        tools["verify_sqli"].handler(url="/search?q=hello", param="q", **{"in": "query"})
-    )
-    assert result["verdict"] == "confirmed"
-    assert result["technique"] == "error_based"
-    assert result["requests_sent"] == 5
-    assert [row["request_id"] for row in result["steps"]] == [
-        "REQ-1",
-        "REQ-2",
-        "REQ-3",
-        "REQ-4",
-        "REQ-5",
-    ]
-    assert h.case()["usage"]["http_requests"] == 5
-    assert len(probe_server.records) == 5
-    # Every probe request carried the mutated query value.
-    paths = [record["path"] for record in probe_server.records]
-    assert paths[0] == "/search?q=hello"
-    assert paths[1] == "/search?q=hello%27"
-
-    # A recorded request can be probed by id; values are sent again from it.
-    first = tools["http_request"].handler(url="/search?q=hello")
-    assert "Request ID: REQ-6" in first
-    by_id = json.loads(tools["verify_sqli"].handler(request_id="REQ-6", param="q"))
-    assert by_id["verdict"] == "confirmed"
-    assert by_id["steps"][0]["request_id"] == "REQ-7"
-
-
-def test_verify_sqli_tool_requires_write_approval_for_post(tmp_path, probe_server):
-    h = _harness(tmp_path, [probe_server.url])
-    tools = _tools(h)
-    with pytest.raises(HarnessError, match="refused: POST is state-changing here"):
-        tools["verify_sqli"].handler(
-            url="/search",
-            method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            body="q=hello",
-            param="q",
-            **{"in": "form"},
-        )
-    assert h.case()["usage"]["http_requests"] == 0
-    assert probe_server.records == []
-
-
-def test_verify_sqli_tool_rejects_redacted_recorded_auth_and_accepts_defaults(
-    tmp_path, probe_server
-):
-    h = _harness(tmp_path, [probe_server.url])
-    tools = _tools(h)
-    tools["http_request"].handler(url="/search?q=hello", headers={"Authorization": "Bearer alice"})
-    with pytest.raises(HarnessError, match="is redacted in the traffic log"):
-        tools["verify_sqli"].handler(request_id="REQ-1", param="q")
-    assert h.case()["usage"]["http_requests"] == 1
-
-    defaults = _tools(
-        h,
-        default_headers={"Authorization": "Bearer alice"},
-        secret_header_names=frozenset({"authorization"}),
-    )
-    result = json.loads(defaults["verify_sqli"].handler(request_id="REQ-1", param="q"))
-    assert result["verdict"] == "confirmed"
-    assert "Bearer alice" not in json.dumps(result)
-    assert h.case()["usage"]["http_requests"] == 6
-
-
-def test_verify_sqli_tool_rejects_bad_arguments_and_budget(tmp_path, probe_server):
-    h = _harness(tmp_path, [probe_server.url], budget=1)
-    tools = _tools(h)
-    with pytest.raises(HarnessError, match="not both"):
-        tools["verify_sqli"].handler(request_id="REQ-1", url="/x", param="q")
-    with pytest.raises(HarnessError, match="no HTTP request"):
-        tools["verify_sqli"].handler(request_id="REQ-99", param="q")
-    with pytest.raises(HarnessError, match="in has to be one of"):
-        tools["verify_sqli"].handler(url="/search?q=hello", param="q", **{"in": "body"})
-    with pytest.raises(HarnessError, match=r"request budget reached \(1\)"):
-        tools["verify_sqli"].handler(url="/search?q=hello", param="q")
-    assert h.case()["usage"]["http_requests"] == 1
-    assert len(probe_server.records) == 1
-
-
-def test_batch_probe_tool_groups_answers_and_validates(tmp_path, probe_server):
-    h = _harness(tmp_path, [probe_server.url])
-    tools = _tools(h)
-    result = json.loads(
-        tools["batch_probe"].handler(
-            url="/search?q=hello",
-            param="q",
-            probes=["1", "x", {"value": "'", "label": "quote"}],
-        )
-    )
-    assert result["verdict"] == "ok"
-    assert result["requests_sent"] == 5
-    assert result["unchanged"] == ["x"]
-    assert [cluster["probes"] for cluster in result["clusters"]] == [["1"], ["quote"]]
-    assert result["clusters"][1]["sql_error"].startswith("mysql:")
-    assert result["steps"][0]["request_id"] == "REQ-3"
-    assert h.case()["usage"]["http_requests"] == 5
-
-    with pytest.raises(HarnessError, match="probes must be a list"):
-        tools["batch_probe"].handler(url="/search?q=hello", param="q", probes="not-a-list")
-    with pytest.raises(HarnessError, match="unexpected argument"):
-        tools["batch_probe"].handler(url="/search?q=hello", param="q", bogus=1)
-
-
 def test_http_diff_tool_compares_two_recorded_identities_without_leaking_tokens(
     tmp_path, probe_server
 ):
@@ -303,5 +196,5 @@ def test_probe_and_oob_tools_are_not_in_readonly_belt(tmp_path):
         tool.name for tool in build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
     }
     assert "http_diff" in readonly
-    for name in ("verify_sqli", "batch_probe", "oob_start", "oob_new_url", "oob_poll", "oob_stop"):
+    for name in ("oob_start", "oob_new_url", "oob_poll", "oob_stop"):
         assert name not in readonly

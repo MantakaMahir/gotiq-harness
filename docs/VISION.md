@@ -64,8 +64,8 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
   JavaScript bundles (`js_routes` / `gotiq_js_routes`),
   with a `report.surface` gate that blocks the report until every discovered
   read-only endpoint is tested or skipped with a reason.
-- Deterministic probe tools (`verify_sqli`, `batch_probe`), recorded traffic
-  diffing (`http_diff`) and a local out-of-band callback listener.
+- Recorded traffic diffing (`http_diff`) and a local out-of-band callback
+  listener.
 - Coverage artifact (`coverage.json`), `gotiq export --format coverage`,
   `gotiq surface` (with `--skip`), compact `surface_sweep` /
   `gotiq_surface_sweep` batch triage, 44 built-in skill packs including

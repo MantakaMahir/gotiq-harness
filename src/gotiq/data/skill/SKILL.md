@@ -205,8 +205,6 @@ The own loop uses the same tools and gates plus:
 - `http_history` and `http_replay` with request IDs (`REQ-1`, `REQ-2`, ...)
 - `http_diff` to compare two recorded requests sent with different sessions or
   identities and list status, body and JSON field changes
-- `verify_sqli` and `batch_probe` for bounded, reflection-aware parameter checks
-  that return leads with their request IDs
 - `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` for a local callback
   listener used by blind SSRF, XSS, XXE and command-injection probes
 - `js_routes` to list the API paths, routes and API hosts named in a page's

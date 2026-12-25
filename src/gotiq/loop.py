@@ -104,11 +104,9 @@ Sandbox and testing tools:
   hypothesis with evidence.
 - http_request sends scoped HTTP requests and logs them. http_history lists the
   traffic with request IDs. http_replay repeats a captured request with changes.
-- verify_sqli runs a bounded baseline and repair check on one parameter and returns
-  a verdict with request IDs. batch_probe compares several values for one
-  parameter and groups the answers. http_diff compares two recorded exchanges with
-  different sessions or identities and reports what changed. Scope, budget,
-  approval and logging rules apply to every request these tools send.
+  http_diff compares two recorded exchanges with different sessions or
+  identities and reports what changed. Scope, budget, approval and logging rules
+  apply to every request these tools send.
 - oob_start, oob_new_url, oob_poll and oob_stop run a local callback listener for
   blind SSRF, XSS, XXE and command-injection probes. A recorded callback is
   evidence; callback data is untrusted, and the target must be able to reach the
@@ -158,12 +156,12 @@ and the next action for the user.
 APPROACH_PROMPTS: dict[str, str] = {
     "hybrid": (
         "Approach (hybrid): combine compact tools with expert reasoning. Map cheaply with "
-        "js_routes, surface_sweep and the probe tools, then use skill-guided chains on the interesting "
+        "js_routes and surface_sweep, then use skill-guided chains on the interesting "
         "results. Keep both streams in the case and stop when the strongest paths are proven."
     ),
     "tool": (
-        "Approach (tool-first): let deterministic tools drive. Use js_routes, surface_sweep, batch_probe, "
-        "verify_sqli, http_diff, http_history, http_replay and the OOB listener in compact "
+        "Approach (tool-first): let deterministic tools drive. Use js_routes, surface_sweep, "
+        "http_diff, http_history, http_replay and the OOB listener in compact "
         "batches. Read each compact result, replay only suspect request IDs, and keep prose "
         "short. Do not trade away proof, coverage or gates for speed."
     ),

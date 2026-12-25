@@ -55,7 +55,6 @@ Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
 | `src/gotiq/service.py` | `Harness` facade used by CLI, MCP and the own loop |
 | `src/gotiq/tools.py` | own-loop tools and their policies |
 | `src/gotiq/surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, endpoint matching and surface summary |
-| `src/gotiq/probe.py` | deterministic parameter mutation, `verify_sqli` and `batch_probe` |
 | `src/gotiq/trafficdiff.py` | recorded exchange comparison for `http_diff` |
 | `src/gotiq/oob.py` | local out-of-band callback listener |
 | `src/gotiq/coverage.py` | coverage report for `coverage.json` and MCP `gotiq_coverage` |
@@ -135,9 +134,7 @@ a note instead of a guessed config file.
   exit codes, `sandbox` and `skills` commands.
 - `tests/test_surface.py`: spec, robots.txt and sitemap parsing, endpoint
   matching, the surface ledger, `report.surface`, tools and the scan stop rule.
-- `tests/test_probe.py` and `tests/test_probe_tools.py`: parameter mutation,
-  reflection-aware comparison, `verify_sqli`, `batch_probe` and the probe/diff/OOB
-  tools through local servers.
+- `tests/test_probe_tools.py`: the diff and OOB tools through local servers.
 - `tests/test_trafficdiff.py`: recorded exchange comparison.
 - `tests/test_oob.py`: callback listener lifecycle, redaction and caps.
 - `tests/test_coverage.py`: coverage report, CLI surface/export/skip and MCP

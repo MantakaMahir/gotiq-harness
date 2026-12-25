@@ -13,7 +13,6 @@ import http.client
 import json
 import os
 import re
-import time
 import urllib.error
 import urllib.request
 from collections import deque
@@ -28,13 +27,6 @@ from gotiq import __version__, jsroutes
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
-from gotiq.probe import (
-    PLACES,
-    ProbeAnswer,
-    RequestSpec,
-    run_batch_probe,
-    run_sqli_check,
-)
 from gotiq.scope import (
     MAX_URL_LENGTH,
     READ_ONLY_METHODS,
@@ -1004,190 +996,6 @@ def _reject_redacted_headers(
             )
 
 
-def _spec_from_entry(
-    entry: dict[str, Any], request_id: str, default_headers: dict[str, str] | None
-) -> RequestSpec:
-    raw_request = entry.get("request")
-    original: dict[str, Any] = raw_request if isinstance(raw_request, dict) else {}
-    raw_headers = original.get("headers")
-    headers: dict[str, Any] = (
-        {str(key): value for key, value in raw_headers.items() if isinstance(value, str)}
-        if isinstance(raw_headers, dict)
-        else {}
-    )
-    _reject_redacted_headers(headers, request_id, default_headers)
-    merged = _apply_default_headers(
-        {str(key): value for key, value in headers.items() if isinstance(value, str)},
-        default_headers,
-    )
-    raw_body = original.get("body")
-    return RequestSpec(
-        method=str(original.get("method") or "GET").upper(),
-        url=str(original.get("url") or ""),
-        headers=merged,
-        body=raw_body if isinstance(raw_body, str) else None,
-    )
-
-
-def _explicit_probe_spec(*, method: Any, url: Any, headers: Any, body: Any) -> RequestSpec:
-    verb = (method or "GET").strip().upper() if isinstance(method, str) else ""
-    if verb not in HTTP_METHODS:
-        raise HarnessError(
-            f"unsupported HTTP method {verb!r}. Use one of: {', '.join(HTTP_METHODS)}"
-        )
-    raw_url = url.strip() if isinstance(url, str) else ""
-    if not raw_url:
-        raise HarnessError("url is required, for example /search?q=1")
-    if body is not None and not isinstance(body, str):
-        raise HarnessError("body must be a string")
-    if isinstance(body, str) and len(body.encode("utf-8")) > MAX_REQUEST_BODY_BYTES:
-        raise HarnessError(f"refused: request body is larger than {MAX_REQUEST_BODY_BYTES} bytes")
-    return RequestSpec(method=verb, url=raw_url, headers=_clean_headers(headers), body=body)
-
-
-def _probe_request_spec(
-    harness: Harness,
-    *,
-    request_id: Any,
-    url: Any,
-    method: Any,
-    headers: Any,
-    body: Any,
-    default_headers: dict[str, str] | None,
-) -> RequestSpec:
-    rid = request_id.strip() if isinstance(request_id, str) else ""
-    if rid:
-        if (
-            (isinstance(url, str) and url.strip())
-            or headers is not None
-            or body is not None
-            or (isinstance(method, str) and method.strip().upper() not in ("", "GET"))
-        ):
-            raise HarnessError(
-                "use either request_id or url with method, headers and body, not both"
-            )
-        return _spec_from_entry(_find_http_entry(harness, rid), rid, default_headers)
-    return _explicit_probe_spec(method=method, url=url, headers=headers, body=body)
-
-
-def _probe_sender(
-    harness: Harness,
-    *,
-    hypothesis_id: str,
-    pacer: Any,
-    default_headers: dict[str, str] | None,
-    secret_header_names: frozenset[str],
-) -> Callable[[str, RequestSpec, str], ProbeAnswer]:
-    def send(step: str, spec: RequestSpec, value: str) -> ProbeAnswer:
-        started = time.monotonic()
-        outcome = _http_exchange(
-            harness,
-            method=spec.method,
-            url=spec.url,
-            headers=spec.headers,
-            body=spec.body,
-            hypothesis_id=hypothesis_id,
-            pacer=pacer,
-            default_headers=default_headers,
-            secret_header_names=secret_header_names,
-        )
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        return ProbeAnswer(
-            status=outcome.status or 0,
-            headers=outcome.headers,
-            body=outcome.body,
-            request_id=outcome.request_id,
-            error=outcome.error,
-            elapsed_ms=elapsed_ms,
-        )
-
-    return send
-
-
-def _verify_sqli(
-    harness: Harness,
-    *,
-    request_id: Any = "",
-    url: Any = "",
-    method: Any = "GET",
-    headers: Any = None,
-    body: Any = None,
-    param: Any = "",
-    place: Any = "",
-    hypothesis_id: Any = "",
-    pacer: Any = None,
-    default_headers: dict[str, str] | None = None,
-    secret_header_names: frozenset[str] = frozenset(),
-) -> str:
-    spec = _probe_request_spec(
-        harness,
-        request_id=request_id,
-        url=url,
-        method=method,
-        headers=headers,
-        body=body,
-        default_headers=default_headers,
-    )
-    sender = _probe_sender(
-        harness,
-        hypothesis_id=hypothesis_id if isinstance(hypothesis_id, str) else "",
-        pacer=pacer,
-        default_headers=default_headers,
-        secret_header_names=secret_header_names,
-    )
-    result = run_sqli_check(
-        sender,
-        spec,
-        param if isinstance(param, str) else "",
-        place if isinstance(place, str) else "",
-    )
-    return json.dumps(result, indent=2, ensure_ascii=False)
-
-
-def _batch_probe(
-    harness: Harness,
-    *,
-    request_id: Any = "",
-    url: Any = "",
-    method: Any = "GET",
-    headers: Any = None,
-    body: Any = None,
-    param: Any = "",
-    place: Any = "",
-    probes: Any = None,
-    hypothesis_id: Any = "",
-    pacer: Any = None,
-    default_headers: dict[str, str] | None = None,
-    secret_header_names: frozenset[str] = frozenset(),
-) -> str:
-    if probes is not None and not isinstance(probes, list):
-        raise HarnessError('probes must be a list of values or {"value", "label"} objects')
-    spec = _probe_request_spec(
-        harness,
-        request_id=request_id,
-        url=url,
-        method=method,
-        headers=headers,
-        body=body,
-        default_headers=default_headers,
-    )
-    sender = _probe_sender(
-        harness,
-        hypothesis_id=hypothesis_id if isinstance(hypothesis_id, str) else "",
-        pacer=pacer,
-        default_headers=default_headers,
-        secret_header_names=secret_header_names,
-    )
-    result = run_batch_probe(
-        sender,
-        spec,
-        param if isinstance(param, str) else "",
-        place if isinstance(place, str) else "",
-        probes,
-    )
-    return json.dumps(result, indent=2, ensure_ascii=False)
-
-
 def _http_diff(harness: Harness, *, baseline_id: Any, comparison_id: Any) -> str:
     baseline = _find_http_entry(harness, baseline_id if isinstance(baseline_id, str) else "")
     comparison = _find_http_entry(harness, comparison_id if isinstance(comparison_id, str) else "")
@@ -1590,18 +1398,6 @@ def _oob_stop(opts: ToolOptions) -> str:
     return json.dumps(listener.stats(), indent=2, ensure_ascii=False)
 
 
-def _probe_tool_kwargs(kwargs: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
-    args = dict(kwargs)
-    if "in" in args:
-        if "place" in args:
-            raise HarnessError("give either in or place, not both")
-        args["place"] = args.pop("in")
-    unknown = sorted(set(args) - allowed)
-    if unknown:
-        raise HarnessError("unexpected argument(s): " + ", ".join(unknown))
-    return args
-
-
 def _user_only(field: str) -> bool:
     parts = path_parts(field)
     return bool(parts) and parts[0] in USER_ONLY_FIELDS
@@ -1798,51 +1594,6 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             },
             indent=2,
             ensure_ascii=False,
-        )
-
-    def verify_sqli_tool(**kwargs: Any) -> str:
-        args = _probe_tool_kwargs(
-            kwargs,
-            {
-                "request_id",
-                "url",
-                "method",
-                "headers",
-                "body",
-                "param",
-                "place",
-                "hypothesis_id",
-            },
-        )
-        return _verify_sqli(
-            harness,
-            pacer=opts.pacer,
-            default_headers=opts.default_headers,
-            secret_header_names=opts.secret_header_names,
-            **args,
-        )
-
-    def batch_probe_tool(**kwargs: Any) -> str:
-        args = _probe_tool_kwargs(
-            kwargs,
-            {
-                "request_id",
-                "url",
-                "method",
-                "headers",
-                "body",
-                "param",
-                "place",
-                "probes",
-                "hypothesis_id",
-            },
-        )
-        return _batch_probe(
-            harness,
-            pacer=opts.pacer,
-            default_headers=opts.default_headers,
-            secret_header_names=opts.secret_header_names,
-            **args,
         )
 
     root = harness.store.root
@@ -2159,53 +1910,6 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 default_headers=opts.default_headers,
                 secret_header_names=opts.secret_header_names,
             ),
-        ),
-        Tool(
-            "verify_sqli",
-            "Decide whether one parameter is open to SQL injection with a bounded, repeatable check. "
-            "Sends a baseline, an unbalanced quote and balanced repair values through the same scope, "
-            "budget, approval and logging rules as http_request, and compares the answers in code "
-            "without echoed values. Pass request_id of a recorded request, or url with optional "
-            "method, headers and body. Verdicts: confirmed, likely, filtered, not_detected, "
-            "inconclusive. Nothing in the values reads or changes data. A confirmed or likely verdict "
-            "is evidence only with the returned request IDs and a written proof.",
-            _object_schema(
-                {
-                    "request_id": {"type": "string"},
-                    "url": {"type": "string"},
-                    "method": {"type": "string", "enum": HTTP_METHODS},
-                    "headers": {"type": "object"},
-                    "body": {"type": "string"},
-                    "param": {"type": "string"},
-                    "in": {"type": "string", "enum": list(PLACES)},
-                    "hypothesis_id": {"type": "string"},
-                },
-                ["param"],
-            ),
-            verify_sqli_tool,
-        ),
-        Tool(
-            "batch_probe",
-            "Send several values for one parameter of a request and group the answers in code. It "
-            "removes reflected input and unstable noise, then lists unchanged values and distinct "
-            "answer clusters with status, new text, database errors, block flags and request IDs. "
-            "Up to 25 probes. Scope, budget, approval and logging rules apply. Results are leads to "
-            "investigate, not findings.",
-            _object_schema(
-                {
-                    "request_id": {"type": "string"},
-                    "url": {"type": "string"},
-                    "method": {"type": "string", "enum": HTTP_METHODS},
-                    "headers": {"type": "object"},
-                    "body": {"type": "string"},
-                    "param": {"type": "string"},
-                    "in": {"type": "string", "enum": list(PLACES)},
-                    "probes": {"type": "array"},
-                    "hypothesis_id": {"type": "string"},
-                },
-                ["param"],
-            ),
-            batch_probe_tool,
         ),
         Tool(
             "oob_start",

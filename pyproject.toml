@@ -4,7 +4,7 @@ version = "0.8.0"
 description = "Autonomous, gated security testing for any AI agent: sandboxed recon and exploitation with proof, reports and verified fixes."
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/*.txt"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "MantakaMahir" }]
 requires-python = ">=3.11"
 keywords = [

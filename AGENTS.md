@@ -67,7 +67,6 @@ a test checks they match.
 - `src/gotiq/_relay.py`: relay protocol. Its source also runs inside the container, so keep it stdlib only, Python 3.8 compatible and free of `gotiq` imports.
 - `src/gotiq/tools.py`: own-loop tools and safety checks.
 - `src/gotiq/surface.py`: OpenAPI, robots.txt and sitemap parsing, endpoint matching and the API surface ledger summary.
-- `src/gotiq/probe.py`: deterministic request mutation, reflection-aware comparison, `verify_sqli` and `batch_probe`.
 - `src/gotiq/trafficdiff.py`: recorded exchange comparison for `http_diff`.
 - `src/gotiq/oob.py`: local out-of-band callback listener.
 - `src/gotiq/coverage.py`: coverage report used by `coverage.json`, `gotiq export --format coverage` and MCP `gotiq_coverage`.
