@@ -54,7 +54,9 @@ own alpha track.
   header data before clipping, keeping the field name, length and first two
   characters. Snapshots are labelled `masked by Gotiq`, separately from the
   agent's redaction mark. Reports, exports and saved case files mask snapshots,
-  including raw snapshots written by older versions.
+  including raw snapshots written by older versions. Keyed digests keep
+  masked values comparable for proof checks, and traffic log response bodies
+  are masked before they are stored.
 
 ### Added
 
