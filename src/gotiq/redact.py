@@ -82,17 +82,11 @@ _ALREADY_MASKED_RE = re.compile(
 )
 _REDACTED_TOKEN_RE = re.compile(r"^\[redacted:[A-Za-z0-9_]+\]\Z")
 _FORM_PAIR_RE = re.compile(
-    r"(?P<lead>^|[&;\r\n]+)(?P<space>[ \t]*)"
+    r"(?P<lead>^|[&;\r\n]+|(?:%3[bB]|%26))(?P<space>[ \t]*)"
     r"(?P<key>[A-Za-z0-9_.%+~\[\]-]+)=(?P<value>[^&;\r\n]*)"
 )
-_JSON_KEY_VALUE_RE = re.compile(
-    r"(?P<key>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[A-Za-z_][A-Za-z0-9_.-]*)\s*:\s*"
-    r"(?:(?P<quoted>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
-    r"|(?P<open>\"(?:\\.|[^\"\\])*\\?\Z|'(?:\\.|[^'\\])*\\?\Z)"
-    r"|(?P<scalar>[^\s,\]\}]{0,2}?\[masked \d+ chars\](?: h=[0-9a-f]{16})?"
-    r"|(?![\[{\"'])[^,\]\}\s]+))",
-    re.DOTALL,
-)
+_MASKED_SCALAR_RE = re.compile(r"[^\r\n]{0,2}\[masked \d+ chars\](?: h=[0-9a-f]{16})?")
+_LOOSE_SEP_RE = re.compile(r"[:=]")
 _SAFE_HEADER_NAMES = frozenset({"user-agent", "x-user-agent"})
 
 
@@ -299,18 +293,26 @@ def _mask_sensitive_form(text: str, hash_key: str | bytes | None = None) -> str 
 
 
 def mask_sensitive_url(url: str, hash_key: str | bytes | None = None) -> str:
-    """Mask sensitive query parameters in a URL, keeping non-sensitive parts."""
-    if "?" not in url:
+    """Mask sensitive query, matrix and fragment parameters in a URL."""
+    if not isinstance(url, str) or not url:
         return url
-    base, sep, rest = url.partition("?")
-    fragment = ""
-    if "#" in rest:
-        rest, marker, tail = rest.partition("#")
-        fragment = marker + tail
-    query = _mask_sensitive_form(rest, hash_key=hash_key)
-    if query is None:
-        query = rest
-    return f"{base}{sep}{query}{fragment}"
+    main, hash_marker, fragment = url.partition("#")
+
+    def mask_piece(piece: str) -> str:
+        masked = _mask_sensitive_form(piece, hash_key=hash_key)
+        return piece if masked is None else masked
+
+    base, query_marker, query = main.partition("?")
+    base = mask_piece(base)
+    if query_marker:
+        query = mask_piece(query)
+    if hash_marker:
+        if "?" in fragment:
+            frag_path, frag_query = fragment.split("?", 1)
+            fragment = mask_piece(frag_path) + "?" + mask_piece(frag_query)
+        else:
+            fragment = mask_piece(fragment)
+    return f"{base}{query_marker}{query}{hash_marker}{fragment}"
 
 
 def _is_sensitive_header_name(name: str) -> bool:
@@ -356,61 +358,345 @@ def _decode_json_key(raw_key: str) -> str:
     return raw_key
 
 
+def _scan_quoted(text: str, start: int, quote: str) -> tuple[int, bool]:
+    """End index after a quoted token, and whether its closing quote was found."""
+    i = start + 1
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return i + 1, True
+        i += 1
+    return n, False
+
+
+def _mask_quoted_token(token: str, closed: bool, hash_key: str | bytes | None) -> str:
+    if not token:
+        return token
+    quote = token[0]
+    inner = token[1:-1] if closed else token[1:]
+    trailing = ""
+    if not closed:
+        backslashes = len(inner) - len(inner.rstrip("\\"))
+        if backslashes % 2 == 1:
+            inner = inner[:-1]
+            trailing = "\\"
+    if quote == '"':
+        if closed:
+            try:
+                decoded = json.loads(token)
+            except (ValueError, TypeError):
+                decoded = inner
+            value = decoded if isinstance(decoded, str) else inner
+        else:
+            try:
+                decoded = json.loads('"' + inner + '"')
+            except (ValueError, TypeError):
+                decoded = inner.replace('\\"', '"').replace("\\\\", "\\")
+            value = decoded if isinstance(decoded, str) else inner
+    else:
+        value = inner.replace("\\'", "'")
+    masked = mask_field_value(value, hash_key=hash_key)
+    if masked == value:
+        return token
+    return f"{quote}{masked}{trailing}{quote if closed else ''}"
+
+
 def _mask_malformed_json(text: str, hash_key: str | bytes | None = None) -> str:
-    """Mask sensitive pairs in text that looks like JSON but does not parse."""
+    """Mask sensitive pairs and sensitive containers in unparseable JSON text."""
+    n = len(text)
+    out: list[str] = []
+
+    def mask_value(i: int, inside: bool, depth: int) -> int:
+        if i >= n:
+            return i
+        ch = text[i]
+        if ch in "{[":
+            return mask_container(i, inside, depth + 1)
+        if ch in "\"'":
+            end, closed = _scan_quoted(text, i, ch)
+            token = text[i:end]
+            out.append(_mask_quoted_token(token, closed, hash_key) if inside else token)
+            return end
+        if inside:
+            masked_match = _MASKED_SCALAR_RE.match(text, i)
+            if masked_match:
+                out.append(masked_match.group(0))
+                return masked_match.end()
+        j = i
+        while j < n and text[j] not in ",]}\r\n":
+            j += 1
+        token = text[i:j]
+        if inside and token:
+            if token.strip() == "null":
+                out.append(token)
+            else:
+                out.append(mask_field_value(token, hash_key=hash_key))
+        else:
+            out.append(token)
+        if j == i:
+            out.append(text[i])
+            return i + 1
+        return j
+
+    def mask_container(i: int, inside: bool, depth: int) -> int:
+        if depth > 64:
+            out.append(text[i:])
+            return n
+        opener = text[i]
+        closer = "}" if opener == "{" else "]"
+        out.append(opener)
+        i += 1
+        if opener == "{":
+            while i < n:
+                ws_start = i
+                while i < n and text[i] in " \t\r\n":
+                    i += 1
+                out.append(text[ws_start:i])
+                if i >= n:
+                    break
+                if text[i] == closer:
+                    out.append(text[i])
+                    return i + 1
+                if text[i] == ",":
+                    out.append(text[i])
+                    i += 1
+                    continue
+                if text[i] in "\"'":
+                    end, closed = _scan_quoted(text, i, text[i])
+                    key_token = text[i:end]
+                    i = end
+                    key = _decode_json_key(key_token) if closed else key_token[1:]
+                else:
+                    j = i
+                    while j < n and text[j] not in ":,{}[]\r\n":
+                        j += 1
+                    key_token = text[i:j]
+                    i = j
+                    key = key_token.strip()
+                if not key_token.strip():
+                    if i >= n:
+                        break
+                    out.append(text[i])
+                    i += 1
+                    continue
+                out.append(key_token)
+                ws_start = i
+                while i < n and text[i] in " \t\r\n":
+                    i += 1
+                out.append(text[ws_start:i])
+                if i < n and text[i] == ":":
+                    out.append(":")
+                    i += 1
+                    ws_start = i
+                    while i < n and text[i] in " \t\r\n":
+                        i += 1
+                    out.append(text[ws_start:i])
+                    i = mask_value(i, inside or is_sensitive_field_name(key), depth)
+            return i
+        while i < n:
+            ws_start = i
+            while i < n and text[i] in " \t\r\n":
+                i += 1
+            out.append(text[ws_start:i])
+            if i >= n:
+                break
+            if text[i] == closer:
+                out.append(text[i])
+                return i + 1
+            if text[i] == ",":
+                out.append(text[i])
+                i += 1
+                continue
+            i = mask_value(i, inside, depth)
+        return i
+
+    if text and text[0] in "{[":
+        i = mask_container(0, False, 0)
+        if i < n:
+            out.append(text[i:])
+        return "".join(out)
+    return text
+
+
+def _matching_loose_container(text: str, start: int) -> int:
+    """End index of a loose bracketed block, or len(text) when it is cut off."""
+    pairs = {"{": "}", "[": "]"}
+    stack = [pairs[text[start]]]
+    i = start + 1
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "\"'":
+            i, _ = _scan_quoted(text, i, ch)
+            continue
+        if ch in pairs:
+            stack.append(pairs[ch])
+        elif stack and ch == stack[-1]:
+            stack.pop()
+            if not stack:
+                return i + 1
+        i += 1
+    return n
+
+
+def _mask_loose_value(text: str, i: int, key: str, hash_key: str | bytes | None) -> tuple[str, int]:
+    n = len(text)
+    if i >= n:
+        return "", i
+    masked_match = _MASKED_SCALAR_RE.match(text, i)
+    if masked_match:
+        return masked_match.group(0), masked_match.end()
+    ch = text[i]
+    if ch in "\"'":
+        end, closed = _scan_quoted(text, i, ch)
+        return _mask_quoted_token(text[i:end], closed, hash_key), end
+    low_key = key.lower()
+    if "authorization" in low_key:
+        scheme = re.match(r"(?i)(Bearer|Basic|Digest)(\s+)", text[i:])
+        if scheme:
+            after = i + scheme.end()
+            already = _MASKED_SCALAR_RE.match(text, after)
+            if already:
+                return text[i : already.end()], already.end()
+            j = after
+            while j < n and text[j] not in " \t\r\n,;\"'&]}":
+                j += 1
+            token = text[after:j]
+            if token:
+                return scheme.group(0) + mask_field_value(token, hash_key=hash_key), j
+    if ch in "{[":
+        end = _matching_loose_container(text, i)
+        return _mask_malformed_json(text[i:end], hash_key=hash_key), end
+    j = i
+    while j < n and text[j] not in " \t\r\n,;&\"'#]}>":
+        j += 1
+    if j == i:
+        return text[i], i + 1
+    token = text[i:j]
+    masked = mask_field_value(token, hash_key=hash_key)
+    return masked, j
+
+
+def _loose_key_before(text: str, sep_index: int) -> tuple[int, str, int] | None:
+    """Return (key_start, key, value_start) for a key ending right before sep_index."""
+    i = sep_index - 1
+    spaces = 0
+    while i >= 0 and text[i] in " \t" and spaces < 32:
+        i -= 1
+        spaces += 1
+    if i < 0:
+        return None
+    quote = ""
+    if text[i] in "\"'":
+        quote = text[i]
+        i -= 1
+    key_end = i + 1
+    if quote:
+        j = i
+        count = 0
+        while j >= 0 and (text[j].isalnum() or text[j] in "_.-") and count < 64:
+            j -= 1
+            count += 1
+        if count == 0 or j < 0 or text[j] != quote:
+            return None
+        key_start = j
+        key = text[j + 1 : key_end]
+    else:
+        j = i
+        count = 0
+        while j >= 0 and (text[j].isalnum() or text[j] in "_.-") and count < 64:
+            j -= 1
+            count += 1
+        if count == 0:
+            return None
+        key_start = j + 1
+        key = text[key_start:key_end]
+        if not (key[0].isalpha() or key[0] == "_"):
+            return None
+    before = text[key_start - 1] if key_start > 0 else ""
+    boundary_ok = before == "" or not (before.isalnum() or before in "_.-")
+    if not boundary_ok:
+        prefix = text[max(0, key_start - 3) : key_start].lower()
+        boundary_ok = prefix in ("%3b", "%26")
+    if not boundary_ok:
+        return None
+    value_start = sep_index + 1
+    trailing = 0
+    while value_start < len(text) and text[value_start] in " \t" and trailing < 32:
+        value_start += 1
+        trailing += 1
+    return key_start, key, value_start
+
+
+def _mask_loose_text(text: str, hash_key: str | bytes | None = None) -> str:
+    """Mask sensitive key/value pairs anywhere in free text or a URL."""
+    out: list[str] = []
+    pos = 0
+    search_pos = 0
+    n = len(text)
+    while True:
+        sep = _LOOSE_SEP_RE.search(text, search_pos)
+        if sep is None:
+            break
+        sep_index = sep.start()
+        parsed = _loose_key_before(text, sep_index)
+        if parsed is None:
+            search_pos = sep_index + 1
+            continue
+        key_start, key, value_start = parsed
+        if key_start < pos:
+            search_pos = sep_index + 1
+            continue
+        if not is_sensitive_field_name(key):
+            search_pos = sep_index + 1
+            continue
+        out.append(text[pos:value_start])
+        value_text, next_pos = _mask_loose_value(text, value_start, key, hash_key)
+        out.append(value_text)
+        pos = next_pos
+        search_pos = max(next_pos, sep_index + 1)
+    if pos < n:
+        out.append(text[pos:])
+    return "".join(out)
+
+
+_KEYWORD_VALUE_RE = re.compile(
+    r"(?i)\b(secret|password|passwd|token|api[_-]?key|apikey)\b([ \t]+)(?P<value>[^\s,;\"']+)"
+)
+
+
+def _mask_keyword_values(text: str, hash_key: str | bytes | None) -> str:
+    """Mask a secret-looking token written after a sensitive word in prose."""
 
     def replace(match: re.Match[str]) -> str:
-        key = _decode_json_key(match.group("key"))
-        if not is_sensitive_field_name(key):
+        value = match.group("value")
+        if (
+            "[masked" in value
+            or "[redacted" in value
+            or not any(ch.isupper() or ch.isdigit() for ch in value)
+            or len(value) < 4
+        ):
             return match.group(0)
-        quoted = match.group("quoted")
-        open_value = match.group("open")
-        scalar = match.group("scalar")
-        raw_value = quoted or open_value or scalar or ""
-        start = match.start("quoted")
-        if start < 0:
-            start = match.start("open")
-        if start < 0:
-            start = match.start("scalar")
-        head = match.group(0)[: start - match.start()]
-        if quoted is not None:
-            quote = quoted[0]
-            inner = quoted[1:-1]
-            if quote == '"':
-                try:
-                    decoded = json.loads(quoted)
-                    value_text = decoded if isinstance(decoded, str) else inner
-                except (ValueError, TypeError):
-                    value_text = inner
-            else:
-                value_text = inner.replace("\\'", "'")
-            masked = mask_field_value(value_text, hash_key=hash_key)
-            if masked == value_text:
-                return match.group(0)
-            return f"{head}{quote}{masked}{quote}"
-        if open_value is not None:
-            quote = open_value[0]
-            inner = open_value[1:]
-            trailing = ""
-            backslashes = len(inner) - len(inner.rstrip("\\"))
-            if backslashes % 2 == 1:
-                inner = inner[:-1]
-                trailing = "\\"
-            masked = mask_field_value(inner, hash_key=hash_key)
-            if masked == inner:
-                return match.group(0)
-            return f"{head}{quote}{masked}{trailing}"
-        masked = mask_field_value(raw_value, hash_key=hash_key)
-        return head + masked if masked != raw_value else match.group(0)
+        masked = mask_field_value(value, hash_key=hash_key)
+        if masked == value:
+            return match.group(0)
+        return match.group(0)[: match.start("value") - match.start()] + masked
 
-    return _JSON_KEY_VALUE_RE.sub(replace, text)
+    return _KEYWORD_VALUE_RE.sub(replace, text)
 
 
-def mask_sensitive_text(text: str, hash_key: str | bytes | None = None) -> str:
-    """Mask sensitive fields in JSON or form text and known secret patterns."""
+def mask_sensitive_text(
+    text: str, hash_key: str | bytes | None = None, *, mask_known: bool = True
+) -> str:
+    """Mask sensitive fields in JSON, form and free text and known secret patterns."""
     if not isinstance(text, str) or not text:
         return text if isinstance(text, str) else ""
     stripped = text.lstrip("\ufeff \t\r\n")
+    prefix = text[: len(text) - len(stripped)]
     if stripped.startswith(("{", "[")):
         try:
             data = json.loads(stripped)
@@ -419,20 +705,22 @@ def mask_sensitive_text(text: str, hash_key: str | bytes | None = None) -> str:
         if isinstance(data, (dict, list)):
             masked_data = _mask_sensitive_data(data, hash_key=hash_key)
             dumped = json.dumps(masked_data, ensure_ascii=False)
-            return mask_secret_matches(dumped)[0]
-        malformed = _mask_malformed_json(text, hash_key=hash_key)
-        if malformed != text:
-            return mask_secret_matches(malformed)[0]
+            dumped = _mask_loose_text(dumped, hash_key=hash_key)
+            dumped = _mask_keyword_values(dumped, hash_key)
+            return prefix + (mask_secret_matches(dumped)[0] if mask_known else dumped)
+        malformed = _mask_malformed_json(stripped, hash_key=hash_key)
+        malformed = _mask_loose_text(malformed, hash_key=hash_key)
+        malformed = _mask_keyword_values(malformed, hash_key)
+        return prefix + (mask_secret_matches(malformed)[0] if mask_known else malformed)
     form_text = text.strip()
+    current = text
     form = _mask_sensitive_form(form_text, hash_key=hash_key)
     if form is not None:
         start = text.find(form_text)
-        if start >= 0:
-            prefix = text[:start]
-            suffix = text[start + len(form_text) :]
-            return prefix + mask_secret_matches(form)[0] + suffix
-        return mask_secret_matches(form)[0]
-    return mask_secret_matches(text)[0]
+        current = text[:start] + form + text[start + len(form_text) :] if start >= 0 else form
+    current = _mask_loose_text(current, hash_key=hash_key)
+    current = _mask_keyword_values(current, hash_key)
+    return mask_secret_matches(current)[0] if mask_known else current
 
 
 def mask_exchange_snapshot(

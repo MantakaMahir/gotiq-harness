@@ -772,10 +772,54 @@ _ACTION_DETERMINERS = frozenset(
 
 
 _PLURAL_QUANTIFIERS = frozenset({"all", "both", "few", "many", "several", "some"})
+_READ_NOUN_WORDS = frozenset(
+    {
+        "data",
+        "detail",
+        "details",
+        "endpoint",
+        "endpoints",
+        "form",
+        "forms",
+        "history",
+        "info",
+        "information",
+        "list",
+        "lists",
+        "metadata",
+        "option",
+        "options",
+        "overview",
+        "page",
+        "pages",
+        "report",
+        "reports",
+        "requests",
+        "result",
+        "results",
+        "status",
+        "summary",
+        "tokens",
+        "view",
+        "views",
+    }
+)
+_BASE_READ_NOUN_VERBS = frozenset({"set", "reset", "put", "process"})
 
 
 def _plural_noun(word: str) -> bool:
     return len(word) > 3 and word.endswith("s") and not word.endswith("ss")
+
+
+def _base_verb_read_noun_phrase(words: list[str], index: int) -> bool:
+    """True for a title-like noun phrase such as 'Reset password form' or 'Put options'."""
+    next_word = words[index + 1] if index + 1 < len(words) else ""
+    if next_word == "of" or next_word in _READ_NOUN_WORDS:
+        return True
+    second = words[index + 2] if index + 2 < len(words) else ""
+    if next_word and next_word not in _ACTION_DETERMINERS and second in _READ_NOUN_WORDS:
+        return True
+    return words[index] == "put" and bool(next_word) and _plural_noun(next_word)
 
 
 def _skip_leading_word(words: list[str], index: int) -> int:
@@ -804,6 +848,8 @@ def _action_at(words: list[str], index: int, action_words: set[str] | frozenset[
     if word in ("log", "logs", "sign", "signs") and words[index + 1 : index + 2] == ["out"]:
         return "logout"
     if word not in action_words:
+        return ""
+    if word in _BASE_READ_NOUN_VERBS and _base_verb_read_noun_phrase(words, index):
         return ""
     if word in _PAST_PARTICIPLES:
         next_word = words[index + 1] if index + 1 < len(words) else ""
@@ -838,7 +884,7 @@ def _allowed_action(words: list[str], index: int, action_words: set[str] | froze
 
 def _leading_action(words: list[str]) -> str:
     """Judge a summary by its leading verb only, not by words later in the sentence."""
-    action_words = _STATE_HINT_WORDS | _ACTION_FORMS
+    action_words = _STATE_HINT_WORDS | _ACTION_FORMS | {"process"}
     index = 0
     while index < len(words):
         if words[index] in _ALLOW_VERBS:

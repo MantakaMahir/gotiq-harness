@@ -16,6 +16,7 @@ from gotiq.redact import (
     mask_exchange_snapshot,
     mask_field_value,
     mask_sensitive_text,
+    mask_sensitive_url,
 )
 from gotiq.report import (
     export_content,
@@ -923,3 +924,142 @@ def test_prove_before_prove_stage_accepts_a_valid_high_proof(tmp_path):
         assert "Marked H-1 as proven." in accepted
         assert "Gate: PASS" in accepted
         assert h.gate().passed
+
+
+def test_malformed_json_sensitive_containers_and_plain_text_are_masked():
+    key = "k" * 40
+    secret = FAKE_DEBUG_SECRET
+    cases = [
+        '{"password": {"value": "' + secret + '"',
+        '{"password": ["' + secret + '"]',
+        '{"api_key": ["' + secret + '"]',
+        '[{"user": {"name": "' + secret + '"',
+        '\ufeff{"debug": true, "api_key": "' + secret + '"}',
+        '{"debug": true, "api_key": "' + secret + "\\",
+        "{'api_key': '" + secret + "'}",
+        '{api_key: "' + secret + '"}',
+        f"api_key: {secret}",
+        f"saw api_key={secret}",
+        f"see http://x/a?api_key={secret}&",
+        f"curl -H 'Authorization: Bearer {secret}' http://x",
+        f"secret {secret}",
+    ]
+    for raw in cases:
+        once = mask_sensitive_text(raw, hash_key=key)
+        assert secret not in once, raw
+        assert mask_sensitive_text(once, hash_key=key) == once, raw
+
+
+def test_mask_sensitive_url_masks_matrix_and_fragment_parameters():
+    secret = FAKE_DEBUG_SECRET
+    key = "k" * 40
+    for raw in (
+        f"/a;api_key={secret}",
+        f"/a%3Bapi_key={secret}",
+        f"/a?x=1#api_key={secret}",
+        f"/a#api_key={secret}",
+    ):
+        masked = mask_sensitive_url(raw, hash_key=key)
+        assert secret not in masked
+        assert mask_sensitive_url(masked, hash_key=key) == masked
+
+
+def test_request_matrix_url_secret_is_not_logged(tmp_path):
+    secret = FAKE_DEBUG_SECRET
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        for url in (
+            f"/api/debug/config;api_key={secret}",
+            f"/api/debug/config%3Bapi_key={secret}",
+        ):
+            _http_request(h, url=url)
+        log_text = h.store.evidence_path().read_text(encoding="utf-8")
+        assert secret not in log_text
+        assert "FA[masked" in log_text
+
+
+def test_legacy_http_log_is_repaired_and_history_diff_are_clean(tmp_path):
+    secret = FAKE_DEBUG_SECRET
+    h = _case(tmp_path, ["http://127.0.0.1"], budget=10)
+    raw_entry = {
+        "id": "REQ-1",
+        "case": h.case()["id"],
+        "ts": "2026-01-01T00:00:00+00:00",
+        "request": {
+            "method": "GET",
+            "url": f"http://127.0.0.1/api/debug/config?api_key={secret}&",
+            "identity": "operator",
+            "headers": {"User-Agent": "gotiq-harness/0.8.0", "X-User": secret},
+            "body": json.dumps({"api_key": secret, "note": "keep"}),
+        },
+        "response": {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"debug": True, "api_key": secret}),
+        },
+    }
+    second = json.loads(json.dumps(raw_entry))
+    second["id"] = "REQ-2"
+    second["response"]["body"] = json.dumps({"debug": True, "api_key": secret + "-2"})
+    path = h.store.evidence_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(raw_entry) + "\n" + json.dumps(second) + "\n", encoding="utf-8")
+
+    history = _http_history(h)
+    assert secret not in history
+    assert secret not in path.read_text(encoding="utf-8")
+    diff = _http_diff(h, baseline_id="REQ-1", comparison_id="REQ-2")
+    assert secret not in diff
+    stored = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert all(item.get("masked_by") == "Gotiq" for item in stored)
+    with pytest.raises(HarnessError, match="redacted"):
+        _http_replay(h, request_id="REQ-1")
+
+
+def test_legacy_case_free_text_is_masked_and_readonly_file_loads(tmp_path):
+    import os
+    import stat
+    import time
+
+    secret = FAKE_DEBUG_SECRET
+    h = _case(tmp_path, ["http://127.0.0.1"], budget=10)
+    case = h.case()
+    case["evidence"] = [
+        {
+            "id": "E-1",
+            "kind": "note",
+            "summary": f"saw api_key={secret}",
+            "redacted": False,
+            "recorded": True,
+        }
+    ]
+    case["hypotheses"] = [
+        {
+            "id": "H-1",
+            "title": "Note leak",
+            "bug_class": "x",
+            "target": "GET /",
+            "why": f"api_key={secret}",
+            "impact": "x",
+            "test_plan": "x",
+            "severity": "low",
+            "status": "open",
+        }
+    ]
+    path = h.store.case_path(str(case["id"]))
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    loaded = h.store.load_case(str(case["id"]))
+    assert secret not in json.dumps(loaded)
+    assert secret not in path.read_text(encoding="utf-8")
+    assert " h=" in json.dumps(loaded["evidence"][0]["summary"])
+
+    case["evidence"][0]["summary"] = f"secret {secret}"
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    os.chmod(path, stat.S_IREAD)
+    started = time.monotonic()
+    try:
+        loaded = h.store.load_case(str(case["id"]))
+        assert secret not in json.dumps(loaded)
+        assert time.monotonic() - started < 2
+    finally:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)

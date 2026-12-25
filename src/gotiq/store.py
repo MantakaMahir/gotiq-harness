@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import re
+import stat
 import threading
 import time
 import uuid
@@ -16,7 +17,7 @@ from typing import Any, TypeVar
 
 from gotiq.errors import HarnessError
 from gotiq.playbook import validate_mode, validate_track
-from gotiq.redact import mask_exchange_snapshot
+from gotiq.redact import mask_exchange_snapshot, mask_sensitive_text
 
 _PROCESS_LOCK = threading.RLock()
 _LOCK_STATE = threading.local()
@@ -253,29 +254,86 @@ def read_jsonl(path: Path, containing: str = "") -> Iterator[dict[str, Any]]:
                 yield record
 
 
+def _mask_case_text(value: Any, hash_key: str | bytes | None) -> Any:
+    """Mask sensitive text values in a nested case field without changing shapes."""
+    if isinstance(value, dict):
+        changed = False
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            masked = _mask_case_text(item, hash_key)
+            out[key] = masked
+            if masked is not item:
+                changed = True
+        return out if changed else value
+    if isinstance(value, list):
+        changed = False
+        items: list[Any] = []
+        for item in value:
+            masked = _mask_case_text(item, hash_key)
+            items.append(masked)
+            if masked is not item:
+                changed = True
+        return items if changed else value
+    if isinstance(value, str):
+        masked_text = mask_sensitive_text(value, hash_key=hash_key, mask_known=False)
+        return masked_text if masked_text != value else value
+    return value
+
+
+def _mask_evidence_item(item: Any, hash_key: str | bytes | None) -> Any:
+    if not isinstance(item, dict):
+        return item
+    changed = False
+    out: dict[str, Any] = {}
+    for key, value in item.items():
+        if key == "exchange" and isinstance(value, dict):
+            masked = mask_exchange_snapshot(value, hash_key=hash_key)
+        else:
+            masked = _mask_case_text(value, hash_key)
+        out[key] = masked
+        if masked is not value:
+            changed = True
+    return out if changed else item
+
+
+_MASKED_CASE_ROOTS = ("evidence", "hypotheses", "report", "fix", "retest", "retro", "target")
+
+
 def _mask_evidence_snapshots(
     case: dict[str, Any], hash_key: str | bytes | None = None
 ) -> dict[str, Any]:
-    """Return a case copy whose evidence exchange snapshots are masked.
+    """Return a case copy whose snapshots and free-text fields are masked.
 
-    Old case files can hold raw snapshots. Saving cleans them without mutating
-    the caller's evidence list or changing any other field.
+    Old case files can hold raw snapshots or raw target output in findings.
+    Saving and loading clean them without mutating the caller's case.
     """
-    raw_evidence = case.get("evidence")
-    if not isinstance(raw_evidence, list):
-        return case
     changed = False
-    cleaned: list[Any] = []
-    for item in raw_evidence:
-        if isinstance(item, dict) and isinstance(item.get("exchange"), dict):
-            masked = mask_exchange_snapshot(item["exchange"], hash_key=hash_key)
-            if masked != item["exchange"]:
-                item = {**item, "exchange": masked}
-                changed = True
-        cleaned.append(item)
+    updated: dict[str, Any] = {}
+    for root in _MASKED_CASE_ROOTS:
+        if root not in case:
+            continue
+        value = case[root]
+        if root == "evidence" and isinstance(value, list):
+            masked_value: Any = [_mask_evidence_item(item, hash_key) for item in value]
+            if all(a is b for a, b in zip(masked_value, value, strict=True)):
+                masked_value = value
+        else:
+            masked_value = _mask_case_text(value, hash_key)
+        updated[root] = masked_value
+        if masked_value is not value:
+            changed = True
     if not changed:
         return case
-    return {**case, "evidence": cleaned}
+    result = dict(case)
+    result.update(updated)
+    return result
+
+
+def _is_read_only(path: Path) -> bool:
+    try:
+        return not bool(path.stat().st_mode & stat.S_IWRITE)
+    except OSError:
+        return True
 
 
 class Store:
@@ -520,7 +578,10 @@ class Store:
         key = self.redact_key()
         masked = _mask_evidence_snapshots(case, key)
         if masked is not case:
-            repaired = self._repair_case_file(cid, key)
+            try:
+                repaired = self._repair_case_file(cid, key)
+            except (HarnessError, OSError):
+                repaired = None
             if repaired is not None:
                 return repaired
         return masked
@@ -545,7 +606,10 @@ class Store:
             masked = _mask_evidence_snapshots(fresh, key)
             if masked is fresh:
                 return fresh
-            self._atomic_write(path, json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
+            if _is_read_only(path):
+                return masked
+            with contextlib.suppress(OSError):
+                self._atomic_write(path, json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
             return masked
 
     def save_case(self, case: dict[str, Any]) -> None:

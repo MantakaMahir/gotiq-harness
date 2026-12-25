@@ -31,6 +31,7 @@ from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
 from gotiq.redact import (
+    MASKED_BY,
     SECRET_HEADER_NAMES,
     SENSITIVE_FIELD_WORDS,
     SENSITIVE_TEXT_RE,
@@ -526,12 +527,76 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _append_http_log(harness: Harness, entry: dict[str, Any]) -> str:
     """Append one traffic record. Returns an error note, or an empty string."""
     try:
+        entry = {**entry, "masked_by": MASKED_BY}
         # Agents and processes share this file, so only one may write at a time.
         with harness.store.edit_lock():
             append_jsonl(harness.store.evidence_path(), entry)
         return ""
     except (HarnessError, OSError) as exc:
         return f"Traffic log write failed: {exc}"
+
+
+def _sanitize_http_log_entry(harness: Harness, entry: dict[str, Any]) -> dict[str, Any]:
+    """Mask one traffic record read from an older or raw log file."""
+    key = harness.store.redact_key()
+    clean = dict(entry)
+
+    def clean_part(part: Any) -> Any:
+        if not isinstance(part, dict):
+            return part
+        out = dict(part)
+        if isinstance(out.get("url"), str):
+            out["url"] = mask_sensitive_url(out["url"], hash_key=key)
+        headers = out.get("headers")
+        if isinstance(headers, dict):
+            out["headers"] = mask_sensitive_headers(
+                redact_headers(headers, hash_key=key), hash_key=key
+            )
+        if isinstance(out.get("body"), str):
+            out["body"] = mask_sensitive_text(out["body"], hash_key=key)
+        return out
+
+    if "request" in entry:
+        clean["request"] = clean_part(entry.get("request"))
+    if "response" in entry:
+        clean["response"] = clean_part(entry.get("response"))
+    if isinstance(entry.get("error"), str):
+        clean["error"] = mask_sensitive_text(entry["error"], hash_key=key)
+    clean["masked_by"] = MASKED_BY
+    return clean
+
+
+def _repair_http_log(harness: Harness) -> None:
+    """Rewrite legacy raw traffic records in place under the edit lock."""
+    path = harness.store.evidence_path()
+    if not path.is_file():
+        return
+    try:
+        with harness.store.edit_lock():
+            harness.store.assert_state_path(path)
+            text = path.read_text(encoding="utf-8", errors="replace")
+            out: list[str] = []
+            changed = False
+            for line in text.splitlines(keepends=True):
+                stripped = line.strip()
+                if not stripped:
+                    out.append(line)
+                    continue
+                try:
+                    entry = json.loads(stripped)
+                except json.JSONDecodeError:
+                    out.append(line)
+                    continue
+                if not isinstance(entry, dict) or entry.get("masked_by") == MASKED_BY:
+                    out.append(line)
+                    continue
+                cleaned = _sanitize_http_log_entry(harness, entry)
+                out.append(json.dumps(cleaned, ensure_ascii=False) + "\n")
+                changed = True
+            if changed:
+                harness.store._atomic_write(path, "".join(out))
+    except (HarnessError, OSError):
+        pass
 
 
 def parse_surface_document_full(
@@ -1200,12 +1265,20 @@ def _http_log_entries(harness: Harness, containing: str = "") -> Iterator[dict[s
         return
     harness.store.assert_state_path(path)
     case_id = harness.case().get("id")
+    changed = False
     try:
         for entry in read_jsonl(path, containing):
-            if entry.get("case", case_id) == case_id:
+            if entry.get("case", case_id) != case_id:
+                continue
+            if entry.get("masked_by") == MASKED_BY:
                 yield entry
+                continue
+            changed = True
+            yield _sanitize_http_log_entry(harness, entry)
     except OSError as exc:
         raise HarnessError(f"could not read traffic log: {exc}") from None
+    if changed:
+        _repair_http_log(harness)
 
 
 def _http_history(

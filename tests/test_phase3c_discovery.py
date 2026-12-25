@@ -190,3 +190,49 @@ def test_wide_action_list_still_applies_to_paths_and_operation_ids():
         )
         == ""
     )
+
+
+NEW_READ_SUMMARIES = [
+    "Reset password form",
+    "Reset password page",
+    "Reset tokens",
+    "Set of available permissions",
+    "Set of enabled features",
+    "Set list",
+    "Set details",
+    "Put requests",
+    "Put request history",
+    "Put options",
+]
+
+NEW_CHANGING_SUMMARIES = [
+    "This endpoint is used to delete the account",
+    "This endpoint can be used to delete the account",
+    "It deletes the account",
+    "Subsequently deletes the account",
+    "This endpoint allows deleting the account",
+    "This endpoint lets admins delete the account",
+    "This endpoint allows an authenticated admin user to delete the account",
+    "Reset password",
+    "Reset database",
+    "Permanently reset database",
+    "Set user role",
+    "Set config value",
+    "Permanently set config",
+    "Set up a workspace",
+    "Put item in cart",
+    "Put together the report",
+    "Process payment",
+]
+
+
+@pytest.mark.parametrize("description", NEW_READ_SUMMARIES)
+def test_new_read_like_summaries_remain_probed(description):
+    assert auto_skip_reason("/api/items/1", {"summary": description}) == ""
+
+
+@pytest.mark.parametrize("description", NEW_CHANGING_SUMMARIES)
+def test_new_state_changing_summaries_are_skipped(description):
+    reason = auto_skip_reason("/api/items/1", {"summary": description})
+    assert "state-changing API description" in reason
+    assert "not probed automatically" in reason
