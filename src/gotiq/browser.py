@@ -498,6 +498,20 @@ class BrowserManager:
         self._blocked: list[str] = []
         self._lock = threading.Lock()
 
+    def child(self) -> BrowserManager:
+        """Return an independent manager for one helper.
+
+        The helper gets the same scope policy, artifacts dir, enabled flag and
+        case guard, but starts and closes its own browser session so it never
+        shares pages with the root agent or another helper.
+        """
+        return BrowserManager(
+            self.artifacts_dir,
+            self.policy,
+            enabled=self.enabled,
+            guard=self.guard,
+        )
+
     def get(self) -> BrowserSession:
         if not self.enabled:
             raise HarnessError("browser tool is disabled")
