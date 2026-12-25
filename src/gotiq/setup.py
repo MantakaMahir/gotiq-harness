@@ -85,9 +85,9 @@ class SetupResult:
 
 def gotiq_command() -> str:
     """The command form a person can run in their own shell to invoke Gotiq."""
-    if os.environ.get("UV") or os.environ.get("UV_RUN_RECURSION_DEPTH"):
-        if shutil.which("uv"):
-            return "uv run gotiq"
+    under_uv = os.environ.get("UV") or os.environ.get("UV_RUN_RECURSION_DEPTH")
+    if under_uv and shutil.which("uv"):
+        return "uv run gotiq"
     if shutil.which("gotiq"):
         return "gotiq"
     if os.environ.get("VIRTUAL_ENV"):

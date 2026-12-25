@@ -74,7 +74,7 @@ EXAMPLE_COMMANDS: dict[str, str] = {
         '--severity-reason "WHY IT IS NOT ONE LEVEL LOWER"'
     ),
     "fix.proposal": (
-        "gotiq set fix " '\'{"proposal":"YOUR FIX","owner":"WHO WILL APPLY IT","applied":false}\''
+        'gotiq set fix \'{"proposal":"YOUR FIX","owner":"WHO WILL APPLY IT","applied":false}\''
     ),
     "fix.approval": 'gotiq approve fix --by "YOUR NAME" --reason "WHY"',
     "retest.fields": _RETEST_EXAMPLE,
