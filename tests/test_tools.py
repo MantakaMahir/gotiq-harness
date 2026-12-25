@@ -501,6 +501,12 @@ def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
         "http_diff",
         "browser",
         "load_skill",
+        "js_routes",
+        "surface_sweep",
+        "oob_start",
+        "oob_new_url",
+        "oob_poll",
+        "oob_stop",
     }
     for forbidden in (
         "gotiq_set",

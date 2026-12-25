@@ -822,7 +822,7 @@ def test_surface_tools_and_the_readonly_belt(tmp_path, api):
         for tool in build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
     }
     assert "gotiq_surface" in readonly and "gotiq_surface_skip" not in readonly
-    assert "surface_sweep" in root and "surface_sweep" not in readonly
+    assert "surface_sweep" in root and "surface_sweep" in readonly
 
     # Discovery by a read-only subagent lands in the shared ledger.
     readonly["http_request"].handler(url="/openapi.json")

@@ -284,11 +284,12 @@ def test_redirects_fallback_pages_and_large_scripts(spa, monkeypatch):
     assert [item["path"] for item in result["api"]] == ["/api/session"]
 
 
-def test_own_loop_tool_is_not_given_to_subagents(spa):
+def test_own_loop_mapping_tool_is_given_to_readonly_subagents(spa):
     h, _ = spa
     names = {tool.name for tool in build_tools(h)}
     assert "js_routes" in names
-    assert "js_routes" not in {tool.name for tool in build_tools(h, ToolOptions(readonly=True))}
+    readonly = build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
+    assert "js_routes" in {tool.name for tool in readonly}
     tool = next(t for t in build_tools(h) if t.name == "js_routes")
     assert "/api/session" in tool.handler()
 

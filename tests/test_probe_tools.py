@@ -196,11 +196,13 @@ def test_oob_tools_need_start_before_use(tmp_path):
     assert stopped["running"] is False
 
 
-def test_probe_and_oob_tools_are_not_in_readonly_belt(tmp_path):
+def test_probe_and_oob_tools_are_in_readonly_belt(tmp_path):
     h = _harness(tmp_path, ["http://app.test"])
     readonly = {
         tool.name for tool in build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
     }
     assert "http_diff" in readonly
     for name in ("oob_start", "oob_new_url", "oob_poll", "oob_stop"):
-        assert name not in readonly
+        assert name in readonly
+    assert "gotiq_set" not in readonly
+    assert "spawn_agent" not in readonly

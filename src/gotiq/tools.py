@@ -1983,6 +1983,12 @@ READONLY_TOOL_NAMES = {
     "http_diff",
     "browser",
     "load_skill",
+    "js_routes",
+    "surface_sweep",
+    "oob_start",
+    "oob_new_url",
+    "oob_poll",
+    "oob_stop",
 }
 BROWSER_ACTIONS = [
     "goto",
@@ -2128,6 +2134,30 @@ def _list_agents(options: ToolOptions) -> str:
     if pool is None:
         raise HarnessError("subagents are disabled for this run")
     return json.dumps(pool.snapshot(), ensure_ascii=False, indent=2)
+
+
+def _stop_agent(options: ToolOptions, agent_id: Any) -> str:
+    pool = options.agents
+    if pool is None:
+        raise HarnessError("subagents are disabled for this run")
+    if not isinstance(agent_id, str) or not agent_id.strip():
+        raise HarnessError("agent_id is required")
+    return json.dumps(pool.stop(agent_id.strip()), ensure_ascii=False, indent=2)
+
+
+def _message_agent(options: ToolOptions, agent_id: Any, message: Any) -> str:
+    pool = options.agents
+    if pool is None:
+        raise HarnessError("subagents are disabled for this run")
+    if not isinstance(agent_id, str) or not agent_id.strip():
+        raise HarnessError("agent_id is required")
+    if not isinstance(message, str) or not message.strip():
+        raise HarnessError("message is required")
+    return json.dumps(
+        pool.message(agent_id.strip(), text=message.strip()),
+        ensure_ascii=False,
+        indent=2,
+    )
 
 
 # ---- tool belt -------------------------------------------------------------
@@ -2738,9 +2768,27 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 ),
                 Tool(
                     "list_agents",
-                    "List subagents started in this run, with their status and summary.",
+                    "List subagents started in this run as a task list: id, name, task, status, "
+                    "turns and last result, with the final output when finished.",
                     _object_schema({}),
                     lambda: _list_agents(opts),
+                ),
+                Tool(
+                    "stop_agent",
+                    "Ask a running subagent to stop at its next safe point. It ends with status "
+                    "stopped and an honest summary. A finished subagent is not changed.",
+                    _object_schema({"agent_id": {"type": "string"}}, ["agent_id"]),
+                    lambda agent_id: _stop_agent(opts, agent_id),
+                ),
+                Tool(
+                    "message_agent",
+                    "Queue a message for a running subagent. It receives the message on its next "
+                    "turn or before it finishes. Reports clearly when the subagent already finished.",
+                    _object_schema(
+                        {"agent_id": {"type": "string"}, "message": {"type": "string"}},
+                        ["agent_id", "message"],
+                    ),
+                    lambda agent_id, message: _message_agent(opts, agent_id, message),
                 ),
             ]
         )

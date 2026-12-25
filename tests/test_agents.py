@@ -74,12 +74,20 @@ def _harness(tmp_path) -> Harness:
     return h
 
 
+HONEST_DONE = (
+    "Recon complete\n\n"
+    "What is false or not proven:\n- No finding proven.\n\n"
+    "What changed:\n- No case edits.\n\n"
+    "What is next:\n- Root decides."
+)
+
+
 def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
     h = _harness(tmp_path)
     child = ScriptedProvider(
         [
             ModelTurn(tool_calls=[_call("gotiq_status", "c1")]),
-            ModelTurn(text="Recon complete"),
+            ModelTurn(text=HONEST_DONE),
         ]
     )
     pool = AgentPool(h, lambda: child, run_id="run-test", base_options=ToolOptions())
@@ -91,7 +99,7 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
     assert spawned["name"] == "recon"
     result = pool.wait("agent-1", timeout=5)
     assert result["status"] == "done"
-    assert result["output"] == "Recon complete"
+    assert result["output"] == HONEST_DONE
     assert result["turns"] == 2
     assert result["tool_calls"] == 1
     assert result["skills"] == ["sql-injection", "api-security"]
@@ -109,6 +117,13 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
         "http_request",
         "http_history",
         "http_replay",
+        "http_diff",
+        "js_routes",
+        "surface_sweep",
+        "oob_start",
+        "oob_new_url",
+        "oob_poll",
+        "oob_stop",
         "browser",
         "load_skill",
     ):
@@ -127,6 +142,8 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
         "spawn_agent",
         "wait_agent",
         "list_agents",
+        "stop_agent",
+        "message_agent",
     ):
         assert forbidden not in names
 
@@ -155,7 +172,7 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
     snap = pool.snapshot()
     assert len(snap) == 1
     assert snap[0]["agent_id"] == "agent-1"
-    assert snap[0]["output"] == "Recon complete"
+    assert snap[0]["output"] == HONEST_DONE
 
 
 def test_subagent_inherits_default_headers_and_never_leaks_them(tmp_path, http_server):
@@ -309,7 +326,14 @@ def test_subagent_errors_malformed_calls_and_timeout_wait(tmp_path):
         def first_turn(self, *, system: str, user: str, tools: list[dict]) -> ModelTurn:
             self.results_records = []
             release.wait(timeout=5)
-            return ModelTurn(text="Released")
+            return ModelTurn(
+                text=(
+                    "Released\n\n"
+                    "What is false or not proven:\n- Nothing claimed.\n\n"
+                    "What changed:\n- No case edits.\n\n"
+                    "What is next:\n- Root decides."
+                )
+            )
 
         def next_turn(self, *, results, tools) -> ModelTurn:  # type: ignore[no-untyped-def]
             return ModelTurn(text="Released")
@@ -323,7 +347,8 @@ def test_subagent_errors_malformed_calls_and_timeout_wait(tmp_path):
     release.set()
     finished = pool2.wait("agent-1", timeout=5)
     assert finished["status"] == "done"
-    assert finished["output"] == "Released"
+    assert finished["output"].startswith("Released")
+    assert "What is false or not proven:" in finished["output"]
 
     malformed = ToolCall(
         id="m1",
@@ -341,7 +366,8 @@ def test_subagent_errors_malformed_calls_and_timeout_wait(tmp_path):
     pool3.spawn(task="Bad calls")
     handled = pool3.wait("agent-1", timeout=5)
     assert handled["status"] == "done"
-    assert handled["output"] == "Handled errors"
+    assert handled["output"].startswith("Handled errors")
+    assert "What is next:" in handled["output"]
     batch = child.results[0]
     assert batch[0].is_error is True
     assert "malformed" in batch[0].output or "JSON" in batch[0].output
@@ -351,10 +377,16 @@ def test_subagent_errors_malformed_calls_and_timeout_wait(tmp_path):
 
 def test_run_loop_spawns_waits_and_records_subagent(tmp_path):
     h = _harness(tmp_path)
+    child_report = (
+        "Child report: endpoint looks ordinary.\n\n"
+        "What is false or not proven:\n- No finding proven.\n\n"
+        "What changed:\n- No case edits.\n\n"
+        "What is next:\n- Root decides."
+    )
     child = ScriptedProvider(
         [
             ModelTurn(tool_calls=[_call("gotiq_status", "child-1")]),
-            ModelTurn(text="Child report: endpoint looks ordinary."),
+            ModelTurn(text=child_report),
         ]
     )
     root = ForkableProvider(
@@ -386,7 +418,7 @@ def test_run_loop_spawns_waits_and_records_subagent(tmp_path):
     assert spawned_payload["agent_id"] == "agent-1"
     waited_payload = json.loads(root.results[1][0].output)
     assert waited_payload["status"] == "done"
-    assert waited_payload["output"] == "Child report: endpoint looks ordinary."
+    assert waited_payload["output"] == child_report
     assert len(root.forked) == 1
     child_names = {tool["name"] for tool in child.tool_schemas}
     assert "gotiq_set" not in child_names
