@@ -178,15 +178,12 @@ def host_configured(root: str | Path, host: str) -> bool:
     """True when this host's own config already connects the gotiq server.
 
     Config-based, so a shared `.agents` skill never counts as a connected host.
-    Claude and Copilot share `.mcp.json`; Copilot's entry carries type "stdio".
+    Claude and Copilot share `.mcp.json`, and one gotiq entry with type "stdio"
+    connects both hosts.
     """
     root = Path(root)
     if host in ("claude", "copilot"):
-        entry = _mcp_gotiq_entry(root / ".mcp.json", "mcpServers")
-        if entry is None:
-            return False
-        is_stdio = entry.get("type") == "stdio"
-        return is_stdio if host == "copilot" else not is_stdio
+        return _mcp_gotiq_entry(root / ".mcp.json", "mcpServers") is not None
     if host == "cursor":
         return _mcp_gotiq_entry(root / ".cursor" / "mcp.json", "mcpServers") is not None
     if host == "gemini":
@@ -253,7 +250,9 @@ def _install_mcp_json(root: Path, rel: str, cmd: list[str], *, typed: bool = Fal
 
 
 def _install_claude_config(root: Path, cmd: list[str]) -> str:
-    return _install_mcp_json(root, ".mcp.json", cmd)
+    # The shared .mcp.json entry always carries type "stdio": Claude Code
+    # accepts it and GitHub Copilot requires it.
+    return _install_mcp_json(root, ".mcp.json", cmd, typed=True)
 
 
 def _install_cursor_config(root: Path, cmd: list[str]) -> str:
@@ -353,7 +352,7 @@ def install_host(root: str | Path, host: str, *, force: bool = False) -> list[st
     config_lines: list[str] = []
     if host == "claude":
         path = _install_claude_config(root, command)
-        config_lines = [f"Claude Code: MCP server gotiq written to {path}"]
+        config_lines = [f"Claude Code: MCP server gotiq written to {path} (type stdio)"]
     elif host == "cursor":
         path = _install_cursor_config(root, command)
         config_lines = [f"Cursor: MCP server gotiq written to {path}"]

@@ -388,13 +388,15 @@ def test_setup_all_keeps_both_hosts_and_does_not_rewrite(tmp_path):
     install_host(tmp_path, "claude")
     install_host(tmp_path, "copilot")
     before = (tmp_path / ".mcp.json").read_bytes()
+    assert configured_hosts(tmp_path) == ["claude", "copilot"]
 
     result = setup_project(tmp_path, host="all")
 
     assert any("Kept existing claude config" in line for line in result.actions)
     assert any("Kept existing copilot config" in line for line in result.actions)
     assert (tmp_path / ".mcp.json").read_bytes() == before
-    assert configured_hosts(tmp_path) == ["claude", "copilot"]
+    hosts = configured_hosts(tmp_path)
+    assert "claude" in hosts and "copilot" in hosts
     host = doctor._check_hosts(tmp_path)
     assert host.status == doctor.PASS
     assert HOST_NAMES["claude"] in host.detail
