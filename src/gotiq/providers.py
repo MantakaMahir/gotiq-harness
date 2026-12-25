@@ -117,6 +117,17 @@ def describe_malformed_arguments(tool_name: str, parse_error: str) -> str:
     )
 
 
+def clean_tool_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Drop keys that are empty or whitespace only; keep every real key."""
+    if not isinstance(arguments, dict):
+        return arguments
+    return {
+        key: value
+        for key, value in arguments.items()
+        if not (isinstance(key, str) and not key.strip())
+    }
+
+
 def _safe_message(data: dict[str, Any]) -> str | None:
     error = data.get("error")
     if isinstance(error, dict):
