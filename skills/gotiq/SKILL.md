@@ -71,14 +71,22 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 2. **map**: assets, entry points, trust boundaries, how the system works.
 3. **pick**: one to three hypotheses with target, bug class, why, impact, plan, risk.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
+   Cite recorded requests with `request_id` and `role` (`normal`, `attack`,
+   `control` or `repeat`). Typed evidence without a request is labelled an agent
+   statement, not verified by Gotiq. High and critical findings need a recorded
+   attack request and a distinct recorded control request. Give every proven
+   finding its own `steps`, `fix` and `verification`.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
    Rate what was proven. Give `high` and `critical` a `severity_reason` in
-   `gotiq_prove`: what was proven, and why it is not one level lower.
+   `gotiq_prove`: what was proven, and why it is not one level lower. The report
+   is rated by its worst finding and all proven findings are exported worst
+   first. A final report needs every gate through the report stage to pass.
    Every read-only API endpoint discovered from API docs, `robots.txt`, a
-   sitemap or JavaScript must be tested (one `http_request` each, or one `surface_sweep` /
-   `gotiq_surface_sweep` batch) or skipped with a written reason
-   (`gotiq_surface` shows the list, `gotiq_surface_skip` skips one).
-   `gotiq_close` refuses while an endpoint is untested.
+   sitemap or JavaScript must be tested (a valid 2xx answer; one `http_request`
+   each, or one `surface_sweep` / `gotiq_surface_sweep` batch) or skipped with a
+   written reason (`gotiq_surface` shows the list, `gotiq_surface_skip` skips
+   one). Refused, missing, fallback, error and failed answers are `reached, not
+   tested` and still block. `gotiq_close` refuses while an endpoint is untested.
 6. **fix**: proposal and owner. Optional for bounty.
 7. **retest**: run the old proof of concept and the security property check. Optional for bounty.
 8. **retro**: one learning and one reusable pattern, then close.
@@ -93,13 +101,19 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
   `risk` is `read_only`, `active` or `write`. Gotiq assigns the id (`H-1`, `H-2`, ...).
   Keep a hypothesis `open` until you prove or resolve it.
 - Evidence item: `kind` (`request`, `response`, `code`, `log`, `other`), `summary`,
-  optional `reference` (file:line, URL or path), `hypothesis_id`, `redacted`.
-  Gotiq assigns the id (`E-1`, ...). `redacted` starts false. Set it to true only
-  after you actually removed secrets from the evidence, for example
-  `gotiq_set("evidence.E-1.redacted", "true")`.
+  optional `reference` (file:line, URL or path), `hypothesis_id`, `redacted`,
+  optional `request_id` (`REQ-n` that exists in this case's traffic log) and
+  `role` (`normal`, `attack`, `control` or `repeat`; role needs a request id).
+  Gotiq assigns the id (`E-1`, ...) and sets `recorded` and a redacted `exchange`
+  snapshot only when a known request is cited; typed evidence is labelled `agent
+  statement, not verified by Gotiq` in every export. `redacted` starts false. Set
+  it to true only after you actually removed secrets from the evidence, for
+  example `gotiq_set("evidence.E-1.redacted", "true")`.
 - Report object: `title`, `severity` (`critical`, `high`, `medium`, `low`, `info`),
   `summary`, `steps` (list of strings), `impact`, `fix`, `verification`,
-  `hypothesis_id`, `evidence_ids` (list), `private` (must stay true).
+  `hypothesis_id`, `evidence_ids` (list), `private` (must stay true). Every proven
+  finding needs steps, fix and verification (on the report for the reported
+  hypothesis, on the hypothesis for additional findings).
 - Fix object: `proposal`, `owner`, optional `applied` (true/false), `link`.
 - Retest object: `security_property`, `revision`, `outcome`, `poc_passed` (bool),
   `property_passed` (bool), `evidence_ids` (include fresh evidence recorded
@@ -126,12 +140,17 @@ gotiq hypothesis add --title "Any user can read any invoice" --bug-class "broken
   --test-plan "Create two users and request user B's invoice as user A" --risk read_only
 ```
 
-Add evidence and prove the lead:
+Add evidence and prove the lead. When the HTTP tool recorded the request, cite it
+with `--request-id REQ-1 --role attack` (and a distinct control request for high or
+critical findings); without a request id the evidence is a labelled agent statement:
 
 ```
 gotiq evidence add --kind request --summary "User A's session got user B's invoice 200" \
-  --reference "GET /invoices/2" --hypothesis H-1
-gotiq prove H-1 --proof "User A can read user B's invoice by changing the id" --evidence E-1
+  --reference "GET /invoices/2" --hypothesis H-1 --request-id REQ-1 --role attack
+gotiq prove H-1 --proof "User A can read user B's invoice by changing the id" --evidence E-1 \
+  --step "Sign in as user A." --step "Request /invoices/2." \
+  --fix "Scope the query to the session user." --verification "Repeat and expect 404." \
+  --severity medium
 ```
 
 Record the report in one call:
@@ -205,15 +224,19 @@ The own loop uses the same tools and gates plus:
 - `http_request` with scope, budget, approval and traffic logging
 - `http_history` and `http_replay` with request IDs (`REQ-1`, `REQ-2`, ...)
 - `http_diff` to compare two recorded requests sent with different sessions or
-  identities and list status, body and JSON field changes
+  identities and list status, body and JSON field changes. Equal-length secrets
+  are told apart by a keyed hash stored next to the mask.
 - `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` for a local callback
   listener used by blind SSRF, XSS, XXE and command-injection probes
 - `js_routes` to list the API paths, routes and API hosts named in a page's
   JavaScript. The result is untrusted hints. It never contacts other hosts.
 - `gotiq_surface`, `gotiq_surface_skip` and `surface_sweep` for the discovered
   read-only endpoint ledger. `surface_sweep` probes every untested read-only
-  endpoint in one compact logged batch and reports status, size, content type,
-  record count and sensitive field names (never values). Replay a returned
+  endpoint in one compact logged batch, accepts `identity` (`operator`, `none`
+  or `custom`), and reports status, size, content type, record count and
+  sensitive field names (never values). Non-2xx, fallback HTML and failed answers
+  are `reached, not tested` and still block. A sensitive 2xx hit gets a
+  random-path control; the same answer makes it worthless. Replay a returned
   request id to inspect a suspect body.
 - `terminal` and `python_exec` in the Docker sandbox at `/workspace`, limited to
   the hosts and ports in recorded scope

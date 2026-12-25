@@ -64,7 +64,8 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
 - API surface coverage ledger from OpenAPI/Swagger, `robots.txt`, sitemaps and
   JavaScript bundles (`js_routes` / `gotiq_js_routes`),
   with a `report.surface` gate that blocks the report until every discovered
-  read-only endpoint is tested or skipped with a reason.
+  read-only endpoint is tested or skipped with a reason (refused, missing,
+  fallback or failed answers are `reached`, not tested).
 - Recorded traffic diffing (`http_diff`) and a local out-of-band callback
   listener.
 - Coverage artifact (`coverage.json`), `gotiq export --format coverage`,

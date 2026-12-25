@@ -149,22 +149,38 @@ scan granted the risk class for the whole case. The model cannot add them; only
 the scan CLI does, from its flags.
 
 `advance` re-checks every earlier stage gate before moving on, so a later edit
-cannot leave a case past a failed gate. The report gates scan the text and
-evidence of every proven finding for secret patterns and require cited evidence to belong to the
-reported hypothesis. `report.surface` requires every read-only endpoint in the
-API surface ledger to be tested or skipped with a reason. `report.severity` warns when
-a `high` or `critical` finding has no `severity_reason`. A retest must cite at
-least one piece of evidence that is not only the original report evidence. An
-engineer case reaches `closed` only when the retest outcome is
-`not_reproduced` (or retest was skipped with a reason); otherwise close it
-honestly with a reason.
+cannot leave a case past a failed gate. `report_recorded` requires every gate
+through the report stage to pass (skipped optional stages are honoured; warnings
+do not block), not only the report fields. Evidence is either recorded (the
+harness matched a `request_id` in this case's traffic log and attached a
+redacted exchange snapshot) or typed (`recorded: false`, labelled `agent
+statement, not verified by Gotiq` in every export). The report gates scan the
+text and evidence of every proven finding for secret patterns, require cited
+evidence to belong to the reported hypothesis, and require every proven finding
+to have steps, fix and verification. `prove.evidence` refuses evidence linked to
+another hypothesis and requires high or critical findings to cite a recorded
+`attack` request and a recorded `control` request from distinct request IDs.
+Evidence added after the report stage (for example during a retest) is exempt
+from the report's evidence completeness check. `report.surface` requires every
+read-only endpoint in the API surface ledger to be tested or skipped with a
+reason; reached-but-not-tested endpoints still block, while endpoints dropped by
+the cap produce a warning naming the count. `report.severity` warns when a
+`high` or `critical` finding has no `severity_reason`, and compares the report
+rating with the hypothesis rating. A retest must cite fresh evidence recorded in
+the retest stage or later. An engineer case reaches `closed` only when the
+retest outcome is `not_reproduced` (or retest was skipped with a reason);
+otherwise close it honestly with a reason. Blank map list items are rejected.
 
-Reports rendered before the report gate passes carry a DRAFT banner, withhold
-unredacted evidence summaries and references, list only the reported
-hypothesis and leave out retro notes. `report.findings` reads proven hypotheses
-directly; severity comes from the report when it covers that hypothesis and is
-`info` otherwise. Evidence summaries and references are withheld in structured
-exports until that evidence item is marked redacted.
+Reports rendered before the report gate passes carry a DRAFT banner and withhold
+unredacted evidence summaries and references. Every proven finding is listed
+worst first with its own effective severity (the higher of its own rating and
+the report rating for the reported hypothesis) and its reason; the report header
+is rated by the worst finding and `findings()` orders the data the same way for
+JSON, CSV and SARIF. All formats carry the tool version, schema version,
+generated timestamp, target and `draft` flag; fixed findings export as `fixed`
+and SARIF marks them `baselineState: absent` with a suppression. Secret matches
+are masked in every export, unredacted evidence summaries are withheld, and CSV
+cells starting with a formula character are prefixed with a quote.
 
 ## Own loop
 
@@ -459,23 +475,34 @@ patterns, and stops at 60 matches.
   needs a current approval before the call;
 - the request counter and optional time budget are enforced under the edit lock
   before the call;
+- each request picks an identity: `operator` (configured default headers are
+  overlaid and win on name clashes), `none` (anonymous; operator defaults and
+  credential headers are stripped) or `custom` (agent-supplied headers only);
+  the output prints which identity was sent and the traffic log stores it;
 - redirects are not followed; the `Location` header is reported as text;
-- a simple `User-Agent` is added, and request and response (including failed or
-  timed-out attempts) are appended to `.gotiq/evidence/http.jsonl` with an id
-  `REQ-<n>`. If the log write fails, the tool says so instead of claiming it
-  was logged.
+- a simple `User-Agent` is added, and request and response are appended to
+  `.gotiq/evidence/http.jsonl` with an id `REQ-<n>`. Once the request counter
+  goes up, exactly one log entry is written even for URL, decoding, redirect,
+  chunk or connection errors (with an `error` field and whatever response was
+  read). Failed connections are labelled `tool/network failure, not an app
+  answer`. If the log write fails, the tool says so instead of claiming it was
+  logged;
+- secret headers are masked with their length, and a short keyed HMAC digest
+  from the per-project `.gotiq/redact.key` is stored next to the mask so
+  `http_diff` can tell equal-length secrets apart without storing either one.
 
 `http_history` reads the traffic log (skipping corrupt lines), filters by text
 and method, shows newest entries last and caps at 200. `http_replay` looks up a
 request by id (case-insensitive), merges optional header, body, method and URL
-changes and calls `http_request`, so every scope, budget, approval and logging
-rule applies again.
+changes and calls `http_request`, so every scope, budget, approval, identity and
+logging rule applies again.
 
 `http_diff` reads two traffic log entries, checks whether the request matched,
-classifies the credentials without printing header values, diffs status, body
-and JSON fields, and ignores reflected values so an echoed input does not look
-like a change. Recorded requests that carry a redacted header placeholder are
-refused unless a default header supplies the value.
+classifies the credentials by comparing the keyed masked header values without
+printing them, diffs status, body and JSON fields, and ignores reflected values
+so an echoed input does not look like a change. Recorded requests that carry a
+redacted header placeholder are refused unless a default header supplies the
+value.
 
 The OOB tools share one `OutOfBandListener` per run through
 `ToolOptions.oob_listener`. It binds loopback by default, can advertise a public
@@ -487,11 +514,17 @@ block.
 response, including MCP `gotiq_http_request` and `gotiq_http_replay`. It parses
 OpenAPI/Swagger JSON, `robots.txt` or sitemap XML depending on the path and
 content, filters discovered endpoints through the current scope and deny rules
-so an unreachable path can never block the report, and records the request id.
-A completed response for a matching path marks the endpoint tested; a failed
-connection does not. `gotiq_surface` shows the ledger and
-`gotiq_surface_skip` records a written reason for an endpoint that cannot be
-tested safely.
+so an unreachable path can never block the report, and records the request id,
+status class, HTTP status, identity and whether JSON was expected. Only a valid
+2xx answer marks the endpoint `tested`; refused, missing, rate-limited,
+HTML-fallback, 5xx and failed answers mark it `reached` with `status_class`
+(`2xx`, `4xx`, `5xx`, `failed`). Reached endpoints still block the report gate
+and `gotiq_close`. Specs over 1 MB are refused; specs over 300 tracked endpoints
+count the extras as dropped and show that count in the tool result, report and
+gate; YAML specs and other-origin server URLs return a clear reason. A direct
+`record_surface` call without a status keeps the legacy tested behaviour.
+`gotiq_surface` shows the ledger and `gotiq_surface_skip` records a written
+reason for an endpoint that cannot be tested safely.
 
 `js_routes` (own loop) and `gotiq_js_routes` (MCP) read a page and up to 25 of
 its scripts. Each download goes through `_http_exchange` with a larger read
@@ -510,24 +543,33 @@ never contacted. The tool is not in the read-only subagent belt.
 read-only ledger endpoints in one call, capped at 25 per call. Each endpoint
 goes through `_http_exchange` with a benign `1` substituted for every
 `{placeholder}` segment, so scope, deny rules, budget, approvals, pacing,
-default-header injection, secret redaction and traffic logging all apply. The
-returned summary has one compact line per endpoint: request id, method and path,
-status, byte size, content type, record count and sensitive field names from a
-bounded JSON or text scan. Field values are never returned; a suspect body is
-inspected later with `http_replay` of its request id. A budget or scope error
-stops the batch and reports how many endpoints remain untested.
+identity, default-header injection, secret redaction and traffic logging all
+apply. The returned summary has one compact line per endpoint: request id,
+method and path, status, byte size, content type, record count and sensitive
+field names from a bounded JSON or text scan, with non-tested answers marked
+`reached, not tested` and failures labelled apart from app answers. Field
+values are never returned; a suspect body is inspected later with `http_replay`
+of its request id. When a tested 2xx hit exposes sensitive field names, the
+shared control helper requests a random sibling path under the same rules; the
+same status, content type and body means the hit is worth nothing, and the
+endpoint is marked `reached` with `control_same: true` and `control_request_id`.
+A budget, time, closed-case or scope error stops the batch; a per-endpoint
+failure is recorded in the ledger and the sweep continues. A budget or stop
+error reports how many endpoints remain untested.
 
 The MCP server exposes the same HTTP engine through `gotiq_http_request`,
-`gotiq_http_replay`, `gotiq_http_history` and `gotiq_http_diff`. They call the
-own-loop functions directly with default headers unset, so scope, deny rules,
-budget, approvals, secret-header redaction, traffic logging and surface
+`gotiq_http_replay`, `gotiq_http_history` and `gotiq_http_diff`, including the
+`identity` selector and `request_id`/`role` fields on `gotiq_add_evidence`.
+They call the own-loop functions directly, so scope, deny rules, budget,
+approvals, identity, secret-header redaction, traffic logging and surface
 tracking all apply to host-agent traffic. For host agents that must use their
 own HTTP client, `gotiq_surface_import(document_url, text)` parses supplied
 OpenAPI/Swagger JSON, `robots.txt` or sitemap XML text with the same parser,
-scope filter, auto-skip rules, caps and dedupe. `gotiq_surface_test(endpoint_id,
-reference)` marks an endpoint tested with a short secret-checked reference
-stored as `test_reference`. These MCP records are agent attestations, like
-proof sentences; Gotiq cannot verify a request it did not send.
+scope filter, auto-skip rules, caps, dropped count and dedupe.
+`gotiq_surface_test(endpoint_id, reference)` marks an endpoint tested with a
+short secret-checked reference stored as `test_reference`. These MCP records
+and typed evidence are agent attestations; Gotiq cannot verify a request it did
+not send, and exports label typed evidence accordingly.
 
 Every HTTP response, sandbox output and browser page text is labelled untrusted
 data in the tool result and prompt.

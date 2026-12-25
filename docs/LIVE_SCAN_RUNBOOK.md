@@ -164,13 +164,18 @@ uv run gotiq surface --path $eng
   did not pass. Treat it as an internal working note. Do not send it.
 - **Each finding.** Confirm the proof sentence, hypothesis, severity and linked
   evidence. A finding without a reproducible proof stays out of the report.
+  Typed evidence is labelled `agent statement, not verified by Gotiq`; high and
+  critical findings need a recorded attack request and a distinct recorded
+  control request. Fixed findings export as fixed.
 - **Redaction.** Evidence is unredacted until marked otherwise. `http.jsonl`
   masks common secret headers, but bodies and custom headers may hold tokens,
   cookies or personal data. Only the case owner marks evidence redacted. Share
-  the reviewed report only, not the raw `.gotiq` folder.
+  the reviewed report only, not the raw `.gotiq` folder. Every export masks
+  secret matches and CSV cells that look like formulas are quoted.
 - **Surface coverage.** `gotiq surface` and `coverage.json` list the read-only
   API endpoints found in API docs, `robots.txt`, sitemaps and the site's
-  JavaScript. Untested endpoints block the report gate. The scan sweeps them with `surface_sweep` (or
+  JavaScript. Untested and reached-but-not-tested endpoints block the report
+  gate, and dropped endpoints are counted. The scan sweeps them with `surface_sweep` (or
   `gotiq_surface_sweep` over MCP); replay a request id for any endpoint whose
   line shows sensitive field names, and confirm each finding has its own
   hypothesis and proof. Read every skip reason and confirm it is honest; a

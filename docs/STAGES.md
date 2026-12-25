@@ -74,9 +74,22 @@ assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
 |---|---|---|
 | `kind` | text | `request`, `response`, `code`, `log` or `other`. |
 | `summary` | text | What the evidence shows, without secrets. |
-| `reference` | text | `file:line`, URL, path or request line. |
+| `reference` | text | `file:line`, URL, path or request line. Any `REQ-n` token named here must exist in this case's traffic log. |
 | `hypothesis_id` | text | Optional link. The evidence id is appended to the hypothesis automatically. |
 | `redacted` | boolean | Set true only after secrets are removed. Report gate requires it and scans summaries and references for secret patterns. Mark an existing item with `gotiq set evidence.E-1.redacted true`. No other evidence field can be edited in place. |
+| `request_id` | text | Optional recorded request (`REQ-1`, ...) this item cites. Unknown IDs are refused. Only the harness sets the resulting `recorded` flag and `exchange` snapshot; neither can be set with `gotiq set`. |
+| `role` | enum | Role of the cited request: `normal` (default when a request id is given), `attack`, `control` or `repeat`. A role without a request id is refused. |
+| `recorded` | boolean | Read-only. `true` only when a known recorded request was cited; typed evidence is `false`. |
+| `exchange` | object | Read-only redacted request and response snapshot attached to recorded evidence. |
+| `stage` | text | Stage the item was added in, used to decide retest freshness. |
+
+Evidence added without a `request_id` is typed text. Every export labels it
+`agent statement, not verified by Gotiq`, and old case files load with
+`recorded: false`. High and critical findings need a recorded `attack` request
+and a recorded `control` request from different request IDs. A coding agent that
+uses its own HTTP client can still add typed evidence, but it stays labelled and
+cannot satisfy that high/critical requirement; send those requests through the
+Gotiq HTTP tools so they are logged and can be cited.
 
 ### Report object
 
@@ -105,8 +118,15 @@ the owner approves disclosure.
 Optional: `root_cause` (text). `severity` must be one of `critical`, `high`,
 `medium`, `low`, `info`. Report text and cited evidence are scanned for common
 secret patterns (private keys, cloud keys, tokens, JWTs). A report rendered
-before the report gate passes carries a DRAFT banner, withholds unredacted
-evidence summaries and lists only the reported hypothesis.
+before the report gate passes carries a DRAFT banner and withholds unredacted
+evidence summaries. The report is rated by its worst proven finding; every
+proven finding appears worst first with its own effective severity (the higher of
+its own rating and the report rating for the reported hypothesis) and its
+`severity_reason`. Every proven finding also needs `steps`, `fix` and
+`verification`, either on the report for the reported hypothesis or on the
+hypothesis itself for additional findings. A report is recorded only when every
+gate through the report stage passes (scope, map, pick, prove and report; skipped
+optional stages are honoured).
 
 ### Fix object
 
@@ -131,9 +151,11 @@ evidence summaries and lists only the reported hypothesis.
 }
 ```
 
-`evidence_ids` must include at least one record added for the retest (for
-example the response after the fix), not only the evidence cited in the
-report.
+`evidence_ids` must include at least one record added during the retest stage or
+later (for example the response after the fix), not only the evidence cited in
+the report and not a note recorded earlier in the report stage. Evidence added
+after the report stage is exempt from the report evidence completeness check, so
+a correct retest cannot lock the case.
 
 | `outcome` | `poc_passed` | `property_passed` | Meaning |
 |---|---|---|---|
@@ -181,8 +203,11 @@ granted the risk class for the whole case. The own loop cannot add any approval.
 
 The harness keeps `surface.endpoints` in the case. Entries get `EP-1`, `EP-2`,
 ... ids. Each endpoint has `method`, `path`, `url`, `template`, `source`,
-`status` (`untested`, `tested` or `skipped`), `request_ids` and `skip_reason`.
-A host-agent-tested endpoint can also carry `test_reference`.
+`status` (`untested`, `tested`, `reached` or `skipped`), `request_ids` and
+`skip_reason`. HTTP-tracked entries also carry `status_class` (`2xx`, `4xx`,
+`5xx` or `failed`), `http_status` and `identity` (`operator`, `none` or
+`custom`). A host-agent-tested endpoint can also carry `test_reference`; a sweep
+hit with sensitive fields can carry `control_request_id` and `control_same`.
 
 Endpoints are discovered when the own-loop `http_request` or `http_replay`, or
 MCP `gotiq_http_request` or `gotiq_http_replay`, fetches an OpenAPI 3 or
@@ -193,11 +218,17 @@ tracked. Paths outside the recorded scope or under a deny rule are dropped.
 Paths whose segments split (on `-`, `_` and capitals) or whose API
 `operationId` or `summary` names a state-changing action (for example
 `createdb`, `logout`, `deleteUser`, `reset`) are skipped automatically with a
-reason.
+reason. The cap is 300 tracked endpoints per case; extra endpoints are counted
+and shown as not recorded in the tool result, report and gate. YAML specs and
+specs whose servers point to another origin are refused with a clear reason.
 
-- A completed HTTP response (including 4xx and 5xx) for a matching path or
-  template marks the endpoint `tested` with the request id. A failed connection
-  does not.
+- Only a valid 2xx HTTP answer marks the endpoint `tested` with the request id
+  (JSON when the spec's operation expects JSON). Refused (3xx/4xx), missing,
+  rate-limited, HTML fallback, server-error (5xx) and failed answers mark it
+  `reached` with its status class; `reached` still blocks the report gate. A
+  tool or network failure is labelled as a failure, not as an app answer, and
+  still gets a traffic log line. A later real test is not erased by a later
+  failed request.
 - `gotiq surface` prints the ledger; `gotiq surface --json` prints the summary;
   `gotiq surface --skip EP-1 --reason "..."` skips an untested endpoint from
   the terminal. MCP: `gotiq_surface`. Own loop: `gotiq_surface`.
@@ -210,10 +241,14 @@ reason.
 - `surface_sweep` (own loop) and MCP `gotiq_surface_sweep` probe untested
   read-only endpoints in one logged batch of up to 25 calls. Each endpoint runs
   through the same scope, deny, budget, approval, pacing and logging checks as
-  `http_request`, with a benign `1` for templated parameters. The result is one
-  compact line per endpoint: request id, status, size, content type, record
-  count and sensitive field names (never values). Replay a request id with
-  `http_replay` to inspect a suspect body.
+  `http_request`, accepts an `identity`, and uses a benign `1` for templated
+  parameters. The result is one compact line per endpoint: request id, status,
+  size, content type, record count and sensitive field names (never values),
+  with `reached, not tested` marked where needed. When a tested 2xx hit reports
+  sensitive fields, a shared helper requests a random sibling path with the same
+  rules: if the status, content type and body match, the hit is marked worthless
+  and the endpoint becomes `reached`. Replay a request id with `http_replay` to
+  inspect a suspect body.
 - MCP `gotiq_surface_test(endpoint_id, reference)` marks an endpoint tested
   with a short reference when a host agent used its own HTTP tool, for example
   `GET /users/v1/_debug -> 200, evidence E-3`. It can upgrade an untested or
@@ -222,7 +257,8 @@ reason.
 - MCP `gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_history` and
   `gotiq_http_diff` expose the scope-checked HTTP engine to host agents. Every
   rule in the own-loop `http_request` description applies to them too.
-- The report gate (`report.surface`) blocks while any endpoint is `untested`.
+- The report gate (`report.surface`) blocks while any endpoint is untested or
+  reached but not tested, and warns when endpoints were dropped by the cap.
 - `gotiq_close` refuses for the same reason, so an agent cannot report "nothing
   found" with endpoints left. A person can still run `gotiq close`.
   `gotiq export --format coverage` and scan `coverage.json` include the counts.
@@ -254,9 +290,14 @@ gotiq hypothesis add --title "Any user can read any invoice" --bug-class "broken
 gotiq advance
 
 # 4. prove
+# When the HTTP tool recorded the requests, cite them: --request-id REQ-1 --role attack
+# (and a distinct REQ-2 with --role control for high or critical findings). Typed
+# evidence without --request-id is labelled an agent statement in every export.
 gotiq evidence add --kind request --summary "User A got user B's invoice 200" \
   --reference "GET /invoices/2" --hypothesis H-1
-gotiq prove H-1 --proof "User A can read user B's invoice by changing the id." --evidence E-1
+gotiq prove H-1 --proof "User A can read user B's invoice by changing the id." --evidence E-1 \
+  --step "Sign in as user A." --step "Request /invoices/2." \
+  --fix "Scope the query to the session user." --verification "Repeat and expect 404."
 gotiq evidence add --kind response --summary "Invoice body preview checked, no secrets" \
   --reference "response 200 body" --hypothesis H-1
 # Review for secrets first, then mark each item redacted:
@@ -264,8 +305,8 @@ gotiq set evidence.E-1.redacted true
 gotiq set evidence.E-2.redacted true
 gotiq advance
 
-# 5. report
-gotiq set report '{"title":"Any user can read any invoice","severity":"high","summary":"The invoice endpoint loads rows by id without checking the owner.","steps":["Sign in as user A.","Request GET /invoices/2.","Observe user B invoice."],"impact":"A customer can read another customer invoice.","fix":"Scope the invoice query to the session user.","verification":"Repeat the request as user A and expect 404.","hypothesis_id":"H-1","evidence_ids":["E-1","E-2"],"private":true}'
+# 5. report (medium here; high and critical need recorded attack and control requests)
+gotiq set report '{"title":"Any user can read any invoice","severity":"medium","summary":"The invoice endpoint loads rows by id without checking the owner.","steps":["Sign in as user A.","Request GET /invoices/2.","Observe user B invoice."],"impact":"A customer can read another customer invoice.","fix":"Scope the invoice query to the session user.","verification":"Repeat the request as user A and expect 404.","hypothesis_id":"H-1","evidence_ids":["E-1","E-2"],"private":true}'
 gotiq advance
 
 # 6. fix

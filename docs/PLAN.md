@@ -171,13 +171,14 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   JSON, `robots.txt` Allow/Disallow literal prefixes and same-origin sitemap
   `<loc>` URLs. Read-only endpoints are stored in the case under
   `surface.endpoints` with `EP-n` ids, matched against real requests (exact path
-  or template) and marked tested only by a completed HTTP response (a failed
-  connection does not count). State-changing path segments (split on `-`, `_`
-  and capitals) and `operationId`/`summary` actions such as `createdb` or
-  `deleteUser` are skipped automatically with a reason. The new `report.surface`
-  gate blocks the report and the deterministic scan stop until every endpoint is
-  tested or skipped with a written reason. Surfaces: `gotiq surface`,
-  `gotiq_surface` / `gotiq_surface_skip` own-loop tools and MCP tools.
+  or template) and marked tested only by a valid 2xx response (refused, missing,
+  fallback, error and failed answers are `reached`, not tested). State-changing
+  path segments (split on `-`, `_` and capitals) and `operationId`/`summary`
+  actions such as `createdb` or `deleteUser` are skipped automatically with a
+  reason. The `report.surface` gate blocks the report and the deterministic scan
+  stop until every endpoint is tested or skipped with a written reason.
+  Surfaces: `gotiq surface`, `gotiq_surface` / `gotiq_surface_skip` own-loop
+  tools and MCP tools.
 - **Traffic diff:** `http_diff` compares two recorded exchanges from different
   sessions or identities and reports status/body changes, changed JSON fields,
   credential class and request match without exposing header values.
