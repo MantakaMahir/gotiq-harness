@@ -531,6 +531,8 @@ _LEADING_ADVERBS = frozenset(
     {
         "actively",
         "accidentally",
+        "additionally",
+        "afterwards",
         "again",
         "aggressively",
         "already",
@@ -547,9 +549,11 @@ _LEADING_ADVERBS = frozenset(
         "eventually",
         "explicitly",
         "finally",
+        "first",
         "forcefully",
         "forcibly",
         "fully",
+        "further",
         "globally",
         "gracefully",
         "hard",
@@ -558,9 +562,11 @@ _LEADING_ADVERBS = frozenset(
         "intentionally",
         "irreversibly",
         "just",
+        "later",
         "locally",
         "manually",
         "never",
+        "next",
         "normally",
         "not",
         "now",
@@ -578,14 +584,19 @@ _LEADING_ADVERBS = frozenset(
         "simply",
         "soft",
         "still",
+        "subsequently",
         "temporarily",
         "then",
+        "thereafter",
+        "therefore",
+        "thus",
         "totally",
         "unintentionally",
         "usually",
     }
 )
 _LEADING_CONJUNCTIONS = frozenset({"and", "or"})
+_LEADING_PRONOUNS = frozenset({"it"})
 _LEADING_AUXILIARIES = frozenset(
     {
         "be",
@@ -666,14 +677,12 @@ _PAST_PARTICIPLES = frozenset(
         "paused",
         "promoted",
         "published",
-        "put",
         "redeemed",
         "refreshed",
         "refunded",
         "rejected",
         "removed",
         "renamed",
-        "reset",
         "restarted",
         "restored",
         "resumed",
@@ -682,7 +691,6 @@ _PAST_PARTICIPLES = frozenset(
         "rotated",
         "saved",
         "sent",
-        "set",
         "started",
         "stopped",
         "submitted",
@@ -763,11 +771,25 @@ _ACTION_DETERMINERS = frozenset(
 )
 
 
+_PLURAL_QUANTIFIERS = frozenset({"all", "both", "few", "many", "several", "some"})
+
+
+def _plural_noun(word: str) -> bool:
+    return len(word) > 3 and word.endswith("s") and not word.endswith("ss")
+
+
 def _skip_leading_word(words: list[str], index: int) -> int:
     """Index after one safe leading word or subject phrase, or the same index."""
     word = words[index]
-    if word in _LEADING_ADVERBS or word in _LEADING_CONJUNCTIONS or word in _LEADING_AUXILIARIES:
+    if (
+        word in _LEADING_ADVERBS
+        or word in _LEADING_CONJUNCTIONS
+        or word in _LEADING_AUXILIARIES
+        or word in _LEADING_PRONOUNS
+    ):
         return index + 1
+    if word in ("used", "able") and words[index + 1 : index + 2] == ["to"]:
+        return index + 2
     for phrase in _LEADING_PHRASES:
         if tuple(words[index : index + len(phrase)]) == phrase:
             return index + len(phrase)
@@ -785,24 +807,32 @@ def _action_at(words: list[str], index: int, action_words: set[str] | frozenset[
         return ""
     if word in _PAST_PARTICIPLES:
         next_word = words[index + 1] if index + 1 < len(words) else ""
+        if (
+            next_word in _PLURAL_QUANTIFIERS
+            and index + 2 < len(words)
+            and _plural_noun(words[index + 2])
+        ):
+            return ""
         if next_word and next_word not in _ACTION_DETERMINERS:
             return ""
     return word
 
 
 def _allowed_action(words: list[str], index: int, action_words: set[str] | frozenset[str]) -> str:
-    """Judge "allows/lets/permits [object up to 3 words] to <verb>"."""
-    stop = min(index + 5, len(words) - 1)
+    """Judge "allows/lets/permits [object phrase] [to] <action>"."""
+    stop = min(index + 10, len(words))
     for cursor in range(index + 1, stop):
-        if words[cursor] != "to":
-            continue
-        after = cursor + 1
-        while after < len(words):
-            next_after = _skip_leading_word(words, after)
-            if next_after == after:
-                break
-            after = next_after
-        return _action_at(words, after, action_words)
+        if words[cursor] == "to":
+            after = cursor + 1
+            while after < len(words):
+                next_after = _skip_leading_word(words, after)
+                if next_after == after:
+                    break
+                after = next_after
+            return _action_at(words, after, action_words)
+        action = _action_at(words, cursor, action_words)
+        if action:
+            return action
     return ""
 
 
