@@ -524,36 +524,38 @@ def render_report(case: dict[str, Any]) -> str:
     if _text(fix.get("link")):
         lines += ["## Fix link", "", f"Change: {fix['link']}", ""]
 
-    lines += ["## Steps to reproduce"]
-    steps = report.get("steps")
-    if isinstance(steps, list) and steps:
-        lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
-    else:
-        lines.append("Not recorded.")
-    lines.append("")
+    if not items:
+        # Draft with no proven finding: keep showing the report fields as recorded.
+        lines += ["## Steps to reproduce"]
+        steps = report.get("steps")
+        if isinstance(steps, list) and steps:
+            lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
+        else:
+            lines.append("Not recorded.")
+        lines.append("")
 
-    lines += ["## Impact", "", _text(report.get("impact")) or "Not recorded.", ""]
-    lines += [
-        "## Fix",
-        "",
-        _text(report.get("fix")) or _text(fix.get("proposal")) or "Not recorded.",
-        "",
-    ]
-    lines += ["## Verification", "", _text(report.get("verification")) or "Not recorded.", ""]
+        lines += ["## Impact", "", _text(report.get("impact")) or "Not recorded.", ""]
+        lines += [
+            "## Fix",
+            "",
+            _text(report.get("fix")) or _text(fix.get("proposal")) or "Not recorded.",
+            "",
+        ]
+        lines += ["## Verification", "", _text(report.get("verification")) or "Not recorded.", ""]
 
-    lines += ["## Evidence"]
-    ids = report.get("evidence_ids") if isinstance(report.get("evidence_ids"), list) else []
-    if ids:
-        for eid in ids:
-            source_item = evidence.get(str(eid))
-            if source_item is None:
-                lines.append(f"- {eid} (missing)")
-            else:
-                rendered = _evidence_rendered(source_item)
-                lines += _render_evidence_block(rendered)
-    else:
-        lines.append("Not linked.")
-    lines.append("")
+        lines += ["## Evidence"]
+        ids = report.get("evidence_ids") if isinstance(report.get("evidence_ids"), list) else []
+        if ids:
+            for eid in ids:
+                source_item = evidence.get(str(eid))
+                if source_item is None:
+                    lines.append(f"- {eid} (missing)")
+                else:
+                    rendered = _evidence_rendered(source_item)
+                    lines += _render_evidence_block(rendered)
+        else:
+            lines.append("Not linked.")
+        lines.append("")
 
     for item in items:
         lines += _finding_section_lines(item)
