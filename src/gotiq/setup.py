@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gotiq.errors import HarnessError
-from gotiq.install import HOSTS, host_configured, install_host
+from gotiq.install import HOSTS, host_configured, install_host, private_files_note
 from gotiq.service import Harness
 
 # Markers that say a coding-agent host is used in this project, mapped to the
@@ -172,6 +172,11 @@ def setup_project(
                 result.actions.append(f"Kept existing {item} config (already connected).")
             else:
                 result.actions.extend(install_host(root, item))
+
+    if not dry_run:
+        note = private_files_note(root)
+        if note:
+            result.actions.append(note)
 
     # --- next steps ---------------------------------------------------
     primary = hosts[0] if hosts else "<host>"

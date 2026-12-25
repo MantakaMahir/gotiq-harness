@@ -13,7 +13,7 @@ from pathlib import Path
 from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
-from gotiq.gates import SEVERITIES
+from gotiq.gates import SEVERITIES, is_approved
 from gotiq.install import HOSTS, install
 from gotiq.loop import SANDBOX_EGRESS_NOTE, run_loop
 from gotiq.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
@@ -41,6 +41,7 @@ from gotiq.scan import (
     plan_task,
     resolve_header_env,
 )
+from gotiq.scope import describe_deny_entries
 from gotiq.service import Harness
 from gotiq.skills import list_skills, skill_text
 
@@ -73,6 +74,14 @@ def _add_oob_network(parser: argparse.ArgumentParser) -> None:
         "--oob-network",
         action="store_true",
         help="allow the callback listener to bind a non-loopback interface (default: loopback only)",
+    )
+
+
+def _add_proxy(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--proxy",
+        default="",
+        help="send HTTP tool traffic through this proxy URL (default: ignore system proxies)",
     )
 
 
@@ -293,6 +302,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_open_egress(p)
     _add_oob_network(p)
+    _add_proxy(p)
     p.add_argument(
         "--no-agents", action="store_true", help="disable read-only subagents for this run"
     )
@@ -356,6 +366,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_open_egress(p)
     _add_oob_network(p)
+    _add_proxy(p)
+    p.add_argument(
+        "--allow-shell-network",
+        action="store_true",
+        help="record the shell-network approval for this scan (needed for --open-egress)",
+    )
     p.add_argument("--no-agents", action="store_true", help="disable read-only subagents")
     p.add_argument(
         "--header-env",
@@ -402,6 +418,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_path(p)
     p.add_argument("hosts", nargs="+", choices=[*HOSTS, "all"])
+    p.add_argument(
+        "--force",
+        action="store_true",
+        help="replace an existing SKILL.md that differs from this version",
+    )
 
     p = sub.add_parser("mcp", help="run the MCP server (used by coding agents)")
     p.add_argument("path", nargs="?", default=".", help="project folder (default: current folder)")
@@ -421,16 +442,27 @@ def _harness(args: argparse.Namespace) -> Harness:
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
+    from gotiq.install import private_files_note
+
     harness = _harness(args)
     case = harness.init(name=args.name, track=args.track, mode=args.mode)
     print(f"Created {case['id']} ({args.track}, {args.mode}) in {harness.store.state_dir}")
+    note = private_files_note(harness.store.root)
+    if note:
+        print(note)
     print("Next: gotiq next")
     return EXIT_OK
 
 
 def _cmd_new(args: argparse.Namespace) -> int:
-    case = _harness(args).new_case(title=args.title, track=args.track, mode=args.mode)
+    from gotiq.install import private_files_note
+
+    harness = _harness(args)
+    case = harness.new_case(title=args.title, track=args.track, mode=args.mode)
     print(f"Created and activated {case['id']} ({case['track']}, {case['mode']})")
+    note = private_files_note(harness.store.root)
+    if note:
+        print(note)
     print("Next: gotiq next")
     return EXIT_OK
 
@@ -481,13 +513,71 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return EXIT_OK if gate.passed else EXIT_ERROR
 
 
+def _confirm_scope_change(action: str) -> None:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise HarnessError(
+            f"changing scope after the scope stage ({action}) needs a person at a terminal. "
+            "Run this command yourself in an interactive terminal."
+        )
+    print(f"About to {action} after the scope stage.")
+    try:
+        typed = input('Type "CONFIRM" to apply, or press Enter to cancel: ')
+    except (EOFError, OSError):
+        typed = ""
+    if typed.strip() != "CONFIRM":
+        raise HarnessError("not confirmed. Nothing was changed.")
+
+
+def _canonical_field(field: str) -> str:
+    from gotiq.store import path_parts
+
+    return ".".join(path_parts(field))
+
+
+def _set_needs_scope_confirmation(harness: Harness, field: str, raw_value: str) -> str:
+    case = harness.case()
+    if case.get("stage") == "scope":
+        return ""
+    canonical = _canonical_field(field)
+    if canonical in (
+        "scope",
+        "scope.allow",
+        "scope.budget",
+        "scope.authorization",
+    ) or canonical.startswith(("scope.budget.", "scope.allow.")):
+        return f"set {canonical}"
+    if canonical == "scope.deny":
+        from gotiq.store import parse_value
+
+        try:
+            parsed = parse_value(raw_value)
+        except Exception:
+            return ""
+        if isinstance(parsed, list):
+            old = case.get("scope", {}).get("deny", [])
+            old_items = old if isinstance(old, list) else []
+            if any(item not in parsed for item in old_items):
+                return "replace scope.deny and remove a deny rule"
+    return ""
+
+
 def _cmd_set(args: argparse.Namespace) -> int:
-    print(_harness(args).set_field(args.field, args.value))
+    harness = _harness(args)
+    needed = _set_needs_scope_confirmation(harness, args.field, args.value)
+    if needed:
+        _confirm_scope_change(needed)
+    print(harness.set_field(args.field, args.value))
     return EXIT_OK
 
 
 def _cmd_add(args: argparse.Namespace) -> int:
-    print(_harness(args).add_item(args.list_field, args.item))
+    harness = _harness(args)
+    if (
+        _canonical_field(args.list_field) == "scope.allow"
+        and harness.case().get("stage") != "scope"
+    ):
+        _confirm_scope_change("add to scope.allow")
+    print(harness.add_item(args.list_field, args.item))
     return EXIT_OK
 
 
@@ -750,6 +840,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "the case time budget is spent; start a new authorized scan or close the case"
             )
         max_minutes = rem  # float remaining (sub-minute kept) or None when no budget
+        if args.open_egress and not is_approved(scoped.case(), "shell-network"):
+            raise HarnessError(
+                "--open-egress needs the shell-network approval. Ask the user to run "
+                "`gotiq approve shell-network` in their own terminal first."
+            )
         prior_model, prior_provider = _prior_run_model_provider(harness, run_id)
         provider = _resolve_run_provider(args, prior_model, prior_provider)
         task = build_resume_brief(harness, run_id)
@@ -770,8 +865,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             allow_agents=not args.no_agents,
             approach=args.approach,
             oob_allow_network=args.oob_network,
+            proxy=args.proxy,
         )
     else:
+        if args.open_egress and not is_approved(harness.case(), "shell-network"):
+            raise HarnessError(
+                "--open-egress needs the shell-network approval. Ask the user to run "
+                "`gotiq approve shell-network` in their own terminal first."
+            )
         provider = resolve_provider(provider=args.provider, model=args.model)
         result = run_loop(
             harness,
@@ -786,6 +887,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             allow_agents=not args.no_agents,
             approach=args.approach,
             oob_allow_network=args.oob_network,
+            proxy=args.proxy,
         )
     if result.final_text:
         print(result.final_text)
@@ -805,6 +907,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     # Resolve auth headers from the environment before any case or run is created, so a
     # bad pair or a missing env var fails first and no secret value is ever constructed later.
     default_headers, secret_header_names = resolve_header_env(args.header_env)
+    if args.open_egress and not args.allow_shell_network:
+        raise HarnessError(
+            "--open-egress needs the shell-network approval. Add --allow-shell-network to "
+            "authorise shell traffic explicitly, or leave egress scoped."
+        )
     plan = build_scan_plan(
         targets=args.target,
         target_lists=args.target_list,
@@ -816,6 +923,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         authorization=args.authorization,
         allow_active=args.allow_active,
         allow_write=args.allow_write,
+        allow_shell_network=args.allow_shell_network,
         scan_mode=args.mode,
         approach=args.approach,
         max_turns=args.max_turns,
@@ -837,8 +945,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     print(f"[Gotiq scan] allow: {', '.join(plan.allow)}", file=sys.stderr)
-    if plan.deny:
-        print(f"[Gotiq scan] deny: {', '.join(plan.deny)}", file=sys.stderr)
+    for deny_line in describe_deny_entries(plan.deny):
+        print(f"[Gotiq scan] deny: {deny_line}", file=sys.stderr)
     print(
         f"[Gotiq scan] budget: max_turns={plan.max_turns} max_requests={plan.max_requests} "
         f"max_minutes={plan.max_minutes}",
@@ -868,6 +976,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         stop_on_report=True,
         approach=plan.approach,
         oob_allow_network=args.oob_network,
+        proxy=args.proxy,
     )
     final_case = scoped.case()
     artifacts: list[str] = []
@@ -910,7 +1019,10 @@ def _cmd_sandbox(args: argparse.Namespace) -> int:
             print(OUTDATED_NOTE)
         root = Path(args.path).resolve()
         print(f"Project mount: {root} -> /workspace (read-only unless --workspace-write)")
-        print("Network: recorded scope hosts and ports only (unless --open-egress)")
+        print(
+            "Network: off for shell and Python unless shell-network is approved; then recorded "
+            "scope hosts and ports only (unless --open-egress)"
+        )
         return EXIT_OK
     if args.sandbox_command == "build":
         built = build_sandbox_image(image=image, dockerfile=args.dockerfile or "")
@@ -959,7 +1071,7 @@ def _cmd_install(args: argparse.Namespace) -> int:
             f"Initialised {case['id']} (engineer, guided). Change track with `gotiq new` if needed."
         )
     hosts = list(HOSTS) if "all" in args.hosts else list(dict.fromkeys(args.hosts))
-    for line in install(harness.store.root, hosts):
+    for line in install(harness.store.root, hosts, force=bool(args.force)):
         print(line)
     print("Restart the assistant. Project-scoped MCP servers may need approval the first time.")
     return EXIT_OK

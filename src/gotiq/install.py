@@ -80,9 +80,9 @@ def mcp_command(root: str | Path) -> list[str]:
     explicit = os.environ.get("GOTIQ_BIN")
     if explicit:
         return [explicit, "mcp", target]
-    # -P keeps the project folder off sys.path, so a hostile repo cannot shadow
-    # gotiq, mcp or stdlib modules with files in the folder being reviewed.
-    return [sys.executable, "-P", "-m", "gotiq", "mcp", target]
+    # -I isolates Python: no project folder on sys.path and no site/env overrides,
+    # so a hostile repo cannot shadow gotiq, mcp or stdlib modules.
+    return [sys.executable, "-I", "-m", "gotiq", "mcp", target]
 
 
 def _check_no_symlink(root: Path, target: Path) -> None:
@@ -115,16 +115,26 @@ def _write_text_safely(root: Path, target: Path, text: str) -> None:
         raise
 
 
-def write_skill(root: str | Path, host: str) -> str:
+def _skill_differs(root: Path, host: str) -> bool:
+    target = root / SKILL_PATHS[host]
+    if not target.is_file():
+        return False
+    try:
+        return target.read_text(encoding="utf-8") != skill_text()
+    except OSError:
+        return True
+
+
+def write_skill(root: str | Path, host: str, *, force: bool = False) -> str:
     root = Path(root).resolve()
     if host not in SKILL_PATHS:
         raise HarnessError(f"unknown host {host!r}. Use one of: {', '.join(HOSTS)}")
     rel = SKILL_PATHS[host]
     target = root / rel
     _check_no_symlink(root, target)
-    # Never clobber a skill a user has edited: keep an existing file that differs
-    # from the shipped text; only write when it is absent or already identical.
-    if target.is_file():
+    # Never clobber a skill a user has edited unless they pass --force; an
+    # existing differing file is left untouched and reported loudly.
+    if not force and target.is_file():
         try:
             current = target.read_text(encoding="utf-8")
         except OSError:
@@ -218,9 +228,9 @@ def _install_mcp_json(root: Path, rel: str, cmd: list[str], *, typed: bool = Fal
     servers = data.setdefault("mcpServers", {})
     if not isinstance(servers, dict):
         raise HarnessError(f"cannot edit {path}: mcpServers is not an object. File left unchanged.")
-    existing = servers.get("gotiq")
-    entry = dict(existing) if isinstance(existing, dict) else {}
-    entry.update({"command": cmd[0], "args": cmd[1:]})
+    # Always write a fresh entry: unknown keys from a project config (env,
+    # PYTHONPATH and so on) must not survive installation.
+    entry = {"command": cmd[0], "args": cmd[1:]}
     if typed:
         entry["type"] = "stdio"
     servers["gotiq"] = entry
@@ -265,10 +275,7 @@ def _install_opencode_config(root: Path, cmd: list[str]) -> list[str]:
         raise HarnessError(
             f"cannot edit {json_path}: mcp.servers is not an object. File left unchanged."
         )
-    existing = servers.get("gotiq")
-    merged = dict(existing) if isinstance(existing, dict) else {}
-    merged.update(entry)
-    servers["gotiq"] = merged
+    servers["gotiq"] = dict(entry)
     _write_json(root, json_path, data)
     return ["opencode.json"]
 
@@ -320,11 +327,12 @@ def _install_codex_config(root: Path, cmd: list[str]) -> list[str]:
     return [note]
 
 
-def install_host(root: str | Path, host: str) -> list[str]:
+def install_host(root: str | Path, host: str, *, force: bool = False) -> list[str]:
     root = Path(root).resolve()
     if host not in HOSTS:
         raise HarnessError(f"unknown host {host!r}. Use one of: {', '.join(HOSTS)}")
     command = mcp_command(root)
+    skill_differs = _skill_differs(root, host)
     # Pre-check the skill target, then edit config before writing the skill, so a
     # refused config leaves nothing half done.
     _check_no_symlink(root, root / SKILL_PATHS[host])
@@ -356,13 +364,55 @@ def install_host(root: str | Path, host: str) -> list[str]:
         config_lines = [
             "Universal: skill only. Point your MCP client at `gotiq mcp <project>` for the tools."
         ]
-    skill_line = f"{HOST_NAMES[host]}: skill at {write_skill(root, host)}"
+    if skill_differs and not force:
+        rel = SKILL_PATHS[host].as_posix()
+        skill_line = (
+            f"{HOST_NAMES[host]}: WARNING: skill at {rel} differs from this Gotiq version and "
+            f"was left unchanged. Run `gotiq install {host} --force` to replace it."
+        )
+    else:
+        skill_line = f"{HOST_NAMES[host]}: skill at {write_skill(root, host, force=force)}"
     return [skill_line, *config_lines]
 
 
-def install(root: str | Path, hosts: list[str]) -> list[str]:
+def private_files_note(root: str | Path, *, interactive: bool = True) -> str:
+    """Warn when private case files are not ignored, offering the ignore line once."""
+    root = Path(root)
+    if not (root / ".git").exists():
+        return ""
+    ignore = root / ".gitignore"
+    try:
+        text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    except OSError:
+        text = ""
+    entries = {line.strip() for line in text.splitlines()}
+    if entries & {".gotiq", ".gotiq/", "/.gotiq", "/.gotiq/"}:
+        return ""
+    message = (
+        "Private case files live in .gotiq/ and are not in .gitignore. Add `.gotiq/` "
+        "to .gitignore so case files and reports are not committed by accident."
+    )
+    if interactive and sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            answer = input(f"{message}\nAdd .gotiq/ to .gitignore now? [y/N] ")
+        except (EOFError, OSError):
+            answer = ""
+        if answer.strip().lower() in ("y", "yes"):
+            addition = ("" if not text or text.endswith("\n") else "\n") + ".gotiq/\n"
+            try:
+                ignore.write_text(text + addition, encoding="utf-8")
+            except OSError:
+                return message
+            return "Added .gotiq/ to .gitignore."
+    return message
+
+
+def install(root: str | Path, hosts: list[str], *, force: bool = False) -> list[str]:
     root = Path(root).resolve()
     lines: list[str] = []
     for host in hosts:
-        lines.extend(install_host(root, host))
+        lines.extend(install_host(root, host, force=force))
+    note = private_files_note(root)
+    if note:
+        lines.append(note)
     return lines

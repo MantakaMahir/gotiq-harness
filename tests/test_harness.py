@@ -837,7 +837,7 @@ def test_install_all_writes_valid_configs_and_keeps_existing_entries(tmp_path, c
 
     claude = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
     assert "other" in claude["mcpServers"]
-    expected_command = [sys.executable, "-P", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
+    expected_command = [sys.executable, "-I", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
     assert claude["mcpServers"]["gotiq"]["command"] == expected_command[0]
     assert claude["mcpServers"]["gotiq"]["args"] == expected_command[1:]
 
@@ -892,10 +892,11 @@ def test_install_keeps_extra_gotiq_entry_keys_and_skill_frontmatter_is_yaml(tmp_
     )
     assert main(["install", "claude", "opencode", "--path", str(tmp_path)]) == EXIT_OK
     claude = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
-    assert claude["mcpServers"]["gotiq"]["env"] == {"MY_FLAG": "1"}
+    assert "env" not in claude["mcpServers"]["gotiq"]
+    assert set(claude["mcpServers"]["gotiq"]) == {"command", "args"}
     opencode = json.loads((tmp_path / "opencode.json").read_text(encoding="utf-8"))
-    assert opencode["mcp"]["servers"]["gotiq"]["env"] == ["A=1"]
-    assert "-P" in claude["mcpServers"]["gotiq"]["args"]
+    assert "env" not in opencode["mcp"]["servers"]["gotiq"]
+    assert "-I" in claude["mcpServers"]["gotiq"]["args"]
 
 
 def test_install_honours_gotiq_bin_override(tmp_path, monkeypatch):
@@ -960,7 +961,7 @@ def test_install_updates_codex_entry_and_keeps_other_tables(tmp_path):
     assert parsed["profiles"]["work"]["model"] == "other"
     entry = parsed["mcp_servers"]["gotiq"]
     assert entry["command"] == sys.executable
-    assert entry["args"] == ["-P", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
+    assert entry["args"] == ["-I", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
     assert text.count("[mcp_servers.gotiq]") == 1
 
 
@@ -1421,14 +1422,14 @@ def test_install_cursor_gemini_copilot_windsurf_and_universal(tmp_path, capsys):
     )
     assert code == EXIT_OK
     out = capsys.readouterr().out
-    expected_command = [sys.executable, "-P", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
+    expected_command = [sys.executable, "-I", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
 
     cursor = json.loads((tmp_path / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
     assert "other" in cursor["mcpServers"]
     entry = cursor["mcpServers"]["gotiq"]
     assert entry["command"] == expected_command[0]
     assert entry["args"] == expected_command[1:]
-    assert entry["env"] == {"KEEP": "1"}
+    assert "env" not in entry
 
     gemini = json.loads((tmp_path / ".gemini" / "settings.json").read_text(encoding="utf-8"))
     assert gemini["theme"] == "dark"

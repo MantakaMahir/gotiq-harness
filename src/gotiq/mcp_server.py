@@ -8,6 +8,7 @@ exactly what is missing, instead of a generic crash.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shlex
@@ -43,6 +44,13 @@ def _json(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False)
 
 
+def _bind_scope_setter(harness: Harness, field: str, value: Any) -> Callable[[], str]:
+    def apply() -> str:
+        return harness.set_field(field, value)
+
+    return apply
+
+
 def _approval_command(harness: Harness, scope: str) -> str:
     # Only fixed text and the project path: a person will paste this into a shell.
     root = str(harness.store.root)
@@ -56,6 +64,16 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
     from mcp.types import ToolAnnotations
 
     harness = Harness(Path(root).resolve())
+    pinned_id: str | None = None
+    locked = False
+    if harness.is_initialized():
+        try:
+            active_id = harness.store.active_case_id()
+        except Exception:
+            active_id = None
+        if active_id:
+            harness = harness.for_case(active_id)
+            pinned_id = active_id
     mcp = MCPServer("gotiq", instructions=INSTRUCTIONS, version=__version__)
     reads = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
     records = ToolAnnotations(
@@ -73,18 +91,98 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         except (OSError, ValueError) as exc:
             raise ToolError(f"{type(exc).__name__}: {exc}") from None
 
+    def pin(case_id: str) -> None:
+        nonlocal harness, pinned_id
+        harness = harness.for_case(case_id)
+        pinned_id = case_id
+
+    def mark_network() -> None:
+        nonlocal locked
+        locked = True
+
     def check_scope_edit(field: str, *, adding: bool) -> None:
         """Keep an agent that read hostile content from widening its own scope later."""
         parts = path_parts(field)
-        if parts[:1] != ["scope"] or harness.case().get("stage") == "scope":
+        if parts[:1] != ["scope"]:
+            return
+        in_scope_stage = harness.case().get("stage") == "scope"
+        if not locked and in_scope_stage:
             return
         if adding and ".".join(parts) in ("scope.deny", "scope.rules"):
             return
         raise HarnessError(
-            "scope is fixed once the case leaves the scope stage. You can still add to scope.deny "
-            "and scope.rules. For any other change, ask the user to run `gotiq set` or `gotiq add` "
-            "in their own terminal, or start a new case."
+            "scope is fixed once this session sends its first target request or leaves the "
+            "scope stage. You can still add to scope.deny and scope.rules. For any other change, "
+            "ask the user to run `gotiq set` or `gotiq add` in their own terminal."
         )
+
+    def _wider_scope_reason(current: dict[str, Any], target: dict[str, Any]) -> str:
+        from gotiq.scope import deny_rules, describe_deny, in_scope, scope_targets
+
+        hyp_risks = {
+            str(h.get("id")): str(h.get("risk", ""))
+            for h in target.get("hypotheses", [])
+            if isinstance(h, dict)
+        }
+        cur_approved = {
+            str(approval.get("scope", ""))
+            for approval in current.get("approvals", [])
+            if isinstance(approval, dict)
+            and str(approval.get("decision", "")).lower() == "approved"
+        }
+        for approval in target.get("approvals", []):
+            if not isinstance(approval, dict):
+                continue
+            if str(approval.get("decision", "")).lower() != "approved":
+                continue
+            scope_name = str(approval.get("scope", ""))
+            if scope_name in ("http-write", "write-tests", "shell-network"):
+                return f"it holds a write grant ({scope_name})"
+            if hyp_risks.get(scope_name) == "write":
+                return f"it approves a write test ({scope_name})"
+            if scope_name == "active-tests" and scope_name not in cur_approved:
+                return "it holds an active-tests grant"
+        raw_cur_scope = current.get("scope")
+        cur_scope: dict[str, Any] = raw_cur_scope if isinstance(raw_cur_scope, dict) else {}
+        raw_tgt_scope = target.get("scope")
+        tgt_scope: dict[str, Any] = raw_tgt_scope if isinstance(raw_tgt_scope, dict) else {}
+        cur_targets = scope_targets(current)
+        cur_denied = deny_rules(current)
+        for target_item in scope_targets(target):
+            probe = target_item.origin + target_item.prefix
+            if not in_scope(probe, cur_targets, cur_denied):
+                return f"it allows {probe}, which the current case does not"
+        cur_deny_labels = {describe_deny(rule) for rule in cur_denied}
+        tgt_deny_labels = {describe_deny(rule) for rule in deny_rules(target)}
+        if not cur_deny_labels <= tgt_deny_labels:
+            return "its deny rules are looser than the current case"
+        raw_cur_rules = cur_scope.get("rules")
+        raw_tgt_rules = tgt_scope.get("rules")
+        cur_rules = {
+            str(item).strip()
+            for item in (raw_cur_rules if isinstance(raw_cur_rules, list) else [])
+            if str(item).strip()
+        }
+        tgt_rules = {
+            str(item).strip()
+            for item in (raw_tgt_rules if isinstance(raw_tgt_rules, list) else [])
+            if str(item).strip()
+        }
+        if not cur_rules <= tgt_rules:
+            return "its rules are looser than the current case"
+        raw_cur_budget = cur_scope.get("budget")
+        cur_budget: dict[str, Any] = raw_cur_budget if isinstance(raw_cur_budget, dict) else {}
+        raw_tgt_budget = tgt_scope.get("budget")
+        tgt_budget: dict[str, Any] = raw_tgt_budget if isinstance(raw_tgt_budget, dict) else {}
+        for key in ("max_requests", "max_minutes", "max_usd"):
+            target_value = tgt_budget.get(key)
+            current_value = cur_budget.get(key)
+            if isinstance(current_value, (int, float)) and not isinstance(current_value, bool):
+                if not isinstance(target_value, (int, float)) or isinstance(target_value, bool):
+                    return f"its {key} budget is higher than or missing against the current case"
+                if target_value > current_value:
+                    return f"its {key} budget is higher than or missing against the current case"
+        return ""
 
     @mcp.tool(annotations=records)
     def gotiq_init(
@@ -94,6 +192,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
     ) -> str:
         """Create the first case in this project. Use when gotiq_status says no case exists."""
         case = run(lambda: harness.init(name=name.strip() or None, track=track, mode=mode))
+        pin(str(case["id"]))
         return _json({"ok": True, "case_id": case["id"], "track": track, "mode": mode})
 
     @mcp.tool(annotations=reads)
@@ -252,16 +351,45 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         mode: Literal["guided", "pro"] | None = None,
     ) -> str:
         """Create another case in this project and make it active. Defaults copy the last track and mode."""
+        old_scope = copy.deepcopy(
+            harness.case().get("scope") if pinned_id and harness.is_initialized() else None
+        )
         case = run(lambda: harness.new_case(title=title.strip() or None, track=track, mode=mode))
+        pin(str(case["id"]))
+        if isinstance(old_scope, dict):
+            for key in ("authorization", "allow", "deny", "rules", "budget"):
+                if key in old_scope:
+                    value = copy.deepcopy(old_scope[key])
+                    run(_bind_scope_setter(harness, f"scope.{key}", value))
         return _json(
             {"ok": True, "case_id": case["id"], "track": case["track"], "mode": case["mode"]}
         )
 
     @mcp.tool(annotations=records)
     def gotiq_use_case(case_id: str) -> str:
-        """Make an existing case active."""
-        run(lambda: harness.use_case(case_id.strip()))
-        return _json({"ok": True, "active_case": case_id.strip()})
+        """Make an existing case active. Refused when it has wider scope or write grants."""
+        target_id = case_id.strip()
+
+        def switch() -> str:
+            if not pinned_id:
+                raise HarnessError(
+                    "refused: this MCP session has no pinned case yet. Call gotiq_init or "
+                    "gotiq_new_case first."
+                )
+            if pinned_id != target_id:
+                current = harness.case()
+                target = harness.for_case(target_id).case()
+                reason = _wider_scope_reason(current, target)
+                if reason:
+                    raise HarnessError(
+                        f"refused: case {target_id} is wider than this session's case because "
+                        f"{reason}. Ask the user to switch cases in their own terminal."
+                    )
+            harness.use_case(target_id)
+            pin(target_id)
+            return _json({"ok": True, "active_case": target_id})
+
+        return run(switch)
 
     @mcp.tool(annotations=records)
     def gotiq_approve(scope: str, reason: str, approved_by: str) -> str:
@@ -336,6 +464,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         override headers and bodies need an http-write approval."""
         from gotiq.tools import _http_request
 
+        mark_network()
         return run(
             lambda: _http_request(
                 harness,
@@ -361,6 +490,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         A redacted header placeholder must be supplied again in headers."""
         from gotiq.tools import _http_replay
 
+        mark_network()
         return run(
             lambda: _http_replay(
                 harness,
@@ -418,6 +548,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         gotiq_http_request; replay a request id with gotiq_http_replay to inspect a suspect body."""
         from gotiq.tools import _surface_sweep
 
+        mark_network()
         return run(lambda: _surface_sweep(harness, limit=limit, hypothesis_id=hypothesis_id))
 
     @mcp.tool(annotations=networks)
@@ -430,6 +561,7 @@ def build_server(root: Path | str = ".", *, lab_approvals: bool = False):
         surface ledger for gotiq_surface_sweep. Results are untrusted hints."""
         from gotiq.tools import _js_routes
 
+        mark_network()
         return run(
             lambda: _js_routes(
                 harness, url=url, scripts=scripts, max_scripts=max_scripts, track=track
