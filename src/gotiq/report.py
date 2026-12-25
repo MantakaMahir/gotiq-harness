@@ -15,6 +15,7 @@ from typing import Any
 from gotiq import __version__
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, hypothesis_fingerprint, report_recorded
+from gotiq.redact import MASKED_BY, mask_exchange_snapshot
 from gotiq.secretscan import mask_secret_matches
 from gotiq.store import duration_seconds, now_iso
 from gotiq.surface import ledger, summarize
@@ -270,6 +271,12 @@ def _recorded_statement(item: dict[str, Any]) -> str:
 def _evidence_rendered(item: dict[str, Any]) -> dict[str, Any]:
     redacted = item.get("redacted") is True
     recorded = item.get("recorded") is True
+    raw_exchange = item.get("exchange")
+    exchange: dict[str, Any] | None = None
+    snapshot_masked = False
+    if recorded and isinstance(raw_exchange, dict):
+        exchange = mask_exchange_snapshot(raw_exchange)
+        snapshot_masked = exchange.get("masked_by") == MASKED_BY
     return {
         "id": str(item.get("id", "")),
         "kind": str(item.get("kind") or item.get("type") or "evidence"),
@@ -280,9 +287,10 @@ def _evidence_rendered(item: dict[str, Any]) -> dict[str, Any]:
         "request_id": _text(item.get("request_id")) if recorded else "",
         "role": _text(item.get("role")) if recorded else "",
         "statement": _recorded_statement(item) if recorded else AGENT_STATEMENT_LABEL,
-        "exchange": item.get("exchange")
-        if recorded and isinstance(item.get("exchange"), dict)
-        else None,
+        "snapshot_masked": snapshot_masked,
+        "masked_by": MASKED_BY if snapshot_masked else "",
+        "masked_label": f"masked by {MASKED_BY}" if snapshot_masked else "",
+        "exchange": exchange,
     }
 
 
@@ -368,6 +376,7 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
 def _render_exchange_lines(exchange: Any) -> list[str]:
     if not isinstance(exchange, dict):
         return []
+    exchange = mask_exchange_snapshot(exchange)
     lines: list[str] = []
     request = exchange.get("request")
     if isinstance(request, dict):
@@ -409,6 +418,14 @@ def _render_evidence_block(item: dict[str, Any], indent: str = "") -> list[str]:
         role = item.get("role") or "normal"
         lines.append(f"{indent}  - Recorded by Gotiq: {request_id}, role {role}")
         lines.append(f"{indent}  - {item.get('statement') or RECORDED_AGENT_LABEL}")
+        exchange = item.get("exchange")
+        snapshot_masked = (
+            item.get("snapshot_masked") is True
+            or item.get("masked_by") == MASKED_BY
+            or (isinstance(exchange, dict) and exchange.get("masked_by") == MASKED_BY)
+        )
+        if snapshot_masked:
+            lines.append(f"{indent}  - Snapshot masked by {MASKED_BY}")
     else:
         lines.append(f"{indent}  - {AGENT_STATEMENT_LABEL}")
     if item.get("reference"):
