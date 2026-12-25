@@ -117,8 +117,15 @@ same rules, but the rules do not depend on the model following them:
   read-only tool belt.
 - **MCP:** tools wrap the same `Harness` calls. A `HarnessError` becomes an MCP
   `ToolError`, so the model sees `is_error=True` with the exact blockers or
-  hint. It never sees a generic crash.
-- **CLI:** the same checks apply to a person at a terminal.
+  hint. It never sees a generic crash. Each MCP session pins one case after the
+  first request or scope-stage exit, refuses scope edits except adding deny rules
+  or rules, copies the current scope into a new case, and refuses `gotiq_use_case`
+  when the target case has a wider allow scope, looser deny rules or rules, a
+  higher or missing budget cap, or a write grant or an `active-tests` grant the
+  session does not already hold.
+- **CLI:** the same checks apply to a person at a terminal. After the scope
+  stage, changing `scope.allow`, `scope.budget` or `scope.authorization`, or
+  removing a deny rule, needs an interactive terminal and a typed `CONFIRM`.
 
 Approvals are a human decision. `approved_by` is required everywhere, and the own
 loop cannot record one. MCP `gotiq_approve` returns the command a person must
@@ -176,7 +183,7 @@ Root run options:
 - `max_turns` (default 20 for `gotiq run`; set by scan mode for `gotiq scan`)
 - `sandbox_enabled` (`--no-sandbox` turns it off)
 - `workspace_write` (`--workspace-write` mounts the project read-write)
-- `open_egress` (`--open-egress` gives the sandbox a normal network)
+- `open_egress` (`--open-egress` gives the sandbox a normal network; needs the `shell-network` approval) and the `shell-network` approval that also gates scoped shell/Python traffic and counts each connection toward the request budget
 - `browser_enabled` (default true; lazy, only starts on first browser action)
 - `allow_agents`, `max_agents`, `agent_max_turns`
 - `max_minutes` (time budget; the run stops with status `budget` and stop reason `time_budget`)
@@ -265,11 +272,12 @@ re-checked first, so a spent or invalid budget refuses before any provider call.
 thread and returns the public record without output; `wait_agent` joins with a
 timeout up to 600 seconds and returns status and output; `list_agents` returns a
 snapshot. A child runs its own provider from `provider.fork()` against the same
-pinned case, sandbox manager and browser manager. Its tool options set
+pinned case and browser manager. Its tool options set
 `readonly=True`, `agents=None` and `include_agent_tools=False`, leaving a
-15-tool belt: harness read tools, file tools, HTTP tools (including history,
-replay and diff), sandbox, browser, `load_skill` and `gotiq_surface`. It cannot
-edit the case, approve, advance, close or spawn another child.
+13-tool belt: harness read tools, file tools, HTTP tools (including history,
+replay and diff), browser, `load_skill` and `gotiq_surface`. It has no shell
+or Python tool. It cannot edit the case, approve, advance, close or spawn
+another child.
 
 Child limits: 12 turns by default, 4 tool calls per turn, output bounded to 150
 lines and 16 KB, up to 5 skill packs loaded into its first message. Child
@@ -420,11 +428,14 @@ patterns, and stops at 60 matches.
 - only `http` and `https`, no credentials, no fragments, no backslashes,
   whitespace or control characters, ASCII host names;
 - scope entries and request URLs are compared on scheme, host and effective port
-  (default ports normalized); an HTTP URL that matches `scope.allow` still
-  fails when it matches a deny rule. Deny rules can be a full URL, a path-only
-  prefix such as `/api/admin`, a host with optional path (`app.example.test/admin`)
-  or a wildcard subdomain (`*.example.test/internal`). Other text is kept for
-  people;
+  (default ports normalized); repeated slashes are collapsed, and an HTTP URL
+  that matches `scope.allow` still fails when it matches a deny rule. Deny rules
+  can be a full URL, a path-only prefix such as `/api/admin`, a host with
+  optional port and path (`app.example.test:8080/admin`, `[::1]/admin`,
+  single-label hosts), a trailing `/*`, or a wildcard subdomain
+  (`*.example.test/internal`). Deny matching ignores letter case and matrix
+  path parameters (`;...`). A malformed non-note entry is refused. Other text
+  with spaces is kept for people and shown as note only;
 - path scope checks run on the percent-decoded, dot-normalized path. Raw
   percent-encoded dot, slash, backslash or percent signs and dot segments
   (`.` / `..`, including `.;` / `..;` forms) are rejected, so `/api/../admin`,
@@ -434,9 +445,16 @@ patterns, and stops at 60 matches.
   (case-insensitive), `Host`, `Content-Length`, `Transfer-Encoding`,
   `Connection`, `Upgrade`, `TE`, `Trailer`, `Expect` and `proxy-*` are refused;
   values must be strings;
-- a method-override header (`X-HTTP-Method-Override`, `X-Method-Override`,
-  `X-HTTP-Method`) or a read-only method with a non-empty body needs the same
+- a method-override header (including underscore spellings), a `_method` query
+  parameter or a read-only method with a non-empty body needs the same
   `http-write` approval as a state-changing method;
+- a request carrying test syntax, a body or a state-changing path needs an
+  approved hypothesis whose target fits the address, or an `active-tests` /
+  `write-tests` grant; a plain GET or HEAD with ordinary values stays free;
+- path override headers (`X-Original-URL`, `X-Rewrite-URL` and similar) are
+  refused while a path scope or deny rule exists;
+- system proxy settings are ignored; only an explicit `--proxy` URL sends HTTP
+  tool traffic through a proxy;
 - an optional `hypothesis_id` must exist, and an `active` or `write` hypothesis
   needs a current approval before the call;
 - the request counter and optional time budget are enforced under the edit lock
@@ -531,17 +549,21 @@ host's project config where a format is known:
 - Windsurf and universal: skill only, with a note to add the server in the
   client; Windsurf project MCP config paths vary.
 
-Existing entries are kept. For JSON-host configs, extra keys already on the
-`gotiq` entry (for example `env`) are kept while `command` and `args` are
-updated. Invalid JSON or TOML is refused and left untouched. An existing Codex
-`gotiq` table is replaced so a moved project updates its path, and the new TOML
-is parsed with `tomllib` before writing. Files are written with a temp file and
-replace. Symlinked or junctioned folders and files inside the project are
-refused. If an `opencode.jsonc` exists without an `opencode.json`, Gotiq prints
-the snippet instead of editing a comment-bearing file.
+Other servers and unrelated config keys are kept, but the `gotiq` entry is
+always written fresh: unknown keys already on it (for example `env` or
+`PYTHONPATH`) are dropped, so a hostile project config cannot inject them. Invalid
+JSON or TOML is refused and left untouched. An existing Codex `gotiq` table is
+replaced with a fresh one so a moved project updates its path and drops extra
+keys, and the new TOML is parsed with `tomllib` before writing. Files are
+written with a temp file and replace. Symlinked or junctioned folders and files
+inside the project are refused. If an `opencode.jsonc` exists without an
+`opencode.json`, Gotiq prints the snippet instead of editing a comment-bearing
+file. An existing `SKILL.md` that differs is left unchanged with a loud warning;
+`--force` replaces it. In a git project without a `.gitignore` covering
+`.gotiq/`, setup, install, init and new print one warning and offer the line.
 
 The MCP command uses `GOTIQ_BIN` if set, otherwise
-`sys.executable -P -m gotiq` from the environment that ran `install`. That keeps
+`sys.executable -I -m gotiq` from the environment that ran `install`. `-I` keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`. That keeps
 the host config tied to the same install, avoids picking up a stale `gotiq`
 binary from `PATH`, and stops a hostile project folder from shadowing the
 `gotiq` or `mcp` modules.
@@ -639,11 +661,13 @@ There is no rotation: the traffic log grows for the life of a project. Put
 - The Docker sandbox is a container, not a virtual machine. It limits the own
   loop's shell and Python tools, but does not isolate the model provider or a
   host agent's own tools. With `--no-sandbox` the own loop has no shell.
-- Sandbox egress is limited to in-scope hosts and ports, not to paths, methods or
-  rates. A path-only deny rule does not stop a sandbox command. Sandbox traffic
-  is TCP only and does not count toward the request budget. The set of reachable
-  hosts is fixed when the container starts; removing one from scope during a run
-  takes effect within a second. `--open-egress` removes the limit.
+- Sandbox shell and Python traffic is off until a person records the
+  `shell-network` approval. When granted, egress is limited to in-scope hosts
+  and ports, not to paths, methods or per-host approval; each connection uses
+  one request from the budget. A path-only deny rule does not stop a sandbox
+  command. Sandbox traffic is TCP only. Removing a host from scope during a run
+  closes open connections and refuses new ones within a second. `--open-egress`
+  removes the host limit and needs the same approval.
 - An in-scope IP address needs the `ip` command in the sandbox image. The bundled
   image has it. With a custom image that lacks it, the tool output says the
   address is not reachable.
@@ -670,8 +694,9 @@ There is no rotation: the traffic log grows for the life of a project. Put
   `.gotiq/` files. Names given with `--by` and `--authorized-by` are not verified.
 - A cloned `.gotiq/` case is untrusted input. Symlink checks and corrupt-file
   skipping limit accidents, not a crafted case file.
-- `scope.deny` free-text entries that are not a URL, path, host or wildcard host
-  are recorded for people and not enforced by `http_request` or browser routes.
+- `scope.deny` free-text entries with spaces that are not a URL, path, host or
+  wildcard host are recorded for people and not enforced by `http_request` or
+  browser routes; other unparseable entries are refused when set.
 - Sandbox command output and browser page text can contain instructions. The
   prompt labels them untrusted data, but prompt injection remains a model risk.
 - `gotiq doctor` skips the Docker probe when `DOCKER_HOST`, `DOCKER_CONTEXT` or

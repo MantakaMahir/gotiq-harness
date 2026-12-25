@@ -108,7 +108,8 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 - Approvals: active or write tests need an approval whose `scope` is the
   hypothesis id. Editing the hypothesis voids it, so ask again. An applied fix
   needs `scope` `"fix"`. State-changing HTTP requests, method-override headers
-  and read-only requests with a body need `scope` `"http-write"`. A scan can
+  (including underscore spellings), a `_method` query parameter and read-only
+  requests with a body need `scope` `"http-write"`. A scan can
   record the scope-wide grants `"active-tests"` or `"write-tests"` from the
   command line; those cover matching risks for any hypothesis in that case. An
   engineer case closes as fixed only when `retest.outcome` is `not_reproduced`;
@@ -168,8 +169,8 @@ gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
   `--instruction` adds operator guidance to the task.
 - `--no-sandbox` runs without Docker terminal and Python tools. `--workspace-write`
   mounts the project read-write in the sandbox (read-only by default).
-  `--open-egress` lets sandbox commands reach hosts outside recorded scope; only
-  the authorising person can make that call.
+  `--open-egress` lets sandbox commands reach hosts outside recorded scope; it
+  needs the `shell-network` approval, and only the authorising person can give it.
 - Exit codes: `0` clean or below `--fail-on`, `1` error, `2` proven finding at or
   above `--fail-on` (default `info`; pass `--fail-on none` to always exit 0).
 - Every scan creates a fresh case and writes `.gotiq/runs/<run-id>/artifacts/report.md`,

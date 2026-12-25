@@ -41,10 +41,11 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
 - MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
   through 30 MCP tools, including scope-checked HTTP tools, compact surface
   sweep and surface import/test tools for host agents.
-- Read-only subagents for parallel reading on a 15-tool belt. Disable with
-  `--no-agents`.
-- Docker sandbox for shell commands, limited to the hosts and ports in recorded
-  scope. `--open-egress` turns the limit off.
+- Read-only subagents for parallel reading on a 13-tool belt, without shell or
+  Python tools. Disable with `--no-agents`.
+- Docker sandbox for shell commands, off until the `shell-network` approval and
+  limited to the hosts and ports in recorded scope; each connection counts toward
+  the request budget. `--open-egress` turns the host limit off with the same approval.
 - Browser scope checks for requests, redirects, service workers and WebSockets.
 - Context-window compaction for the loop.
 - Wall-clock budget (`--max-minutes`) and a model-turn budget (`--max-turns`).

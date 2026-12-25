@@ -34,7 +34,7 @@ Bounty cases can skip `fix` and `retest` only:
 |---|---|---|
 | `scope.authorization` | text | Written permission, or "self-owned lab". |
 | `scope.allow` | list of text | Hosts, URLs, paths or repos in scope. `http_request` only accepts URLs that match an `http(s)` entry on scheme, host, port and path prefix. |
-| `scope.deny` | list of text | Out of scope. Enforced by `http_request`: full URLs (origin and path prefix), path prefixes such as `/api/admin`, `host/path`, `host`, and wildcard hosts such as `*.example.test/internal`. Other free text (for example a repo folder) is recorded for people and not enforced by URL checks. |
+| `scope.deny` | list of text | Out of scope. Enforced by `http_request` and the browser: full URLs (origin and path prefix), path prefixes such as `/api/admin`, `host/path`, `host:port/path`, `[::1]/path`, single-label hosts, a trailing `/*`, `host`, and wildcard hosts such as `*.example.test/internal`. Deny matching ignores letter case and matrix path parameters (`;...`). Entries that look like a URL, path or host but cannot be parsed are refused; free text with spaces (for example a repo folder) is note only and shown as such. |
 | `scope.budget` | object | `max_requests` (enforced by `http_request`), `max_minutes` (enforced from the first request), `max_usd` (recorded for model spend; not enforced). |
 | `scope.rules` | list of text | Rules of engagement. |
 
@@ -169,7 +169,7 @@ The report lists them.
 |---|---|
 | `H-1`, `H-2`, ... | An active or write test for that hypothesis. The approval stores a fingerprint of the hypothesis fields; editing any of them voids the approval. |
 | `fix` | Applying a fix (`fix.applied: true`). |
-| `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (`X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`), or a read-only request with a non-empty body through the own-loop `http_request` tool. |
+| `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (including underscore spellings), a `_method` query parameter, or a read-only request with a non-empty body through the own-loop `http_request` tool and the browser. |
 | `active-tests` | Scope-wide grant for any `active` hypothesis in this case. Recorded by `gotiq scan --allow-active`, or with `gotiq approve active-tests --reason "..." --by "Name"`. It does not cover `write` tests or `http-write`. |
 | `write-tests` | Scope-wide grant for any `active` or `write` hypothesis in this case. Recorded by `gotiq scan --allow-write`, which also records `http-write`. Only the authorising person should request it. |
 
@@ -190,8 +190,10 @@ Swagger 2 JSON document, `/robots.txt` or a sitemap XML document. MCP
 `gotiq_surface_import(document_url, text)` runs the same parser on document
 text a host agent fetched with its own tools. Only read-only methods are
 tracked. Paths outside the recorded scope or under a deny rule are dropped.
-Paths whose segment looks state-changing (for example `createdb`, `logout`,
-`setup`) are skipped automatically with a reason.
+Paths whose segments split (on `-`, `_` and capitals) or whose API
+`operationId` or `summary` names a state-changing action (for example
+`createdb`, `logout`, `deleteUser`, `reset`) are skipped automatically with a
+reason.
 
 - A completed HTTP response (including 4xx and 5xx) for a matching path or
   template marks the endpoint `tested` with the request id. A failed connection
@@ -316,8 +318,10 @@ The own loop calls the same operations as tools. These differences matter:
   endpoints in one compact logged batch, and `gotiq_surface_skip` skips one
   endpoint with a reason.
 - `terminal` and `python_exec` use the Docker sandbox. The project mounts at
-  `/workspace` read-only unless `--workspace-write` is passed. Commands can only
-  connect to hosts and ports in recorded scope unless `--open-egress` is passed.
+  `/workspace` read-only unless `--workspace-write` is passed. Shell and Python
+  traffic needs the `shell-network` approval, counts against the request budget,
+  and can only connect to hosts and ports in recorded scope unless
+  `--open-egress` is passed (which also needs `--allow-shell-network` on a scan).
   `--no-sandbox` disables them.
 - `browser` uses the optional Playwright extra. It blocks requests, redirects and
   sockets outside recorded scope, and writes without an `http-write` approval.
@@ -351,8 +355,11 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 - `--allow-active` records `active-tests`. `--allow-write` records `write-tests`
   and `http-write`.
 - `--instruction` adds operator guidance. `--rules` adds rules of engagement.
-- `--no-sandbox`, `--workspace-write`, `--open-egress` and `--no-agents` control
-  the run.
+- `--no-sandbox`, `--workspace-write`, `--open-egress`, `--allow-shell-network`,
+  `--proxy` and `--no-agents` control the run.
+- After the scope stage, `gotiq set` or `gotiq add` on `scope.allow`,
+  `scope.budget` or `scope.authorization`, or replacing `scope.deny` to remove a
+  rule, needs an interactive terminal and a typed `CONFIRM`.
 - Exit codes: 0 clean or below `--fail-on`, 1 error, 2 proven finding at or
   above `--fail-on` (default `info`; `--fail-on none` disables).
 - Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`: `report.md`,

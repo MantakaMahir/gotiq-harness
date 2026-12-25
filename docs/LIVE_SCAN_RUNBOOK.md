@@ -13,8 +13,11 @@ commands, files or chat. Never commit `.gotiq/`.
 ## 1. Safety first: sandbox egress
 
 Sandbox commands can only connect to the hosts and ports in recorded scope.
-Everything else is blocked, including DNS, package installs and downloads. Do
-not pass `--open-egress` on a live scan: it removes that limit.
+Shell and Python traffic stays off until a person records the `shell-network`
+approval, and each connection counts against the request budget. Everything
+else is blocked, including DNS, package installs and downloads. Do not pass
+`--open-egress` on a live scan: it removes that host limit and needs
+`--allow-shell-network` as well.
 
 Scoped egress checks the host and port, not the path, method or rate. A sandbox
 command can still hit a denied path on an in-scope host, send a write, or send

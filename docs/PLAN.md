@@ -89,8 +89,9 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   only with `--workspace-write`, no host environment, memory/CPU/PID limits,
   `no-new-privileges`, persistent shell working directory per session, removed
   at the end of the run. `gotiq sandbox status|build` checks or builds the
-  image. `--no-sandbox` skips Docker. Commands can only connect to hosts and
-  ports in recorded scope unless `--open-egress` is passed.
+  image. `--no-sandbox` skips Docker. Shell and Python traffic needs the
+  `shell-network` approval, counts against the request budget, and can only
+  connect to hosts and ports in recorded scope unless `--open-egress` is passed.
 - **Optional browser:** Playwright Chromium behind the `[browser]` extra.
   Requests, redirects, service workers and WebSockets outside recorded scope are
   blocked, and all browser traffic goes through a scope-checking local proxy.
@@ -171,8 +172,9 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   `<loc>` URLs. Read-only endpoints are stored in the case under
   `surface.endpoints` with `EP-n` ids, matched against real requests (exact path
   or template) and marked tested only by a completed HTTP response (a failed
-  connection does not count). Obviously state-changing path segments such as
-  `createdb` are skipped automatically with a reason. The new `report.surface`
+  connection does not count). State-changing path segments (split on `-`, `_`
+  and capitals) and `operationId`/`summary` actions such as `createdb` or
+  `deleteUser` are skipped automatically with a reason. The new `report.surface`
   gate blocks the report and the deterministic scan stop until every endpoint is
   tested or skipped with a written reason. Surfaces: `gotiq surface`,
   `gotiq_surface` / `gotiq_surface_skip` own-loop tools and MCP tools.
