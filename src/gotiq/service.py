@@ -206,6 +206,15 @@ def _gate_line(gate: GateResult) -> str:
     return f"Gate: BLOCKED ({len(gate.blockers)} blocker(s))"
 
 
+def _proof_refused_for(gate: GateResult, hypothesis_id: str) -> bool:
+    check = gate.check("prove.evidence")
+    if check is None or check.ok or check.level != "blocker":
+        return False
+    hid = re.escape(hypothesis_id)
+    pattern = re.compile(rf"(?<![A-Za-z0-9_-]){hid}(?![A-Za-z0-9_-])")
+    return bool(pattern.search(check.message))
+
+
 class Harness:
     """Stateful facade over the store, playbook and gates."""
 
@@ -608,7 +617,15 @@ class Harness:
         if reason_text:
             hyp["severity_reason"] = reason_text
         self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
-        return self._edit_result(case, f"Marked {hyp['id']} as proven.")
+        self.store.save_case(case)
+        gate = self.gate(case)
+        message = f"Marked {hyp['id']} as proven."
+        if _proof_refused_for(gate, str(hyp["id"])):
+            message = (
+                f"Marked {hyp['id']} as proven, but the proof is not accepted yet. "
+                "Fix the blocker shown below, then run prove again."
+            )
+        return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
 
     @_locked
     def resolve_hypothesis(self, hypothesis_id: str, status: str, note: str = "") -> str:
