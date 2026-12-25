@@ -254,12 +254,32 @@ def read_jsonl(path: Path, containing: str = "") -> Iterator[dict[str, Any]]:
                 yield record
 
 
+_UNMASKED_CASE_KEYS = {
+    "allow",
+    "approvals",
+    "created_at",
+    "deny",
+    "id",
+    "schema_version",
+    "scope_locked",
+    "skipped",
+    "stage",
+    "status",
+    "surface",
+    "updated_at",
+    "usage",
+}
+
+
 def _mask_case_text(value: Any, hash_key: str | bytes | None) -> Any:
     """Mask sensitive text values in a nested case field without changing shapes."""
     if isinstance(value, dict):
         changed = False
         out: dict[str, Any] = {}
         for key, item in value.items():
+            if str(key) in _UNMASKED_CASE_KEYS:
+                out[key] = item
+                continue
             masked = _mask_case_text(item, hash_key)
             out[key] = masked
             if masked is not item:
@@ -296,9 +316,6 @@ def _mask_evidence_item(item: Any, hash_key: str | bytes | None) -> Any:
     return out if changed else item
 
 
-_MASKED_CASE_ROOTS = ("evidence", "hypotheses", "report", "fix", "retest", "retro", "target")
-
-
 def _mask_evidence_snapshots(
     case: dict[str, Any], hash_key: str | bytes | None = None
 ) -> dict[str, Any]:
@@ -309,10 +326,9 @@ def _mask_evidence_snapshots(
     """
     changed = False
     updated: dict[str, Any] = {}
-    for root in _MASKED_CASE_ROOTS:
-        if root not in case:
+    for root, value in case.items():
+        if str(root) in _UNMASKED_CASE_KEYS:
             continue
-        value = case[root]
         if root == "evidence" and isinstance(value, list):
             masked_value: Any = [_mask_evidence_item(item, hash_key) for item in value]
             if all(a is b for a, b in zip(masked_value, value, strict=True)):

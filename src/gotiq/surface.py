@@ -772,39 +772,23 @@ _ACTION_DETERMINERS = frozenset(
 
 
 _PLURAL_QUANTIFIERS = frozenset({"all", "both", "few", "many", "several", "some"})
-_READ_NOUN_WORDS = frozenset(
+_BASE_READ_NOUN_VERBS = frozenset({"set", "reset", "put", "process"})
+_PROCESS_READ_NOUNS = frozenset(
     {
         "data",
-        "detail",
         "details",
-        "endpoint",
-        "endpoints",
-        "form",
-        "forms",
-        "history",
+        "detail",
         "info",
         "information",
         "list",
-        "lists",
-        "metadata",
-        "option",
-        "options",
-        "overview",
-        "page",
-        "pages",
         "report",
         "reports",
-        "requests",
-        "result",
         "results",
+        "result",
         "status",
         "summary",
-        "tokens",
-        "view",
-        "views",
     }
 )
-_BASE_READ_NOUN_VERBS = frozenset({"set", "reset", "put", "process"})
 
 
 def _plural_noun(word: str) -> bool:
@@ -813,13 +797,36 @@ def _plural_noun(word: str) -> bool:
 
 def _base_verb_read_noun_phrase(words: list[str], index: int) -> bool:
     """True for a title-like noun phrase such as 'Reset password form' or 'Put options'."""
-    next_word = words[index + 1] if index + 1 < len(words) else ""
-    if next_word == "of" or next_word in _READ_NOUN_WORDS:
-        return True
-    second = words[index + 2] if index + 2 < len(words) else ""
-    if next_word and next_word not in _ACTION_DETERMINERS and second in _READ_NOUN_WORDS:
-        return True
-    return words[index] == "put" and bool(next_word) and _plural_noun(next_word)
+    word = words[index]
+    tail = words[index:]
+    next_word = tail[1] if len(tail) > 1 else ""
+    if word == "set":
+        if next_word == "of":
+            return True
+        if len(tail) == 2 and next_word in {"list", "details"}:
+            return True
+        return len(tail) == 3 and next_word == "options" and tail[2] in {"page", "view", "form"}
+    if word == "reset":
+        if len(tail) == 2 and next_word == "tokens":
+            return True
+        if len(tail) == 3 and next_word == "form" and tail[2] in {"data", "details"}:
+            return True
+        return (
+            len(tail) == 3
+            and next_word not in _ACTION_DETERMINERS
+            and tail[2] in {"form", "page", "view", "endpoint"}
+        )
+    if word == "put":
+        if len(tail) == 2 and next_word in {"requests", "options"}:
+            return True
+        return (
+            len(tail) == 3
+            and next_word not in _ACTION_DETERMINERS
+            and tail[2] in {"history", "list", "details"}
+        )
+    if word == "process":
+        return len(tail) == 2 and next_word in _PROCESS_READ_NOUNS
+    return False
 
 
 def _skip_leading_word(words: list[str], index: int) -> int:
@@ -876,6 +883,8 @@ def _allowed_action(words: list[str], index: int, action_words: set[str] | froze
                     break
                 after = next_after
             return _action_at(words, after, action_words)
+        if words[cursor] == "setting":
+            return _action_at(["set", *words[cursor + 1 :]], 0, action_words)
         action = _action_at(words, cursor, action_words)
         if action:
             return action

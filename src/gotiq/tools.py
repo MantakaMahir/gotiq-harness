@@ -541,7 +541,7 @@ def _sanitize_http_log_entry(harness: Harness, entry: dict[str, Any]) -> dict[st
     key = harness.store.redact_key()
     clean = dict(entry)
 
-    def clean_part(part: Any) -> Any:
+    def clean_part(part: Any, *, request: bool = False) -> Any:
         if not isinstance(part, dict):
             return part
         out = dict(part)
@@ -553,11 +553,11 @@ def _sanitize_http_log_entry(harness: Harness, entry: dict[str, Any]) -> dict[st
                 redact_headers(headers, hash_key=key), hash_key=key
             )
         if isinstance(out.get("body"), str):
-            out["body"] = mask_sensitive_text(out["body"], hash_key=key)
+            out["body"] = mask_sensitive_text(out["body"], hash_key=key, strong_only=request)
         return out
 
     if "request" in entry:
-        clean["request"] = clean_part(entry.get("request"))
+        clean["request"] = clean_part(entry.get("request"), request=True)
     if "response" in entry:
         clean["response"] = clean_part(entry.get("response"))
     if isinstance(entry.get("error"), str):
@@ -585,7 +585,14 @@ def _repair_http_log(harness: Harness) -> None:
                 try:
                     entry = json.loads(stripped)
                 except json.JSONDecodeError:
-                    out.append(line)
+                    masked_line = mask_sensitive_text(
+                        line.rstrip("\r\n"), hash_key=harness.store.redact_key()
+                    )
+                    if masked_line != stripped:
+                        out.append(masked_line + "\n")
+                        changed = True
+                    else:
+                        out.append(line)
                     continue
                 if not isinstance(entry, dict) or entry.get("masked_by") == MASKED_BY:
                     out.append(line)
@@ -1015,7 +1022,9 @@ def _http_exchange(
         redact_headers(clean_headers, secret_header_names, hash_key), hash_key
     )
     logged_body = (
-        mask_sensitive_text(scrub_secret_values(body, scrub_values), hash_key=hash_key)
+        mask_sensitive_text(
+            scrub_secret_values(body, scrub_values), hash_key=hash_key, strong_only=True
+        )
         if isinstance(body, str)
         else body
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -1108,7 +1109,8 @@ class Harness:
         with self.store.edit_lock():
             case = self.case()
             content = export_content(case, fmt)
-            self.store.save_case(case)
+            with contextlib.suppress(OSError):
+                self.store.save_case(case)
         Store._atomic_write(target, content)
         return target
 

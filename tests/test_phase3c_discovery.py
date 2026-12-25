@@ -236,3 +236,43 @@ def test_new_state_changing_summaries_are_skipped(description):
     reason = auto_skip_reason("/api/items/1", {"summary": description})
     assert "state-changing API description" in reason
     assert "not probed automatically" in reason
+
+
+EXTRA_READ_SUMMARIES = [
+    "Process status",
+    "Process results",
+    "Process data",
+    "Process list",
+    "Process report",
+    "Process details",
+    "Set options page",
+    "Reset form data",
+]
+
+EXTRA_CHANGING_SUMMARIES = [
+    "This endpoint allows setting options",
+    "This endpoint is used to set options",
+    "This endpoint allows users to set status",
+    "This endpoint lets admins reset user tokens",
+    "Permanently sets options",
+    "Automatically processes payment",
+    "Set status",
+    "Set options",
+    "Reset user tokens",
+    "Reset cache data",
+    "Put items in cart",
+    "Put requests in queue",
+    "Process payment requests",
+]
+
+
+@pytest.mark.parametrize("description", EXTRA_READ_SUMMARIES)
+def test_extra_read_like_summaries_remain_probed(description):
+    assert auto_skip_reason("/api/items/1", {"summary": description}) == ""
+
+
+@pytest.mark.parametrize("description", EXTRA_CHANGING_SUMMARIES)
+def test_extra_state_changing_summaries_are_skipped(description):
+    reason = auto_skip_reason("/api/items/1", {"summary": description})
+    assert "state-changing API description" in reason
+    assert "not probed automatically" in reason

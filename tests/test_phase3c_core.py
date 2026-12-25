@@ -1063,3 +1063,59 @@ def test_legacy_case_free_text_is_masked_and_readonly_file_loads(tmp_path):
         assert time.monotonic() - started < 2
     finally:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_request_body_with_noncredential_fields_stays_replayable(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=20)
+        h.set_field("map.assets", [server.url])
+        h.set_field("map.entrypoints", ["GET /api/debug/config"])
+        h.set_field("map.trust_boundaries", ["browser -> api"])
+        h.advance()
+        h.add_hypothesis(
+            title="Debug",
+            bug_class="information disclosure",
+            target="GET /api/debug/config",
+            why="x",
+            impact="x",
+            test_plan="x",
+            severity="medium",
+        )
+        h.advance()
+        h.approve("http-write", "Write test approved", approved_by="Mantaka")
+        body = json.dumps({"message": "Password Reset flow", "role": "normal", "note": "keep"})
+        out = _http_request(h, method="POST", url="/api/debug/config", body=body)
+        assert out.startswith("HTTP ")
+        entry = json.loads(h.store.evidence_path().read_text(encoding="utf-8").splitlines()[0])
+        assert entry["request"]["body"] == body
+        assert _http_replay(h, request_id="REQ-1").startswith("HTTP ")
+
+
+def test_readonly_legacy_case_still_exports(tmp_path):
+    import os
+    import stat
+
+    secret = FAKE_DEBUG_SECRET
+    h = _case(tmp_path, ["http://127.0.0.1"], budget=10)
+    case = h.case()
+    case["evidence"] = [
+        {
+            "id": "E-1",
+            "kind": "request",
+            "summary": "raw",
+            "redacted": True,
+            "recorded": True,
+            "request_id": "REQ-1",
+            "role": "attack",
+            "exchange": _raw_debug_exchange(),
+        }
+    ]
+    path = h.store.case_path(str(case["id"]))
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    os.chmod(path, stat.S_IREAD)
+    try:
+        out = h.export(tmp_path / "out.md", "md")
+        assert out.is_file()
+        assert secret not in out.read_text(encoding="utf-8")
+    finally:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
