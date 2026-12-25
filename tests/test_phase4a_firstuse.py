@@ -294,7 +294,7 @@ def test_every_gate_check_has_a_parseable_example_command():
         assert command, check_id
         assert command.startswith("gotiq "), check_id
         assert "\n" not in command, check_id
-        parsed = parser.parse_args(shlex.split(command))
+        parsed = parser.parse_args(shlex.split(command)[1:])
         assert parsed.command, check_id
     assert example_command("not.a.check") == ""
 
@@ -302,7 +302,7 @@ def test_every_gate_check_has_a_parseable_example_command():
 def test_next_examples_are_static_placeholders_and_read_only(tmp_path):
     h = Harness(tmp_path)
     h.init(name="Case title marker")
-    case_file = Path(h.store.case_file(str(h.case()["id"])))
+    case_file = next((tmp_path / ".gotiq" / "cases").glob("*.json"))
     before = case_file.read_bytes()
 
     text = h.next_text()

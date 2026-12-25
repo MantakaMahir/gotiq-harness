@@ -146,10 +146,42 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("check", help="check the current gate (exit 1 when blocked)")
     _add_path(p)
 
-    p = sub.add_parser("set", help="set a case field (value is JSON or text)")
+    p = sub.add_parser(
+        "set",
+        help="set a case field (value is JSON or text)",
+        description="Set a case field. Values are JSON or plain text where the field accepts it.",
+        epilog=(
+            "Editable fields:\n"
+            "  title\n"
+            "  scope (JSON object), scope.authorization, scope.allow, scope.deny, scope.rules,\n"
+            "  scope.budget.max_requests, scope.budget.max_minutes, scope.budget.max_usd\n"
+            "  target (JSON object)\n"
+            "  map.summary, map.assets, map.entrypoints, map.trust_boundaries\n"
+            "  report (JSON object), report.title, report.severity, report.summary,\n"
+            "  report.steps, report.impact, report.fix, report.verification,\n"
+            "  report.hypothesis_id, report.evidence_ids, report.coverage, report.private\n"
+            "  fix (JSON object), fix.proposal, fix.owner, fix.applied\n"
+            "  retest (JSON object), retest.security_property, retest.revision,\n"
+            "  retest.outcome, retest.poc_passed, retest.property_passed, retest.evidence_ids\n"
+            "  retro (JSON object), retro.learned, retro.pattern\n"
+            "  evidence.<id>.redacted (true or false)\n"
+            "\n"
+            "Values: JSON for objects and lists, or plain text for single values. List fields\n"
+            "accept a JSON list, or plain text with one item per line. report.steps,\n"
+            "report.coverage, report.evidence_ids and retest.evidence_ids accept plain text.\n"
+            "Numbers take digits only. Booleans take true or false.\n"
+            "\n"
+            "Examples:\n"
+            '  gotiq set scope.authorization "YOUR AUTHORIZATION NOTE"\n'
+            "  gotiq set scope.budget.max_requests 40\n"
+            '  gotiq add scope.allow "http://127.0.0.1:3000"\n'
+            "  gotiq set report.private true\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     _add_path(p)
-    p.add_argument("field")
-    p.add_argument("value")
+    p.add_argument("field", help="field name from the list above")
+    p.add_argument("value", help="JSON value or plain text")
 
     p = sub.add_parser("add", help="append an item to a case list (item is JSON or text)")
     _add_path(p)

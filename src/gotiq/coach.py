@@ -15,6 +15,80 @@ MAX_BRIEF_LEADS = 60
 MAX_BRIEF_DETAILED_LEADS = 15
 MAX_BRIEF_FIELD = 600
 
+_HYPOTHESIS_EXAMPLE = (
+    'gotiq hypothesis add --title "YOUR LEAD" --bug-class "broken access control" '
+    '--target "GET /YOUR-ENDPOINT" --why "WHY IT MAY BE VULNERABLE" '
+    '--impact "WHAT AN ATTACKER GAINS" --test-plan "HOW YOU WILL TEST IT" --risk read_only'
+)
+_REPORT_EXAMPLE = (
+    "gotiq set report "
+    '\'{"title":"YOUR TITLE","severity":"medium","summary":"YOUR SUMMARY",'
+    '"steps":["STEP 1"],"impact":"YOUR IMPACT","fix":"YOUR FIX",'
+    '"verification":"YOUR CHECK","hypothesis_id":"H-1",'
+    '"evidence_ids":["E-1"],"private":true}\''
+)
+_RETEST_EXAMPLE = (
+    "gotiq set retest "
+    '\'{"security_property":"YOUR PROPERTY","revision":"YOUR REVISION",'
+    '"outcome":"not_reproduced","poc_passed":false,"property_passed":true,'
+    '"evidence_ids":["E-3"]}\''
+)
+_RETEST_REPRODUCED_EXAMPLE = (
+    "gotiq set retest "
+    '\'{"security_property":"YOUR PROPERTY","revision":"YOUR REVISION",'
+    '"outcome":"reproduced","poc_passed":true,"property_passed":false,'
+    '"evidence_ids":["E-3"]}\''
+)
+
+# Ready example commands keyed by gate check id. Values are placeholders only;
+# render_next never reads or runs case data for them.
+EXAMPLE_COMMANDS: dict[str, str] = {
+    "scope.authorization": 'gotiq set scope.authorization "YOUR AUTHORIZATION NOTE"',
+    "scope.allow": 'gotiq add scope.allow "http://127.0.0.1:3000"',
+    "scope.budget": "gotiq set scope.budget.max_requests 40",
+    "scope.rules": 'gotiq add scope.rules "Read-only payloads only"',
+    "map.assets": 'gotiq add map.assets "YOUR ASSET NAME"',
+    "map.entrypoints": 'gotiq add map.entrypoints "GET /YOUR-ENDPOINT"',
+    "map.trust_boundaries": 'gotiq add map.trust_boundaries "browser to API"',
+    "pick.hypotheses": _HYPOTHESIS_EXAMPLE,
+    "pick.complete": _HYPOTHESIS_EXAMPLE,
+    "pick.approval": 'gotiq approve H-1 --by "YOUR NAME" --reason "WHY"',
+    "prove.proven": 'gotiq prove H-1 --proof "WHAT YOU PROVED" --evidence E-1',
+    "prove.evidence": (
+        'gotiq evidence add --kind request --summary "WHAT THIS SHOWS" '
+        '--reference "REQUEST OR FILE" --hypothesis H-1 --request-id REQ-1 --role attack'
+    ),
+    "prove.evidence_summary": (
+        'gotiq evidence add --kind request --summary "WHAT THIS SHOWS" '
+        '--reference "REQUEST OR FILE" --hypothesis H-1'
+    ),
+    "prove.approval": 'gotiq approve H-1 --by "YOUR NAME" --reason "WHY"',
+    "prove.open_leads": 'gotiq resolve H-1 --status inconclusive --note "WHY IT IS NOT PROVEN"',
+    "report.fields": _REPORT_EXAMPLE,
+    "report.hypothesis": "gotiq set report.hypothesis_id H-1",
+    "report.evidence": "gotiq set report.evidence_ids '[\"E-1\"]'",
+    "report.private": "gotiq set report.private true",
+    "report.surface": 'gotiq surface --skip rest --reason "WHY IT IS SAFE TO SKIP"',
+    "report.severity": (
+        'gotiq prove H-1 --proof "WHAT YOU PROVED" --evidence E-1 --severity high '
+        '--severity-reason "WHY IT IS NOT ONE LEVEL LOWER"'
+    ),
+    "fix.proposal": (
+        "gotiq set fix " '\'{"proposal":"YOUR FIX","owner":"WHO WILL APPLY IT","applied":false}\''
+    ),
+    "fix.approval": 'gotiq approve fix --by "YOUR NAME" --reason "WHY"',
+    "retest.fields": _RETEST_EXAMPLE,
+    "retest.consistency": _RETEST_EXAMPLE,
+    "retest.weak_property": _RETEST_REPRODUCED_EXAMPLE,
+    "retro.learned": 'gotiq set retro.learned "WHAT YOU LEARNED"',
+    "retro.pattern": 'gotiq set retro.pattern "YOUR REUSABLE PATTERN"',
+}
+
+
+def example_command(check_id: str) -> str:
+    """One ready example command for a missing gate item, or '' when none fits."""
+    return EXAMPLE_COMMANDS.get(check_id, "")
+
 
 def _cut(value: Any, limit: int) -> str:
     text = str(value)
@@ -204,9 +278,16 @@ def render_next(
             lines += ["", "The gate passes. Run `gotiq advance` to continue."]
         else:
             lines += ["", "What is missing:"]
-            lines += [f"  - {item.message}" for item in gate.blockers]
-            if gate.warnings:
-                lines += [f"  ! {item.message}" for item in gate.warnings]
+            for item in gate.blockers:
+                lines.append(f"  - {item.message}")
+                example = example_command(item.id)
+                if example:
+                    lines.append(f"      Try: {example}")
+            for item in gate.warnings:
+                lines.append(f"  ! {item.message}")
+                example = example_command(item.id)
+                if example:
+                    lines.append(f"      Try: {example}")
     lines += [
         "",
         f"Case file: {store.case_file(str(case.get('id', '')))}",
