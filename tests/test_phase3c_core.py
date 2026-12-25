@@ -1,0 +1,263 @@
+"""Phase 3c core fixes: snapshot masking and honest prove messages."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from gotiq.gates import prove_evidence
+from gotiq.range import FAKE_DEBUG_SECRET, make_range_server
+from gotiq.redact import (
+    SENSITIVE_FIELD_WORDS,
+    is_sensitive_field_name,
+    mask_exchange_snapshot,
+    mask_field_value,
+    mask_sensitive_text,
+)
+from gotiq.report import findings_json, render_report
+from gotiq.service import Harness
+from gotiq.tools import _http_request
+
+
+def _case(tmp_path, allow, budget=30) -> Harness:
+    Path(tmp_path).mkdir(parents=True, exist_ok=True)
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned local test range")
+    h.set_field("scope.allow", list(allow))
+    h.set_field("scope.budget", {"max_requests": budget})
+    h.set_field("scope.rules", ["read only"])
+    return h
+
+
+def _prepare_high(h: Harness, target: str = "GET /api/orders/{id}") -> None:
+    h.set_field("map.assets", ["http://127.0.0.1"])
+    h.set_field("map.entrypoints", [target])
+    h.set_field("map.trust_boundaries", ["browser -> api"])
+    h.advance()
+    h.add_hypothesis(
+        title="Order IDOR",
+        bug_class="broken access control",
+        target=target,
+        why="The handler trusts X-User and never checks ownership.",
+        impact="Read another user's order.",
+        test_plan="Request order 2 as user 1.",
+        severity="high",
+    )
+    h.advance()
+
+
+def _record_pair(h: Harness, attack_url: str, control_url: str) -> None:
+    _http_request(h, url=attack_url, headers={"X-User": "1"})
+    _http_request(h, url=control_url, headers={"X-User": "1"})
+    h.add_evidence(
+        kind="request",
+        summary="Attack request",
+        request_id="REQ-1",
+        role="attack",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    h.add_evidence(
+        kind="request",
+        summary="Control request",
+        request_id="REQ-2",
+        role="control",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+
+
+def test_sensitive_field_helpers_mask_json_form_and_header_values():
+    secret = "FAKE-DEBUG-SECRET-do-not-use"
+    hint = secret[:2] + f"[masked {len(secret)} chars]"
+    assert "api_key" in SENSITIVE_FIELD_WORDS
+    assert is_sensitive_field_name("api_key") is True
+    assert is_sensitive_field_name("debug") is False
+    assert mask_field_value(secret) == hint
+    assert mask_field_value("ab") == "[masked 2 chars]"
+
+    body = json.dumps(
+        {
+            "debug": True,
+            "db": "sqlite:///range.db",
+            "api_key": secret,
+            "nested": {"items": [{"password": "hunter2-pass", "label": "keep-me"}]},
+        }
+    )
+    masked_body = mask_sensitive_text(body)
+    assert secret not in masked_body
+    parsed = json.loads(masked_body)
+    assert parsed["debug"] is True
+    assert parsed["db"] == "sqlite:///range.db"
+    assert parsed["api_key"] == hint
+    assert parsed["nested"]["items"][0]["label"] == "keep-me"
+    password = "hunter2-pass"
+    assert (
+        parsed["nested"]["items"][0]["password"] == password[:2] + f"[masked {len(password)} chars]"
+    )
+    assert mask_sensitive_text(masked_body) == masked_body
+
+    form = f"name=alice&api_key={secret}&page=2"
+    masked_form = mask_sensitive_text(form)
+    assert secret not in masked_form
+    assert "name=alice" in masked_form
+    assert f"api_key={hint}" in masked_form
+    assert "page=2" in masked_form
+
+    raw_snapshot = {
+        "request": {
+            "method": "POST",
+            "url": f"http://127.0.0.1/api?api_key={secret}&page=2",
+            "headers": {
+                "Content-Type": "application/json",
+                "X-Api-Key": secret,
+                "User-Agent": "gotiq-harness/0.8.0",
+                "Authorization": "Bearer [redacted 24 chars] h=0123456789abcdef",
+            },
+            "body": body,
+        },
+        "response": {
+            "status": 200,
+            "headers": {"X-Request-Id": "req-1", "X-Secret": secret},
+            "body": json.dumps({"ok": True, "api_key": secret}),
+        },
+    }
+    masked = mask_exchange_snapshot(raw_snapshot)
+    serialized = json.dumps(masked)
+    assert secret not in serialized
+    assert masked["masked_by"] == "Gotiq"
+    assert "masked_by" not in raw_snapshot
+    assert raw_snapshot["request"]["body"] == body
+
+    request = masked["request"]
+    assert request["headers"]["X-Api-Key"] == hint
+    assert request["headers"]["Content-Type"] == "application/json"
+    assert request["headers"]["User-Agent"] == "gotiq-harness/0.8.0"
+    assert request["headers"]["Authorization"] == "Bearer [redacted 24 chars] h=0123456789abcdef"
+    assert secret not in request["url"]
+    assert "page=2" in request["url"]
+    assert json.loads(request["body"])["api_key"] == hint
+    response = masked["response"]
+    assert response["headers"]["X-Request-Id"] == "req-1"
+    assert response["headers"]["X-Secret"] == hint
+    assert json.loads(response["body"])["api_key"] == hint
+    assert json.loads(response["body"])["ok"] is True
+
+    again = mask_exchange_snapshot(masked)
+    assert again == masked
+
+
+def test_mask_sensitive_text_applies_known_secret_patterns():
+    key = "AKIAABCDEFGHIJKLMNOP"
+    masked = mask_sensitive_text(json.dumps({"note": f"key {key}"}))
+    assert key not in masked
+    assert "[redacted:aws_access_key]" in masked
+
+
+def test_range_debug_config_secret_is_masked_in_case_file_and_still_proven(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        h.set_field("map.assets", [server.url])
+        h.set_field("map.entrypoints", ["GET /api/debug/config"])
+        h.set_field("map.trust_boundaries", ["browser -> api"])
+        h.advance()
+        h.add_hypothesis(
+            title="Debug config leaks an api_key",
+            bug_class="information disclosure",
+            target="GET /api/debug/config",
+            why="The debug endpoint prints configuration without auth.",
+            impact="A caller can read an API key.",
+            test_plan="Request /api/debug/config without a login.",
+            severity="medium",
+        )
+        h.advance()
+        out = _http_request(h, url="/api/debug/config")
+        assert "HTTP 200" in out
+        h.add_evidence(
+            kind="request",
+            summary="Unauthenticated debug config returned an api_key field.",
+            request_id="REQ-1",
+            role="attack",
+            hypothesis_id="H-1",
+            redacted=True,
+        )
+        case = h.case()
+        item = case["evidence"][0]
+        assert item["recorded"] is True
+        assert item["redacted"] is True
+        exchange = item["exchange"]
+        assert exchange["masked_by"] == "Gotiq"
+        assert exchange["response"]["status"] == 200
+        body = exchange["response"]["body"]
+        assert FAKE_DEBUG_SECRET not in body
+        assert FAKE_DEBUG_SECRET[:2] + f"[masked {len(FAKE_DEBUG_SECRET)} chars]" in body
+        assert '"debug": true' in body
+        assert '"db": "sqlite:///range.db"' in body
+
+        case_file = h.store.case_path(str(case["id"])).read_text(encoding="utf-8")
+        assert FAKE_DEBUG_SECRET not in case_file
+
+        prove_out = h.prove_hypothesis(
+            "H-1",
+            "An unauthenticated request returned debug configuration and an api_key.",
+            ["E-1"],
+            steps=["Request /api/debug/config without a login."],
+            fix="Remove the debug endpoint from deployed builds.",
+            verification="Request /api/debug/config and expect 404.",
+            severity="medium",
+        )
+        assert "not accepted yet" not in prove_out
+        assert "Marked H-1 as proven." in prove_out
+        check = prove_evidence(h.case())
+        assert check.ok, check.message
+        rendered = render_report(h.case())
+        assert FAKE_DEBUG_SECRET not in rendered
+        data = findings_json(h.case())
+        assert FAKE_DEBUG_SECRET not in data
+
+
+def test_prove_message_says_not_accepted_yet_when_gate_refuses(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        _prepare_high(h)
+        _record_pair(h, "/api/orders/2", "/api/orders/2")
+        h.advance()
+        assert h.case()["stage"] == "prove"
+        out = h.prove_hypothesis(
+            "H-1",
+            "User 1 read order 2 owned by bob.",
+            ["E-1", "E-2"],
+            steps=["Request order 2 as user 1."],
+            fix="Check ownership.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="Reads another customer's order.",
+        )
+        assert "not accepted yet" in out
+        assert "Gate: BLOCKED" in out
+        assert "same request" in out
+        assert not prove_evidence(h.case()).ok
+
+
+def test_prove_message_still_accepts_a_valid_high_proof(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        _prepare_high(h)
+        _record_pair(h, "/api/orders/2", "/api/orders/1")
+        h.advance()
+        assert h.case()["stage"] == "prove"
+        out = h.prove_hypothesis(
+            "H-1",
+            "User 1 read order 2 owned by bob while their own order 1 belongs to alice.",
+            ["E-1", "E-2"],
+            steps=["Request order 2 as user 1."],
+            fix="Check ownership.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="Reads another customer's order.",
+        )
+        assert "not accepted yet" not in out
+        assert "Marked H-1 as proven." in out
+        assert "Gate: PASS" in out
+        assert h.gate().passed
