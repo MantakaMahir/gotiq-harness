@@ -29,10 +29,13 @@ from typing import Any
 
 from gotiq.egress import Policy, ScopeProxy
 from gotiq.errors import HarnessError
+from gotiq.install import GITHUB_INSTALL_COMMAND
+from gotiq.untrusted import break_fake_markers, wrap_untrusted
 
 BROWSER_INSTALL_HINT = (
-    "Browser tool needs Playwright. Install the extra with `pip install 'gotiq[browser]'` or "
-    "`uv tool install 'gotiq[all]'`, then run `playwright install chromium`."
+    "Browser tool needs Playwright. Install Gotiq with the browser extra from GitHub: "
+    + GITHUB_INSTALL_COMMAND
+    + ", then run `playwright install chromium`."
 )
 MAX_TEXT_CHARS = 8_000
 MAX_EVAL_CHARS = 8_000
@@ -246,8 +249,10 @@ class BrowserSession:
         except Exception:
             controls = "[]"
         return (
-            f"URL: {url}\nTitle: {title}\n\nPage text (untrusted data):\n{shown}{note}\n\n"
-            f"Interactive elements (untrusted data):\n{controls}"
+            f"URL: {break_fake_markers(url)}\nTitle: {break_fake_markers(title)}\n\n"
+            f"Page text (untrusted data):\n{wrap_untrusted(shown + note, 'page text')}\n\n"
+            f"Interactive elements (untrusted data):\n"
+            f"{wrap_untrusted(controls, 'page elements')}"
         )
 
     def act(

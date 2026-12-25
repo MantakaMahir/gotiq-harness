@@ -420,6 +420,7 @@ def run_loop(
     resumed_from: str = "",
     stop_on_report: bool = False,
     approach: str = "hybrid",
+    oob_allow_network: bool = False,
 ) -> LoopResult:
     """Run the model against the harness tools until it stops or max_turns is reached.
 
@@ -483,6 +484,7 @@ def run_loop(
         pacer=pacer,
         default_headers=dict(default_headers or {}),
         secret_header_names=secret_header_names,
+        oob_allow_network=oob_allow_network,
     )
     pool: AgentPool | None = None
     if allow_agents:

@@ -375,10 +375,21 @@ class Harness:
         if linked_id:
             # Fail before writing anything when the link points nowhere.
             self._find_hypothesis(case, linked_id)
+        summary_text = self._require_text(summary, "summary")
+        reference_text = reference.strip() if isinstance(reference, str) else ""
+        found = sorted(
+            set(find_secret_patterns(summary_text) + find_secret_patterns(reference_text))
+        )
+        if found:
+            raise HarnessError(
+                "evidence looks like it contains a secret ("
+                + ", ".join(found)
+                + "). Remove the secret value before adding evidence."
+            )
         item: dict[str, Any] = {
             "kind": self._require_text(kind, "kind"),
-            "summary": self._require_text(summary, "summary"),
-            "reference": reference.strip() if isinstance(reference, str) else "",
+            "summary": summary_text,
+            "reference": reference_text,
             "redacted": redacted,
         }
         if linked_id:

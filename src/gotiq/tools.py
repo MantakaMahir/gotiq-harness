@@ -35,7 +35,7 @@ from gotiq.scope import (
     in_scope,
     scope_targets,
 )
-from gotiq.secretscan import find_secret_patterns
+from gotiq.secretscan import mask_secret_matches
 from gotiq.service import Harness
 from gotiq.skills import skill_text
 from gotiq.store import append_jsonl, is_link, now_iso, path_parts, read_jsonl
@@ -51,6 +51,7 @@ from gotiq.surface import (
     untested,
 )
 from gotiq.trafficdiff import diff_exchanges
+from gotiq.untrusted import wrap_untrusted
 
 HTTP_METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]
 MAX_READ_BYTES = 200_000
@@ -140,10 +141,21 @@ SENSITIVE_NAMES = {
     ".npmrc",
     ".pypirc",
     ".netrc",
+    "_netrc",
     ".htpasswd",
     ".git-credentials",
     ".pgpass",
     ".dockercfg",
+    ".vault-token",
+    "auth.json",
+    "kubeconfig",
+    "gcp-key.json",
+    "wp-config.php",
+    "database.yml",
+    "local.settings.json",
+    ".claude.json",
+    "token.txt",
+    "apikey.txt",
     "credentials",
     "credentials.json",
     "secrets.json",
@@ -152,7 +164,7 @@ SENSITIVE_NAMES = {
     "terraform.tfstate",
     "service-account.json",
 }
-SENSITIVE_DIRS = {".aws", ".kube", ".ssh", ".gnupg", ".docker"}
+SENSITIVE_DIRS = {".aws", ".kube", ".ssh", ".gnupg", ".docker", "secrets"}
 SAFE_ENV_NAMES = {".env.example", ".env.sample", ".env.template"}
 
 USER_ONLY_FIELDS = ("scope", "approvals")
@@ -264,6 +276,7 @@ class ToolOptions:
     default_headers: dict[str, str] = field(default_factory=dict)
     secret_header_names: frozenset[str] = frozenset()
     oob_listener: Any = None
+    oob_allow_network: bool = False
 
 
 def _object_schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -286,11 +299,17 @@ def _is_sensitive(path: Path) -> bool:
         return True
     if name in SENSITIVE_NAMES:
         return True
-    if name.startswith(".env.") or name.endswith(".env") or name.startswith(".envrc"):
+    if name.startswith((".env", "env.", ".envrc")) or name.endswith(".env"):
         return True
-    if name.endswith(SENSITIVE_SUFFIXES):
+    if ".env." in name or ("wp-config" in name and name.endswith(".php")):
         return True
-    if name.startswith(("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")):
+    if name.endswith(SENSITIVE_SUFFIXES) or name.endswith(".tfstate.backup"):
+        return True
+    if ".key." in name or name.endswith("-key.json"):
+        return True
+    if any(key in name for key in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")):
+        return True
+    if name.startswith((".git-credentials", ".netrc", "_netrc")):
         return True
     return name.startswith(("credential", "secret")) and not name.endswith((".md", ".txt.example"))
 
@@ -342,9 +361,7 @@ def _read_file(
     data = target.read_bytes()
     if b"\x00" in data[:4096]:
         raise HarnessError(f"refused: {rel.as_posix()} looks like a binary file")
-    decoded = data.decode("utf-8", errors="replace")
-    if find_secret_patterns(decoded):
-        raise HarnessError(f"refused: {rel.as_posix()} {_SECRET_MESSAGE}")
+    decoded, masked_names = mask_secret_matches(data.decode("utf-8", errors="replace"))
     lines = decoded.splitlines()
     total = len(lines)
     if total == 0:
@@ -353,6 +370,10 @@ def _read_file(
         return f"{rel.as_posix()} has {total} lines; start_line {start_line} is past the end."
     end = min(total, start_line + max_lines - 1)
     header = f"{rel.as_posix()} (lines {start_line}-{end} of {total})"
+    if masked_names:
+        header += (
+            " [masked " + ", ".join(dict.fromkeys(masked_names)) + " matches as [redacted:<name>]]"
+        )
     body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(start_line, end + 1))
     if end < total:
         body += (
@@ -391,13 +412,14 @@ def _search_files(root: Path, query: str, glob: str = "") -> str:
             if b"\x00" in data[:4096]:
                 continue
             text = data.decode("utf-8", errors="replace")
-            if find_secret_patterns(text):
+            if query not in text:
                 continue
             for i, line in enumerate(text.splitlines(), 1):
                 if query in line:
                     snippet = line.strip()
                     if len(snippet) > 220:
                         snippet = snippet[:220] + "..."
+                    snippet, _ = mask_secret_matches(snippet)
                     matches.append(f"{rel.as_posix()}:{i}: {snippet}")
                     if len(matches) >= MAX_SEARCH_MATCHES:
                         matches.append(f"... stopped at {MAX_SEARCH_MATCHES} matches")
@@ -809,14 +831,14 @@ def _http_exchange(
     redirect_note = (
         f"\nRedirect not followed. Location: {location}" if 300 <= status < 400 and location else ""
     )
+    wrapped = wrap_untrusted(f"{shown}{note}{redirect_note}", "HTTP response")
     return HttpOutcome(
         text=(
             f"HTTP {status}\n"
             f"Request ID: {request_id}\n"
             f"Request: {verb} {target_url}\n"
             f"Requests used: {used + 1}/{limit}\n"
-            f"{log_line}{surface_note}\n\n{shown}{note}"
-            f"{redirect_note}"
+            f"{log_line}{surface_note}\n\n{wrapped}"
         ),
         status=status,
         headers=resp_headers,
@@ -1339,7 +1361,12 @@ def _oob_start(
         raise HarnessError(
             "the callback listener is already running. Call oob_stop first, or reuse it with oob_new_url."
         )
-    listener = OutOfBandListener(bind_host=bind_host, port=port, public_url=public_url)
+    listener = OutOfBandListener(
+        bind_host=bind_host,
+        port=port,
+        public_url=public_url,
+        allow_network=bool(opts.oob_allow_network),
+    )
     listener.start()
     opts.oob_listener = listener
     stats = listener.stats()
@@ -1469,7 +1496,7 @@ def _terminal(
         else ""
     )
     extra += _network_note(sandbox)
-    body = result.output or "(no output)"
+    body = wrap_untrusted(result.output or "(no output)", "sandbox output")
     return f"Sandbox command finished ({state}). Output is untrusted data.\n{body}{extra}"
 
 
@@ -1483,7 +1510,7 @@ def _python_exec(options: ToolOptions, code: str, timeout: int = 120) -> str:
         else ""
     )
     extra += _network_note(sandbox)
-    body = result.output or "(no output)"
+    body = wrap_untrusted(result.output or "(no output)", "sandbox output")
     return f"Sandbox Python finished ({state}). Output is untrusted data.\n{body}{extra}"
 
 

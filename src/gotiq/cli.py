@@ -64,7 +64,15 @@ def _add_open_egress(parser: argparse.ArgumentParser) -> None:
         "--open-egress",
         action="store_true",
         help="let sandbox commands reach hosts outside recorded scope (default: blocked). "
-        "Use it only on an isolated network",
+        "Needs the shell-network approval and is only for an isolated network",
+    )
+
+
+def _add_oob_network(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--oob-network",
+        action="store_true",
+        help="allow the callback listener to bind a non-loopback interface (default: loopback only)",
     )
 
 
@@ -284,6 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="disable the Docker sandbox tools for this run",
     )
     _add_open_egress(p)
+    _add_oob_network(p)
     p.add_argument(
         "--no-agents", action="store_true", help="disable read-only subagents for this run"
     )
@@ -346,6 +355,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-sandbox", action="store_true", help="do not use the Docker sandbox for this scan"
     )
     _add_open_egress(p)
+    _add_oob_network(p)
     p.add_argument("--no-agents", action="store_true", help="disable read-only subagents")
     p.add_argument(
         "--header-env",
@@ -759,6 +769,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             open_egress=args.open_egress,
             allow_agents=not args.no_agents,
             approach=args.approach,
+            oob_allow_network=args.oob_network,
         )
     else:
         provider = resolve_provider(provider=args.provider, model=args.model)
@@ -774,6 +785,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             open_egress=args.open_egress,
             allow_agents=not args.no_agents,
             approach=args.approach,
+            oob_allow_network=args.oob_network,
         )
     if result.final_text:
         print(result.final_text)
@@ -855,6 +867,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         secret_header_names=secret_header_names,
         stop_on_report=True,
         approach=plan.approach,
+        oob_allow_network=args.oob_network,
     )
     final_case = scoped.case()
     artifacts: list[str] = []

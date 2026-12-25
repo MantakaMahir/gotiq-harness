@@ -343,8 +343,9 @@ def test_read_file_pages_lines_and_blocks_secrets(tmp_path):
         with pytest.raises(HarnessError, match="holds secrets"):
             _read_file(tmp_path, name)
     (tmp_path / "leak.py").write_text("KEY = 'AKIAABCDEFGHIJKLMNOP'\n", encoding="utf-8")
-    with pytest.raises(HarnessError, match="holds secrets"):
-        _read_file(tmp_path, "leak.py")
+    masked_leak = _read_file(tmp_path, "leak.py")
+    assert "AKIAABCDEFGHIJKLMNOP" not in masked_leak
+    assert "[redacted:aws_access_key]" in masked_leak
 
     spill = tmp_path / ".gotiq" / "runs" / "run-1" / "tool-output" / "tool-001.txt"
     spill.parent.mkdir(parents=True)
@@ -378,7 +379,10 @@ def test_search_files_finds_text_and_skips_secrets(tmp_path):
         "invoice_id = 1\nkey = 'AKIAABCDEFGHIJKLMNOP'\n", encoding="utf-8"
     )
     leaked = _search_files(tmp_path, "invoice_id")
-    assert "src/app.py" in leaked and "leak.py" not in leaked
+    assert "src/app.py" in leaked and "AKIAABCDEFGHIJKLMNOP" not in leaked
+    secret_snippet = _search_files(tmp_path, "key =")
+    assert "AKIAABCDEFGHIJKLMNOP" not in secret_snippet
+    assert "[redacted:aws_access_key]" in secret_snippet
     (tmp_path / ".envrc").write_text("invoice_id = secret\n", encoding="utf-8")
     assert ".envrc" not in _search_files(tmp_path, "invoice_id")
     (tmp_path / ".kube").mkdir()

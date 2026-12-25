@@ -181,10 +181,18 @@ def test_a_secret_in_any_proven_finding_blocks_the_report(proven):
     assert "AKIA" not in result.message
     h.prove_hypothesis("H-2", "The key starts with AK.", ["E-2"])
     assert report_fields(h.case()).ok
+    with pytest.raises(HarnessError, match="secret"):
+        h.add_evidence(
+            kind="note", summary="Key AKIAIOSFODNN7EXAMPLE", hypothesis_id="H-2", redacted=True
+        )
     h.add_evidence(
-        kind="note", summary="Key AKIAIOSFODNN7EXAMPLE", hypothesis_id="H-2", redacted=True
+        kind="note", summary="The debug page exposes a key.", hypothesis_id="H-2", redacted=True
     )
     h.prove_hypothesis("H-2", "The key starts with AK.", ["E-3"])
+    assert report_fields(h.case()).ok
+    case = h.case()
+    next(e for e in case["evidence"] if e["id"] == "E-3")["summary"] = "Key AKIAIOSFODNN7EXAMPLE"
+    h.store.save_case(case)
     assert not report_fields(h.case()).ok
     h.resolve_hypothesis("H-2", "dropped")
     assert report_fields(h.case()).ok

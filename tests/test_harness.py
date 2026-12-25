@@ -1082,12 +1082,23 @@ def test_report_gate_rejects_secret_patterns_in_evidence(tmp_path):
         impact="Cloud access.",
         test_plan="Fetch /debug.",
     )
+    with pytest.raises(HarnessError, match="secret"):
+        h.add_evidence(
+            kind="response",
+            summary="Response included AKIAABCDEFGHIJKLMNOP",
+            hypothesis_id="H-1",
+            redacted=True,
+        )
     h.add_evidence(
         kind="response",
-        summary="Response included AKIAABCDEFGHIJKLMNOP",
+        summary="Response included a cloud access key.",
         hypothesis_id="H-1",
         redacted=True,
     )
+    # Simulate a case recorded by an older version where evidence was added first.
+    case = h.case()
+    case["evidence"][0]["summary"] = "Response included AKIAABCDEFGHIJKLMNOP"
+    h.store.save_case(case)
     h.prove_hypothesis("H-1", "The debug page leaks an access key.", ["E-1"])
     h.advance()
     h.advance()

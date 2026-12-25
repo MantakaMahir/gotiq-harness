@@ -203,6 +203,7 @@ class OutOfBandListener:
         public_url: str = "",
         max_callbacks: int = 500,
         max_body_bytes: int = 16_384,
+        allow_network: bool = False,
     ) -> None:
         self._requested_port = _checked_int("port", port, 0, 65_535)
         self.max_callbacks = _checked_int("max_callbacks", max_callbacks, 1, 10_000)
@@ -212,6 +213,11 @@ class OutOfBandListener:
         if self._bind_host not in LOOPBACK_HOSTS and not self._public_url:
             raise HarnessError(
                 "binding a non-loopback address needs public_url so probes know where to call back"
+            )
+        if self._bind_host not in LOOPBACK_HOSTS and not allow_network:
+            raise HarnessError(
+                "binding a non-loopback address needs the --oob-network command-line flag "
+                "(allow_network=True); by default the callback listener stays on loopback"
             )
         self._lifecycle = threading.Lock()  # serializes start and stop
         self._lock = threading.Lock()  # guards the fields below
@@ -341,7 +347,12 @@ class OutOfBandListener:
         # Match before clipping, so a token late in a long URL still counts.
         token = self.match_token("\n".join((path, query, body)))
         with self._lock:
-            if len(self._callbacks) >= self.max_callbacks:
+            token_count = sum(1 for item in self._callbacks if item.get("token"))
+            junk_count = len(self._callbacks) - token_count
+            if token and token_count >= self.max_callbacks:
+                self._dropped += 1
+                return
+            if not token and junk_count >= self.max_callbacks:
                 self._dropped += 1
                 return
             self._callbacks.append(

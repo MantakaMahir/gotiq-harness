@@ -23,7 +23,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from gotiq.errors import HarnessError
-from gotiq.install import HOST_NAMES, configured_hosts
+from gotiq.install import GITHUB_INSTALL_COMMAND, HOST_NAMES, configured_hosts
 from gotiq.sandbox import DEFAULT_IMAGE, docker_available, image_exists
 from gotiq.service import Harness
 from gotiq.store import Store
@@ -204,7 +204,8 @@ def _check_browser() -> CheckResult:
             "browser",
             WARN,
             "Playwright is not installed; the optional browser tool is unavailable.",
-            "Install with `pip install 'gotiq[browser]'`, then `playwright install chromium`.",
+            f"Install Gotiq from GitHub with `{GITHUB_INSTALL_COMMAND}`, then "
+            "`playwright install chromium`.",
         )
     return CheckResult("browser", PASS, "Playwright is importable.")
 

@@ -37,6 +37,9 @@ from gotiq.errors import HarnessError
 from gotiq.store import clean_text, is_link
 
 HOSTS = ("claude", "opencode", "codex", "cursor", "gemini", "copilot", "windsurf", "agents")
+GITHUB_INSTALL_COMMAND = (
+    'uv tool install "gotiq[all] @ git+https://github.com/MantakaMahir/gotiq-harness.git"'
+)
 
 _UNIVERSAL_SKILL = Path(".agents") / "skills" / "gotiq" / "SKILL.md"
 SKILL_PATHS = {

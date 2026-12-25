@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from gotiq.errors import HarnessError
 from gotiq.store import read_jsonl, read_shared
+from gotiq.untrusted import quote_untrusted
 
 if TYPE_CHECKING:
     from gotiq.service import Harness
@@ -321,7 +322,10 @@ def build_resume_brief(harness: Harness, run_id: str) -> str:
     # Last assistant message.
     final_text = _last_final_text(data, events)
     lines.append("## Last assistant message")
-    lines.append(_truncate(final_text, FINAL_TEXT_CHARS) if final_text else "(none recorded)")
+    if final_text:
+        lines.append(quote_untrusted(_truncate(final_text, FINAL_TEXT_CHARS), "last message"))
+    else:
+        lines.append("(none recorded)")
     lines.append("")
 
     # Recent tool calls.
@@ -330,7 +334,8 @@ def build_resume_brief(harness: Harness, run_id: str) -> str:
     if recent:
         for name, is_error, output in recent:
             flag = " [error]" if is_error else ""
-            lines.append(f"- {name}{flag}: {_truncate(output, TOOL_OUTPUT_CHARS)}")
+            quoted = quote_untrusted(_truncate(output, TOOL_OUTPUT_CHARS), "old tool output")
+            lines.append(f"- {name}{flag}:\n{quoted}")
     elif events:
         lines.append("(no tool calls recorded)")
     else:

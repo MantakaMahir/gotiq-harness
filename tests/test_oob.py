@@ -84,8 +84,13 @@ def test_non_loopback_bind_needs_public_url(host):
         OutOfBandListener(bind_host=host)
     with pytest.raises(HarnessError, match=message):
         OutOfBandListener(bind_host=host, public_url="  ")
-    # Accepted with a public_url. Never started, so no external interface is bound.
-    allowed = OutOfBandListener(bind_host=host, public_url="http://example.test:{port}")
+    # A public URL alone is not enough: a non-loopback bind also needs the flag.
+    with pytest.raises(HarnessError, match="--oob-network"):
+        OutOfBandListener(bind_host=host, public_url="http://example.test:{port}")
+    # Accepted with both. Never started, so no external interface is bound.
+    allowed = OutOfBandListener(
+        bind_host=host, public_url="http://example.test:{port}", allow_network=True
+    )
     assert allowed.bind_host == host
     assert not allowed.running
 
