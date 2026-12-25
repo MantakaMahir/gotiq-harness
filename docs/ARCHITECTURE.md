@@ -49,7 +49,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `sandbox.py` | Docker sandbox: image build, container lifecycle, scoped network, shell and Python execution. |
 | `browser.py` | Lazy Playwright Chromium session on its own thread, with route, redirect and proxy scope checks. |
 | `skills.py` | Loads the built-in security knowledge packs and builds the skill index. |
-| `agents.py` | Read-only subagent pool with threads, timeouts, limits and per-child transcripts. |
+| `agents.py` | Read-only subagent pool with threads, timeouts, limits, per-helper browser sessions, stop and message control, honest closing sections and per-child transcripts. |
 | `scan.py` | Autonomous scan planning, target normalization, fresh case setup, task text and finding thresholds. |
 | `range.py` | Intentionally vulnerable local HTTP range (loopback only) with five known holes in vulnerable, fixed and weak modes. Offline target for end-to-end tests. |
 | `bounding.py` | Head-and-tail bounding for oversized tool output. |
@@ -305,24 +305,37 @@ Values are never stored.
 
 `AgentPool` holds at most 8 children per run. `spawn_agent` starts a daemon
 thread and returns the public record without output; `wait_agent` joins with a
-timeout up to 600 seconds and returns status and output; `list_agents` returns a
-snapshot. A child runs its own provider from `provider.fork()` against the same
-pinned case and browser manager. Its tool options set
+timeout up to 600 seconds and returns status and output; `list_agents` returns
+the task list with id, name, task, status, turns and last result (plus final
+output); `stop_agent` asks a running helper to stop cooperatively at its next
+safe point; `message_agent` queues a root message for a running helper and
+reports clearly when it already finished. A child runs its own provider from
+`provider.fork()` against the same pinned case. Its tool options set
 `readonly=True`, `agents=None` and `include_agent_tools=False`, leaving a
-13-tool belt: harness read tools, file tools, HTTP tools (including history,
-replay and diff), browser, `load_skill` and `gotiq_surface`. It has no shell
-or Python tool. It cannot edit the case, approve, advance, close or spawn
-another child.
+19-tool belt: harness read tools, file tools, HTTP tools (including history,
+replay and diff), `js_routes`, `surface_sweep`, the `oob_*` callback tools,
+browser, `load_skill` and `gotiq_surface`. It has no shell or Python tool. It
+cannot edit the case, approve, advance, close, change scope or approvals, or
+spawn or control another child. Each child gets its own browser manager and
+session from `BrowserManager.child()` with the same scope policy, artifacts
+dir, enabled flag and case guard; closing the child closes its browser session
+and leaves the root browser untouched. Each child also has its own callback
+listener, stopped when the child ends.
 
 Child limits: 12 turns by default, 4 tool calls per turn, output bounded to 150
-lines and 16 KB, up to 5 skill packs loaded into its first message. Child
-events (`agent_started`, `agent_turn`, `agent_tool_result`, `agent_finished`)
-append to `.gotiq/runs/<run-id>/agents/agent-<n>.jsonl`. Child errors are
-captured as status `error` with the exception text; hitting the turn cap is
-status `max_turns`. The run summary stores a snapshot of the children under
-`agents` when any exist. `Provider.fork()` copies adapter settings and starts
-with empty messages; the base `Provider` raises `ProviderError` so custom
-providers fail cleanly inside the child thread.
+lines and 16 KB, up to 5 skill packs loaded into its first message. Messages
+from the root arrive on the child's next turn or before it finishes. Every
+ending appends three honest closing sections when the helper did not include
+them: what is false or not proven, what changed, and what is next. Child events
+(`agent_started`, `agent_turn`, `agent_tool_result`, `agent_message_queued`,
+`agent_message_delivered`, `agent_message_rejected`, `agent_stop_requested`,
+`agent_finished`) append to `.gotiq/runs/<run-id>/agents/agent-<n>.jsonl`.
+Child errors are captured as status `error` with the exception text; hitting
+the turn cap is status `max_turns`; a root stop or run end is status `stopped`.
+The run summary stores a snapshot of the children under `agents` when any
+exist. `Provider.fork()` copies adapter settings and starts with empty
+messages; the base `Provider` raises `ProviderError` so custom providers fail
+cleanly inside the child thread.
 
 ## Sandbox
 
@@ -577,7 +590,8 @@ is capped at 100 API paths, 60 page routes and 15 hosts. Only GET paths from a
 `fetch()` or client call on the page's own origin join the ledger, at most 40 per
 call, because every ledger entry can block the report. When the code sets a base
 URL on another host, only `fetch()` paths join. Those hosts are reported and
-never contacted. The tool is not in the read-only subagent belt.
+never contacted. The tool is in the 19-tool read-only subagent belt with the
+same scope, budget, approval, secret masking and untrusted-data rules.
 
 `surface_sweep` (own loop) and `gotiq_surface_sweep` (MCP) probe untested
 read-only ledger endpoints in one call, capped at 25 per call. Each endpoint
