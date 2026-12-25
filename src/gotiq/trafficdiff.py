@@ -10,8 +10,9 @@ import json
 from typing import Any
 
 from gotiq.errors import HarnessError
+from gotiq.redact import SECRET_HEADER_NAMES
 
-CREDENTIAL_HEADERS = ("authorization", "cookie", "x-api-key", "proxy-authorization")
+CREDENTIAL_HEADERS = tuple(sorted(SECRET_HEADER_NAMES))
 VOLATILE_HEADERS = frozenset(
     {
         "user-agent",

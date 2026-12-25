@@ -42,6 +42,10 @@ WIDE_APPROVALS = {
     "http-write": "State-changing HTTP requests (POST, PUT, PATCH, DELETE) to every in-scope target.",
     "active-tests": "Every active test in this case, including ones added later. No write tests.",
     "write-tests": "Every active and write test in this case, including ones added later.",
+    "shell-network": (
+        "Sandbox shell and Python traffic to in-scope hosts. That traffic is not checked for "
+        "method or approval, and each connection uses one request from the budget."
+    ),
 }
 APPROVAL_FIELDS = ("title", "risk", "bug_class", "target", "why", "impact", "test_plan")
 
@@ -282,6 +286,14 @@ class Harness:
             raise HarnessError(f"{canonical} must be true or false.")
         if canonical == "title" and not isinstance(parsed, (str, int, float)):
             raise HarnessError("title must be text.")
+        if canonical == "scope.deny":
+            from gotiq.scope import parse_deny_rules
+
+            parse_deny_rules(parsed)
+        if canonical == "scope" and isinstance(parsed, dict):
+            from gotiq.scope import parse_deny_rules
+
+            parse_deny_rules(parsed.get("deny"))
         self.store.set_path(case, canonical, parsed)
         self.store.append_audit(case, "set", canonical)
         return self._edit_result(case, f"Set {canonical}.")
@@ -303,6 +315,11 @@ class Harness:
         canonical = ".".join(parts)
         if canonical not in ADDABLE_LISTS:
             raise HarnessError("list_field must be one of: " + ", ".join(sorted(ADDABLE_LISTS)))
+        if canonical == "scope.deny":
+            from gotiq.scope import parse_deny_rules
+
+            current = case.get("scope", {}).get("deny", [])
+            parse_deny_rules([*(current if isinstance(current, list) else []), parsed])
         added = self.store.add_item(case, canonical, parsed)
         self.store.append_audit(case, "add", canonical)
         ident = added.get("id") if isinstance(added, dict) else None
@@ -500,20 +517,24 @@ class Harness:
             # The cap covers the whole case, so many hostile specs cannot bloat it either.
             if key in known or len(known) >= MAX_ENDPOINTS:
                 continue
-            reason = auto_skip_reason(found["path"])
+            reason = auto_skip_reason(found["path"], found)
+            endpoint_item: dict[str, Any] = {
+                "method": found["method"],
+                "path": found["path"],
+                "url": found["url"],
+                "template": found["template"],
+                "status": "skipped" if reason else "untested",
+                "request_ids": [],
+                "skip_reason": reason,
+                "source": source,
+            }
+            for extra in ("operation_id", "summary"):
+                if isinstance(found.get(extra), str) and found[extra]:
+                    endpoint_item[extra] = found[extra]
             self.store.add_item(
                 case,
                 "surface.endpoints",
-                {
-                    "method": found["method"],
-                    "path": found["path"],
-                    "url": found["url"],
-                    "template": found["template"],
-                    "status": "skipped" if reason else "untested",
-                    "request_ids": [],
-                    "skip_reason": reason,
-                    "source": source,
-                },
+                endpoint_item,
                 allow_reserved=True,
             )
             known.add(key)
@@ -622,7 +643,7 @@ class Harness:
         except HarnessError:
             raise HarnessError(
                 "approval scope must be a hypothesis id (for example H-1), 'fix', "
-                "'http-write', 'active-tests' or 'write-tests'."
+                "'http-write', 'active-tests', 'write-tests' or 'shell-network'."
             ) from None
 
     @_locked

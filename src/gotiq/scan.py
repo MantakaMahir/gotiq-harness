@@ -108,6 +108,7 @@ class ScanPlan:
     min_interval_ms: int = 0
     extra_task: str = ""
     auth_header_names: list[str] = field(default_factory=list)
+    allow_shell_network: bool = False
 
 
 def _is_url(value: str) -> bool:
@@ -205,6 +206,7 @@ def build_scan_plan(
     authorization: str = "",
     allow_active: bool = False,
     allow_write: bool = False,
+    allow_shell_network: bool = False,
     scan_mode: str = "standard",
     approach: str = "hybrid",
     max_turns: int | None = None,
@@ -245,6 +247,9 @@ def build_scan_plan(
         text = str(item).strip()
         if text and text not in deny_list:
             deny_list.append(text)
+    from gotiq.scope import parse_deny_rules
+
+    parse_deny_rules(deny_list)
     rule_list = _default_rules(allow_active, allow_write)
     for item in rules or []:
         text = str(item).strip()
@@ -277,6 +282,7 @@ def build_scan_plan(
         authorization=auth_text,
         allow_active=bool(allow_active),
         allow_write=bool(allow_write),
+        allow_shell_network=bool(allow_shell_network),
         scan_mode=mode,
         approach=chosen_approach,
         max_turns=int(turn_cap),
@@ -490,6 +496,13 @@ def create_scan_case(harness: Harness, plan: ScanPlan) -> tuple[Harness, dict]:
         ),
     )
     scoped.set_field("scope.rules", json.dumps(plan.rules, ensure_ascii=False))
+    if plan.allow_shell_network:
+        scoped.approve(
+            "shell-network",
+            "Scan launched with --allow-shell-network by the authorising person",
+            approved_by=plan.authorized_by,
+            method="scan-flag",
+        )
     if plan.allow_write:
         scoped.approve(
             "write-tests",

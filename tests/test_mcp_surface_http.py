@@ -59,9 +59,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True, "path": path}))
         elif path == "/order":
             auth = self.headers.get("Authorization") or ""
-            if auth == "Bearer alice":
+            if auth == "Bearer alice-session-token-111":
                 self._send(200, json.dumps({"id": 1, "owner": "alice"}))
-            elif auth == "Bearer bob":
+            elif auth == "Bearer bob-session-token-222":
                 self._send(200, json.dumps({"id": 1, "owner": "bob"}))
             else:
                 self._send(401, "unauthorized", "text/plain")
@@ -354,16 +354,19 @@ def test_mcp_http_diff_and_replay_with_headers(tmp_path, lab):
             is_error, text = await _call(
                 client,
                 "gotiq_http_request",
-                {"url": "/order", "headers": {"Authorization": "Bearer alice"}},
+                {"url": "/order", "headers": {"Authorization": "Bearer alice-session-token-111"}},
             )
             assert is_error is False and "Request ID: REQ-1" in text and "HTTP 200" in text
             is_error, text = await _call(
                 client,
                 "gotiq_http_request",
-                {"url": "/order", "headers": {"Authorization": "Bearer bob"}},
+                {"url": "/order", "headers": {"Authorization": "Bearer bob-session-token-222"}},
             )
             assert is_error is False and "Request ID: REQ-2" in text
-            assert [r["authorization"] for r in lab.records] == ["Bearer alice", "Bearer bob"]
+            assert [r["authorization"] for r in lab.records] == [
+                "Bearer alice-session-token-111",
+                "Bearer bob-session-token-222",
+            ]
 
             is_error, text = await _call(
                 client,
@@ -379,17 +382,21 @@ def test_mcp_http_diff_and_replay_with_headers(tmp_path, lab):
                 {"field": "owner", "baseline": "alice", "comparison": "bob"}
             ]
             assert "Bearer alice" not in text and "Bearer bob" not in text
+            assert "alice-session-token-111" not in text and "bob-session-token-222" not in text
 
             is_error, text = await _call(client, "gotiq_http_replay", {"request_id": "REQ-1"})
             assert is_error is True and "redacted in the traffic log" in text
             is_error, text = await _call(
                 client,
                 "gotiq_http_replay",
-                {"request_id": "REQ-1", "headers": {"Authorization": "Bearer alice"}},
+                {
+                    "request_id": "REQ-1",
+                    "headers": {"Authorization": "Bearer alice-session-token-111"},
+                },
             )
             assert is_error is False, text
             assert "Request ID: REQ-3" in text and "HTTP 200" in text
-            assert lab.records[-1]["authorization"] == "Bearer alice"
+            assert lab.records[-1]["authorization"] == "Bearer alice-session-token-111"
 
             is_error, text = await _call(
                 client, "gotiq_http_diff", {"baseline_id": "REQ-1", "comparison_id": "REQ-99"}
@@ -400,5 +407,6 @@ def test_mcp_http_diff_and_replay_with_headers(tmp_path, lab):
             assert json.loads(case_text)["usage"]["http_requests"] == 3
             log = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
             assert "Bearer alice" not in log and "Bearer bob" not in log
+            assert "alice-session-token-111" not in log and "bob-session-token-222" not in log
 
     asyncio.run(scenario())

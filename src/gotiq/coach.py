@@ -39,7 +39,13 @@ def case_brief(case: dict[str, Any]) -> str:
     for key in ("allow", "deny", "rules"):
         value = scope.get(key)
         items: list[Any] = value if isinstance(value, list) else []
-        shown = ", ".join(str(item) for item in items) if items else "not recorded"
+        if key == "deny":
+            from gotiq.scope import describe_deny_entries
+
+            described = describe_deny_entries(items)
+            shown = ", ".join(described) if described else "not recorded"
+        else:
+            shown = ", ".join(str(item) for item in items) if items else "not recorded"
         lines.append(f"- {key.title()}: {shown}")
     budget = scope.get("budget")
     budget_text = (

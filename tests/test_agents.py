@@ -105,8 +105,6 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
         "http_request",
         "http_history",
         "http_replay",
-        "terminal",
-        "python_exec",
         "browser",
         "load_skill",
     ):

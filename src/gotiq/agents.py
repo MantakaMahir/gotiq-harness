@@ -19,6 +19,7 @@ from gotiq.bounding import bound_output
 from gotiq.coach import case_brief
 from gotiq.errors import HarnessError
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
+from gotiq.redact import redact_tool_arguments
 from gotiq.service import Harness
 from gotiq.skills import skill_text
 from gotiq.store import now_iso
@@ -233,8 +234,16 @@ class AgentPool:
                 pacer=self.base_options.pacer,
                 default_headers=self.base_options.default_headers,
                 secret_header_names=self.base_options.secret_header_names,
+                proxy=self.base_options.proxy,
             )
             tools = build_tools(self.harness, options)
+            secret_values = [
+                value
+                for name, value in self.base_options.default_headers.items()
+                if name.lower() in self.base_options.secret_header_names
+                and isinstance(value, str)
+                and value
+            ]
             schemas = [tool.schema() for tool in tools]
             by_name = {tool.name: tool for tool in tools}
             available = [tool.name for tool in tools]
@@ -261,7 +270,15 @@ class AgentPool:
                     stop_reason=turn.stop_reason,
                     usage=turn.usage,
                     tool_calls=[
-                        {"id": call.id, "name": call.name, "arguments": call.arguments}
+                        {
+                            "id": call.id,
+                            "name": call.name,
+                            "arguments": redact_tool_arguments(
+                                call.arguments,
+                                self.base_options.secret_header_names,
+                                secret_values,
+                            ),
+                        }
                         for call in turn.tool_calls
                     ],
                 )

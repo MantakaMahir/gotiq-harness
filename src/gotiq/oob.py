@@ -19,6 +19,7 @@ from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
 from gotiq.errors import HarnessError
+from gotiq.redact import SECRET_HEADER_NAMES
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 MAX_LABEL_CHARS = 80
@@ -27,7 +28,7 @@ MAX_HEADER_CHARS = 300
 MAX_HEADERS = 60
 CLIENT_TIMEOUT_SECONDS = 5.0
 REDACTED = "<redacted>"
-REDACTED_HEADERS = {"authorization", "cookie", "proxy-authorization", "x-api-key"}
+REDACTED_HEADERS = SECRET_HEADER_NAMES
 
 _PORT_TEMPLATE = "{port}"
 

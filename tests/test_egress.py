@@ -345,8 +345,11 @@ def test_relay_file_stays_standalone():
 def _scoped(tmp_path, allow, deny=()):
     h = Harness(tmp_path)
     h.init()
+    h.set_field("scope.authorization", "Self-owned local test range")
     h.set_field("scope.allow", list(allow))
     h.set_field("scope.deny", list(deny))
+    h.set_field("scope.budget", {"max_requests": 20})
+    h.set_field("scope.rules", ["read-only payloads only"])
     return h
 
 

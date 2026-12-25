@@ -20,24 +20,205 @@ MAX_REASON_CHARS = 300
 
 STATE_CHANGING_SEGMENTS = {
     "createdb",
-    "create-db",
-    "create_db",
     "reset",
     "reseed",
     "seed",
     "delete",
+    "remove",
     "drop",
-    "logout",
-    "shutdown",
-    "restart",
-    "migrate",
+    "wipe",
+    "clear",
     "purge",
     "flush",
     "reindex",
+    "logout",
+    "signout",
+    "shutdown",
+    "restart",
+    "stop",
+    "start",
+    "kill",
+    "terminate",
+    "migrate",
     "install",
     "uninstall",
     "setup",
+    "cancel",
+    "refund",
+    "revoke",
+    "rotate",
+    "pay",
+    "send",
+    "transfer",
+    "subscribe",
+    "unsubscribe",
+    "publish",
+    "approve",
+    "reject",
+    "deactivate",
+    "disable",
+    "enable",
+    "activate",
+    "ban",
+    "unban",
+    "run",
+    "trigger",
+    "execute",
+    "invite",
+    "register",
+    "update",
+    "edit",
+    "upload",
+    "import",
+    "archive",
+    "restore",
+    "close",
+    "clone",
+    "copy",
+    "move",
+    "rename",
+    "write",
+    "set",
+    "add",
+    "create",
+    "save",
+    "submit",
+    "confirm",
+    "redeem",
+    "withdraw",
+    "deposit",
+    "charge",
+    "checkout",
+    "deploy",
+    "provision",
+    "suspend",
+    "pause",
+    "resume",
+    "lock",
+    "unlock",
+    "block",
+    "unblock",
+    "assign",
+    "grant",
+    "promote",
+    "demote",
+    "sync",
+    "merge",
+    "link",
+    "unlink",
+    "attach",
+    "detach",
+    "verify",
 }
+# Extra words in a spec operationId/summary that name an action, not a read.
+_STATE_HINT_WORDS = STATE_CHANGING_SEGMENTS | {
+    "delete",
+    "patch",
+    "put",
+    "post",
+    "cancel",
+    "charge",
+    "bill",
+    "refund",
+    "reset",
+    "power",
+}
+
+# Common inflected forms in spec summaries and operation ids.
+_ACTION_FORMS = frozenset(
+    {
+        "deletes",
+        "deleted",
+        "deleting",
+        "creates",
+        "created",
+        "creating",
+        "removes",
+        "removed",
+        "removing",
+        "updates",
+        "updated",
+        "updating",
+        "resets",
+        "resetting",
+        "cancels",
+        "cancelled",
+        "canceled",
+        "canceling",
+        "cancelling",
+        "revokes",
+        "revoked",
+        "rotates",
+        "rotated",
+        "refunds",
+        "refunded",
+        "sends",
+        "sent",
+        "publishes",
+        "published",
+        "subscribes",
+        "unsubscribes",
+        "disables",
+        "disabled",
+        "enables",
+        "enabled",
+        "activates",
+        "deactivates",
+        "archives",
+        "restores",
+        "imports",
+        "uploads",
+        "approves",
+        "rejects",
+        "invites",
+        "registers",
+        "verifies",
+        "verified",
+        "deploys",
+        "suspends",
+        "locks",
+        "unlocks",
+        "assigns",
+        "grants",
+        "wipes",
+        "flushes",
+        "closes",
+        "starts",
+        "stops",
+        "restarts",
+        "pays",
+        "paid",
+        "charges",
+        "charged",
+        "transfers",
+        "transferred",
+        "migrates",
+        "installs",
+        "uninstalls",
+        "sets",
+        "adds",
+        "edits",
+        "writes",
+        "runs",
+        "triggers",
+        "executes",
+        "processes",
+        "submits",
+        "confirms",
+        "redeems",
+        "withdraws",
+        "deposits",
+        "merges",
+        "links",
+        "unlinks",
+        "attaches",
+        "detaches",
+        "promotes",
+        "demotes",
+        "pauses",
+        "resumes",
+    }
+)
 
 _PLACEHOLDER = re.compile(r"\{[^/{}]+\}")
 # Never valid in a URL path. "?" and "#" would end it and hide the rest.
@@ -141,15 +322,17 @@ def parse_openapi(text: str, document_url: str) -> list[dict[str, Any]]:
             method = key.upper()
             if method not in COVERAGE_METHODS or not isinstance(operation, dict):
                 continue
-            found.setdefault(
-                (method, path),
-                {
-                    "method": method,
-                    "path": path,
-                    "url": origin + path,
-                    "template": is_template(path),
-                },
-            )
+            entry: dict[str, Any] = {
+                "method": method,
+                "path": path,
+                "url": origin + path,
+                "template": is_template(path),
+            }
+            for source_key, target_key in (("operationId", "operation_id"), ("summary", "summary")):
+                value = operation.get(source_key)
+                if isinstance(value, str) and value.strip():
+                    entry[target_key] = value.strip()[:200]
+            found.setdefault((method, path), entry)
             if len(found) >= MAX_ENDPOINTS:
                 return list(found.values())
     return list(found.values())
@@ -243,11 +426,45 @@ def spec_source(document_url: str) -> str:
     return doc_source("openapi", document_url)
 
 
-def auto_skip_reason(path: str) -> str:
+def _split_words(text: str) -> list[str]:
+    cleaned = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    cleaned = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", cleaned)
+    return [word.lower() for word in re.split(r"[^A-Za-z0-9]+", cleaned) if word]
+
+
+def _action_words(words: list[str], *, description: bool = False) -> str:
+    action_words = STATE_CHANGING_SEGMENTS if not description else _STATE_HINT_WORDS | _ACTION_FORMS
+    for index, word in enumerate(words):
+        if word in action_words:
+            return word
+        if word in ("log", "logs", "sign", "signs") and words[index + 1 : index + 2] == ["out"]:
+            return "logout"
+    return ""
+
+
+def auto_skip_reason(path: str, endpoint: dict[str, Any] | None = None) -> str:
     """Why automation must not probe this path, or "" when it looks safe."""
     for segment in path.split("/"):
-        if unquote(segment).lower() in STATE_CHANGING_SEGMENTS:
+        decoded = unquote(segment)
+        if decoded.startswith("{") and decoded.endswith("}"):
+            continue  # a path parameter placeholder, not an action
+        words = _split_words(decoded)
+        hit = _action_words(words)
+        if not hit and decoded.lower() in STATE_CHANGING_SEGMENTS:
+            hit = decoded.lower()
+        if hit:
             return f"state-changing path segment '{segment}'; not probed automatically"
+    if isinstance(endpoint, dict):
+        for key in ("operation_id", "summary"):
+            text = endpoint.get(key)
+            if not isinstance(text, str) or not text.strip():
+                continue
+            hit = _action_words(_split_words(text), description=True)
+            if hit:
+                return (
+                    f"state-changing API description ({key} contains '{hit}'); "
+                    "not probed automatically"
+                )
     return ""
 
 

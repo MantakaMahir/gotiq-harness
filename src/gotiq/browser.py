@@ -26,10 +26,12 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from gotiq.egress import Policy, ScopeProxy
 from gotiq.errors import HarnessError
 from gotiq.install import GITHUB_INSTALL_COMMAND
+from gotiq.scope import METHOD_OVERRIDE_HEADERS
 from gotiq.untrusted import break_fake_markers, wrap_untrusted
 
 BROWSER_INSTALL_HINT = (
@@ -140,13 +142,29 @@ class BrowserSession:
         if message not in self.blocked[self._shown :] and len(self.blocked) < MAX_BLOCKED_KEPT:
             self.blocked.append(message)
 
-    def _permits(self, method: str, url: str) -> bool:
+    def _permits(self, method: str, url: str, headers: Any = None) -> bool:
         """Check one request against live scope and approvals, and note a refusal."""
         if url.startswith(("about:", "data:", "blob:")):
             return True
         try:
+            blocker = getattr(self.policy, "path_override_blocked", None)
+            if callable(blocker) and blocker(headers):
+                self._note(f"{method} {url} (path override header refused by path rules)")
+                return False
             if not self.policy.allows_url(url):
-                self._note(f"{method} {url} (outside recorded scope or denied)")
+                self._note(f"{method} {url} (outside recorded scope, denied or budget spent)")
+                return False
+            override = isinstance(headers, dict) and any(
+                str(name).lower() in METHOD_OVERRIDE_HEADERS for name in headers
+            )
+            if not override:
+                try:
+                    query_keys = list(parse_qs(urlsplit(url).query, keep_blank_values=True))
+                except ValueError:
+                    query_keys = []
+                override = any(str(key).lower() == "_method" for key in query_keys)
+            if override and not self.policy.allows_method("DELETE"):
+                self._note(f"{method} {url} (method-override needs a recorded http-write approval)")
                 return False
             if not self.policy.allows_method(method):
                 self._note(f"{method} {url} (needs a recorded http-write approval)")
@@ -159,7 +177,10 @@ class BrowserSession:
     def _route(self, route: Any) -> None:
         request = route.request
         url = str(request.url or "")
-        allowed = self._permits(str(request.method), url)
+        headers: Any = None
+        with contextlib.suppress(Exception):
+            headers = dict(request.headers)
+        allowed = self._permits(str(request.method), url, headers)
         if allowed and request.is_navigation_request() and not self._on_our_page(request):
             # Only this session's page has the redirect guard, and only it is visible.
             self._note(f"popup {url} (open it with goto instead)")
@@ -191,7 +212,8 @@ class BrowserSession:
             request = event["request"]
             reply: dict[str, Any] = {"requestId": event["requestId"]}
             verdict = "Fetch.continueRequest"
-            if not self._permits(str(request["method"]), str(request["url"])):
+            headers = request.get("headers") if isinstance(request, dict) else None
+            if not self._permits(str(request["method"]), str(request["url"]), headers):
                 verdict = "Fetch.failRequest"
                 reply["errorReason"] = "BlockedByClient"
             with contextlib.suppress(Exception):  # The page may have moved on already.

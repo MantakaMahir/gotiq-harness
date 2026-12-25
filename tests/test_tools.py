@@ -115,7 +115,8 @@ def test_scope_deny_rules_override_allow_with_path_boundaries_and_patterns():
     ]
     targets = scope_targets({"scope": {"allow": allow}})
     denied = deny_rules({"scope": {"deny": deny}})
-    assert len(denied) == 3
+    assert len(denied) == 4
+    assert any(rule.host_pattern == "src" and rule.prefix == "/legacy" for rule in denied)
     assert in_scope("http://app.example.test/api/orders", targets, denied)
     assert in_scope("http://app.example.test/api/admin2", targets, denied)
     assert not in_scope("http://app.example.test/api/admin", targets, denied)
@@ -498,8 +499,6 @@ def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
         "http_history",
         "http_replay",
         "http_diff",
-        "terminal",
-        "python_exec",
         "browser",
         "load_skill",
     }

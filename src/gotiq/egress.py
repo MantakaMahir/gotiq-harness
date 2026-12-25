@@ -20,10 +20,11 @@ from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass
 from importlib import resources
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from gotiq import _relay
 from gotiq.errors import HarnessError
+from gotiq.scope import METHOD_OVERRIDE_HEADERS
 
 LOOPBACK_NAMES = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
 CONNECT_TIMEOUT = 10.0
@@ -185,15 +186,32 @@ class _GotiqRelay(_relay.Relay):
             return
         host, port, reader, writer = opened
         self.send(_relay.OPENED, connection.cid)
+        watcher = asyncio.ensure_future(self._watch(connection, host, port))
         try:
             await connection.pump(reader, writer)
         finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
             self.log.add(
                 host,
                 port,
                 bytes_sent=connection.bytes_out,
                 bytes_received=connection.bytes_in,
             )
+
+    async def _watch(self, connection: Any, host: str, port: int) -> None:
+        """Close an open connection once scope no longer allows it."""
+        interval = float(getattr(self.policy, "REFRESH_SECONDS", 1.0) or 1.0)
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                allowed = bool(self.policy.allows_endpoint(host, port))
+            except (HarnessError, OSError):
+                allowed = False
+            if not allowed:
+                self.send(_relay.RESET, connection.cid)
+                connection.inbox.put_nowait((_relay.RESET, b""))
+                return
 
     async def _open(self, payload: bytes) -> tuple[str, int, Any, Any] | None:
         try:
@@ -210,6 +228,15 @@ class _GotiqRelay(_relay.Relay):
         if not allowed:
             self.log.add(host, port, blocked=1)
             return None
+        consume = getattr(self.policy, "consume", None)
+        if callable(consume):
+            try:
+                reserved = bool(consume())
+            except (HarnessError, OSError):
+                reserved = False
+            if not reserved:
+                self.log.add(host, port, blocked=1)
+                return None
         try:
             reader, writer = await _dial(host, port)
         except (TimeoutError, OSError):
@@ -344,7 +371,7 @@ class ScopeProxy:
         try:
             head = await _read_head(reader)
             method, target, headers = _parse_head(head)
-            host, port, allowed = self._decide(method, target)
+            host, port, allowed = self._decide(method, target, headers)
             if not allowed:
                 self.log.add(host, port, blocked=1)
                 if self.on_block is not None:
@@ -363,7 +390,16 @@ class ScopeProxy:
             self.log.add(host, port, allowed=1)
             if method == "CONNECT":
                 writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                await _splice(reader, writer, up_reader, upstream)
+                await writer.drain()
+                interval = float(getattr(self.policy, "REFRESH_SECONDS", 1.0) or 1.0)
+                await _splice(
+                    reader,
+                    writer,
+                    up_reader,
+                    upstream,
+                    watch=lambda: self._ask(self.policy.allows_endpoint, host, port),
+                    interval=interval,
+                )
             else:
                 await _forward_once(method, target, headers, reader, writer, up_reader, upstream)
         except (ValueError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
@@ -374,7 +410,9 @@ class ScopeProxy:
                     with contextlib.suppress(Exception):
                         side.close()
 
-    def _decide(self, method: str, target: str) -> tuple[str, int, bool]:
+    def _decide(
+        self, method: str, target: str, headers: list[tuple[str, str]] | None = None
+    ) -> tuple[str, int, bool]:
         if method == "CONNECT":
             host, _, raw_port = target.rpartition(":")
             host, port = host.strip("[]").lower(), int(raw_port)
@@ -382,7 +420,18 @@ class ScopeProxy:
         parts = urlsplit(target)
         host, port = (parts.hostname or "").lower(), parts.port or 80
         allowed = parts.scheme.lower() == "http" and self._ask(self.policy.allows_url, target)
-        return host, port, allowed and self._ask(self.policy.allows_method, method)
+        if not allowed:
+            return host, port, False
+        header_map = {str(name): value for name, value in (headers or []) if isinstance(name, str)}
+        blocker = getattr(self.policy, "path_override_blocked", None)
+        if callable(blocker) and self._ask(blocker, header_map):
+            return host, port, False
+        override = any(str(name).lower() in METHOD_OVERRIDE_HEADERS for name in header_map) or any(
+            str(key).lower() == "_method" for key in parse_qs(parts.query, keep_blank_values=True)
+        )
+        if override and not self._ask(self.policy.allows_method, "DELETE"):
+            return host, port, False
+        return host, port, self._ask(self.policy.allows_method, method)
 
     @staticmethod
     def _ask(check: Any, *args: Any) -> bool:
@@ -442,16 +491,28 @@ async def _copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
             writer.write_eof()
 
 
+async def _watch_allowed(check: Callable[[], bool], interval: float) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        if not check():
+            raise ConnectionResetError("no longer in recorded scope")
+
+
 async def _splice(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
     up_reader: asyncio.StreamReader,
     up_writer: asyncio.StreamWriter,
+    *,
+    watch: Callable[[], bool] | None = None,
+    interval: float = 1.0,
 ) -> None:
     sides = [
         asyncio.ensure_future(_copy(reader, up_writer)),
         asyncio.ensure_future(_copy(up_reader, writer)),
     ]
+    if watch is not None:
+        sides.append(asyncio.ensure_future(_watch_allowed(watch, max(0.05, interval))))
     try:
         await asyncio.wait(sides, return_when=asyncio.FIRST_EXCEPTION)
     finally:

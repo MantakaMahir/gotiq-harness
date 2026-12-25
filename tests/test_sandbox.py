@@ -302,6 +302,9 @@ class ScopePolicy:
     def endpoints(self):
         return self._endpoints
 
+    def approved(self):
+        return True
+
 
 class FakeEgress:
     """Stands in for the relay process and records how it was started."""

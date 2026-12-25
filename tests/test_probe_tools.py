@@ -58,9 +58,9 @@ class _ProbeHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/order":
             auth = (self.headers.get("Authorization") or "").strip()
-            if auth == "Bearer alice":
+            if auth == "Bearer alice-session-token-111":
                 self._send(200, json.dumps({"id": 1, "owner": "alice"}), "application/json")
-            elif auth == "Bearer bob":
+            elif auth == "Bearer bob-session-token-222":
                 self._send(200, json.dumps({"id": 1, "owner": "bob"}), "application/json")
             else:
                 self._send(401, "unauthorized")
@@ -109,8 +109,12 @@ def test_http_diff_tool_compares_two_recorded_identities_without_leaking_tokens(
 ):
     h = _harness(tmp_path, [probe_server.url])
     tools = _tools(h)
-    tools["http_request"].handler(url="/order", headers={"Authorization": "Bearer alice"})
-    tools["http_request"].handler(url="/order", headers={"Authorization": "Bearer bob"})
+    tools["http_request"].handler(
+        url="/order", headers={"Authorization": "Bearer alice-session-token-111"}
+    )
+    tools["http_request"].handler(
+        url="/order", headers={"Authorization": "Bearer bob-session-token-222"}
+    )
     result = json.loads(tools["http_diff"].handler(baseline_id="REQ-1", comparison_id="REQ-2"))
     assert result["baseline_id"] == "REQ-1"
     assert result["comparison_id"] == "REQ-2"
@@ -124,6 +128,8 @@ def test_http_diff_tool_compares_two_recorded_identities_without_leaking_tokens(
     serialized = json.dumps(result)
     assert "Bearer alice" not in serialized
     assert "Bearer bob" not in serialized
+    assert "alice-session-token-111" not in serialized
+    assert "bob-session-token-222" not in serialized
     assert "token" not in serialized.lower()
     with pytest.raises(HarnessError, match="no HTTP request"):
         tools["http_diff"].handler(baseline_id="REQ-1", comparison_id="REQ-9")

@@ -275,7 +275,9 @@ def test_browser_route_blocks_non_scope_and_allows_scope(tmp_path):
     assert _routed(session, "data:text/html,hi") == "continue"
     assert session.blocked == []
     assert _routed(session, "http://evil.test/steal") == BLOCKED
-    assert session.blocked == ["GET http://evil.test/steal (outside recorded scope or denied)"]
+    assert session.blocked == [
+        "GET http://evil.test/steal (outside recorded scope, denied or budget spent)"
+    ]
 
     class Broken(Policy):
         def allows_url(self, url):

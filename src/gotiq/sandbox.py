@@ -203,7 +203,14 @@ class DockerSandbox:
             "-w",
             "/workspace",
         ]
-        if not self.open_egress:
+        if self.open_egress:
+            approved = getattr(self.policy, "approved", None)
+            if not callable(approved) or not approved():
+                raise HarnessError(
+                    "open egress needs the shell-network approval. Ask the user to run "
+                    "`gotiq approve shell-network` in their own terminal first."
+                )
+        else:
             args += ["--network", "none"]
         for name, address in plan.hosts.items():
             args += ["--add-host", f"{name}:{address}"]

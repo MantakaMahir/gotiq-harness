@@ -25,8 +25,9 @@ from gotiq.gates import report_recorded
 from gotiq.pacing import RequestPacer
 from gotiq.playbook import validate_approach
 from gotiq.providers import Provider, ToolResult, describe_malformed_arguments
+from gotiq.redact import redact_tool_arguments
 from gotiq.sandbox import SandboxManager
-from gotiq.scope import ScopePolicy
+from gotiq.scope import ScopePolicy, ShellNetworkPolicy
 from gotiq.service import Harness
 from gotiq.skills import skill_index
 from gotiq.store import duration_seconds, now_iso
@@ -40,8 +41,13 @@ SUMMARY_TEXT_CHARS = 4_000
 
 # Shared between the own-loop sandbox note and the run/scan CLI help epilogs.
 SANDBOX_EGRESS_NOTE = (
-    "Sandbox commands can only connect to the hosts and ports in recorded scope. "
+    "Sandbox commands have no network until a person records the `shell-network` approval; "
+    "once approved, they can only connect to the hosts and ports in recorded scope. "
     "Everything else is blocked, including DNS, package installs and downloads."
+)
+SHELL_NETWORK_OFF_NOTE = (
+    "Sandbox shell and Python network is off for this run. Ask the user to approve "
+    "`shell-network` in their own terminal if it is needed."
 )
 OPEN_EGRESS_WARNING = (
     "Open egress: sandbox commands are not restricted to recorded scope and can "
@@ -421,6 +427,7 @@ def run_loop(
     stop_on_report: bool = False,
     approach: str = "hybrid",
     oob_allow_network: bool = False,
+    proxy: str = "",
 ) -> LoopResult:
     """Run the model against the harness tools until it stops or max_turns is reached.
 
@@ -463,12 +470,13 @@ def run_loop(
         recorder.event("run_resumed", prior_run_id=resumed_from)
     run_dir = pinned.store.run_path(recorder.run_id)
     policy = ScopePolicy(pinned)
+    shell_policy = ShellNetworkPolicy(pinned)
     sandbox_manager = SandboxManager(
         pinned.store.root,
         writable=workspace_write,
         image=sandbox_image,
         enabled=sandbox_enabled,
-        policy=policy,
+        policy=shell_policy,
         open_egress=open_egress,
     )
     browser_manager = BrowserManager(
@@ -485,6 +493,7 @@ def run_loop(
         default_headers=dict(default_headers or {}),
         secret_header_names=secret_header_names,
         oob_allow_network=oob_allow_network,
+        proxy=proxy,
     )
     pool: AgentPool | None = None
     if allow_agents:
@@ -498,6 +507,15 @@ def run_loop(
         )
         tool_options.agents = pool
     tools = build_tools(pinned, tool_options)
+    secret_values = [
+        value
+        for name, value in (default_headers or {}).items()
+        if name.lower() in secret_header_names and isinstance(value, str) and value
+    ]
+
+    def safe_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+        return redact_tool_arguments(arguments, secret_header_names, secret_values)
+
     schemas = [tool.schema() for tool in tools]
     by_name = {tool.name: tool for tool in tools}
     available = [tool.name for tool in tools]
@@ -505,9 +523,15 @@ def run_loop(
     if sandbox_enabled:
         mount = "read-write" if workspace_write else "read-only"
         reachable = ", ".join(f"{host}:{port}" for host, port in policy.endpoints())
+        if open_egress:
+            egress_note = OPEN_EGRESS_WARNING
+        elif shell_policy.approved():
+            egress_note = SANDBOX_EGRESS_NOTE
+        else:
+            egress_note = f"{SHELL_NETWORK_OFF_NOTE} {SANDBOX_EGRESS_NOTE}"
         sandbox_note = (
             f"Sandbox: /workspace mounts this project {mount}. "
-            f"{OPEN_EGRESS_WARNING if open_egress else SANDBOX_EGRESS_NOTE} "
+            f"{egress_note} "
             f"Recorded scope for sandbox commands: {reachable or 'no network targets'}. "
             "Use the same URLs there, including localhost ones."
         )
@@ -618,7 +642,11 @@ def run_loop(
                     stop_reason=turn.stop_reason,
                     usage=turn.usage,
                     tool_calls=[
-                        {"id": call.id, "name": call.name, "arguments": call.arguments}
+                        {
+                            "id": call.id,
+                            "name": call.name,
+                            "arguments": safe_arguments(call.arguments),
+                        }
                         for call in turn.tool_calls
                     ],
                 )
@@ -662,12 +690,13 @@ def run_loop(
                         )
                         tool_call_count += 1
                     model_output, saved_path = _bound_for_model(output, recorder)
+                    recorded_args = safe_arguments(call.arguments)
                     recorder.event(
                         "tool_call",
                         turn=turns,
                         id=call.id,
                         name=call.name,
-                        arguments=call.arguments,
+                        arguments=recorded_args,
                         is_error=is_error,
                         skipped=skipped,
                         parse_error=call.parse_error,
@@ -682,7 +711,7 @@ def run_loop(
                         saved_output=saved_path,
                     )
                     if on_event:
-                        on_event("tool", call.name, call.arguments, model_output, is_error)
+                        on_event("tool", call.name, recorded_args, model_output, is_error)
                     results.append(ToolResult(call=call, output=model_output, is_error=is_error))
 
                     # A scan is done the moment the report is recorded or the case is

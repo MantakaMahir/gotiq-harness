@@ -16,7 +16,12 @@ import pytest
 from gotiq import doctor
 from gotiq.cli import EXIT_OK, build_parser, main
 from gotiq.errors import HarnessError
-from gotiq.loop import OPEN_EGRESS_WARNING, SANDBOX_EGRESS_NOTE, run_loop
+from gotiq.loop import (
+    OPEN_EGRESS_WARNING,
+    SANDBOX_EGRESS_NOTE,
+    SHELL_NETWORK_OFF_NOTE,
+    run_loop,
+)
 from gotiq.providers import ModelTurn, Provider
 from gotiq.resume import remaining_minutes
 from gotiq.service import Harness
@@ -250,18 +255,30 @@ def test_sandbox_egress_is_scoped_by_default_and_open_only_on_request(tmp_path, 
     monkeypatch.setattr("gotiq.loop.SandboxManager", RecordingManager)
     h = Harness(tmp_path)
     h.init()
+    h.set_field("scope.authorization", "Self-owned local test range")
     h.set_field("scope.allow", ["https://shop.test", "http://127.0.0.1:3000"])
+    h.set_field("scope.budget", {"max_requests": 20})
+    h.set_field("scope.rules", ["read-only payloads only"])
 
-    scoped = _CapturingProvider()
-    run_loop(h, scoped, "Look around", allow_agents=False, browser_enabled=False)
+    closed = _CapturingProvider()
+    run_loop(h, closed, "Look around", allow_agents=False, browser_enabled=False)
     assert managers[0]["open_egress"] is False
-    assert managers[0]["policy"].endpoints() == [("shop.test", 443), ("127.0.0.1", 3000)]
+    assert managers[0]["policy"].endpoints() == []
+    assert SHELL_NETWORK_OFF_NOTE in closed.users[0]
+    assert SANDBOX_EGRESS_NOTE in closed.users[0]
+
+    h.approve("shell-network", "Lab shell egress", "Owner")
+    scoped = _CapturingProvider()
+    run_loop(h, scoped, "Look around approved", allow_agents=False, browser_enabled=False)
+    assert managers[1]["open_egress"] is False
+    assert managers[1]["policy"].endpoints() == [("shop.test", 443), ("127.0.0.1", 3000)]
+    assert SHELL_NETWORK_OFF_NOTE not in scoped.users[0]
     assert SANDBOX_EGRESS_NOTE in scoped.users[0]
     assert "scope for sandbox commands: shop.test:443, 127.0.0.1:3000." in scoped.users[0]
 
     opened = _CapturingProvider()
     run_loop(h, opened, "Again", allow_agents=False, browser_enabled=False, open_egress=True)
-    assert managers[1]["open_egress"] is True
+    assert managers[2]["open_egress"] is True
     # An open sandbox is never described as scope-limited.
     assert OPEN_EGRESS_WARNING in opened.users[0]
     assert SANDBOX_EGRESS_NOTE not in opened.users[0]

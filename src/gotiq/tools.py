@@ -14,6 +14,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -27,14 +28,23 @@ from gotiq import __version__, jsroutes
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
+from gotiq.redact import (
+    SECRET_HEADER_NAMES,
+    redact_headers,
+    scrub_secret_values,
+)
 from gotiq.scope import (
     MAX_URL_LENGTH,
+    METHOD_OVERRIDE_HEADERS,
+    PATH_OVERRIDE_HEADERS,
     READ_ONLY_METHODS,
     deny_rules,
     describe_deny,
+    has_path_rules,
     in_scope,
     scope_targets,
 )
+from gotiq.scope import normalize_path as scope_normalize_path
 from gotiq.secretscan import mask_secret_matches
 from gotiq.service import Harness
 from gotiq.skills import skill_text
@@ -178,43 +188,15 @@ FORBIDDEN_HEADERS = {
     "trailer",
     "expect",
 }
-METHOD_OVERRIDE_HEADERS = {"x-http-method-override", "x-method-override", "x-http-method"}
-# Header values masked before a traffic record is written to .gotiq/evidence/http.jsonl,
-# so the on-disk evidence log never holds a live credential in cleartext. The request
-# that goes on the wire still carries the real value.
-SECRET_HEADER_NAMES = {
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key",
-    "api-key",
-    "x-auth-token",
-    "x-amz-security-token",
-}
+# Header values are masked before a traffic record is written to
+# .gotiq/evidence/http.jsonl, so the on-disk evidence log never holds a live
+# credential in cleartext. The request that goes on the wire still carries the
+# real value. The shared header list lives in redact.py.
+_redact_log_headers = redact_headers
 
 
-def _redact_log_headers(
-    headers: dict[str, Any] | None, extra_names: frozenset[str] = frozenset()
-) -> dict[str, Any]:
-    """Copy headers for logging, masking credential values. Keeps the name and a
-    short hint of the value's shape so the record stays useful as evidence.
-    ``extra_names`` adds run-specific secret header names (lowercased)."""
-    if not isinstance(headers, dict):
-        return {}
-    secret = SECRET_HEADER_NAMES | {str(n).lower() for n in extra_names}
-    masked: dict[str, Any] = {}
-    for name, value in headers.items():
-        if str(name).lower() in secret and value:
-            text = value if isinstance(value, str) else str(value)
-            scheme = text.split(" ", 1)[0] if " " in text else ""
-            prefix = (
-                f"{scheme} " if scheme and scheme.lower() in ("bearer", "basic", "digest") else ""
-            )
-            masked[name] = f"{prefix}[redacted {len(text)} chars]"
-        else:
-            masked[name] = value
-    return masked
+def _scrub_secret_values(text: str, secrets: list[str]) -> str:
+    return scrub_secret_values(text, secrets)
 
 
 def _apply_default_headers(
@@ -230,17 +212,6 @@ def _apply_default_headers(
     }
     merged.update(default_headers)
     return merged
-
-
-def _scrub_secret_values(text: str, secrets: list[str]) -> str:
-    """Replace every exact occurrence of an injected secret value with [redacted].
-    Used so a target that echoes a default auth header cannot leak it into output."""
-    if not text or not secrets:
-        return text
-    for secret in secrets:
-        if secret and secret in text:
-            text = text.replace(secret, "[redacted]")
-    return text
 
 
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
@@ -277,6 +248,7 @@ class ToolOptions:
     secret_header_names: frozenset[str] = frozenset()
     oob_listener: Any = None
     oob_allow_network: bool = False
+    proxy: str = ""
 
 
 def _object_schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -456,6 +428,63 @@ def _check_time_budget(case: dict[str, Any], usage: dict[str, Any]) -> None:
         raise HarnessError(f"refused: time budget reached ({int(minutes)} minutes)")
 
 
+_TEST_INPUT_URL = re.compile(
+    r"(?:['\"<>`]|\.\./|%27|%22|%3c|%3e|\bunion\b|\bselect\b.+?\bfrom\b|\bsleep\s*\(|"
+    r"\bbenchmark\s*\(|\bor\s+\d+\s*=\s*\d+|\band\s+\d+\s*=\s*\d+|--|/\*|\$\{|\{\{|"
+    r";\s*(?:drop|delete|update|insert)\b|\|\||&&)",
+    re.IGNORECASE | re.DOTALL,
+)
+_TEST_INPUT_BODY = re.compile(
+    r"(?:\.\./|\bunion\b|\bselect\b.+?\bfrom\b|\bsleep\s*\(|\bbenchmark\s*\(|"
+    r"\bor\s+\d+\s*=\s*\d+|\band\s+\d+\s*=\s*\d+|--|/\*|\$\{|\{\{|<script|"
+    r";\s*(?:drop|delete|update|insert)\b|\|\||&&)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _has_wide_grant(case: dict[str, Any], scopes: tuple[str, ...]) -> bool:
+    approvals = case.get("approvals")
+    for approval in approvals if isinstance(approvals, list) else []:
+        if not isinstance(approval, dict):
+            continue
+        if str(approval.get("decision", "")).lower() != "approved":
+            continue
+        if str(approval.get("scope", "")) in scopes:
+            return True
+    return False
+
+
+def _hypothesis_fits_url(target: str, url: str) -> bool:
+    """True when the request path fits the address named by the hypothesis target."""
+    text = str(target or "").strip()
+    if not text:
+        return False
+    parsed_url = urlsplit(url)
+    req_path = scope_normalize_path(parsed_url.path) or "/"
+    if "://" in text:
+        try:
+            candidate = urlsplit(text)
+        except ValueError:
+            return False
+        if (
+            candidate.hostname
+            and parsed_url.hostname
+            and candidate.hostname.lower() != parsed_url.hostname.lower()
+        ):
+            return False
+        raw_path = candidate.path or "/"
+    else:
+        match = re.search(r"(/[^\s?#]*)", text)
+        if not match:
+            return False
+        raw_path = match.group(1)
+    wanted = scope_normalize_path(raw_path)
+    if wanted is None:
+        return False
+    wanted = wanted.rstrip("/") or "/"
+    return wanted == "/" or req_path == wanted or req_path.startswith(wanted + "/")
+
+
 def _clean_headers(headers: dict[str, Any] | None) -> dict[str, str]:
     if headers is None:
         return {}
@@ -632,6 +661,7 @@ def _http_exchange(
     default_headers: dict[str, str] | None = None,
     secret_header_names: frozenset[str] = frozenset(),
     max_bytes: int = MAX_RESPONSE_BYTES,
+    proxy: str = "",
 ) -> HttpOutcome:
     verb = (method or "GET").strip().upper()
     if verb not in HTTP_METHODS:
@@ -643,13 +673,14 @@ def _http_exchange(
     if isinstance(body, str) and len(body.encode("utf-8")) > MAX_REQUEST_BODY_BYTES:
         raise HarnessError(f"refused: request body is larger than {MAX_REQUEST_BODY_BYTES} bytes")
     clean_headers = _apply_default_headers(_clean_headers(headers), default_headers)
-    override = any(name.lower() in METHOD_OVERRIDE_HEADERS for name in clean_headers)
-    write_like = verb not in READ_ONLY_METHODS or override or bool(body)
+    override_header = any(name.lower() in METHOD_OVERRIDE_HEADERS for name in clean_headers)
     # Exact secret values to keep out of stored and shown output.
+    secret_names = SECRET_HEADER_NAMES | set(secret_header_names)
     scrub_values = [
         value
-        for name, value in (default_headers or {}).items()
-        if name.lower() in secret_header_names and value
+        for source in (default_headers or {}, clean_headers)
+        for name, value in source.items()
+        if str(name).lower() in secret_names and isinstance(value, str) and value
     ]
 
     with harness.store.edit_lock():
@@ -669,6 +700,12 @@ def _http_exchange(
         if not raw_url:
             raise HarnessError("url is required, for example /orders?id=1")
         target_url = targets[0].origin + raw_url if raw_url.startswith("/") else raw_url
+        path_header = next((n for n in clean_headers if n.lower() in PATH_OVERRIDE_HEADERS), "")
+        if path_header and has_path_rules(case):
+            raise HarnessError(
+                f"refused: path override header {path_header!r} cannot be used while a path "
+                "scope or deny rule is set."
+            )
         if not in_scope(target_url, targets, denied):
             allowed = ", ".join(f"{t.origin}{t.prefix}" for t in targets)
             denied_note = (
@@ -681,6 +718,7 @@ def _http_exchange(
                 "Use a plain URL without dot segments, backslashes or encoded delimiters."
             )
         hyp_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
+        hyp = None
         if hyp_id:
             raw_h = case.get("hypotheses")
             raw_hyps: list[Any] = raw_h if isinstance(raw_h, list) else []
@@ -699,16 +737,50 @@ def _http_exchange(
                     f"refused: hypothesis {hyp_id} is an active or write test and needs recorded approval. "
                     f"Ask the user to run `gotiq approve {hyp_id}` in their own terminal."
                 )
+        query_keys = {
+            str(key).lower()
+            for key in urllib.parse.parse_qs(urlsplit(target_url).query, keep_blank_values=True)
+        }
+        override_param = "_method" in query_keys
+        override = override_header or override_param
+        write_like = verb not in READ_ONLY_METHODS or override or bool(body)
         if write_like and not is_approved(case, "http-write"):
-            reason = (
-                "method-override header"
-                if override
-                else (f"{verb} with a body" if verb in READ_ONLY_METHODS and body else verb)
-            )
+            if override_header:
+                reason = "method-override header"
+            elif override_param:
+                reason = "method-override parameter"
+            elif verb in READ_ONLY_METHODS and body:
+                reason = f"{verb} with a body"
+            else:
+                reason = verb
             raise HarnessError(
                 f"refused: {reason} is state-changing here. Ask the user to run `gotiq approve "
                 "http-write` in their own terminal first. The agent cannot approve it."
             )
+        request_path = scope_normalize_path(urlsplit(target_url).path) or ""
+        test_input = bool(
+            _TEST_INPUT_URL.search(urllib.parse.unquote(target_url))
+            or (isinstance(body, str) and _TEST_INPUT_BODY.search(body))
+            or (request_path and auto_skip_reason(request_path))
+        )
+        if test_input:
+            if hyp_id and hyp is not None:
+                if not is_approved(case, hyp_id):
+                    raise HarnessError(
+                        f"refused: this request carries test input and hypothesis {hyp_id} is not "
+                        f"approved. Ask the user to run `gotiq approve {hyp_id}` in their own terminal."
+                    )
+                if not _hypothesis_fits_url(str(hyp.get("target", "")), target_url):
+                    raise HarnessError(
+                        f"refused: {target_url} does not fit hypothesis {hyp_id} target "
+                        f"{hyp.get('target')!r}. Use a hypothesis for this address."
+                    )
+            elif not _has_wide_grant(case, ("active-tests", "write-tests")):
+                raise HarnessError(
+                    "refused: this request carries test input and needs an approved hypothesis "
+                    "whose target fits the address, or a recorded active-tests grant. Ask the "
+                    "user to approve a hypothesis or run `gotiq approve active-tests`."
+                )
         limit = _budget_limit(case)
         usage = case.get("usage")
         if not isinstance(usage, dict):
@@ -726,12 +798,14 @@ def _http_exchange(
     clean_headers.setdefault("User-Agent", f"gotiq-harness/{__version__}")
     data = body.encode("utf-8") if body else None
     request = urllib.request.Request(target_url, data=data, headers=clean_headers, method=verb)
-    opener = urllib.request.build_opener(_NoRedirect)
+    # Ignore system proxy settings unless the operator named a proxy explicitly.
+    proxy_map = {"http": proxy, "https": proxy} if proxy else {}
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler(proxy_map))
     request_log = {
         "method": verb,
         "url": target_url,
         "headers": _redact_log_headers(clean_headers, secret_header_names),
-        "body": body,
+        "body": scrub_secret_values(body, scrub_values) if isinstance(body, str) else body,
     }
     # Pace the request outside the store edit lock, so pacing never blocks case writes.
     if pacer is not None:
@@ -753,7 +827,7 @@ def _http_exchange(
         charset = charset or "utf-8"
     except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException) as exc:
         reason_obj = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-        reason = str(reason_obj)
+        reason = scrub_secret_values(str(reason_obj), scrub_values)
         error_note = _append_http_log(
             harness,
             {
@@ -783,8 +857,12 @@ def _http_exchange(
         resp_text = raw.decode(charset, errors="replace")
     except LookupError:
         resp_text = raw.decode("utf-8", errors="replace")
-    # An injected default secret must never surface in shown output or the stored log.
-    resp_text = _scrub_secret_values(resp_text, scrub_values)
+    # Secrets echoed by the target must never surface in shown output or the stored log.
+    resp_text = scrub_secret_values(resp_text, scrub_values)
+    cleaned_resp_headers = {
+        str(name): scrub_secret_values(str(value), scrub_values)
+        for name, value in resp_headers.items()
+    }
     log_entry = {
         "id": request_id,
         "case": case["id"],
@@ -792,7 +870,7 @@ def _http_exchange(
         "request": request_log,
         "response": {
             "status": status,
-            "headers": _redact_log_headers(resp_headers, secret_header_names),
+            "headers": _redact_log_headers(cleaned_resp_headers, secret_header_names),
             "body": resp_text[:MAX_LOG_BODY],
             "truncated": truncated or len(resp_text) > MAX_LOG_BODY,
         },
@@ -827,7 +905,7 @@ def _http_exchange(
         if len(resp_text) > len(shown)
         else ""
     )
-    location = resp_headers.get("Location") or resp_headers.get("location")
+    location = cleaned_resp_headers.get("Location") or cleaned_resp_headers.get("location")
     redirect_note = (
         f"\nRedirect not followed. Location: {location}" if 300 <= status < 400 and location else ""
     )
@@ -841,7 +919,7 @@ def _http_exchange(
             f"{log_line}{surface_note}\n\n{wrapped}"
         ),
         status=status,
-        headers=resp_headers,
+        headers=cleaned_resp_headers,
         body=resp_text,
         request_id=request_id,
         truncated=truncated,
@@ -859,6 +937,7 @@ def _http_request(
     pacer: Any = None,
     default_headers: dict[str, str] | None = None,
     secret_header_names: frozenset[str] = frozenset(),
+    proxy: str = "",
 ) -> str:
     return _http_exchange(
         harness,
@@ -870,6 +949,7 @@ def _http_request(
         pacer=pacer,
         default_headers=default_headers,
         secret_header_names=secret_header_names,
+        proxy=proxy,
     ).text
 
 
@@ -945,6 +1025,7 @@ def _http_replay(
     pacer: Any = None,
     default_headers: dict[str, str] | None = None,
     secret_header_names: frozenset[str] = frozenset(),
+    proxy: str = "",
 ) -> str:
     found = _find_http_entry(harness, request_id)
     raw_request = found.get("request")
@@ -968,6 +1049,7 @@ def _http_replay(
         pacer=pacer,
         default_headers=default_headers,
         secret_header_names=secret_header_names,
+        proxy=proxy,
     )
 
 
@@ -1091,6 +1173,7 @@ def _surface_sweep(
     pacer: Any = None,
     default_headers: dict[str, str] | None = None,
     secret_header_names: frozenset[str] = frozenset(),
+    proxy: str = "",
 ) -> str:
     """Probe untested read-only surface endpoints in one compact, logged batch."""
     if (
@@ -1111,7 +1194,7 @@ def _surface_sweep(
     for endpoint in batch:
         method = str(endpoint.get("method") or "GET").upper()
         path = str(endpoint.get("path") or "")
-        if method not in READ_ONLY_METHODS or auto_skip_reason(path):
+        if method not in READ_ONLY_METHODS or auto_skip_reason(path, endpoint):
             lines.append(
                 f"{endpoint.get('id', '?')}  {method} {path} -> not probed: state-changing path"
             )
@@ -1128,6 +1211,7 @@ def _surface_sweep(
                 pacer=pacer,
                 default_headers=default_headers,
                 secret_header_names=secret_header_names,
+                proxy=proxy,
             )
         except HarnessError as exc:
             stopped = str(exc)
@@ -1164,6 +1248,7 @@ def _js_routes(
     pacer: Any = None,
     default_headers: dict[str, str] | None = None,
     secret_header_names: frozenset[str] = frozenset(),
+    proxy: str = "",
 ) -> str:
     """Read a page and its in-scope scripts, and list the routes and hosts they name."""
     if not isinstance(max_scripts, int) or isinstance(max_scripts, bool):
@@ -1183,6 +1268,7 @@ def _js_routes(
             default_headers=default_headers,
             secret_header_names=secret_header_names,
             max_bytes=MAX_SCRIPT_BYTES,
+            proxy=proxy,
         )
 
     case = harness.case()
@@ -1444,8 +1530,6 @@ READONLY_TOOL_NAMES = {
     "http_history",
     "http_replay",
     "http_diff",
-    "terminal",
-    "python_exec",
     "browser",
     "load_skill",
 }
@@ -1826,6 +1910,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 pacer=opts.pacer,
                 default_headers=opts.default_headers,
                 secret_header_names=opts.secret_header_names,
+                proxy=opts.proxy,
             ),
         ),
         Tool(
@@ -1870,6 +1955,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     pacer=opts.pacer,
                     default_headers=opts.default_headers,
                     secret_header_names=opts.secret_header_names,
+                    proxy=opts.proxy,
                 )
             ),
         ),
@@ -1910,6 +1996,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 pacer=opts.pacer,
                 default_headers=opts.default_headers,
                 secret_header_names=opts.secret_header_names,
+                proxy=opts.proxy,
             ),
         ),
         Tool(
@@ -1936,6 +2023,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 pacer=opts.pacer,
                 default_headers=opts.default_headers,
                 secret_header_names=opts.secret_header_names,
+                proxy=opts.proxy,
             ),
         ),
         Tool(
