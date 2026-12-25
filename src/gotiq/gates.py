@@ -514,7 +514,9 @@ def _proof_pair_problem(
             if not _answers_differ(attack_exchange, control_exchange):
                 reasons.append(
                     f"{hid} attack request {attack_id} and control request {control_id} "
-                    "got the same answer; the answers must differ"
+                    "got the same answer; the answers must differ. For an access bug where "
+                    "both users get the same data, give the owner's request role normal and "
+                    "use a request without login as the control."
                 )
                 continue
             return ""
