@@ -61,7 +61,15 @@ def lab(tmp_path_factory):
     root = tmp_path_factory.mktemp("project")
     harness = Harness(root)
     harness.init()
-    scope = [f"http://127.0.0.1:{inside.server_port}", "https://shop.test", "http://192.0.2.10"]
+    harness.set_field("scope.authorization", "Self-owned local sandbox test range")
+    harness.set_field("scope.rules", ["Read-only; local test range only."])
+    harness.set_field("scope.budget", {"max_requests": 100})
+    scope = [
+        f"http://127.0.0.1:{inside.server_port}",
+        f"http://localhost:{inside.server_port}",
+        "https://shop.test",
+        "http://192.0.2.10",
+    ]
     harness.set_field("scope.allow", scope)
     sandbox = DockerSandbox(
         root,

@@ -107,8 +107,11 @@ def lab(tmp_path_factory):
     root = tmp_path_factory.mktemp("project")
     harness = Harness(root)
     harness.init()
+    harness.set_field("scope.authorization", "Self-owned local browser test range")
     harness.set_field("scope.allow", [inside.url])
     harness.set_field("scope.deny", [f"{inside.url}/denied"])
+    harness.set_field("scope.budget", {"max_requests": 100})
+    harness.set_field("scope.rules", ["Read-only unless approved; local test range only."])
     policy = ScopePolicy(harness)
     policy.REFRESH_SECONDS = 0.0
     session = BrowserSession(root / "artifacts", policy)
