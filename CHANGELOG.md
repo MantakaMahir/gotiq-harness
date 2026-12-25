@@ -64,6 +64,8 @@ own alpha track.
 
 ### Fixed
 
+- Docs no longer say that nothing was adapted from other projects. The files and
+  the skill pack that were are listed in `THIRD_PARTY_NOTICES.md`.
 - Saving a case on Windows no longer fails when another process has the file open.
   Under load 6% of writes were lost and some reads reported a broken case file.
 - Replay, diff and history no longer return a request from another case with the

@@ -90,4 +90,4 @@ def test_skill_coverage_map_lists_every_pack():
     for name in EXPECTED:
         assert f"`{name}`" in text, f"{name} missing from SKILL_COVERAGE.md"
     assert "Strix" in text and "Shannon" in text and "PentestGPT" in text
-    assert "No competitor text or code is copied" in " ".join(text.split())
+    assert "THIRD_PARTY_NOTICES.md" in text

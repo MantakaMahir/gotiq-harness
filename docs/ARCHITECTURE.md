@@ -351,9 +351,10 @@ The library covers the methods reviewed in Strix, Shannon and PentestGPT:
 cloud and Kubernetes providers, framework deep dives, identity platforms,
 observability and Electron, browser security, source audit, exploit chaining,
 fix verification, supply chain and CI, planner/executor discipline, scan
-strategies and tooling references. All packs are original Gotiq notes; no
-competitor text is copied. Host agents that cannot call `load_skill` can read a
-pack with `gotiq skills show NAME`.
+strategies and tooling references. The `fix-verification` pack is adapted from
+Strix, as listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Host
+agents that cannot call `load_skill` can read a pack with
+`gotiq skills show NAME`.
 
 ## Scan
 

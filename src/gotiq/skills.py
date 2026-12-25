@@ -2,7 +2,7 @@
 
 Each pack is a small SKILL.md file shipped in package data. The packs give the
 agent deeper, practical notes for one vulnerability class or testing area.
-They are original notes, not a substitute for the recorded scope and gates.
+They are notes, not a substitute for the recorded scope and gates.
 """
 
 from __future__ import annotations

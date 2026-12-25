@@ -230,8 +230,8 @@ This version closes the gaps from the production-readiness list (issue #8).
   platforms, observability and desktop apps, browser security, recon tooling,
   code and browser tooling, supply chain and CI, web edge cases, source audit,
   exploit chaining, planner/executor discipline, fix verification and scan
-  strategies. They cover the methods reviewed in Strix, Shannon and PentestGPT
-  as original Gotiq notes. `docs/SKILL_COVERAGE.md` maps the sources to packs.
+  strategies. They cover the methods reviewed in Strix, Shannon and PentestGPT.
+  `docs/SKILL_COVERAGE.md` maps the sources to packs.
 - **Counts:** 29 MCP tools, 32 own-loop tools plus 3 subagent tools (15-tool
   read-only belt), 27 gates, 44 skill packs, 559 tests.
 

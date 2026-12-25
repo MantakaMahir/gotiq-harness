@@ -2,11 +2,11 @@
 
 Last updated: 2026-12-24.
 
-Gotiq's 44 built-in skill packs are original notes. During the methodology
-review we read the public Strix skills, the Shannon prompt set and the
+Gotiq has 44 built-in skill packs. During the methodology review we read the public Strix skills, the Shannon prompt set and the
 PentestGPT Supervisor/Executor design in the local evaluation checkouts. This
-file maps those source topics to the Gotiq pack that carries the method. No
-competitor text or code is copied.
+file maps those source topics to the Gotiq pack that carries the method. The
+`fix-verification` pack is adapted from Strix. See
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## Strix skill topics
 
