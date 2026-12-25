@@ -479,3 +479,217 @@ def test_load_case_masks_raw_copy_and_export_rewrites_case_file(tmp_path):
     assert reloaded["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
 
 
+def _record_custom_pair(
+    h: Harness,
+    attack_url: str,
+    attack_headers: dict[str, str],
+    control_url: str,
+    control_headers: dict[str, str],
+) -> None:
+    attack_out = _http_request(h, url=attack_url, headers=attack_headers)
+    control_out = _http_request(h, url=control_url, headers=control_headers)
+    assert attack_out.startswith("HTTP ") and control_out.startswith("HTTP ")
+    h.add_evidence(
+        kind="request",
+        summary="Attack request",
+        request_id="REQ-1",
+        role="attack",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    h.add_evidence(
+        kind="request",
+        summary="Control request",
+        request_id="REQ-2",
+        role="control",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+
+
+def test_high_idor_same_url_different_users_gives_same_answer_guidance(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        _prepare_high(h)
+        _record_custom_pair(h, "/api/orders/2", {"X-User": "1"}, "/api/orders/2", {"X-User": "2"})
+        h.advance()
+        assert h.case()["stage"] == "prove"
+        out = h.prove_hypothesis(
+            "H-1",
+            "User 1 read order 2 owned by bob.",
+            ["E-1", "E-2"],
+            steps=["Request order 2 as user 1."],
+            fix="Check ownership.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="Reads another customer's order.",
+        )
+        assert "not accepted yet" in out
+        assert "same answer" in out
+        assert "normal" in out
+        assert "without login" in out
+        assert "same request" not in out
+
+
+def test_high_admin_header_pair_with_truthy_values_proves(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        _prepare_high(h, "GET /admin")
+        _record_custom_pair(h, "/admin", {"X-Admin": "true"}, "/admin", {"X-Admin": "truX"})
+        h.advance()
+        assert h.case()["stage"] == "prove"
+        out = h.prove_hypothesis(
+            "H-1",
+            "The X-Admin header granted admin access without a session.",
+            ["E-1", "E-2"],
+            steps=["Send X-Admin true."],
+            fix="Do not trust a client admin header.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="Reads the admin user list without a login.",
+        )
+        assert "not accepted yet" not in out
+        assert "Marked H-1 as proven." in out
+        assert "Gate: PASS" in out
+        assert h.gate().passed
+        check = prove_evidence(h.case())
+        assert check.ok, check.message
+        evidence = h.case()["evidence"]
+        attack_headers = evidence[0]["exchange"]["request"]["headers"]
+        control_headers = evidence[1]["exchange"]["request"]["headers"]
+        assert attack_headers["X-Admin"] != control_headers["X-Admin"]
+
+
+def test_proof_refused_for_only_matches_the_given_hypothesis():
+    case = {
+        "stage": "prove",
+        "hypotheses": [
+            {
+                "id": "H-1",
+                "status": "proven",
+                "proof": "Valid proof for H-1.",
+                "evidence_ids": ["E-1"],
+                "severity": "medium",
+            },
+            {
+                "id": "H-2",
+                "status": "proven",
+                "proof": "Proof for H-2 citing E-1.",
+                "evidence_ids": ["E-1"],
+                "severity": "medium",
+            },
+        ],
+        "evidence": [
+            {
+                "id": "E-1",
+                "kind": "request",
+                "summary": "Evidence summary.",
+                "recorded": False,
+                "hypothesis_id": "H-1",
+            }
+        ],
+    }
+    gate = evaluate_stage(case)
+    check = gate.check("prove.evidence")
+    assert check is not None and not check.ok
+    assert "H-2 cites E-1, which is linked to H-1" in check.message
+    assert _proof_refused_for(gate, "H-2") is True
+    assert _proof_refused_for(gate, "H-1") is False
+
+
+def test_proving_valid_hypothesis_ignores_other_hypothesis_blocker(tmp_path):
+    h = _case(tmp_path, ["http://127.0.0.1"], budget=10)
+    h.set_field("map.assets", ["http://127.0.0.1"])
+    h.set_field("map.entrypoints", ["GET /api/orders/2"])
+    h.set_field("map.trust_boundaries", ["browser -> api"])
+    h.advance()
+    h.add_hypothesis(
+        title="Valid issue",
+        bug_class="broken access control",
+        target="GET /api/orders/2",
+        why="The handler trusts X-User.",
+        impact="Read another user's order.",
+        test_plan="Request order 2 as user 1.",
+        severity="medium",
+    )
+    h.add_hypothesis(
+        title="Blocking issue",
+        bug_class="information disclosure",
+        target="GET /debug",
+        why="Debug page is public.",
+        impact="Leaks config.",
+        test_plan="Fetch debug page.",
+        severity="medium",
+    )
+    h.advance()
+    h.add_evidence(
+        kind="request",
+        summary="Evidence for H-1.",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    with h.store.edit_lock():
+        case = h.case()
+        case["hypotheses"][1].update(
+            status="proven",
+            proof="Proof for H-2.",
+            evidence_ids=["E-1"],
+        )
+        h.store.save_case(case)
+    out = h.prove_hypothesis(
+        "H-1",
+        "Valid proof for H-1.",
+        ["E-1"],
+        steps=["Request order 2 as user 1."],
+        fix="Check ownership.",
+        verification="Expect 403.",
+        severity="medium",
+    )
+    assert "not accepted yet" not in out
+    assert "Marked H-1 as proven." in out
+
+
+def test_prove_before_prove_stage_checks_the_proof_gate(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        _prepare_high(h)
+        assert h.case()["stage"] == "pick"
+        _record_custom_pair(h, "/api/orders/2", {"X-User": "1"}, "/api/orders/2", {"X-User": "1"})
+        invalid = h.prove_hypothesis(
+            "H-1",
+            "User 1 read order 2 owned by bob.",
+            ["E-1", "E-2"],
+            steps=["Request order 2 as user 1."],
+            fix="Check ownership.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="Reads another customer's order.",
+        )
+        assert h.case()["stage"] == "pick"
+        assert "not accepted yet" in invalid
+        assert "Gate: BLOCKED" in invalid
+        assert "Gate: PASS" not in invalid
+        assert "same request" in invalid
+
+
+def test_prove_before_prove_stage_accepts_a_valid_high_proof(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = _case(tmp_path, [server.url], budget=10)
+        _prepare_high(h)
+        assert h.case()["stage"] == "pick"
+        _record_custom_pair(h, "/api/orders/2", {"X-User": "1"}, "/api/orders/1", {"X-User": "1"})
+        accepted = h.prove_hypothesis(
+            "H-1",
+            "User 1 read order 2 owned by bob while their own order 1 belongs to alice.",
+            ["E-1", "E-2"],
+            steps=["Request order 2 as user 1."],
+            fix="Check ownership.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="Reads another customer's order.",
+        )
+        assert h.case()["stage"] == "pick"
+        assert "not accepted yet" not in accepted
+        assert "Marked H-1 as proven." in accepted
+        assert "Gate: PASS" in accepted
+        assert h.gate().passed

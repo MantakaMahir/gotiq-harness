@@ -212,9 +212,12 @@ def _proof_refused_for(gate: GateResult, hypothesis_id: str) -> bool:
     check = gate.check("prove.evidence")
     if check is None or check.ok or check.level != "blocker":
         return False
-    hid = re.escape(hypothesis_id)
-    pattern = re.compile(rf"(?<![A-Za-z0-9_-]){hid}(?![A-Za-z0-9_-])")
-    return bool(pattern.search(check.message))
+    hid = str(hypothesis_id)
+    for segment in check.message.split("; "):
+        part = segment.strip()
+        if part.startswith(f"{hid} ") or part.endswith(f" on {hid} has no summary"):
+            return True
+    return False
 
 
 class Harness:
@@ -621,12 +624,14 @@ class Harness:
         self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
         self.store.save_case(case)
         gate = self.gate(case)
+        proof_gate = evaluate_stage({**case, "stage": "prove"})
         message = f"Marked {hyp['id']} as proven."
-        if _proof_refused_for(gate, str(hyp["id"])):
+        if _proof_refused_for(proof_gate, str(hyp["id"])):
             message = (
                 f"Marked {hyp['id']} as proven, but the proof is not accepted yet. "
                 "Fix the blocker shown below, then run prove again."
             )
+            return f"{message}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
         return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
 
     @_locked
