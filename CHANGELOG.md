@@ -61,6 +61,20 @@ own alpha track.
 
 ### Added
 
+- MCP server exposes 35 tools (was 30). New grouped toolbox tools:
+  `gotiq_browser` (headless browser actions with own-loop scope, approval,
+  closed-case and time-budget checks; one browser per session, closed at
+  shutdown or case switch), `gotiq_oob` (`start`, `new_url`, `poll`, `stop` for
+  the local callback listener; loopback only unless `gotiq mcp --oob-network`
+  with `public_url`), `gotiq_sandbox` (shell command in the read-only Docker
+  sandbox; no network until `shell-network` approval, then scope and budget
+  apply via the shell network policy; container removed at shutdown or case
+  switch), `gotiq_skill` (read-only "Which tool, when" guide and all 46 packs,
+  or one pack by name) and `gotiq_record_finding` (lead, evidence, proof and
+  report fields in one call).
+- MCP `gotiq_prove` accepts plain text `steps` and `evidence_ids`; MCP
+  `gotiq_set` accepts plain text list fields and native JSON values; MCP
+  `gotiq_record_finding` accepts plain text list fields where the service does.
 - Reports list every approval and how it was given.
 - `gotiq mcp --lab-approvals` lets an agent record approvals in a local lab. They
   are marked as not verified by a person.
@@ -148,8 +162,10 @@ own alpha track.
 
 ### Changed
 
-- MCP now has 30 tools and the own loop has 31 tools, 34 with the three subagent
+- MCP now has 35 tools and the own loop has 32 tools, 35 with the three subagent
   tools.
+- MCP instructions are shorter, and the server closes its browser, sandbox
+  container and callback listener at shutdown or case switch.
 - Tools that need other hosts, such as `subfinder`, `whois` and `pip`, only work
   in the sandbox with `--open-egress`.
 - Popups are reported with their URL and not opened.

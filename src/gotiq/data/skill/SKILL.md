@@ -27,7 +27,9 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 
 ## Which tool, when
 
-Use the sandbox command tool for these ten tools inside the Docker sandbox.
+Use `gotiq_sandbox` over MCP or `terminal` in the own loop for these ten tools
+inside the Docker sandbox. Over MCP, `gotiq_skill` with no name returns this
+guide and all 46 pack names in one call.
 Fill `{target_url}`, `{target_host}` and `{target_port}` with values recorded in
 scope. Scanner output is a lead, never proof. Proof needs a recorded attack and
 a distinct recorded control, or a code-decided check recorded by Gotiq. The
@@ -64,6 +66,11 @@ The image ships `/opt/gotiq/wordlists/small.txt` and
 | Add a hypothesis | `gotiq_add_hypothesis` | `gotiq hypothesis add ...` |
 | Add evidence | `gotiq_add_evidence` | `gotiq evidence add ...` |
 | Mark a hypothesis proven | `gotiq_prove` | `gotiq prove ID --proof "..." --evidence E-1` |
+| Record a lead, evidence, proof and report in one call | `gotiq_record_finding` | - |
+| Drive the scope-checked browser | `gotiq_browser` | - |
+| Run the local callback listener (start, new_url, poll, stop) | `gotiq_oob` | - |
+| Run a shell command in the Docker sandbox | `gotiq_sandbox` | - |
+| Read the tool guide and security packs | `gotiq_skill` | `gotiq skills list`, `gotiq skills show NAME` |
 | Resolve a lead without proof | `gotiq_resolve` | `gotiq resolve ID --status not_reproduced` |
 | Ask for a person's approval | `gotiq_approve` (returns the command for the user) | The user runs `gotiq approve SCOPE --reason "..." --by NAME` |
 | List cases in this project | `gotiq_list_cases` | `gotiq cases` |
@@ -85,8 +92,8 @@ The image ships `/opt/gotiq/wordlists/small.txt` and
 | Skip one untested endpoint, or all remaining when the budget is spent | `gotiq_surface_skip` | `gotiq surface --skip EP-1 --reason "..."` |
 | Summarize coverage for the case | `gotiq_coverage` | `gotiq export --format coverage` |
 | Export md, json, csv, sarif or coverage | - | `gotiq export --out findings.sarif` |
-| List built-in skill packs | - | `gotiq skills list` |
-| Show one skill pack | - | `gotiq skills show NAME` |
+| List built-in skill packs and read the guide | `gotiq_skill` (empty name) | `gotiq skills list` |
+| Show one skill pack | `gotiq_skill(name)` | `gotiq skills show NAME` |
 | Check the Docker sandbox | - | `gotiq sandbox status` |
 | Build the sandbox image | - | `gotiq sandbox build` |
 
@@ -311,12 +318,17 @@ Host agents connected over MCP should send target HTTP through
 `gotiq_http_request` or `gotiq_http_replay` so scope, budget, approval, logging
 and surface tracking apply. On a single-page app call `gotiq_js_routes` early.
 Use `gotiq_surface_sweep` to probe the untested
-read-only surface in one compact logged batch. Host agents can read any skill
-pack with `gotiq skills show NAME`. If you must use your own HTTP tool, pass fetched API
-docs, `robots.txt` or sitemap text to `gotiq_surface_import` and mark each
-requested endpoint with `gotiq_surface_test(endpoint_id, reference)`. A host
-agent's own record is an attestation; Gotiq cannot verify a request it did not
-send.
+read-only surface in one compact logged batch. MCP has the same toolbox as the
+own loop: `gotiq_browser` for the scope-checked browser actions, `gotiq_oob` for
+the local callback listener (loopback only unless the server runs with
+`--oob-network`), `gotiq_sandbox` for the read-only Docker sandbox (network off
+until a person records `shell-network`), and `gotiq_skill` for the "Which tool,
+when" guide and all 46 packs. Record a lead, evidence, proof and report fields
+in one call with `gotiq_record_finding`. If you must use your own HTTP tool,
+pass fetched API docs, `robots.txt` or sitemap text to `gotiq_surface_import`
+and mark each requested endpoint with `gotiq_surface_test(endpoint_id, reference)`.
+A host agent's own record is an attestation; Gotiq cannot verify a request it
+did not send.
 
 The loop cannot edit scope or approvals. Each run pins its case, starts with the
 scope, rules, budget and open leads, and leaves a transcript in
@@ -344,8 +356,9 @@ Set `GOTIQ_MODEL` and optionally `GOTIQ_PROVIDER`, or pass `--model` and
 
 The Docker sandbox is optional (Docker Desktop or Docker Engine). The default
 image is built from the bundled Kali Dockerfile: `gotiq sandbox build` (or it
-builds on first use). The browser tool needs the `[browser]` extra and
-`playwright install chromium`; without it the rest of the loop still works.
+builds on first use). The browser tool, and MCP `gotiq_browser`, need the
+`[browser]` extra and `playwright install chromium`; without it the rest of the
+loop still works.
 
 ## Install in a host
 

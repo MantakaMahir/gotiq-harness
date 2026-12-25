@@ -1,0 +1,972 @@
+"""Phase 4A MCP toolbox: browser, callback listener, sandbox, skill packs, record_finding."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+from typing import ClassVar
+
+import pytest
+
+pytest.importorskip("mcp")
+
+from mcp import Client
+
+from gotiq import browser as browser_module
+from gotiq import oob as oob_module
+from gotiq import sandbox as sandbox_module
+from gotiq import skills as skills_module
+from gotiq.cli import _cmd_mcp, build_parser
+from gotiq.errors import HarnessError
+from gotiq.gates import prove_evidence
+from gotiq.mcp_server import INSTRUCTIONS, build_server
+from gotiq.scope import ScopePolicy, ShellNetworkPolicy
+from gotiq.service import Harness
+
+# Ignore any system proxy: loopback tests must stay local.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+EXISTING_TOOLS = {
+    "gotiq_init",
+    "gotiq_status",
+    "gotiq_next",
+    "gotiq_case",
+    "gotiq_explain",
+    "gotiq_set",
+    "gotiq_add",
+    "gotiq_add_hypothesis",
+    "gotiq_add_evidence",
+    "gotiq_prove",
+    "gotiq_resolve",
+    "gotiq_list_cases",
+    "gotiq_new_case",
+    "gotiq_use_case",
+    "gotiq_approve",
+    "gotiq_check",
+    "gotiq_advance",
+    "gotiq_close",
+    "gotiq_report",
+    "gotiq_http_request",
+    "gotiq_http_replay",
+    "gotiq_http_history",
+    "gotiq_http_diff",
+    "gotiq_surface",
+    "gotiq_surface_import",
+    "gotiq_surface_sweep",
+    "gotiq_js_routes",
+    "gotiq_surface_skip",
+    "gotiq_surface_test",
+    "gotiq_coverage",
+}
+NEW_TOOLS = {
+    "gotiq_browser",
+    "gotiq_oob",
+    "gotiq_sandbox",
+    "gotiq_skill",
+    "gotiq_record_finding",
+}
+
+
+async def _call(client, name: str, arguments: dict | None = None) -> tuple[bool, str]:
+    result = await client.call_tool(name, arguments or {})
+    text = "\n".join(getattr(item, "text", "") for item in result.content)
+    return bool(result.is_error), text
+
+
+async def _init(client, name: str = "MCP toolbox") -> str:
+    is_error, text = await _call(client, "gotiq_init", {"name": name})
+    assert is_error is False, text
+    return json.loads(text)["case_id"]
+
+
+async def _set_scope(
+    client,
+    allow: list[str],
+    *,
+    budget: int = 10,
+    minutes: int | None = None,
+    rules: list[str] | None = None,
+) -> None:
+    budget_value: dict[str, int] = {"max_requests": budget}
+    if minutes is not None:
+        budget_value["max_minutes"] = minutes
+    fields = [
+        ("scope.authorization", "Self-owned local lab"),
+        ("scope.allow", json.dumps(allow)),
+        ("scope.budget", json.dumps(budget_value)),
+        ("scope.rules", json.dumps(rules or ["read-only payloads only"])),
+    ]
+    for field, value in fields:
+        is_error, text = await _call(client, "gotiq_set", {"field": field, "value": value})
+        assert is_error is False, text
+
+
+async def _tools(server) -> list:
+    listed = await server.list_tools()
+    return getattr(listed, "tools", listed)
+
+
+class _FakeBrowserSession:
+    created: ClassVar[list[_FakeBrowserSession]] = []
+
+    def __init__(self, artifacts_dir, policy):
+        self.artifacts_dir = Path(artifacts_dir)
+        self.policy = policy
+        self.calls: list[tuple[str, dict]] = []
+        self.closed = False
+        self.blocked: list[str] = []
+        _FakeBrowserSession.created.append(self)
+
+    def act(self, action, **kwargs):
+        self.calls.append((action, kwargs))
+        if action == "goto" and not self.policy.allows_url(kwargs.get("url", "")):
+            raise HarnessError(
+                f"refused: {kwargs.get('url', '')} is outside recorded scope or denied"
+            )
+        return f"acted {action}"
+
+    def close(self):
+        self.closed = True
+
+
+def test_mcp_browser_action_uses_manager_and_live_scope_policy(tmp_path, monkeypatch):
+    _FakeBrowserSession.created = []
+    monkeypatch.setattr(browser_module, "BrowserSession", _FakeBrowserSession)
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            await _set_scope(client, ["http://127.0.0.1:3000"])
+
+            is_error, text = await _call(
+                client,
+                "gotiq_browser",
+                {"action": "goto", "url": "http://127.0.0.1:3000/login", "timeout": 500},
+            )
+            assert is_error is False, text
+            assert text == "acted goto"
+
+            assert len(_FakeBrowserSession.created) == 1
+            session = _FakeBrowserSession.created[0]
+            assert session.calls == [
+                (
+                    "goto",
+                    {
+                        "url": "http://127.0.0.1:3000/login",
+                        "selector": "",
+                        "text": "",
+                        "script": "",
+                        "timeout": 500,
+                    },
+                )
+            ]
+            assert isinstance(session.policy, ScopePolicy)
+            assert session.artifacts_dir == tmp_path / ".gotiq"
+            assert session.policy.allows_url("http://127.0.0.1:3000/login") is True
+            assert session.policy.allows_url("http://evil.test/") is False
+            assert session.policy.allows_method("GET") is True
+            assert session.policy.allows_method("POST") is False
+
+            # A recorded approval is picked up live by the same policy object.
+            h = Harness(tmp_path)
+            h.approve("http-write", "Lab write check", "Owner", method="terminal")
+            session.policy._loaded_at = float("-inf")
+            assert session.policy.allows_method("POST") is True
+
+            # A browser target action locks scope like HTTP tools.
+            assert Harness(tmp_path).case()["scope_locked"] is True
+            is_error, text = await _call(
+                client,
+                "gotiq_set",
+                {"field": "scope.allow", "value": '["http://evil.test"]'},
+            )
+            assert is_error is True and "scope is fixed" in text
+
+            is_error, text = await _call(client, "gotiq_browser", {"action": "fly"})
+            assert is_error is True
+
+    asyncio.run(scenario())
+
+
+def test_mcp_browser_refuses_out_of_scope_closed_case_and_time_budget(tmp_path, monkeypatch):
+    # Real BrowserManager, BrowserSession and ScopePolicy. These refusals happen
+    # before Playwright is imported or started.
+    monkeypatch.setattr(ScopePolicy, "REFRESH_SECONDS", 0)
+
+    async def out_of_scope_and_closed() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            await _set_scope(client, ["http://127.0.0.1:3000"])
+            is_error, text = await _call(
+                client, "gotiq_browser", {"action": "goto", "url": "http://evil.test/"}
+            )
+            assert is_error is True and "outside recorded scope" in text
+
+            is_error, text = await _call(
+                client, "gotiq_browser", {"action": "goto", "url": "ftp://127.0.0.1:3000/"}
+            )
+            assert is_error is True and "http(s) url" in text
+
+            Harness(tmp_path).close("Case done.")
+            is_error, text = await _call(
+                client,
+                "gotiq_browser",
+                {"action": "goto", "url": "http://127.0.0.1:3000/login"},
+            )
+            assert is_error is True and "outside recorded scope" in text
+
+    asyncio.run(out_of_scope_and_closed())
+
+    budget_dir = tmp_path / "budget"
+    budget_dir.mkdir()
+
+    async def time_budget() -> None:
+        async with Client(build_server(budget_dir)) as client:
+            await _init(client)
+            await _set_scope(client, ["http://127.0.0.1:3000"], minutes=1)
+            h = Harness(budget_dir)
+            case = h.case()
+            case.setdefault("usage", {})["started_at"] = "2000-01-01T00:00:00Z"
+            h.store.save_case(case)
+            is_error, text = await _call(
+                client,
+                "gotiq_browser",
+                {"action": "goto", "url": "http://127.0.0.1:3000/login"},
+            )
+            assert is_error is True and "outside recorded scope" in text
+
+    asyncio.run(time_budget())
+
+
+def test_mcp_browser_reports_missing_playwright(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            assert is_error is True
+            assert "Browser tool needs Playwright" in text
+            assert "playwright install chromium" in text
+
+    asyncio.run(scenario())
+
+
+def test_mcp_browser_closes_on_case_switch_and_server_close(tmp_path, monkeypatch):
+    _FakeBrowserSession.created = []
+    monkeypatch.setattr(browser_module, "BrowserSession", _FakeBrowserSession)
+    server = build_server(tmp_path)
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            await _init(client, "First")
+            await _set_scope(client, ["http://127.0.0.1:3000"])
+            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            assert is_error is False, text
+            first = _FakeBrowserSession.created[0]
+            assert first.closed is False
+
+            is_error, text = await _call(client, "gotiq_new_case", {"title": "Second"})
+            assert is_error is False, text
+            assert first.closed is True
+
+            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            assert is_error is False, text
+            assert len(_FakeBrowserSession.created) == 2
+            second = _FakeBrowserSession.created[1]
+            assert second.policy is not first.policy
+            assert Harness(tmp_path).case()["title"] == "Second"
+        # Leaving the client runs the server lifespan cleanup.
+        assert second.closed is True
+        assert first.closed is True
+
+    asyncio.run(scenario())
+    server.cleanup()
+    server.cleanup()
+
+
+def test_mcp_oob_loopback_start_new_url_poll_stop(tmp_path):
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            assert is_error is False, text
+            started = json.loads(text)
+            assert started["running"] is True
+            assert started["bind_host"] == "127.0.0.1"
+            assert started["port"] > 0
+            assert started["base_url"] == f"http://127.0.0.1:{started['port']}"
+
+            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            assert is_error is True and "already running" in text
+
+            is_error, text = await _call(
+                client, "gotiq_oob", {"action": "new_url", "label": "blind-ssrf"}
+            )
+            assert is_error is False, text
+            issued = json.loads(text)
+            assert issued["url"].startswith(started["base_url"] + "/oob/")
+            token = issued["token"]
+            assert issued["stats"]["issued"] == 1
+
+            with _OPENER.open(issued["url"] + "?probe=1", timeout=5) as response:
+                assert response.status == 200
+
+            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "since_id": 0})
+            assert is_error is False, text
+            polled = json.loads(text)
+            assert len(polled["callbacks"]) == 1
+            callback = polled["callbacks"][0]
+            assert callback["token"] == token
+            assert callback["method"] == "GET"
+            assert callback["query"] == "probe=1"
+            assert polled["next_since"] == 1
+
+            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "since_id": 1})
+            assert is_error is False and json.loads(text)["callbacks"] == []
+            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "token": "nope"})
+            assert is_error is False and json.loads(text)["callbacks"] == []
+
+            is_error, text = await _call(client, "gotiq_oob", {"action": "stop"})
+            assert is_error is False
+            assert json.loads(text)["running"] is False
+            with pytest.raises(OSError):
+                socket.create_connection(("127.0.0.1", started["port"]), timeout=1).close()
+
+            # Callbacks stay readable after stop.
+            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "since_id": 0})
+            assert is_error is False and len(json.loads(text)["callbacks"]) == 1
+            is_error, text = await _call(client, "gotiq_oob", {"action": "new_url"})
+            assert is_error is True and "not running" in text
+
+    asyncio.run(scenario())
+
+
+def _wait_port_released(port: int) -> None:
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                pass
+        except OSError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"port {port} still accepts connections after cleanup")
+
+
+def test_mcp_oob_listener_stops_when_client_closes(tmp_path):
+    port_holder: dict[str, int] = {}
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            assert is_error is False, text
+            port_holder["port"] = json.loads(text)["port"]
+        _wait_port_released(port_holder["port"])
+
+    asyncio.run(scenario())
+
+
+def test_mcp_cleanup_hook_stops_running_listener_directly(tmp_path):
+    server = build_server(tmp_path)
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            assert is_error is False, text
+            port = json.loads(text)["port"]
+            server.cleanup()
+            server.cleanup()
+            _wait_port_released(port)
+
+    asyncio.run(scenario())
+
+
+def test_mcp_oob_non_loopback_needs_server_flag(tmp_path, monkeypatch):
+    async def refused() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            is_error, text = await _call(
+                client,
+                "gotiq_oob",
+                {
+                    "action": "start",
+                    "bind_host": "0.0.0.0",
+                    "public_url": "http://example.test:{port}",
+                },
+            )
+            assert is_error is True and "--oob-network" in text
+            is_error, text = await _call(
+                client, "gotiq_oob", {"action": "start", "bind_host": "0.0.0.0"}
+            )
+            assert is_error is True and "needs public_url" in text
+
+    asyncio.run(refused())
+
+    # With the operator flag the policy check passes and the listener only fails
+    # when binding. Never bind a real non-loopback socket in tests.
+    def refuse_bind(host, port, listener):
+        raise OSError("bind refused in test")
+
+    monkeypatch.setattr(oob_module, "_OobServer", refuse_bind)
+
+    async def allowed() -> None:
+        async with Client(build_server(tmp_path, oob_network=True)) as client:
+            is_error, text = await _call(
+                client,
+                "gotiq_oob",
+                {
+                    "action": "start",
+                    "bind_host": "0.0.0.0",
+                    "public_url": "http://example.test:{port}",
+                },
+            )
+            assert is_error is True
+            assert "could not listen on 0.0.0.0" in text
+            assert "bind refused in test" in text
+            assert "--oob-network" not in text
+
+            is_error, text = await _call(
+                client, "gotiq_oob", {"action": "start", "bind_host": "0.0.0.0"}
+            )
+            assert is_error is True and "needs public_url" in text
+
+    asyncio.run(allowed())
+
+
+class _FakeSandbox:
+    def __init__(self, shell_calls):
+        self.shell_calls = shell_calls
+
+    def run_shell(self, command, *, session="main", timeout=120, workdir=""):
+        self.shell_calls.append((command, session, timeout, workdir))
+        return SimpleNamespace(
+            exit_code=0, output="port 3000 open", timed_out=False, truncated=False
+        )
+
+    def network_note(self):
+        return ""
+
+
+def test_mcp_sandbox_runs_through_manager_with_shell_network_policy(tmp_path, monkeypatch):
+    instances: list = []
+    shell_calls: list = []
+
+    class FakeManager:
+        def __init__(
+            self,
+            root,
+            *,
+            writable=False,
+            image="",
+            enabled=True,
+            policy=None,
+            open_egress=False,
+        ):
+            self.root = Path(root)
+            self.writable = writable
+            self.image = image
+            self.enabled = enabled
+            self.policy = policy
+            self.open_egress = open_egress
+            self.closed = False
+            self.get_calls = 0
+            self.sandbox = _FakeSandbox(shell_calls)
+            instances.append(self)
+
+        def get(self):
+            self.get_calls += 1
+            return self.sandbox
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(sandbox_module, "SandboxManager", FakeManager)
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            await _set_scope(client, ["http://127.0.0.1:3000"], budget=2)
+            is_error, text = await _call(
+                client,
+                "gotiq_sandbox",
+                {
+                    "command": "nmap -sT -p 3000 127.0.0.1",
+                    "session": "recon",
+                    "timeout": 30,
+                    "workdir": "app",
+                },
+            )
+            assert is_error is False, text
+            assert "Sandbox command finished (exit code 0)" in text
+            assert "untrusted data" in text and "port 3000 open" in text
+            assert shell_calls == [("nmap -sT -p 3000 127.0.0.1", "recon", 30, "app")]
+
+            assert len(instances) == 1
+            manager = instances[0]
+            assert manager.root == tmp_path.resolve()
+            assert manager.writable is False
+            assert manager.enabled is True
+            assert manager.open_egress is False
+            assert manager.image == ""
+            assert isinstance(manager.policy, ShellNetworkPolicy)
+            policy = manager.policy
+            assert policy.approved() is False
+            assert policy.endpoints() == []
+            assert policy.allows_url("http://127.0.0.1:3000/") is False
+            assert policy.consume() is False
+
+            h = Harness(tmp_path)
+            h.approve("shell-network", "Lab shell network", "Owner", method="terminal")
+            policy._loaded_at = float("-inf")
+            assert policy.approved() is True
+            assert policy.endpoints() == [("127.0.0.1", 3000)]
+            assert policy.allows_url("http://127.0.0.1:3000/") is True
+            assert policy.allows_url("http://evil.test/") is False
+            assert policy.consume() is True
+            assert Harness(tmp_path).case()["usage"]["http_requests"] == 1
+            assert policy.consume() is True
+            assert policy.consume() is False
+
+            is_error, text = await _call(client, "gotiq_new_case", {"title": "Fresh case"})
+            assert is_error is False, text
+            assert manager.closed is True
+
+            is_error, text = await _call(client, "gotiq_sandbox", {"command": "ls"})
+            assert is_error is False, text
+            assert len(instances) == 2
+            second = instances[1]
+            assert second is not manager
+            assert second.closed is False
+            assert isinstance(second.policy, ShellNetworkPolicy)
+            assert second.policy.approved() is False
+        assert second.closed is True
+
+    asyncio.run(scenario())
+
+
+def test_mcp_sandbox_reports_missing_docker_and_never_runs_on_host(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        sandbox_module, "docker_available", lambda: (False, "docker command not found on PATH")
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("host command must not run")
+
+    monkeypatch.setattr(sandbox_module, "_call", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            is_error, text = await _call(client, "gotiq_sandbox", {"command": "id"})
+            assert is_error is True
+            assert "Docker sandbox is unavailable: docker command not found on PATH" in text
+            assert "Start Docker" in text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"command": "id", "timeout": 0}, "timeout"),
+        ({"command": "id", "timeout": 601}, "timeout"),
+        ({"command": "id", "workdir": "../etc"}, "workdir"),
+        ({"command": "id", "workdir": "/etc"}, "workdir"),
+        ({"command": "id", "session": "bad name"}, "session"),
+        ({"command": "   "}, "command"),
+    ],
+)
+def test_mcp_sandbox_validates_command_timeout_session_and_workdir(tmp_path, arguments, message):
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            is_error, text = await _call(client, "gotiq_sandbox", arguments)
+            assert is_error is True and message in text
+
+    asyncio.run(scenario())
+
+
+def test_mcp_sandbox_tool_description_mentions_tools_guide_and_leads(tmp_path):
+    async def scenario() -> None:
+        items = await _tools(build_server(tmp_path))
+        sandbox_tool = next(tool for tool in items if tool.name == "gotiq_sandbox")
+        description = sandbox_tool.description.lower()
+        for name in (
+            "nmap",
+            "ffuf",
+            "nuclei",
+            "sqlmap",
+            "httpx",
+            "katana",
+            "gitleaks",
+            "osv-scanner",
+            "opengrep",
+            "jq",
+        ):
+            assert name in description, name
+        assert "gotiq_skill" in description
+        assert "leads" in description and "proof" in description
+
+    asyncio.run(scenario())
+
+
+def test_mcp_skill_returns_guide_and_pack_index_and_loads_one_pack(tmp_path):
+    packs = skills_module.list_skills()
+    assert len(packs) == 46
+
+    async def scenario() -> None:
+        server = build_server(tmp_path)
+        async with Client(server) as client:
+            is_error, text = await _call(client, "gotiq_skill")
+            assert is_error is False, text
+            assert "Which tool, when" in text
+            assert "nmap" in text and "ffuf" in text and "jq" in text
+            assert f"Skill packs ({len(packs)})." in text
+            for pack in packs:
+                assert pack.name in text, pack.name
+
+            is_error, text = await _call(client, "gotiq_skill", {"name": "access-control-idor"})
+            assert is_error is False, text
+            assert text == skills_module.skill_text("access-control-idor")
+
+            is_error, text = await _call(client, "gotiq_skill", {"name": "not-a-pack"})
+            assert is_error is True
+            assert "no skill named 'not-a-pack'" in text
+            assert "access-control-idor" in text
+
+            is_error, text = await _call(client, "gotiq_skill", {"name": "../secret"})
+            assert is_error is True and "skill name must" in text
+
+        items = await _tools(server)
+        skill_tool = next(tool for tool in items if tool.name == "gotiq_skill")
+        assert skill_tool.annotations is not None
+        assert skill_tool.annotations.read_only_hint is True
+
+    asyncio.run(scenario())
+
+
+def test_mcp_record_finding_records_lead_evidence_proof_report_in_one_call(tmp_path):
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await _init(client)
+            await _set_scope(client, ["http://127.0.0.1:3000"])
+            is_error, text = await _call(
+                client,
+                "gotiq_record_finding",
+                {
+                    "title": "Debug route leaks config",
+                    "bug_class": "information disclosure",
+                    "target": "GET /debug",
+                    "why": "Debug route is public.",
+                    "impact": "Config values leak.",
+                    "test_plan": "GET /debug.",
+                    "risk": "read_only",
+                    "severity": "low",
+                    "evidence": [
+                        {
+                            "kind": "log",
+                            "summary": "Debug output exposed a config value.",
+                            "redacted": False,
+                        },
+                        {"kind": "note", "summary": "Typed note.", "redacted": True},
+                    ],
+                    "proof": "The debug route exposes configuration values.",
+                    "evidence_ids": "E-2",
+                    "steps": "1. Open /debug\n- Read the config",
+                    "fix": "Disable the debug route.",
+                    "verification": "Expect 404.",
+                    "report": {
+                        "title": "Debug route leaks config",
+                        "severity": "low",
+                        "summary": "Debug route leaks config.",
+                        "steps": "1. Open /debug\n- Observe values",
+                        "impact": "Config values leak.",
+                        "fix": "Disable the debug route.",
+                        "verification": "Expect 404.",
+                        "hypothesis_id": "H-1",
+                        "evidence_ids": "E-1, E-2",
+                        "coverage": "Tested GET /debug",
+                        "private": True,
+                    },
+                },
+            )
+            assert is_error is False, text
+            assert "Added hypothesis H-1" in text
+            assert "Added evidence E-1, E-2" in text
+            assert "Marked H-1 as proven" in text
+
+            is_error, case_text = await _call(client, "gotiq_case")
+            assert is_error is False
+            case = json.loads(case_text)
+            hyp = case["hypotheses"][0]
+            assert hyp["id"] == "H-1" and hyp["status"] == "proven"
+            assert hyp["steps"] == ["Open /debug", "Read the config"]
+            assert hyp["evidence_ids"] == ["E-2"]
+            assert [item["redacted"] for item in case["evidence"]] == [False, True]
+            report = case["report"]
+            assert report["steps"] == ["Open /debug", "Observe values"]
+            assert report["evidence_ids"] == ["E-1", "E-2"]
+            assert report["coverage"] == ["Tested GET /debug"]
+            assert report["private"] is True
+
+            # evidence as a JSON string still reaches the service unchanged.
+            is_error, text = await _call(
+                client,
+                "gotiq_record_finding",
+                {
+                    "hypothesis_id": "H-1",
+                    "evidence": json.dumps(
+                        [{"kind": "note", "summary": "Typed note 2.", "redacted": True}]
+                    ),
+                },
+            )
+            assert is_error is False, text
+            case = json.loads((await _call(client, "gotiq_case"))[1])
+            assert [item["id"] for item in case["evidence"]] == ["E-1", "E-2", "E-3"]
+
+            # Reserved fields stay locked.
+            is_error, text = await _call(
+                client,
+                "gotiq_record_finding",
+                {"hypothesis_id": "H-1", "report": {"stage": "closed"}},
+            )
+            assert is_error is True and "managed by the harness" in text
+
+            # High severity still needs recorded attack and control requests.
+            is_error, text = await _call(
+                client,
+                "gotiq_record_finding",
+                {
+                    "title": "High finding with typed evidence only",
+                    "bug_class": "broken access control",
+                    "target": "GET /orders",
+                    "why": "Owner is not checked.",
+                    "impact": "Read another user's order.",
+                    "test_plan": "Request order 2 as user 1.",
+                    "severity": "high",
+                    "evidence": [{"kind": "log", "summary": "Typed only.", "redacted": True}],
+                    "proof": "Order 2 is readable.",
+                    "fix": "Check ownership.",
+                    "verification": "Expect 403.",
+                    "severity_reason": "Reads any customer order.",
+                },
+            )
+            assert is_error is False, text
+            case = json.loads((await _call(client, "gotiq_case"))[1])
+            check = prove_evidence(case)
+            assert check.ok is False
+            assert "recorded attack request" in check.message
+
+    asyncio.run(scenario())
+
+
+def test_mcp_record_finding_refuses_closed_case(tmp_path):
+    h = Harness(tmp_path)
+    h.init()
+    h.close("Case done.")
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            is_error, text = await _call(
+                client,
+                "gotiq_record_finding",
+                {
+                    "title": "Late lead",
+                    "bug_class": "x",
+                    "target": "GET /",
+                    "why": "w",
+                    "impact": "i",
+                    "test_plan": "p",
+                },
+            )
+            assert is_error is True and "closed" in text
+
+    asyncio.run(scenario())
+
+
+def test_mcp_prove_and_set_accept_plain_text_and_native_list_values(tmp_path):
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned local lab")
+    h.set_field("scope.allow", ["http://127.0.0.1:3000"])
+    h.set_field("scope.budget", {"max_requests": 10})
+    h.set_field("scope.rules", ["read-only payloads only"])
+    h.add_hypothesis(
+        title="Debug route leaks config",
+        bug_class="information disclosure",
+        target="GET /debug",
+        why="Debug route is public.",
+        impact="Config values leak.",
+        test_plan="GET /debug.",
+    )
+    h.add_evidence(kind="log", summary="Typed note.", hypothesis_id="H-1", redacted=True)
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            is_error, text = await _call(
+                client,
+                "gotiq_prove",
+                {
+                    "hypothesis_id": "H-1",
+                    "proof": "Proof text.",
+                    "evidence_ids": "E-1",
+                    "steps": "1. One\n- Two",
+                    "fix": "Fix it.",
+                    "verification": "Expect 404.",
+                },
+            )
+            assert is_error is False, text
+            case = json.loads((await _call(client, "gotiq_case"))[1])
+            hyp = case["hypotheses"][0]
+            assert hyp["evidence_ids"] == ["E-1"]
+            assert hyp["steps"] == ["One", "Two"]
+
+            is_error, text = await _call(
+                client,
+                "gotiq_set",
+                {"field": "report.steps", "value": "1. First\n- Second"},
+            )
+            assert is_error is False, text
+            is_error, text = await _call(
+                client,
+                "gotiq_set",
+                {"field": "report.evidence_ids", "value": ["E-1"]},
+            )
+            assert is_error is False, text
+            report = json.loads((await _call(client, "gotiq_case"))[1])["report"]
+            assert report["steps"] == ["First", "Second"]
+            assert report["evidence_ids"] == ["E-1"]
+
+    asyncio.run(scenario())
+
+
+def test_mcp_tool_surface_is_35_with_grouped_toolbox(tmp_path):
+    async def scenario() -> None:
+        items = await _tools(build_server(tmp_path))
+        names = {tool.name for tool in items}
+        assert len(items) == 35
+        assert names == EXISTING_TOOLS | NEW_TOOLS
+        by_name = {tool.name: tool for tool in items}
+
+        oob_schema = by_name["gotiq_oob"].input_schema
+        assert set(oob_schema["properties"]) >= {
+            "action",
+            "bind_host",
+            "port",
+            "public_url",
+            "label",
+            "since_id",
+            "token",
+        }
+        oob_dump = json.dumps(oob_schema)
+        for action in ("start", "new_url", "poll", "stop"):
+            assert action in oob_dump
+
+        browser_schema = by_name["gotiq_browser"].input_schema
+        assert set(browser_schema["properties"]) >= {
+            "action",
+            "url",
+            "selector",
+            "text",
+            "script",
+            "timeout",
+        }
+        browser_dump = json.dumps(browser_schema)
+        for action in (
+            "goto",
+            "snapshot",
+            "click",
+            "fill",
+            "press",
+            "wait",
+            "evaluate",
+            "screenshot",
+            "back",
+            "forward",
+            "reload",
+            "scroll",
+        ):
+            assert action in browser_dump
+
+        sandbox_schema = by_name["gotiq_sandbox"].input_schema
+        assert set(sandbox_schema["properties"]) >= {"command", "session", "timeout", "workdir"}
+        skill_schema = by_name["gotiq_skill"].input_schema
+        assert "name" in skill_schema["properties"]
+        finding_schema = by_name["gotiq_record_finding"].input_schema
+        for prop in (
+            "hypothesis_id",
+            "title",
+            "bug_class",
+            "target",
+            "why",
+            "impact",
+            "test_plan",
+            "risk",
+            "severity",
+            "evidence",
+            "proof",
+            "evidence_ids",
+            "steps",
+            "fix",
+            "verification",
+            "severity_reason",
+            "report",
+        ):
+            assert prop in finding_schema["properties"], prop
+
+    asyncio.run(scenario())
+
+
+def test_mcp_instructions_trimmed_and_keep_safety_rules():
+    # The fixed text before Phase 4A MCP was 1157 characters; it must shrink.
+    assert len(INSTRUCTIONS) <= 1000
+    text = INSTRUCTIONS.lower()
+    for phrase in (
+        "scope",
+        "approv",
+        "unproven",
+        "proof",
+        "private",
+        "untrusted",
+        "log",
+    ):
+        assert phrase in text, phrase
+
+
+def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatch):
+    parser = build_parser()
+    default_args = parser.parse_args(["mcp", str(tmp_path)])
+    assert default_args.oob_network is False
+    assert default_args.lab_approvals is False
+    enabled_args = parser.parse_args(["mcp", "--lab-approvals", "--oob-network", str(tmp_path)])
+    assert enabled_args.oob_network is True
+    assert enabled_args.lab_approvals is True
+
+    calls: dict = {}
+
+    class FakeServer:
+        def run(self):
+            calls["ran"] = True
+            raise RuntimeError("server stopped")
+
+        def cleanup(self):
+            calls["cleanup"] = calls.get("cleanup", 0) + 1
+
+    def fake_build_server(root, *, lab_approvals=False, oob_network=False):
+        calls["build"] = (Path(root), lab_approvals, oob_network)
+        return FakeServer()
+
+    monkeypatch.setattr("gotiq.mcp_server.build_server", fake_build_server)
+    with pytest.raises(RuntimeError, match="server stopped"):
+        _cmd_mcp(enabled_args)
+    assert calls["ran"] is True
+    assert calls["cleanup"] == 1
+    assert calls["build"] == (tmp_path, True, True)

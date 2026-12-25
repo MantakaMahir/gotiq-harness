@@ -29,7 +29,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `mcp`. |
-| `mcp_server.py` | MCP server with 30 tools for host agents. |
+| `mcp_server.py` | MCP server with 35 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
@@ -611,6 +611,28 @@ short secret-checked reference stored as `test_reference`. These MCP records
 and typed evidence are agent attestations; Gotiq cannot verify a request it did
 not send, and exports label typed evidence accordingly.
 
+The MCP server exposes the own-loop toolbox through five more tools, with one
+server lifecycle that closes them cleanly. `gotiq_browser` wraps `BrowserManager`
+with a live `ScopePolicy` bound to the pinned case, so recorded scope, deny
+rules, `http-write` approval, closed-case and time-budget checks match the own
+loop. It keeps one browser per MCP session, marks network on target actions so
+the scope lock behaves like HTTP tools, and closes the old browser when the
+pinned case changes and on server cleanup. `gotiq_oob` groups `start`,
+`new_url`, `poll` and `stop` for the out-of-band listener; it stays on loopback
+unless a person starts `gotiq mcp --oob-network`, and a non-loopback bind also
+needs `public_url`. `gotiq_sandbox` runs a shell command through
+`SandboxManager` with a read-only project mount, no host environment,
+`ShellNetworkPolicy` and `open_egress=False`: there is no network until a person
+records `shell-network`, then scope and budget apply through the policy, and the
+container is removed at shutdown or case switch. Docker being missing returns
+the existing sandbox error and the command never runs on the host.
+`gotiq_record_finding` wraps `Harness.record_finding`. `gotiq_skill` is
+read-only: an empty name returns the "Which tool, when" guide and the index of
+all 46 packs, and a name returns that pack text. `gotiq_prove` and `gotiq_set`
+accept plain text list fields where the service supports them. The server
+lifespan and `gotiq mcp`'s try/finally call the cleanup hook, which closes the
+browser, removes the sandbox container and stops the listener.
+
 Every HTTP response, sandbox output and browser page text is labelled untrusted
 data in the tool result and prompt.
 
@@ -648,7 +670,9 @@ The MCP command uses `GOTIQ_BIN` if set, otherwise
 `sys.executable -I -m gotiq` from the environment that ran `install`. `-I` keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`. That keeps
 the host config tied to the same install, avoids picking up a stale `gotiq`
 binary from `PATH`, and stops a hostile project folder from shadowing the
-`gotiq` or `mcp` modules.
+`gotiq` or `mcp` modules. The generated host configs start `gotiq mcp <project>`
+with no extra flag. `--lab-approvals` and `--oob-network` are opt-in operator
+flags and are not needed for a default startup.
 
 The repo also keeps a copy of the skill at `skills/gotiq/SKILL.md` for the
 skills CLI (`npx skills add MantakaMahir/gotiq-harness`). A test checks it stays

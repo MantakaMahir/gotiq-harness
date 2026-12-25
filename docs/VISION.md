@@ -39,8 +39,10 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
   for model-led prompt chaining, and `hybrid` (default) for both. `gotiq run`
   accepts the same `--approach`.
 - MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
-  through 30 MCP tools, including scope-checked HTTP tools, compact surface
-  sweep and surface import/test tools for host agents.
+  through 35 MCP tools, including scope-checked HTTP tools, compact surface
+  sweep and surface import/test tools, the scope-checked browser, the loopback
+  callback listener, the read-only Docker sandbox, the skill pack guide and
+  one-call finding recording for host agents.
 - Read-only subagents for parallel reading on a 13-tool belt, without shell or
   Python tools. Disable with `--no-agents`.
 - Docker sandbox for shell commands, off until the `shell-network` approval and
@@ -83,6 +85,10 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
   `gotiq_http_history` and `gotiq_http_diff` run through the same scope, budget,
   approval, logging and surface rules; `gotiq_surface_import` and
   `gotiq_surface_test` cover agents that use their own HTTP client.
+- Host-agent toolbox parity: MCP `gotiq_browser`, `gotiq_oob`, `gotiq_sandbox`,
+  `gotiq_skill` and `gotiq_record_finding` bring the own-loop browser, callback
+  listener, Docker sandbox, skill packs and one-call finding record to coding
+  agents with the same scope, approval, redaction and cleanup rules.
 
 ## Future (not built yet)
 

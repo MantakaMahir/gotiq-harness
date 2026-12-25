@@ -460,6 +460,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="let the agent record approvals itself. For local labs only: reports mark these "
         "as not verified by a person",
     )
+    p.add_argument(
+        "--oob-network",
+        action="store_true",
+        help="let the MCP callback listener bind a non-loopback address when public_url is given. "
+        "Loopback only by default",
+    )
 
     sub.add_parser("version", help="print the version")
     return parser
@@ -1234,12 +1240,21 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
             'the MCP server needs one more package: install the mcp extra, for example `uv tool install ".[mcp]"` in the Gotiq repo'
         ) from exc
     try:
-        server = build_server(Path(args.path), lab_approvals=args.lab_approvals)
+        server = build_server(
+            Path(args.path),
+            lab_approvals=args.lab_approvals,
+            oob_network=args.oob_network,
+        )
     except ImportError as exc:
         raise HarnessError(
             'the MCP server needs one more package: install the mcp extra, for example `uv tool install ".[mcp]"` in the Gotiq repo'
         ) from exc
-    server.run()
+    try:
+        server.run()
+    finally:
+        cleanup = getattr(server, "cleanup", None)
+        if callable(cleanup):
+            cleanup()
     return EXIT_OK
 
 

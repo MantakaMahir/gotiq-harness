@@ -387,12 +387,34 @@ The own loop calls the same operations as tools. These differences matter:
   `--no-sandbox` disables them.
 - `browser` uses the optional Playwright extra. It blocks requests, redirects and
   sockets outside recorded scope, and writes without an `http-write` approval.
-- `load_skill` loads one of the 44 built-in security packs. `gotiq skills list`
+- `load_skill` loads one of the 46 built-in security packs. `gotiq skills list`
   shows them and `gotiq skills show NAME` prints one for host agents that do not
   have the own-loop tool.
 - `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers. They
   share the case, sandbox and browser, cannot edit the case, and return a
   summary for the root agent to record.
+
+## MCP toolbox checks
+
+Over MCP the same toolbox is available through grouped tools:
+
+- `gotiq_browser` uses the own-loop browser actions with the same scope,
+  `http-write` approval, closed-case and time-budget checks. One browser per MCP
+  session, closed at shutdown and rebuilt on case switch.
+- `gotiq_oob` groups `start`, `new_url`, `poll` and `stop` for the callback
+  listener. It stays on loopback unless a person starts `gotiq mcp` with
+  `--oob-network`, and a non-loopback bind also needs `public_url`.
+- `gotiq_sandbox` runs a shell command in the Docker sandbox at `/workspace`
+  (command, session, timeout 1 to 600 seconds, relative workdir). The project
+  mounts read-only, no host environment is passed, network is off until a person
+  records `shell-network` and then recorded scope and budget apply through the
+  shell network policy, and the container is removed at shutdown or case switch.
+  Docker is required; the command never runs on the host instead.
+- `gotiq_skill` is read-only: with no name it returns the "Which tool, when"
+  guide and all 46 packs; with a name it returns that pack text.
+- `gotiq_record_finding` records a lead, evidence, proof and report fields in
+  one call with the same fields and gates as `record_finding`. `gotiq_prove` and
+  `gotiq_set` accept plain text list fields where the service supports them.
 
 ## Autonomous scans
 
