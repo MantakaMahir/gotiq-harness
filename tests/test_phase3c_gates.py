@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from typing import Any
 
 from gotiq.gates import _proof_pair_problem, prove_evidence
-from gotiq.report import render_report
+from gotiq.range import FAKE_DEBUG_SECRET, make_range_server
+from gotiq.report import (
+    export_content,
+    findings_csv,
+    findings_json,
+    render_report,
+    sarif_report,
+)
+from gotiq.service import Harness
+from gotiq.store import Store
+from gotiq.tools import _http_request
 
 
 def _exchange(
@@ -247,3 +258,166 @@ def test_report_keeps_legacy_fields_when_no_finding_is_proven():
     assert "MAIN FIX TEXT" in report
     assert "MAIN VERIFICATION TEXT" in report
     assert "MAIN EVIDENCE SUMMARY" in report
+
+
+def _masked_secret_hint() -> str:
+    return FAKE_DEBUG_SECRET[:2] + f"[masked {len(FAKE_DEBUG_SECRET)} chars]"
+
+
+def _raw_debug_exchange() -> dict[str, Any]:
+    return {
+        "request": {
+            "method": "GET",
+            "url": f"http://app.test/api/debug/config?api_key={FAKE_DEBUG_SECRET}",
+            "headers": {"X-Api-Key": FAKE_DEBUG_SECRET},
+            "body": "",
+        },
+        "response": {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(
+                {
+                    "debug": True,
+                    "db": "sqlite:///range.db",
+                    "api_key": FAKE_DEBUG_SECRET,
+                }
+            ),
+        },
+    }
+
+
+def test_range_debug_finding_masks_snapshot_and_labels_gotiq_masking(tmp_path):
+    with make_range_server(mode="vulnerable") as server:
+        h = Harness(tmp_path)
+        h.init(track="bounty", mode="pro")
+        h.set_field("scope.authorization", "Self-owned local test range")
+        h.set_field("scope.allow", [server.url])
+        h.set_field("scope.budget", {"max_requests": 10})
+        h.set_field("scope.rules", ["read only"])
+        h.set_field("map.assets", [server.url])
+        h.set_field("map.entrypoints", ["GET /api/debug/config"])
+        h.set_field("map.trust_boundaries", ["browser -> api"])
+        h.advance()
+        h.add_hypothesis(
+            title="Debug config leaks an api_key",
+            bug_class="information disclosure",
+            target="GET /api/debug/config",
+            why="The debug endpoint prints configuration without auth.",
+            impact="A caller can read an API key.",
+            test_plan="Request /api/debug/config without a login.",
+            severity="medium",
+        )
+        h.advance()
+        out = _http_request(h, url="/api/debug/config")
+        assert "HTTP 200" in out
+        h.add_evidence(
+            kind="request",
+            summary="Unauthenticated debug config returned an api_key field.",
+            request_id="REQ-1",
+            role="attack",
+            hypothesis_id="H-1",
+            redacted=True,
+        )
+        case = h.case()
+        exchange = case["evidence"][0]["exchange"]
+        assert exchange["masked_by"] == "Gotiq"
+        assert FAKE_DEBUG_SECRET not in json.dumps(exchange)
+        assert _masked_secret_hint() in exchange["response"]["body"]
+
+        prove_out = h.prove_hypothesis(
+            "H-1",
+            "An unauthenticated request returned debug configuration and an api_key.",
+            ["E-1"],
+            steps=["Request /api/debug/config without a login."],
+            fix="Remove the debug endpoint from deployed builds.",
+            verification="Request /api/debug/config and expect 404.",
+            severity="medium",
+        )
+        assert "Marked H-1 as proven." in prove_out
+        assert prove_evidence(h.case()).ok
+
+        report = render_report(h.case())
+        assert "### H-1: Debug config leaks an api_key (medium)" in report
+        assert "redacted, marked by the agent" in report
+        assert "masked by Gotiq" in report
+        assert report.count("masked by Gotiq") == 1
+        assert FAKE_DEBUG_SECRET not in report
+
+        data = json.loads(findings_json(h.case()))
+        rendered_evidence = data["findings"][0]["evidence"][0]
+        assert rendered_evidence["snapshot_masked"] is True
+        assert rendered_evidence["masked_by"] == "Gotiq"
+        assert rendered_evidence["masked_label"] == "masked by Gotiq"
+        assert rendered_evidence["exchange"]["masked_by"] == "Gotiq"
+        assert FAKE_DEBUG_SECRET not in json.dumps(data)
+
+
+def _case_with_raw_snapshot() -> dict[str, Any]:
+    case = deepcopy(_report_case(with_extra=False))
+    item = case["evidence"][0]
+    item["recorded"] = True
+    item["request_id"] = "REQ-1"
+    item["role"] = "attack"
+    item["exchange"] = _raw_debug_exchange()
+    return case
+
+
+def test_old_raw_snapshot_is_masked_in_report_and_all_exports():
+    case = _case_with_raw_snapshot()
+    before = deepcopy(case)
+    assert FAKE_DEBUG_SECRET in json.dumps(case)
+
+    report = render_report(case)
+    json_text = findings_json(case)
+    csv_text = findings_csv(case)
+    sarif_text = sarif_report(case)
+    coverage_text = export_content(case, "coverage")
+
+    for text in (report, json_text, csv_text, sarif_text, coverage_text):
+        assert FAKE_DEBUG_SECRET not in text
+    assert case == before
+    assert "masked by Gotiq" in report
+    assert _masked_secret_hint() in report
+
+    data = json.loads(json_text)
+    rendered_evidence = data["findings"][0]["evidence"][0]
+    assert rendered_evidence["snapshot_masked"] is True
+    assert rendered_evidence["masked_by"] == "Gotiq"
+    assert rendered_evidence["exchange"]["masked_by"] == "Gotiq"
+    assert rendered_evidence["exchange"]["response"]["status"] == 200
+    assert _masked_secret_hint() in rendered_evidence["exchange"]["response"]["body"]
+    assert _masked_secret_hint() in rendered_evidence["exchange"]["request"]["headers"]["X-Api-Key"]
+    assert "api_key=" in rendered_evidence["exchange"]["request"]["url"]
+    assert FAKE_DEBUG_SECRET not in rendered_evidence["exchange"]["request"]["url"]
+
+
+def test_store_save_masks_old_raw_snapshot_in_case_file(tmp_path):
+    store = Store(tmp_path)
+    created = store.initialize(track="bounty", mode="pro")
+    case_id = created["id"]
+    case = store.load_case(case_id)
+    case["evidence"] = [
+        {
+            "id": "E-1",
+            "kind": "request",
+            "summary": "old raw snapshot",
+            "redacted": True,
+            "recorded": True,
+            "request_id": "REQ-1",
+            "role": "attack",
+            "exchange": _raw_debug_exchange(),
+        }
+    ]
+
+    store.save_case(case)
+
+    saved_text = store.case_path(case_id).read_text(encoding="utf-8")
+    assert FAKE_DEBUG_SECRET not in saved_text
+    assert '"masked_by": "Gotiq"' in saved_text
+    loaded = store.load_case(case_id)
+    assert loaded["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+    assert _masked_secret_hint() in loaded["evidence"][0]["exchange"]["response"]["body"]
+
+    store.save_case(loaded)
+    again = store.load_case(case_id)
+    assert again["evidence"] == loaded["evidence"]
