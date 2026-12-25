@@ -343,7 +343,8 @@ def test_install_drops_unknown_keys_and_uses_isolated_python(tmp_path):
     assert lines
     entry = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["gotiq"]
     assert "env" not in entry
-    assert set(entry) == {"command", "args"}
+    assert set(entry) == {"type", "command", "args"}
+    assert entry["type"] == "stdio"
     assert "-I" in entry["args"]
     assert mcp_command(tmp_path) == [
         sys.executable,
