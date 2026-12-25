@@ -124,6 +124,7 @@ class AgentPool:
         self._lock = threading.Lock()
         self._counter = 0
         self._agents: dict[str, AgentRecord] = {}
+        self._stop = threading.Event()
 
     # ---- public API ----------------------------------------------------
 
@@ -185,8 +186,15 @@ class AgentPool:
             records = list(self._agents.values())
         return [self._public(record, include_output=True) for record in records]
 
-    def close(self) -> None:
-        return None
+    def close(self, timeout: float = 10.0) -> None:
+        """Ask every helper to stop, then join them so none writes after the run ends."""
+        self._stop.set()
+        with self._lock:
+            records = list(self._agents.values())
+        for record in records:
+            thread = record.thread
+            if thread is not None and thread.is_alive():
+                thread.join(timeout)
 
     # ---- internals -----------------------------------------------------
 
@@ -259,6 +267,11 @@ class AgentPool:
             )
             turn = provider.first_turn(system=CHILD_SYSTEM_PROMPT, user=user_text, tools=schemas)
             while True:
+                if self._stop.is_set():
+                    status = "stopped"
+                    prefix = (final_text + "\n\n") if final_text else ""
+                    final_text = prefix + "[subagent stopped because the run ended]"
+                    break
                 turns += 1
                 if turn.text:
                     final_text = turn.text
@@ -328,6 +341,11 @@ class AgentPool:
                     status = "max_turns"
                     prefix = (final_text + "\n\n") if final_text else ""
                     final_text = prefix + f"[subagent stopped after {self.max_turns} turns]"
+                    break
+                if self._stop.is_set():
+                    status = "stopped"
+                    prefix = (final_text + "\n\n") if final_text else ""
+                    final_text = prefix + "[subagent stopped because the run ended]"
                     break
                 turn = provider.next_turn(results=results, tools=schemas)
         except Exception as exc:

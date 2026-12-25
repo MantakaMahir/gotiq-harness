@@ -9,6 +9,7 @@ Each run gets a private folder under .gotiq/runs/<run-id>/ with:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import time
 from collections.abc import Callable
@@ -30,7 +31,8 @@ from gotiq.sandbox import SandboxManager
 from gotiq.scope import ScopePolicy, ShellNetworkPolicy
 from gotiq.service import Harness
 from gotiq.skills import skill_index
-from gotiq.store import duration_seconds, now_iso
+from gotiq.store import duration_seconds, now_iso, read_jsonl
+from gotiq.surface import untested
 from gotiq.tools import Tool, ToolOptions, build_tools
 
 MAX_TOOLS_PER_TURN = 8
@@ -217,15 +219,27 @@ EventFn = Callable[..., None]
 class RunRecorder:
     """Append-only record of one agent-loop run."""
 
-    def __init__(self, harness: Harness, task: str, model: str, approach: str = "hybrid") -> None:
+    def __init__(
+        self,
+        harness: Harness,
+        task: str,
+        model: str,
+        approach: str = "hybrid",
+        *,
+        min_interval_ms: int = 0,
+        auth_header_names: list[str] | None = None,
+    ) -> None:
         self.harness = harness
         self.run_id = harness.store.new_run_id()
         self.started_at = now_iso()
         self.task = task
         self.model = model
         self.approach = approach
+        self.min_interval_ms = int(min_interval_ms)
+        self.auth_header_names = list(auth_header_names or [])
         self.output_count = 0
         self.transcript_path = f".gotiq/runs/{self.run_id}/events.jsonl"
+        initial_case = harness.case()
         self.harness.store.append_run_event(
             self.run_id,
             {
@@ -234,8 +248,32 @@ class RunRecorder:
                 "run_id": self.run_id,
                 "model": model,
                 "approach": approach,
-                "case_id": harness.case().get("id"),
+                "case_id": initial_case.get("id"),
                 "task": task,
+            },
+        )
+        # A first summary with status "running" lets a killed run be found and
+        # resumed; finish() replaces it with the final summary.
+        self.harness.store.save_run_summary(
+            self.run_id,
+            {
+                "id": self.run_id,
+                "case_id": initial_case.get("id"),
+                "task": task,
+                "model": model,
+                "approach": approach,
+                "status": "running",
+                "stage": str(initial_case.get("stage", "")),
+                "case_status": str(initial_case.get("status", "")),
+                "started_at": self.started_at,
+                "turns": 0,
+                "tool_calls": 0,
+                "skipped_calls": 0,
+                "stop_reason": "",
+                "findings_proven": 0,
+                "requests_used": 0,
+                "min_interval_ms": self.min_interval_ms,
+                "auth_header_names": list(self.auth_header_names),
             },
         )
 
@@ -271,21 +309,25 @@ class RunRecorder:
         network: dict[str, Any] | None = None,
     ) -> None:
         finished_at = now_iso()
-        current = self.harness.case()
-        raw_hyps = current.get("hypotheses")
-        hyps = raw_hyps if isinstance(raw_hyps, list) else []
-        findings_proven = sum(
-            1 for h in hyps if isinstance(h, dict) and str(h.get("status", "")) == "proven"
-        )
-        raw_usage = current.get("usage")
-        case_usage = raw_usage if isinstance(raw_usage, dict) else {}
-        requests_used = int(case_usage.get("http_requests", 0) or 0)
-        # Record the final turn count on the case so a closed-case outcome report
-        # can show effort (requests and started_at are already written here).
-        if not isinstance(raw_usage, dict):
-            current["usage"] = case_usage
-        case_usage["turns"] = turns
-        self.harness.store.save_case(current)
+        # Read, change only usage.turns and save under the case edit lock, so finishing
+        # a run cannot overwrite evidence, approvals, scope or budget changes written
+        # by another worker at the same time.
+        with self.harness.store.edit_lock():
+            current = self.harness.case()
+            raw_hyps = current.get("hypotheses")
+            hyps = raw_hyps if isinstance(raw_hyps, list) else []
+            findings_proven = sum(
+                1 for h in hyps if isinstance(h, dict) and str(h.get("status", "")) == "proven"
+            )
+            raw_usage = current.get("usage")
+            case_usage = raw_usage if isinstance(raw_usage, dict) else {}
+            requests_used = int(case_usage.get("http_requests", 0) or 0)
+            # Record the final turn count on the case so a closed-case outcome report
+            # can show effort (requests and started_at are already written here).
+            if not isinstance(raw_usage, dict):
+                current["usage"] = case_usage
+            case_usage["turns"] = turns
+            self.harness.store.save_case(current)
         summary = {
             "id": self.run_id,
             "case_id": current.get("id"),
@@ -304,6 +346,8 @@ class RunRecorder:
             "stop_reason": stop_reason,
             "findings_proven": findings_proven,
             "requests_used": requests_used,
+            "min_interval_ms": self.min_interval_ms,
+            "auth_header_names": list(self.auth_header_names),
             "final_text": final_text[:SUMMARY_TEXT_CHARS],
             "usage": usage,
         }
@@ -357,6 +401,147 @@ def _scan_stop_reason(case: dict[str, Any]) -> str:
     if report_recorded(case):
         return "report_recorded"
     return ""
+
+
+def _tool_signature(name: str, arguments: Any) -> tuple[str, str]:
+    try:
+        encoded = json.dumps(arguments, sort_keys=True, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        encoded = str(arguments)
+    return name, encoded
+
+
+def _tool_route(arguments: Any) -> str:
+    """The route a tool call works on, or '' for tools without a route argument."""
+    if not isinstance(arguments, dict):
+        return ""
+    for key in ("url", "path", "endpoint_id", "target", "hypothesis_id"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            text = value.strip()
+            if key in ("url", "path"):
+                text = text.split("#", 1)[0].split("?", 1)[0]
+            return f"{key}:{text}"
+    return ""
+
+
+def _case_progress(case: dict[str, Any]) -> str:
+    """A hash of what changed in the case itself, ignoring usage counters and audit times."""
+    relevant = {
+        key: value for key, value in case.items() if key not in ("usage", "updated_at", "audit")
+    }
+    try:
+        encoded = json.dumps(relevant, sort_keys=True, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        encoded = str(relevant)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _open_leads(case: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = case.get("hypotheses")
+    items = raw if isinstance(raw, list) else []
+    return [
+        item
+        for item in items
+        if isinstance(item, dict) and str(item.get("status", "open")) == "open"
+    ]
+
+
+def _open_work_lines(harness: Harness, case: dict[str, Any]) -> list[str]:
+    """Short list of what is still open, for the one-turn nudge to a stopped model."""
+    lines: list[str] = []
+    stage = str(case.get("stage", "scope"))
+    try:
+        gate = harness.gate(case)
+        if gate.blockers:
+            for blocker in gate.blockers[:6]:
+                first = str(blocker.message).strip().splitlines()[0]
+                lines.append(f"Gate: {first[:220]}")
+        else:
+            lines.append(f"Current stage: {stage} (gate passes; advance to the next stage)")
+    except Exception:
+        lines.append(f"Current stage: {stage}")
+    leads = _open_leads(case)
+    if leads:
+        shown = ", ".join(
+            f"{h.get('id', '?')} ({(h.get('title') or 'untitled')[:60]})" for h in leads[:5]
+        )
+        more = f" and {len(leads) - 5} more" if len(leads) > 5 else ""
+        lines.append(f"Open leads to prove or resolve: {shown}{more}")
+    pending = untested(case)
+    if pending:
+        lines.append(
+            f"{len(pending)} read-only API endpoint(s) untested or reached but not tested; "
+            "call gotiq_surface for the list"
+        )
+    scope = case.get("scope")
+    budget = scope.get("budget") if isinstance(scope, dict) else None
+    max_requests = budget.get("max_requests") if isinstance(budget, dict) else None
+    usage = case.get("usage")
+    used = usage.get("http_requests", 0) if isinstance(usage, dict) else 0
+    if isinstance(max_requests, (int, float)) and not isinstance(max_requests, bool):
+        lines.append(f"HTTP requests used: {int(used)}/{int(max_requests)}")
+    return lines
+
+
+def _report_leftovers(harness: Harness, case: dict[str, Any]) -> list[str]:
+    """Open leads, untested endpoints and unused request budget after a recorded report."""
+    out: list[str] = []
+    leads = _open_leads(case)
+    if leads:
+        shown = ", ".join(
+            f"{h.get('id', '?')} ({(h.get('title') or 'untitled')[:60]})" for h in leads[:5]
+        )
+        more = f" and {len(leads) - 5} more" if len(leads) > 5 else ""
+        out.append(f"{len(leads)} open lead(s): {shown}{more}")
+    pending = untested(case)
+    if pending:
+        out.append(f"{len(pending)} untested endpoint(s)")
+    surface = case.get("surface")
+    raw_dropped = surface.get("dropped") if isinstance(surface, dict) else 0
+    dropped = (
+        raw_dropped if isinstance(raw_dropped, int) and not isinstance(raw_dropped, bool) else 0
+    )
+    if dropped:
+        out.append(f"{dropped} endpoint(s) dropped by the endpoint cap")
+    scope = case.get("scope")
+    budget = scope.get("budget") if isinstance(scope, dict) else None
+    max_requests = budget.get("max_requests") if isinstance(budget, dict) else None
+    usage = case.get("usage")
+    used = usage.get("http_requests", 0) if isinstance(usage, dict) else 0
+    if isinstance(max_requests, (int, float)) and not isinstance(max_requests, bool):
+        used_int = int(used) if isinstance(used, (int, float)) else 0
+        unused = int(max_requests) - used_int
+        if unused > 0:
+            out.append(f"{unused} of {int(max_requests)} request(s) unused")
+    return out
+
+
+def _context_refresh_text(harness: Harness) -> str:
+    """A fresh bounded case brief and recent request ids added after each context trim."""
+    case = harness.case()
+    lines = [
+        "Fresh case state after context trim (the case file is the source of truth):",
+        case_brief(case),
+    ]
+    request_ids: list[str] = []
+    try:
+        path = harness.store.evidence_path()
+        if path.is_file():
+            for item in read_jsonl(path):
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    request_ids.append(item["id"])
+    except (HarnessError, OSError):
+        request_ids = []
+    if request_ids:
+        shown = request_ids[-20:]
+        lines.append(
+            "Recorded requests: "
+            + ", ".join(shown)
+            + (" (older requests omitted)" if len(request_ids) > len(shown) else "")
+            + ". Use http_history for details."
+        )
+    return "\n\n".join(lines)
 
 
 def _preview(text: str, limit: int = EVENT_OUTPUT_PREVIEW_CHARS) -> str:
@@ -476,7 +661,16 @@ def run_loop(
     # Pin the case for the whole run. Switching the active case elsewhere must not
     # move a live run onto another case's scope or approvals.
     pinned = harness.for_case(str(case.get("id", "")))
-    recorder = RunRecorder(pinned, task_text, provider.model, approach=approach)
+    # After any context trim the provider adds this fresh case brief and request list.
+    provider.context_refresh = lambda: _context_refresh_text(pinned)
+    recorder = RunRecorder(
+        pinned,
+        task_text,
+        provider.model,
+        approach=approach,
+        min_interval_ms=min_interval_ms,
+        auth_header_names=sorted(default_headers or {}),
+    )
     if resumed_from:
         recorder.event("run_resumed", prior_run_id=resumed_from)
     run_dir = pinned.store.run_path(recorder.run_id)
@@ -560,6 +754,14 @@ def run_loop(
     stop_reason = ""
     status = "final"
     provider_label = getattr(provider, "alias", "") or type(provider).__name__
+    last_signature: tuple[str, str] | None = None
+    last_output = ""
+    last_is_error = False
+    identical_count = 0
+    route_stalls: dict[str, int] = {}
+    progress_hash = _case_progress(pinned.case())
+    nudged = False
+    report_nudged = False
 
     deadline = time.monotonic() + max_minutes * 60 if max_minutes else None
     compaction_count = 0
@@ -608,6 +810,11 @@ def run_loop(
         return {"sandbox": sandbox_manager.describe(), "browser": browser_manager.describe()}
 
     def finish() -> None:
+        # Stop and join helpers before reading and saving the case, so no subagent
+        # can write after the run has finished or shift request ids during finish.
+        if pool is not None:
+            with contextlib.suppress(Exception):
+                pool.close()
         current_case = pinned.case()
         recorder.finish(
             status=status,
@@ -662,6 +869,41 @@ def run_loop(
                     ],
                 )
                 if not turn.tool_calls:
+                    stopped_case = pinned.case()
+                    done_now = str(stopped_case.get("status", "")) == "closed" or report_recorded(
+                        stopped_case
+                    )
+                    if (
+                        not done_now
+                        and stop_reason not in ("max_tokens", "length")
+                        and not nudged
+                        and turns < max_turns
+                        and not over_budget()
+                    ):
+                        nudged = True
+                        lines = _open_work_lines(pinned, stopped_case)
+                        nudge_text = (
+                            "You stopped before the case finished. Still open:\n"
+                            + "\n".join(f"- {line}" for line in lines)
+                            + "\nContinue with the next tool call: prove or resolve the open "
+                            "leads, test or skip every read-only endpoint, write the report and "
+                            "advance. Do not stop until the report is recorded or the case is "
+                            "closed."
+                        )
+                        recorder.event("model_nudge", turn=turns, text=nudge_text)
+                        turn = provider.note(text=nudge_text, tools=schemas)
+                        drain_compaction()
+                        continue
+                    if stop_on_report and report_recorded(stopped_case):
+                        leftovers = _report_leftovers(pinned, stopped_case)
+                        if leftovers:
+                            suffix = (
+                                "\n[scan note: stopped with remaining work: "
+                                + "; ".join(leftovers)
+                                + "]"
+                            )
+                            if suffix not in final_text:
+                                final_text += suffix
                     break
 
                 if over_budget():
@@ -696,10 +938,41 @@ def run_loop(
                         )
                         is_error = True
                     else:
-                        output, is_error = _execute_tool(
-                            by_name.get(call.name), call.name, call.arguments, available
-                        )
-                        tool_call_count += 1
+                        signature = _tool_signature(call.name, call.arguments)
+                        route = _tool_route(call.arguments)
+                        if signature == last_signature and identical_count >= 2:
+                            output = (
+                                last_output
+                                + "\n\nNOTE: identical call repeated; returning the earlier "
+                                "answer without running it again. Change the input or approach."
+                            )
+                            is_error = last_is_error
+                            identical_count += 1
+                        else:
+                            output, is_error = _execute_tool(
+                                by_name.get(call.name), call.name, call.arguments, available
+                            )
+                            tool_call_count += 1
+                            if signature == last_signature:
+                                identical_count += 1
+                            else:
+                                last_signature = signature
+                                identical_count = 1
+                            last_output = output
+                            last_is_error = is_error
+                            if route:
+                                new_progress = _case_progress(pinned.case())
+                                if new_progress != progress_hash:
+                                    progress_hash = new_progress
+                                    route_stalls.clear()
+                                else:
+                                    stalls = route_stalls.get(route, 0) + 1
+                                    route_stalls[route] = stalls
+                                    if stalls >= 3:
+                                        output += (
+                                            f"\n\nNOTE: three calls on {route} made no change to "
+                                            "the case; switch to a different route or lead."
+                                        )
                     model_output, saved_path = _bound_for_model(output, recorder)
                     recorded_args = safe_arguments(call.arguments)
                     recorder.event(
@@ -734,10 +1007,51 @@ def run_loop(
                             break
 
                 if scan_stop:
+                    stopped_case = pinned.case()
+                    leftovers = (
+                        _report_leftovers(pinned, stopped_case)
+                        if scan_stop == "report_recorded"
+                        else []
+                    )
+                    open_leads = _open_leads(stopped_case)
+                    if (
+                        scan_stop == "report_recorded"
+                        and open_leads
+                        and not report_nudged
+                        and turns < max_turns
+                        and not over_budget()
+                    ):
+                        report_nudged = True
+                        listed = ", ".join(
+                            f"{h.get('id', '?')} ({(h.get('title') or 'untitled')[:60]})"
+                            for h in open_leads[:5]
+                        )
+                        nudge_text = (
+                            "The report is recorded, but these open leads were left unresolved: "
+                            f"{listed}. Prove each one you can with evidence, or resolve it "
+                            "honestly with a reason; then update the report and finish. Do not "
+                            "leave a lead you observed unevidenced."
+                        )
+                        recorder.event(
+                            "model_nudge",
+                            turn=turns,
+                            text=nudge_text,
+                            reason="open_leads_at_report",
+                        )
+                        turn = provider.note(text=nudge_text, tools=schemas)
+                        drain_compaction()
+                        continue
                     status = "final"
                     stop_reason = scan_stop
                     prefix = (final_text + "\n\n") if final_text else ""
-                    final_text = prefix + _SCAN_DONE_NOTE[scan_stop]
+                    done_note = _SCAN_DONE_NOTE[scan_stop]
+                    if leftovers:
+                        done_note += (
+                            "\n[scan note: stopped with remaining work: "
+                            + "; ".join(leftovers)
+                            + "]"
+                        )
+                    final_text = prefix + done_note
                     break
 
                 if turns >= max_turns:

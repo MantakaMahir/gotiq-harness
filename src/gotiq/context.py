@@ -1,12 +1,13 @@
 """Context-window compaction for Gotiq's own loop.
 
 Long agent runs grow a provider message history that eventually overflows the
-model's context window. These are pure functions that trim that history to fit:
-they keep the preamble (system prompt and first user message), keep the newest
-whole turn-groups that fit under a character budget, drop the oldest groups
-first, and add a single note to the first user message so the model knows the
-earlier turns were summarised away. The case file, not the chat history, is the
-source of truth, so dropping old turns is safe.
+model's context window. These are pure functions that fit that history under a
+character budget: they keep the preamble (system prompt and first user message),
+shorten old tool results first so every turn can stay, and only drop the oldest
+whole turn-groups when shortening is not enough. A single note on the first user
+message says earlier tool results were shortened. The case file, not the chat
+history, is the source of truth; after each trim the provider adds a fresh case
+brief.
 
 Standard library only. No network, no file writes, no mutation of the input: a
 new message list is always returned and the input is left untouched.
@@ -30,9 +31,13 @@ MIN_MAX_CONTEXT_CHARS = 1000
 MIN_KEEP_RECENT_TURNS = 1
 
 COMPACTION_MARKER = (
-    "[gotiq: earlier turns were compacted to fit the context window. "
-    "The case file is the source of truth; call gotiq_status and gotiq_case "
-    "to refresh state.]"
+    "[gotiq: older context was compacted; old tool results were shortened to fit the "
+    "context window. The case file is the source of truth; call gotiq_status and "
+    "gotiq_case to refresh state.]"
+)
+SHORT_TOOL_RESULT_CHARS = 300
+SHORTENED_TOOL_NOTE = (
+    "\n[old tool result shortened to fit the context window; full output is in the run transcript]"
 )
 
 
@@ -162,6 +167,32 @@ def _compact(
 
     preamble_noted = _with_compaction_note(preamble)
 
+    # First shorten old tool results and keep every turn. Groups older than the
+    # newest keep_recent_turns are shortened first; if that still does not fit,
+    # shorten every tool result before dropping any turns at all.
+    recent_start = max(0, len(groups) - keep_recent_turns)
+    old_shortened = [
+        _shorten_group(group, is_continuation) if index < recent_start else group
+        for index, group in enumerate(groups)
+    ]
+    trial_all = preamble_noted + _flatten(old_shortened) + tail_fixed
+    if approx_chars(trial_all) <= max_chars:
+        return trial_all, CompactionResult(
+            turns_before=_count_turns(messages),
+            turns_after=_count_turns(trial_all),
+            chars_before=chars_before,
+            chars_after=approx_chars(trial_all),
+        )
+    fully_shortened = [_shorten_group(group, is_continuation) for group in groups]
+    trial_short = preamble_noted + _flatten(fully_shortened) + tail_fixed
+    if approx_chars(trial_short) <= max_chars:
+        return trial_short, CompactionResult(
+            turns_before=_count_turns(messages),
+            turns_after=_count_turns(trial_short),
+            chars_before=chars_before,
+            chars_after=approx_chars(trial_short),
+        )
+
     # Consider only the newest keep_recent_turns groups as candidates to keep,
     # then keep as many of the newest as fit, dropping oldest first. The newest
     # group is always kept, even if it alone exceeds the budget.
@@ -185,6 +216,48 @@ def _compact(
         chars_after=approx_chars(result),
     )
     return result, outcome
+
+
+def _short_text(value: str) -> str:
+    if len(value) <= SHORT_TOOL_RESULT_CHARS:
+        return value
+    return value[:SHORT_TOOL_RESULT_CHARS].rstrip() + SHORTENED_TOOL_NOTE
+
+
+def _shorten_group(
+    group: list[dict[str, Any]], is_continuation: Callable[[dict[str, Any]], bool]
+) -> list[dict[str, Any]]:
+    """Copy one turn-group with its tool-result contents shortened."""
+    out: list[dict[str, Any]] = []
+    for msg in group:
+        if isinstance(msg, dict) and is_continuation(msg):
+            out.append(_shorten_tool_message(msg))
+        else:
+            out.append(msg)
+    return out
+
+
+def _shorten_tool_message(msg: dict[str, Any]) -> dict[str, Any]:
+    copy = dict(msg)
+    content = msg.get("content")
+    if isinstance(content, str):
+        copy["content"] = _short_text(content)
+        return copy
+    if isinstance(content, list):
+        blocks: list[Any] = []
+        for block in content:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_result"
+                and isinstance(block.get("content"), str)
+            ):
+                new_block = dict(block)
+                new_block["content"] = _short_text(block["content"])
+                blocks.append(new_block)
+            else:
+                blocks.append(block)
+        copy["content"] = blocks
+    return copy
 
 
 def _first_user_index(messages: list[dict[str, Any]]) -> int | None:

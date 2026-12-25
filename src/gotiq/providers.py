@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -324,6 +325,7 @@ class Provider:
         self.alias = ""  # the provider alias resolve_provider built this from, if any
         self.total_usage: list[dict[str, Any]] = []
         self.compaction_events: list[dict[str, Any]] = []
+        self.context_refresh: Callable[[], str] | None = None
         # Validated from env at construction, so a bad override fails before any request.
         self.max_context_chars, self.keep_recent_turns = load_compaction_settings()
 
@@ -349,6 +351,10 @@ class Provider:
 
     def next_turn(self, *, results: list[ToolResult], tools: list[dict[str, Any]]) -> ModelTurn:
         raise NotImplementedError
+
+    def note(self, *, text: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        """Send one operator-style note without tool results (used for a stop nudge)."""
+        return self.next_turn(results=[], tools=tools)
 
     def fork(self) -> Provider:
         """Return a fresh provider with the same settings for a subagent."""
@@ -387,7 +393,21 @@ class AnthropicProvider(Provider):
             max_tokens=self.max_tokens,
         )
         clone.alias = self.alias
+        clone.context_refresh = self.context_refresh
         return clone
+
+    def _append_context_refresh(self, text: str) -> None:
+        block = {"type": "text", "text": text}
+        if self.messages and self.messages[-1].get("role") == "user":
+            last = self.messages[-1]
+            content = last.get("content")
+            if isinstance(content, list):
+                self.messages[-1] = {**last, "content": [*content, block]}
+                return
+            if isinstance(content, str):
+                self.messages[-1] = {**last, "content": content + "\n\n" + text}
+                return
+        self.messages.append({"role": "user", "content": [block]})
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
         self.messages, compaction = compact_anthropic_messages(
@@ -396,6 +416,13 @@ class AnthropicProvider(Provider):
             keep_recent_turns=self.keep_recent_turns,
         )
         self._record_compaction(compaction)
+        if compaction is not None and self.context_refresh is not None:
+            try:
+                refresh_text = self.context_refresh()
+            except Exception:
+                refresh_text = ""
+            if refresh_text:
+                self._append_context_refresh(refresh_text)
         body: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -442,6 +469,10 @@ class AnthropicProvider(Provider):
         self.messages.append({"role": "user", "content": blocks})
         return self._complete(tools)
 
+    def note(self, *, text: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        self.messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
+        return self._complete(tools)
+
 
 class OpenAIProvider(Provider):
     """OpenAI-compatible Chat Completions API: POST /chat/completions."""
@@ -483,6 +514,7 @@ class OpenAIProvider(Provider):
             extra_headers=self.extra_headers,
         )
         clone.alias = self.alias
+        clone.context_refresh = self.context_refresh
         return clone
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
@@ -492,6 +524,13 @@ class OpenAIProvider(Provider):
             keep_recent_turns=self.keep_recent_turns,
         )
         self._record_compaction(compaction)
+        if compaction is not None and self.context_refresh is not None:
+            try:
+                refresh_text = self.context_refresh()
+            except Exception:
+                refresh_text = ""
+            if refresh_text:
+                self.messages.append({"role": "user", "content": refresh_text})
         body: dict[str, Any] = {
             "model": self.model,
             "messages": self.messages,
@@ -544,6 +583,10 @@ class OpenAIProvider(Provider):
             self.messages.append(
                 {"role": "tool", "tool_call_id": result.call.id, "content": result.output}
             )
+        return self._complete(tools)
+
+    def note(self, *, text: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        self.messages.append({"role": "user", "content": text})
         return self._complete(tools)
 
 
