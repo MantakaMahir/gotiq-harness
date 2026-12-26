@@ -457,8 +457,14 @@ def sibling_hint(case: dict[str, Any], hyp: dict[str, Any]) -> str:
     )
 
 
-def normalize_known_entry(raw: Any, *, source: str = "") -> dict[str, Any]:
-    """Validate and normalize one known-issue entry."""
+def normalize_known_entry(
+    raw: Any, *, source: str = "", allow_missing_proof: bool = False
+) -> dict[str, Any]:
+    """Validate and normalize one known-issue entry.
+
+    allow_missing_proof is only for entries already in the file. They stay listed but
+    match_known() never uses an entry without a proof hash.
+    """
     if not isinstance(raw, dict):
         raise HarnessError(f"known issue{source} must be an object.")
     raw_parts = _as_dict(raw.get("parts"))
@@ -482,6 +488,12 @@ def normalize_known_entry(raw: Any, *, source: str = "") -> dict[str, Any]:
     if stored_proof_hash and not _HEX_RE.fullmatch(stored_proof_hash):
         raise HarnessError(
             f"known issue{source} proof_hash must be 16 to 64 lowercase hex characters."
+        )
+    if not stored_proof_hash and not allow_missing_proof:
+        raise HarnessError(
+            f"known issue{source} needs a proof_hash (or the proof text), so a different proof "
+            "for the same route is not hidden. Export it with `gotiq known list --json` or add "
+            "it with `gotiq known add`."
         )
     gaps = [
         str(item).strip()
@@ -514,20 +526,19 @@ def known_targets(issues: list[dict[str, Any]]) -> list[str]:
 
 
 def match_known(case: dict[str, Any], fingerprint: str, proof_value: str) -> dict[str, Any] | None:
-    """Return the matching known issue, requiring the stored proof hash to match too."""
+    """Return the known issue with this fingerprint and this exact proof hash, or None."""
     raw_known = _as_dict(case).get("known_issues")
     if not isinstance(raw_known, list):
         return None
     wanted = _text(fingerprint).lower()
-    if not wanted:
+    wanted_proof = _text(proof_value).lower()
+    if not wanted or not wanted_proof:
         return None
     for item in raw_known:
         if not isinstance(item, dict):
             continue
         if _text(item.get("fingerprint")).lower() != wanted:
             continue
-        stored = _text(item.get("proof_hash")).lower()
-        if stored and stored != _text(proof_value).lower():
-            continue
-        return item
+        if _text(item.get("proof_hash")).lower() == wanted_proof:
+            return item
     return None

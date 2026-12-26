@@ -1320,6 +1320,8 @@ def _cmd_known(args: argparse.Namespace) -> int:
         line = f"  {item.get('fingerprint', '?')}  {route}  {title}".rstrip()
         if item.get("note"):
             line += f"  note={item['note']}"
+        if not item.get("proof_hash"):
+            line += "  (not used: no proof hash, add the finding again)"
         print(line)
     return EXIT_OK
 

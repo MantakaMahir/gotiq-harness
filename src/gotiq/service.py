@@ -3245,7 +3245,7 @@ class Harness:
         self, existing: list[dict[str, Any]], incoming: list[dict[str, Any]]
     ) -> tuple[list[dict[str, Any]], int]:
         merged = [
-            normalize_known_entry(item, source=f" #{index + 1}")
+            normalize_known_entry(item, source=f" #{index + 1}", allow_missing_proof=True)
             for index, item in enumerate(existing)
         ]
         added = 0

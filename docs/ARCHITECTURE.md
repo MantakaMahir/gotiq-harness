@@ -302,7 +302,9 @@ note and timestamp. `gotiq known list`, `gotiq known add --finding H-1` and
 entries, and findings matching both the fingerprint and stored proof hash are
 labelled known or expected in findings data, Markdown, HTML and SARIF and
 counted separately from new findings. A different proof for the same
-fingerprint is not suppressed. Known issues remain proven findings; they are
+fingerprint is not suppressed. An import entry needs `proof_hash` or the
+`proof` text; an entry without either is refused. Entries saved without a proof
+hash by an older version stay in the list but never match a finding. Known issues remain proven findings; they are
 only labelled.
 
 ## Own loop

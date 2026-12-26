@@ -12,6 +12,7 @@ from gotiq.coverage import coverage_report
 from gotiq.errors import HarnessError
 from gotiq.fingerprint import (
     finding_fingerprint,
+    match_known,
     normalize_host,
     normalize_path,
     proof_hash,
@@ -446,3 +447,52 @@ def test_known_add_requires_a_proven_finding_and_import_rejects_bad_files(tmp_pa
         h.known_add("H-9")
     with pytest.raises(HarnessError):
         h.known_import(str(tmp_path / "missing.json"))
+
+
+def test_known_issue_without_a_proof_hash_never_hides_a_finding(tmp_path):
+    h = _harness(tmp_path)
+    _prove_simple(h, proof="First proof sentence.")
+    info = findings(h.case())[0]
+    entry = {"fingerprint": info["fingerprint"]}
+    # The matcher needs both values, also for entries saved by an older version.
+    assert match_known({"known_issues": [entry]}, info["fingerprint"], info["proof_hash"]) is None
+    assert match_known({"known_issues": [entry]}, info["fingerprint"], "") is None
+    full = {**entry, "proof_hash": info["proof_hash"]}
+    assert match_known({"known_issues": [full]}, info["fingerprint"], "") is None
+    assert match_known({"known_issues": [full]}, info["fingerprint"], "0" * 32) is None
+    assert match_known({"known_issues": [full]}, info["fingerprint"], info["proof_hash"]) is full
+
+
+def test_known_import_needs_a_proof_hash_or_proof_text(tmp_path):
+    h = _harness(tmp_path)
+    _prove_simple(h, proof="First proof sentence.")
+    info = findings(h.case())[0]
+    path = tmp_path / "import.json"
+    path.write_text(json.dumps([{"fingerprint": info["fingerprint"]}]), encoding="utf-8")
+    with pytest.raises(HarnessError, match="proof_hash"):
+        h.known_import(str(path))
+    assert h.known_list()["issues"] == []
+    # Proof text works too: the hash is computed from it.
+    path.write_text(
+        json.dumps([{"fingerprint": info["fingerprint"], "proof": "First  proof sentence."}]),
+        encoding="utf-8",
+    )
+    h.known_import(str(path))
+    assert findings(h.case())[0]["known"] is True
+
+
+def test_known_file_from_an_older_version_still_loads_and_can_be_extended(tmp_path):
+    h = _harness(tmp_path)
+    _prove_simple(h, proof="First proof sentence.")
+    info = findings(h.case())[0]
+    h.store.save_known_payload(
+        {"version": 1, "targets": [], "issues": [{"fingerprint": info["fingerprint"]}]}
+    )
+    case = h.case()
+    case["known_issues"] = h.store.load_known_issues()
+    h.store.save_case(case)
+    assert findings(h.case())[0]["known"] is False
+    # The old entry does not block adding the same finding with its proof.
+    h.known_add("H-1")
+    assert findings(h.case())[0]["known"] is True
+    assert len(h.known_list()["issues"]) == 2
