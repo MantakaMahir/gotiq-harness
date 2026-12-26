@@ -1,7 +1,7 @@
 [project]
 name = "kaiken"
 version = "0.8.0"
-description = "Autonomous, gated security testing for any AI agent: sandboxed recon and exploitation with proof, reports and verified fixes."
+description = "Open-source autonomous security-testing agent: give any AI coding agent a gated pentest and bug-bounty workflow with recorded proof, an MCP server and skill packs."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -9,25 +9,37 @@ authors = [{ name = "MantakaMahir" }]
 requires-python = ">=3.11"
 keywords = [
     "security",
-    "security-harness",
+    "security-testing",
+    "pentest",
+    "penetration-testing",
+    "bug-bounty",
+    "bug-bounty-automation",
+    "appsec",
+    "red-team",
+    "autonomous-agents",
     "ai-agents",
+    "agentic",
+    "llm",
+    "llm-security",
+    "ai-security",
     "mcp",
+    "mcp-server",
+    "security-harness",
     "claude-code",
     "opencode",
     "codex",
     "cursor",
     "gemini-cli",
-    "bug-bounty",
-    "pentest",
-    "appsec",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
     "Environment :: Console",
     "Operating System :: OS Independent",
     "Topic :: Security",
     "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
@@ -37,9 +49,10 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://gotiq.co"
-Documentation = "https://gotiq.co/docs/"
-Source = "https://github.com/GotiqLab/kaiken"
+Homepage = "https://gotiq.co/kaiken/"
+Documentation = "https://gotiq.co/kaiken/docs/"
+Repository = "https://github.com/GotiqLab/kaiken"
+Changelog = "https://github.com/GotiqLab/kaiken/blob/main/CHANGELOG.md"
 Issues = "https://github.com/GotiqLab/kaiken/issues"
 
 [project.scripts]
