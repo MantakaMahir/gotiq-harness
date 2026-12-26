@@ -65,7 +65,12 @@ own alpha track.
   including raw snapshots, free-text findings and traffic log records written
   by older versions. Keyed digests keep masked values comparable for proof
   checks. Malformed or truncated JSON containers, plain-text key/value pairs,
-  headers and URL query, matrix and fragment parameters are masked too.
+  headers and URL query, matrix and fragment parameters are masked too. Full
+  private-key blocks (raw, escaped or cut off), XML element values, HTML input
+  values with secret names and JSON inside JSON strings are masked. Secret
+  fields always mask; identity fields keep booleans, numbers, short role names
+  and test-user names, and field names match whole words so proof values stay
+  readable and `user_agent` is not treated as a user field.
 
 ### Added
 

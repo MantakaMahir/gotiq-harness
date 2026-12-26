@@ -40,23 +40,55 @@ SECRET_HEADER_NAMES = frozenset(
     }
 )
 
-SENSITIVE_FIELD_WORDS = (
+SECRET_FIELD_WORDS = (
     "password",
+    "passwords",
     "passwd",
     "pwd",
     "secret",
+    "secrets",
     "token",
+    "tokens",
+    "credential",
+    "credentials",
+    "cookies",
     "api_key",
     "apikey",
     "credential",
     "authorization",
     "cookie",
+    "private_key",
+    "access_key",
+    "secret_key",
+    "client_secret",
+    "session_token",
+    "auth_token",
+    "access_token",
+    "refresh_token",
+    "csrf_token",
+    "xsrf_token",
+    "id_token",
+    "api_token",
+)
+
+IDENTITY_FIELD_WORDS = (
     "session",
+    "sessions",
+    "session_count",
+    "session_id",
     "admin",
+    "admins",
     "role",
-    "email",
-    "username",
+    "roles",
+    "user",
+    "users",
+    "user_id",
+    "userid",
     "user_name",
+    "username",
+    "usernames",
+    "email",
+    "emails",
     "login",
     "ssn",
     "credit_card",
@@ -64,9 +96,9 @@ SENSITIVE_FIELD_WORDS = (
     "phone",
     "address",
     "birth",
-    "private_key",
-    "user",
 )
+
+SENSITIVE_FIELD_WORDS = (*SECRET_FIELD_WORDS, *IDENTITY_FIELD_WORDS)
 
 SENSITIVE_TEXT_RE = re.compile(
     r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization|cookie|session|"
@@ -192,15 +224,58 @@ def redact_tool_arguments(
     return walk(copied)
 
 
+def _normalize_field_name(name: str) -> str:
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def _field_kind(name: str) -> str:
+    """Return 'secret', 'identity' or '' for a field name using whole-word matches."""
+    if not isinstance(name, str) or not name:
+        return ""
+    low = _normalize_field_name(name)
+    if not low:
+        return ""
+    for word in SECRET_FIELD_WORDS:
+        if low == word or low.endswith("_" + word) or low.startswith(word + "_"):
+            return "secret"
+    for word in IDENTITY_FIELD_WORDS:
+        if low == word or low.endswith("_" + word):
+            return "identity"
+    return ""
+
+
+def _identity_value_kept(value: Any, field_name: str = "") -> bool:
+    """Keep booleans, numbers, short role names and test-user names for identity fields."""
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return True
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text:
+        return True
+    low = text.lower()
+    if low in {"true", "false", "null", "none", "yes", "no"}:
+        return True
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text):
+        return True
+    normalized = _normalize_field_name(field_name)
+    if "session" in normalized:
+        return False
+    if mask_secret_matches(text)[0] != text:
+        return False
+    if len(text) > 64:
+        return False
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9 _.-]{0,39}", text):
+        return True
+    return bool(re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text))
+
+
 def is_sensitive_field_name(name: str) -> bool:
     """True when a field name looks like it holds a secret or personal data."""
-    if not isinstance(name, str) or not name:
-        return False
-    low = name.lower()
-    if any(word in low for word in SENSITIVE_FIELD_WORDS):
-        return True
-    normalized = low.replace("-", "_").replace(" ", "_")
-    return normalized != low and any(word in normalized for word in SENSITIVE_FIELD_WORDS)
+    return bool(_field_kind(name))
 
 
 def _edit_distance_at_most_one(first: str, second: str) -> bool:
@@ -290,7 +365,10 @@ def _mask_xml_elements(text: str, hash_key: str | bytes | None = None) -> str:
         tag = match.group("tag")
         local = tag.rsplit(":", 1)[-1]
         body = match.group("body")
-        if not body or not is_sensitive_field_name(local):
+        kind = _field_kind(local)
+        if not body or not kind:
+            return match.group(0)
+        if kind == "identity" and _identity_value_kept(body, local):
             return match.group(0)
         masked = mask_field_value(body, hash_key=hash_key)
         if masked == body:
@@ -323,7 +401,8 @@ def _mask_html_inputs(text: str, hash_key: str | bytes | None = None) -> str:
         field = _attr_value(attrs, "name") or _attr_value(attrs, "id")
         if not field and _attr_value(attrs, "type").lower() == "password":
             field = "password"
-        if not field or not is_sensitive_field_name(field):
+        kind = _field_kind(field)
+        if not field or not kind:
             return tag
         edits: list[tuple[int, int, str]] = []
         for attr in attrs:
@@ -333,6 +412,8 @@ def _mask_html_inputs(text: str, hash_key: str | bytes | None = None) -> str:
                 value = attr.group(group)
                 if value is None:
                     continue
+                if kind == "identity" and _identity_value_kept(value, field):
+                    break
                 masked = mask_field_value(value, hash_key=hash_key)
                 if masked != value:
                     edits.append((attr.start(group), attr.end(group), masked))
@@ -377,6 +458,7 @@ def _mask_sensitive_data(
     value: Any,
     *,
     inside_sensitive: bool = False,
+    identity_field: str = "",
     hash_key: str | bytes | None = None,
     strong_only: bool = False,
 ) -> Any:
@@ -384,19 +466,40 @@ def _mask_sensitive_data(
         masked: dict[str, Any] = {}
         for key, item in value.items():
             key_text = str(key)
-            sensitive = (
-                _is_strong_text_key(key_text)
-                if strong_only
-                else (is_sensitive_field_name(key_text) or _near_sensitive_field_name(key_text))
-            )
-            if sensitive and not isinstance(item, (dict, list)):
-                masked[key_text] = (
-                    item if item is None else mask_field_value(item, hash_key=hash_key)
-                )
+            kind = _field_kind(key_text)
+            if strong_only and kind != "secret":
+                kind = ""
+            near = not strong_only and kind == "" and _near_sensitive_field_name(key_text)
+            container = isinstance(item, (dict, list))
+            if inside_sensitive or kind == "secret" or near:
+                if container:
+                    masked[key_text] = _mask_sensitive_data(
+                        item,
+                        inside_sensitive=True,
+                        hash_key=hash_key,
+                        strong_only=strong_only,
+                    )
+                else:
+                    masked[key_text] = (
+                        item if item is None else mask_field_value(item, hash_key=hash_key)
+                    )
+            elif kind == "identity":
+                if container:
+                    masked[key_text] = _mask_sensitive_data(
+                        item,
+                        identity_field=key_text,
+                        hash_key=hash_key,
+                        strong_only=strong_only,
+                    )
+                elif item is None or _identity_value_kept(item, key_text):
+                    masked[key_text] = item
+                else:
+                    masked[key_text] = mask_field_value(item, hash_key=hash_key)
             else:
                 masked[key_text] = _mask_sensitive_data(
                     item,
-                    inside_sensitive=inside_sensitive or sensitive,
+                    inside_sensitive=inside_sensitive,
+                    identity_field=identity_field,
                     hash_key=hash_key,
                     strong_only=strong_only,
                 )
@@ -406,6 +509,7 @@ def _mask_sensitive_data(
             _mask_sensitive_data(
                 item,
                 inside_sensitive=inside_sensitive,
+                identity_field=identity_field,
                 hash_key=hash_key,
                 strong_only=strong_only,
             )
@@ -413,6 +517,10 @@ def _mask_sensitive_data(
         ]
     if inside_sensitive:
         return value if value is None else mask_field_value(value, hash_key=hash_key)
+    if identity_field:
+        if value is None or _identity_value_kept(value, identity_field):
+            return value
+        return mask_field_value(value, hash_key=hash_key)
     if isinstance(value, str):
         return _mask_nested_string(value, hash_key=hash_key, strong_only=strong_only)
     return value
@@ -427,17 +535,17 @@ def _mask_sensitive_form(
         nonlocal changed
         key = match.group("key")
         decoded_key = urllib.parse.unquote_plus(key)
-        sensitive = (
-            _is_strong_text_key(decoded_key)
-            if strong_only
-            else is_sensitive_field_name(decoded_key)
-        )
-        if not sensitive:
+        kind = _field_kind(decoded_key)
+        if strong_only and kind != "secret":
+            kind = ""
+        if not kind:
             return match.group(0)
         raw_value = match.group("value")
         if not raw_value:
             return match.group(0)
         decoded = urllib.parse.unquote_plus(raw_value)
+        if kind == "identity" and _identity_value_kept(decoded, decoded_key):
+            return match.group(0)
         masked = mask_field_value(decoded, hash_key=hash_key)
         if masked == decoded:
             return match.group(0)
@@ -471,24 +579,8 @@ def mask_sensitive_url(url: str, hash_key: str | bytes | None = None) -> str:
     return f"{base}{query_marker}{query}{hash_marker}{fragment}"
 
 
-_STRONG_TEXT_WORDS = (
-    "password",
-    "passwd",
-    "pwd",
-    "secret",
-    "token",
-    "api_key",
-    "apikey",
-    "credential",
-    "private_key",
-    "authorization",
-    "cookie",
-)
-
-
 def _is_strong_text_key(name: str) -> bool:
-    low = name.lower().replace("-", "_").replace(" ", "_")
-    return any(word in low for word in _STRONG_TEXT_WORDS)
+    return _field_kind(name) == "secret"
 
 
 def _is_sensitive_header_name(name: str) -> bool:

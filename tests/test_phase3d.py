@@ -11,7 +11,11 @@ import pytest
 
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence, scope_allow
-from gotiq.redact import mask_exchange_snapshot, mask_sensitive_text
+from gotiq.redact import (
+    is_sensitive_field_name,
+    mask_exchange_snapshot,
+    mask_sensitive_text,
+)
 from gotiq.scope import in_scope, scope_targets
 from gotiq.service import Harness
 from gotiq.tools import _http_request
@@ -537,3 +541,88 @@ def test_xml_html_input_and_json_in_json_secrets_are_masked():
         "nested-json-key",
     ):
         assert secret not in dumped
+
+
+def test_identity_fields_keep_proof_values_while_secrets_stay_masked():
+    assert is_sensitive_field_name("user_agent") is False
+    assert is_sensitive_field_name("api_key") is True
+    assert is_sensitive_field_name("password") is True
+    payload = {
+        "admin": True,
+        "role": "admin",
+        "user": "alice",
+        "user_id": 42,
+        "session_count": 3,
+        "session": "sess-abc123-secret",
+        "session_token": "sess-abc123-secret",
+        "user_agent": "gotiq-harness/0.8.0",
+        "password": "hunter2SuperSecret",
+        "api_key": "FAKE-DEBUG-SECRET-do-not-use",
+        "nested": {"role": "viewer", "user": "bob", "api_key": "FAKE-DEBUG-SECRET-do-not-use"},
+    }
+    masked = mask_sensitive_text(json.dumps(payload))
+    parsed = json.loads(masked)
+    assert parsed["admin"] is True
+    assert parsed["role"] == "admin"
+    assert parsed["user"] == "alice"
+    assert parsed["user_id"] == 42
+    assert parsed["session_count"] == 3
+    assert parsed["user_agent"] == "gotiq-harness/0.8.0"
+    assert parsed["nested"]["role"] == "viewer"
+    assert parsed["nested"]["user"] == "bob"
+    assert parsed["password"].startswith("hu[masked ")
+    assert parsed["api_key"].startswith("FA[masked ")
+    assert parsed["nested"]["api_key"].startswith("FA[masked ")
+    assert "hunter2SuperSecret" not in masked
+    assert "sess-abc123-secret" not in masked
+    assert mask_sensitive_text(masked) == masked
+
+    xml = (
+        "<account><admin>true</admin><role>admin</role><user>alice</user>"
+        "<session_count>3</session_count><password>hunter2SuperSecret</password></account>"
+    )
+    masked_xml = mask_sensitive_text(xml)
+    assert "<admin>true</admin>" in masked_xml
+    assert "<role>admin</role>" in masked_xml
+    assert "<user>alice</user>" in masked_xml
+    assert "<session_count>3</session_count>" in masked_xml
+    assert "hunter2SuperSecret" not in masked_xml
+
+    html = (
+        '<input name="role" value="admin"><input name="user" value="alice">'
+        '<input name="user_agent" value="gotiq-harness/0.8.0">'
+        '<input name="password" value="hunter2SuperSecret">'
+    )
+    masked_html = mask_sensitive_text(html)
+    assert 'name="role" value="admin"' in masked_html
+    assert 'name="user" value="alice"' in masked_html
+    assert 'name="user_agent" value="gotiq-harness/0.8.0"' in masked_html
+    assert "hunter2SuperSecret" not in masked_html
+
+    form = "user=alice&role=admin&session_count=3&user_agent=gotiq-harness%2F0.8.0&password=hunter2SuperSecret"
+    masked_form = mask_sensitive_text(form)
+    assert "user=alice" in masked_form
+    assert "role=admin" in masked_form
+    assert "session_count=3" in masked_form
+    assert "user_agent=gotiq-harness%2F0.8.0" in masked_form
+    assert "hunter2SuperSecret" not in masked_form
+
+    snapshot = mask_exchange_snapshot(
+        {
+            "request": {
+                "method": "GET",
+                "url": "http://127.0.0.1/api/me",
+                "headers": {},
+                "body": "",
+            },
+            "response": {
+                "status": 200,
+                "headers": {},
+                "body": json.dumps(payload),
+            },
+        }
+    )
+    report_body = json.loads(snapshot["response"]["body"])
+    assert report_body["user"] == "alice"
+    assert report_body["admin"] is True
+    assert report_body["role"] == "admin"
