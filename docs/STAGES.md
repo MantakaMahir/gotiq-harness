@@ -284,8 +284,9 @@ The harness keeps `surface.endpoints` in the case. Entries get `EP-1`, `EP-2`,
 `status` (`untested`, `tested`, `reached`, `skipped` or `not_reached`),
 `request_ids` and `skip_reason`. HTTP-tracked entries also carry `status_class`
 (`2xx`, `3xx`, `4xx`, `5xx` or `failed`), `http_status` and `identity`
-(`operator`, `none`, `custom` or a named user). A host-agent-tested endpoint can also carry `test_reference`; a sweep
-hit with sensitive fields can carry `control_request_id` and `control_same`.
+(`operator`, `none`, `custom` or a named user). A host-agent-tested endpoint can
+also carry `test_reference`; a sweep hit with sensitive fields can carry
+`control_request_id` and `control_same`.
 
 Endpoints are discovered when the own-loop `http_request` or `http_replay`, or
 MCP `kaiken_http_request` or `kaiken_http_replay`, fetches an OpenAPI 3 or
@@ -294,10 +295,11 @@ Swagger 2 JSON document, a GraphQL introspection JSON or SDL schema,
 text)` runs the same parser on document text a host agent fetched with its own
 tools. GraphQL queries are recorded as untested read-only candidates; mutations
 and other write entries are kept as skipped with the `http-write approval`
-reason and are never auto-probed. `crawl_site` (MCP `kaiken_crawl`) and browser
-page-load requests also feed discovered candidates into the ledger as untested
-read-only entries. Only read-only methods are tracked. Paths outside the
-recorded scope or under a deny rule are dropped.
+reason and are never auto-probed. `crawl_site` (MCP `kaiken_crawl`), browser
+page loads, `js_routes`, an imported HAR file and routes from `kaiken source` also
+add entries. A write request that Kaiken recorded is added too. Other write methods
+are kept as skipped. Paths outside the recorded scope or under a deny rule are
+dropped.
 Paths whose segments split (on `-`, `_` and capitals) or whose API
 `operationId` contains a state-changing action word (for example `createdb`,
 `logout`, `deleteUser`, `reset`) are skipped automatically with a reason. A
