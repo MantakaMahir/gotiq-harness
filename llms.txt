@@ -1,0 +1,31 @@
+# Kaiken
+
+> Kaiken is an open-source, autonomous security-testing agent for authorized pentesting and bug bounty, by Gotiq Labs. Give it to any AI coding agent (Claude Code, Codex, Cursor, OpenCode, Gemini CLI, GitHub Copilot, Windsurf and others) and it works like a careful security engineer: the agent finds the bugs, Kaiken makes it prove them with recorded evidence and prove the fix. Safety gates written in plain code hold the line, so unproven findings cannot pass. It is alpha, Python 3.11+, and on PyPI as `kaiken`.
+
+Kaiken runs one private case per project through eight gated stages: Scope, Map, Pick, Prove, Report, Fix, Retest, Retro. Each stage has a gate made of plain code that the agent cannot talk its way past.
+
+It ships an MCP server so AI agents can drive it, 56 skill packs of methodology (web apps, APIs, authentication, access control, injection, SSRF, cloud, supply chain, LLM and AI apps, AI agents and MCP servers), 54 MCP tools, 33 gate checks, an optional Docker sandbox of common open-source tools, and reports in Markdown, HTML, JSON, CSV and SARIF. It also has its own LLM agent loop for autonomous scans from the command line. The core package is Python standard library only.
+
+Kaiken is a workflow harness, not a scanner. The host package does not ship scanner engines. It is for authorized testing only: your own systems, practice labs, or targets with written permission. Scans are read-only by default; active and write tests need a person's approval.
+
+Keywords: autonomous pentesting agent, AI security agent, bug bounty automation, AI agent security testing, MCP security testing, LLM security testing, AppSec, red team.
+
+## Docs
+- [README](README.md): what Kaiken is, install, quick start, benchmark and safety
+- [Reference](docs/REFERENCE.md): setup, hosts, scan flags, tools and safety rules
+- [Stages](docs/STAGES.md): every stage, field, the retest table and a worked example
+- [Architecture](docs/ARCHITECTURE.md): how the harness, MCP server, loop and sandbox fit together
+- [Benchmark](docs/BENCHMARK.md): how Kaiken scores on practice apps, with every raw run
+- [Live scan runbook](docs/LIVE_SCAN_RUNBOOK.md): checklist before scanning a live target
+- [CI](docs/CI.md): run Kaiken in a CI pipeline
+- [Vision](docs/VISION.md) and [Plan](docs/PLAN.md): where Kaiken is going
+
+## Install
+- PyPI: `uv tool install "kaiken[mcp]"` or `pip install "kaiken[mcp]"`
+- Pinned or latest from GitHub: `uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken@v0.8.0"`, and swap `@v0.8.0` for `@main`
+
+## Links
+- Website: https://gotiq.co/kaiken/
+- Repository: https://github.com/GotiqLab/kaiken
+- PyPI: https://pypi.org/project/kaiken/
+- Changelog: CHANGELOG.md
