@@ -1986,6 +1986,9 @@ def _cmd_install(args: argparse.Namespace) -> int:
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
+    # Refuse a mistyped project folder, so the server never starts on a new empty
+    # folder and quietly ignores the user's real case.
+    _require_project_dir(args.path)
     try:
         from kaiken.mcp_server import build_server
     except ImportError as exc:
