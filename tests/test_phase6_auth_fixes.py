@@ -6,6 +6,7 @@ import html
 import json
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -440,3 +441,209 @@ def test_ordinary_word_as_password_does_not_rewrite_the_case(tmp_path, monkeypat
     # The same word in text from the target is masked, because it may be the echo.
     page = wrap_untrusted("Sorry, active was refused")
     assert "Sorry, [redacted] was refused" in h.store.scrub(page)
+
+
+# ---- an expired session is renewed once, a real denial is not ---------------
+
+
+def _member_page(lab, text: str = "home of"):
+    """A page that sends visitors without a live session to the login form."""
+    return lambda user: (
+        (200, f"{text} {user}") if user else (302, "", {"Location": "/login?next=/home"})
+    )
+
+
+def _paths(lab, path: str) -> list[str]:
+    return [user for _method, target, user, _h, _b in lab.records if urlsplit(target).path == path]
+
+
+@pytest.fixture
+def alice(tmp_path, lab, monkeypatch):
+    monkeypatch.setenv("LAB_ALICE_PW", "alice-pass-1")
+    lab.passwords["alice"] = "alice-pass-1"
+    return _lab(tmp_path, lab.base, [_user()])
+
+
+def test_expired_session_that_redirects_to_login_is_renewed_once(alice, lab):
+    lab.pages["/home"] = _member_page(lab)
+    assert "home of alice" in _http_request(alice, url="/home", identity="alice")
+    lab.sessions.clear()
+    text = _http_request(alice, url="/home", identity="alice")
+    assert "home of alice" in text
+    assert "logged in again" in text and "retried once" in text
+    assert lab.logins["alice"] == 2
+    assert _paths(lab, "/home") == ["alice", "", "alice"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (302, "", {"Location": "/login"}),
+        (303, "", {"Location": "http://HOST/login?next=%2Fhome"}),
+        (302, "", {"Location": "/?page=login"}),
+        (302, "", {"Location": "/users/sign_in"}),
+        (302, "", {"Location": "/session-expired"}),
+        (401, "no"),
+        (440, "login timeout"),
+        (403, "Your session has expired. Please log in again."),
+        (403, '{"detail": "Authentication credentials were not provided."}'),
+        (403, "no", {"WWW-Authenticate": "Bearer"}),
+        (200, "<form><input name=username><input type=password name=password></form>"),
+    ],
+)
+def test_each_sign_of_an_expired_session_renews_it(alice, lab, answer):
+    status, body, *rest = answer
+    headers = {k: v.replace("http://HOST", lab.base) for k, v in (rest or [{}])[0].items()}
+    lab.pages["/home"] = lambda user: (200, "home") if user else (status, body, headers)
+    _http_request(alice, url="/home", identity="alice")
+    lab.sessions.clear()
+    assert "HTTP 200" in _http_request(alice, url="/home", identity="alice")
+    assert lab.logins["alice"] == 2 and _paths(lab, "/home") == ["alice", "", "alice"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (403, "forbidden"),
+        (403, '{"error": "You need the admin role. Contact support to login as admin."}'),
+        (302, "", {"Location": "/home"}),
+        (302, "", {"Location": "/admin/"}),
+        (404, "not found"),
+        (200, "<form>Change it: <input type=password name=new_password></form>"),
+    ],
+)
+def test_a_real_answer_for_a_logged_in_user_does_not_log_in_again(alice, lab, answer):
+    lab.pages["/admin"] = lambda user: answer
+    for _ in range(3):
+        text = _http_request(alice, url="/admin", identity="alice")
+        assert f"HTTP {answer[0]}" in text and "logged in again" not in text
+    assert lab.logins["alice"] == 1
+    assert _paths(lab, "/admin") == ["alice"] * 3
+
+
+def test_bare_403_renews_only_a_page_this_session_could_open(alice, lab):
+    lab.pages["/data"] = lambda user: (200, "data") if user else (403, "forbidden")
+    _http_request(alice, url="/data", identity="alice")
+    lab.sessions.clear()
+    assert "HTTP 200" in _http_request(alice, url="/data", identity="alice")
+    assert lab.logins["alice"] == 2
+
+
+def test_denials_that_look_like_expiry_do_not_cause_a_login_loop(alice, lab):
+    # Some apps answer 401, or send a logged-in user to the login page, when access is denied.
+    lab.pages["/a"] = lambda user: (401, "no")
+    lab.pages["/b"] = lambda user: (302, "", {"Location": "/login?next=/b"})
+    texts = [_http_request(alice, url=path, identity="alice") for path in ("/a", "/b") * 5]
+    assert lab.logins["alice"] == 2
+    assert "HTTP 401" in texts[0] and "HTTP 302" in texts[1]
+    assert "still" in texts[0] and "refused" in texts[0]
+    # login (2) + 10 pages + one renewal (2) and its retry (1)
+    assert alice.case()["usage"]["http_requests"] == 15
+
+
+def test_session_that_dies_on_every_request_stops_costing_logins(alice, lab):
+    def page(user):
+        lab.sessions.clear()
+        return (200, "once") if user else (401, "expired")
+
+    lab.pages["/once"] = page
+    for _ in range(12):
+        _http_request(alice, url="/once", identity="alice")
+    assert lab.logins["alice"] <= 1 + auth.MAX_RENEWALS_PER_WINDOW
+
+
+def test_renewal_is_skipped_when_the_budget_cannot_pay_for_it(alice, lab):
+    lab.pages["/home"] = _member_page(lab)
+    _http_request(alice, url="/home", identity="alice")
+    lab.sessions.clear()
+    used = alice.case()["usage"]["http_requests"]
+    alice.set_field("scope.budget", {"max_requests": used + 3})
+    text = _http_request(alice, url="/home", identity="alice")
+    assert "HTTP 302" in text and "budget" in text
+    assert lab.logins["alice"] == 1
+    assert alice.case()["usage"]["http_requests"] == used + 1
+
+
+def test_refused_password_is_not_tried_again_until_it_changes(alice, lab, monkeypatch):
+    lab.pages["/home"] = _member_page(lab)
+    monkeypatch.setenv("LAB_ALICE_PW", "wrong-password")
+    for _ in range(4):
+        with pytest.raises(HarnessError, match="login failed for alice"):
+            _http_request(alice, url="/home", identity="alice")
+    assert [m for m, target, *_ in lab.records if target == "/login"] == ["GET", "POST"]
+    assert auth.login_user(alice, "alice").ok is False  # a direct http_login still tries
+    monkeypatch.setenv("LAB_ALICE_PW", "alice-pass-1")
+    assert "home of alice" in _http_request(alice, url="/home", identity="alice")
+
+
+def test_login_that_sets_no_cookie_fails_clearly_and_once(alice, lab):
+    lab.pages["/home"] = _member_page(lab)
+    lab.sets_cookie = False
+    for _ in range(3):
+        with pytest.raises(HarnessError, match="cookie"):
+            _http_request(alice, url="/home", identity="alice")
+    assert lab.logins["alice"] == 1
+
+
+def test_login_starts_clean_when_the_old_session_still_works(alice, lab):
+    lab.login_page_redirects = True
+    assert auth.login_user(alice, "alice").ok
+    assert auth.login_user(alice, "alice").ok
+    assert lab.logins["alice"] == 2
+
+
+def test_failed_renewal_page_keeps_the_saved_session(alice, lab):
+    lab.pages["/home"] = _member_page(lab)
+    assert auth.login_user(alice, "alice").ok
+    lab.login_page = "down"
+    lab.login_page_redirects = False
+    broken = {**_user(), "login_url": "/missing"}
+    alice.set_field("scope.identities", json.dumps([broken]))
+    assert auth.login_user(alice, "alice").ok is False
+    assert auth.session_ready(alice, alice.case(), "alice")
+
+
+def test_write_sent_to_the_login_page_is_not_sent_twice(alice, lab):
+    lab.pages["/pay"] = lambda user: (302, "", {"Location": "/login"})
+    alice.approve("write-tests", "Local lab", approved_by="Owner")
+    text = _http_request(alice, method="POST", url="/pay", body="n=1", identity="alice")
+    assert "http_login" in text
+    assert _paths(lab, "/pay") == ["alice"] and lab.logins["alice"] == 1
+
+
+def test_two_parallel_requests_share_one_renewal(alice, lab):
+    lab.pages["/home"] = _member_page(lab)
+    _http_request(alice, url="/home", identity="alice")
+    lab.sessions.clear()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [
+            pool.submit(
+                _http_request, alice.for_case(alice.case()["id"]), url="/home", identity="alice"
+            )
+            for _ in range(2)
+        ]
+        texts = [job.result() for job in jobs]
+    assert all("home of alice" in text for text in texts)
+    assert lab.logins["alice"] == 2
+
+
+def test_batch_says_when_a_session_looks_expired(alice, lab):
+    lab.pages["/home"] = _member_page(lab)
+    _http_request(alice, url="/home", identity="alice")
+    lab.sessions.clear()
+    alice.approve("active-tests", "Local lab", approved_by="Owner")
+    tools = {tool.name: tool for tool in build_tools(alice)}
+    text = tools["http_batch"].handler(requests=[{"url": "/home", "identity": "alice"}])
+    assert "expired" in text and "http_login" in text
+    assert lab.logins["alice"] == 1
+
+
+def test_saved_session_is_never_sent_for_another_identity(alice, lab):
+    lab.pages["/home"] = _member_page(lab)
+    _http_request(alice, url="/home", identity="alice")
+    with pytest.raises(HarnessError, match="session"):
+        _http_request(alice, url="/home", identity="operator", cookie_jar="user-alice")
+    tools = {tool.name: tool for tool in build_tools(alice)}
+    text = tools["http_replay"].handler(request_id="REQ-3", identity="none")
+    assert "HTTP 302" in text
+    assert _paths(lab, "/home")[-1] == ""

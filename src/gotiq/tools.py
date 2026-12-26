@@ -707,6 +707,16 @@ def _valid_jar_name(jar: Any) -> str:
     return jar
 
 
+def _refuse_named_user_jar(case: dict[str, Any], jar: str) -> None:
+    """Keep a named user's saved session out of requests recorded as someone else."""
+    owner = jar.removeprefix(auth.SESSION_JAR_PREFIX)
+    if owner != jar and auth.find_identity(case, owner) is not None:
+        raise HarnessError(
+            f"refused: cookie jar {jar!r} is the saved session of named user {owner!r}. "
+            f"Send the request with identity={owner!r} instead."
+        )
+
+
 def _case_cookies(data: dict[str, Any], case_id: str, jar: str) -> dict[str, Any]:
     cases = data.get("cases")
     if not isinstance(cases, dict):
@@ -1621,6 +1631,8 @@ def _prepare_http_plan(
                     f"refused: named user {identity!r} uses only its own saved session; "
                     "do not pass another cookie_jar."
                 )
+        if named_identity is None:
+            _refuse_named_user_jar(case, jar)
     if named_identity is not None and not skip_session and not jar:
         jar = auth.session_jar_name(str(identity))
     if named_identity is not None and skip_session and not jar:
@@ -2301,19 +2313,21 @@ def _http_exchange(
 ) -> HttpOutcome:
     tls_context = _tls_context(tls_cert) if tls_cert else None
     named_identity: dict[str, Any] | None = None
+    stamp = ""
     if identity not in IDENTITIES:
         pre_case = harness.case()
         named_identity = auth.find_identity(pre_case, identity)
         if named_identity is None:
             raise HarnessError(auth.identity_not_found_message(pre_case))
         if not skip_session and not auth.session_ready(harness, pre_case, str(identity)):
-            login = auth.login_user(harness, identity, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
+            login = auth.auto_login(harness, identity, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
             if not login.ok:
                 hint = auth.login_failure_hint(harness, str(identity))
                 suffix = f" Hint: {hint}" if hint else ""
                 raise HarnessError(
                     f"login failed for {identity} at step {login.step}: {login.detail}.{suffix}"
                 )
+        stamp = auth.session_stamp(harness, pre_case, str(identity))
     if pacer is not None and hasattr(pacer, "ensure_allowed"):
         pacer.ensure_allowed()
     with harness.store.edit_lock():
@@ -2382,51 +2396,81 @@ def _http_exchange(
         proxy=proxy,
         hash_key=hash_key,
     )
-    if (
-        named_identity is not None
-        and not skip_session
-        and not _session_retry
-        and auth.session_died(
+    if named_identity is None or skip_session or _session_retry:
+        return outcome
+    sent_method, sent_url = outcome.method or plan.verb, outcome.url or plan.target_url
+
+    def opened_before() -> bool:
+        return auth.opened_in_this_session(harness, harness.case(), identity, sent_method, sent_url)
+
+    def expired(answer: HttpOutcome) -> bool:
+        return auth.session_died(
             harness.case(),
             named_identity,
-            outcome,
-            method=outcome.method or (method if isinstance(method, str) else "GET"),
-            url=outcome.url or (url if isinstance(url, str) else ""),
+            answer,
+            method=sent_method,
+            url=sent_url,
+            opened_before=opened_before,
         )
-    ):
-        login = auth.login_user(harness, identity, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
-        if not login.ok:
+
+    if not expired(outcome):
+        if sent_method not in READ_ONLY_METHODS and auth.is_login_page(
+            harness.case(), named_identity, outcome, url=sent_url
+        ):
             outcome.text += (
-                f"\nSession for {identity} expired (first request {outcome.request_id} got "
-                f"HTTP {outcome.status}); logged in again failed at step {login.step}: "
-                f"{login.detail}. Not retried."
+                f"\nThis write was answered with the login page. The session for {identity} may "
+                f"have expired. The write was not sent again. Check it, then call "
+                f"http_login(user={identity!r}) before you resend."
             )
-            return outcome
-        second = _http_exchange(
-            harness,
-            method=method,
-            url=url,
-            headers=headers,
-            body=body,
-            body_base64=body_base64,
-            hypothesis_id=hypothesis_id,
-            pacer=pacer,
-            default_headers=default_headers,
-            secret_header_names=secret_header_names,
-            max_bytes=max_bytes,
-            proxy=proxy,
-            identity=identity,
-            cookie_jar=cookie_jar,
-            tls_cert=tls_cert,
-            _session_retry=True,
+        return outcome
+    looks_expired = (
+        f"\nSession for {identity} looks expired (request {outcome.request_id} got "
+        f"HTTP {outcome.status})"
+    )
+    blocked = auth.renewal_block(harness, identity)
+    if blocked:
+        outcome.text += (
+            f"{looks_expired}, but {blocked}. Not logged in again. The answer stands as it is. "
+            f"Call http_login(user={identity!r}) for a fresh session."
         )
-        login_ids = ", ".join(login.request_ids) if login.request_ids else "none"
+        return outcome
+    login = auth.auto_login(
+        harness, identity, seen=stamp, pacer=pacer, proxy=proxy, tls_cert=tls_cert
+    )
+    if not login.ok:
+        outcome.text += (
+            f"{looks_expired}; logged in again failed at step {login.step}: {login.detail}. "
+            "Not retried."
+        )
+        return outcome
+    second = _http_exchange(
+        harness,
+        method=method,
+        url=url,
+        headers=headers,
+        body=body,
+        body_base64=body_base64,
+        hypothesis_id=hypothesis_id,
+        pacer=pacer,
+        default_headers=default_headers,
+        secret_header_names=secret_header_names,
+        max_bytes=max_bytes,
+        proxy=proxy,
+        identity=identity,
+        cookie_jar=cookie_jar,
+        tls_cert=tls_cert,
+        _session_retry=True,
+    )
+    helped = not expired(second)
+    auth.note_renewal(harness, identity, helped=helped)
+    login_ids = ", ".join(login.request_ids) if login.request_ids else "by another request"
+    second.text += f"{looks_expired}; logged in again ({login_ids}) and retried once."
+    if not helped:
         second.text += (
-            f"\nSession for {identity} expired (first request {outcome.request_id} got "
-            f"HTTP {outcome.status}); logged in again ({login_ids}) and retried once."
+            f" The answer is still the same after a fresh login, so {identity} is refused here. "
+            "Treat it as a real denial, not as an expired session."
         )
-        return second
-    return outcome
+    return second
 
 
 def _http_batch(
@@ -2567,6 +2611,17 @@ def _http_batch(
                 item_errors[index] = error
             elif outcome is not None:
                 outcomes[index] = outcome
+    expired_users: dict[int, str] = {}
+    for index, _plan, _rid, _used in assigned:
+        user = requests[index].get("identity", "operator")
+        named = auth.find_identity(case, user)
+        answer = outcomes.get(index)
+        if (
+            named
+            and answer is not None
+            and auth.session_died(case, named, answer, method=answer.method, url=answer.url)
+        ):
+            expired_users[index] = str(user)
     lines = [
         (
             f"HTTP batch of {len(requests)} request(s), results in input order. Each request "
@@ -2579,6 +2634,11 @@ def _http_batch(
             outcome = outcomes[index]
             lines.append(f"[{index + 1}] {outcome.request_id}")
             lines.append(outcome.text)
+            if index in expired_users:
+                lines.append(
+                    f"The session for {expired_users[index]} looks expired. A batch does not log "
+                    f"in again. Call http_login(user={expired_users[index]!r}) and resend."
+                )
         elif index in item_errors:
             lines.append(f"[{index + 1}] error: {item_errors[index]}")
         lines.append("")
@@ -3299,6 +3359,8 @@ def _websocket(
                 jar = _valid_jar_name(
                     cookie_jar.strip() if isinstance(cookie_jar, str) else cookie_jar
                 )
+                if not ws_named:
+                    _refuse_named_user_jar(case, jar)
                 jar_header, jar_values = _jar_cookie_header(harness, case_id, jar, http_url)
                 if jar_header:
                     existing_cookie = next(
@@ -3923,12 +3985,21 @@ def _http_replay(
     resolved_identity = (
         identity.strip() if isinstance(identity, str) and identity.strip() else ""
     ) or str(original.get("identity") or "operator")
+    switched = resolved_identity != str(original.get("identity") or "operator")
+    if switched and resolved_identity not in ("operator", "custom"):
+        # The recorded login belongs to the first identity. Never carry it to another one.
+        secret_names = SECRET_HEADER_NAMES | set(secret_header_names)
+        orig_headers = {
+            name: value
+            for name, value in orig_headers.items()
+            if str(name).lower() not in secret_names
+        }
     overrides = headers if isinstance(headers, dict) else {}
     override_cookie_supplied = any(str(name).lower() == "cookie" for name in overrides)
     merged = _merge_headers(orig_headers, headers)
     effective_jar = (
         cookie_jar.strip() if isinstance(cookie_jar, str) and cookie_jar.strip() else ""
-    ) or str(original.get("cookie_jar") or "")
+    ) or ("" if switched else str(original.get("cookie_jar") or ""))
     if effective_jar and not override_cookie_supplied:
         merged = {
             key: value

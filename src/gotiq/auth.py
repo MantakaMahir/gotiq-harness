@@ -12,13 +12,18 @@ import base64
 import binascii
 import hashlib
 import hmac
+import html
 import json
+import math
 import os
 import re
+import secrets
 import struct
+import threading
 import time
 import urllib.parse
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +41,12 @@ MAX_LOGIN_FIELDS = 20
 MAX_SUCCESS_VALUE = 200
 SESSION_JAR_PREFIX = "user-"
 SESSIONS_FILE = "sessions.json"
+# An expired session costs a login page, a login POST and one retry.
+RENEWAL_COST = 3
+# After a renewal that did not help, and after too many, wait before the next one.
+RENEWAL_WINDOW_SECONDS = 120.0
+MAX_RENEWALS_PER_WINDOW = 5
+_READ_METHODS = ("GET", "HEAD", "OPTIONS")
 LOGIN_FORMATS = ("form", "json")
 SUCCESS_KEYS = ("status", "url_contains", "location_contains", "body_contains", "selector")
 IDENTITY_KEYS = {
@@ -380,6 +391,31 @@ def _record_session(harness: Any, case_id: str, user: str, info: dict[str, Any])
         save_sessions(harness, data)
 
 
+def session_stamp(harness: Any, case: dict[str, Any], user: str) -> str:
+    """Name the saved login, so a caller can see that another request renewed it."""
+    record = _case_session_records(harness, str(case.get("id", ""))).get(user)
+    if not isinstance(record, dict):
+        return ""
+    return f"{record.get('logged_in_at') or ''} {record.get('login_request') or ''}".strip()
+
+
+def _finish_login_jar(harness: Any, case_id: str, user: str, jar: str, *, keep: bool) -> bool:
+    """Make the fresh login jar the user's session, or drop it. True when it held a cookie."""
+    from gotiq.tools import _load_cookie_data, _save_cookie_data
+
+    with harness.store.edit_lock():
+        cookies = _load_cookie_data(harness)
+        cookie_cases = cookies.get("cases")
+        jars = cookie_cases.get(case_id) if isinstance(cookie_cases, dict) else None
+        if not isinstance(jars, dict) or jar not in jars:
+            return False
+        fresh = jars.pop(jar)
+        if keep and fresh:
+            jars[session_jar_name(user)] = fresh
+        _save_cookie_data(harness, cookies)
+        return bool(fresh)
+
+
 def _forget_session(harness: Any, case_id: str, user: str) -> None:
     with harness.store.edit_lock():
         data = load_sessions(harness)
@@ -430,19 +466,21 @@ def session_summary(harness: Any, case: dict[str, Any]) -> dict[str, Any]:
 # ---- login recipe ------------------------------------------------------------
 
 
-def _hidden_inputs(html: str) -> dict[str, str]:
-    found: dict[str, str] = {}
-    for tag in _HTML_INPUT_RE.findall(html or ""):
-        attrs = list(_HTML_ATTR_RE.finditer(tag))
+def _page_inputs(page: str) -> list[dict[str, str]]:
+    """The attributes of every input tag, decoded the way a browser reads them."""
+    found: list[dict[str, str]] = []
+    for tag in _HTML_INPUT_RE.findall(page or ""):
         values: dict[str, str] = {}
-        for match in attrs:
-            value = None
-            for group in ("dq", "sq", "bare"):
-                if match.group(group) is not None:
-                    value = match.group(group)
-                    break
-            if value is not None:
-                values[match.group("name").lower()] = value
+        for match in _HTML_ATTR_RE.finditer(tag):
+            value = next((v for v in match.group("dq", "sq", "bare") if v is not None), "")
+            values[match.group("name").lower()] = html.unescape(value)
+        found.append(values)
+    return found
+
+
+def _hidden_inputs(page: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for values in _page_inputs(page):
         if values.get("type", "").lower() != "hidden":
             continue
         name = values.get("name", "")
@@ -459,6 +497,19 @@ def _header_value(headers: Any, name: str) -> str:
         if str(key).lower() == wanted:
             return str(value)
     return ""
+
+
+def _raw_body(outcome: Any) -> str:
+    """The unmasked answer body, for checks only. Never put it in a result or a log."""
+    raw = getattr(outcome, "raw_body", "")
+    body = raw if isinstance(raw, str) and raw else outcome.body
+    return body if isinstance(body, str) else ""
+
+
+def _raw_header(outcome: Any, name: str) -> str:
+    return _header_value(getattr(outcome, "raw_headers", None), name) or _header_value(
+        outcome.headers, name
+    )
 
 
 def _selector_present(body: str, selector: str) -> bool:
@@ -486,9 +537,9 @@ def success_check_matches(ident: dict[str, Any], outcome: Any) -> bool:
         allowed = wanted if isinstance(wanted, list) else [wanted]
         if status not in allowed:
             return False
-    location = _header_value(outcome.headers, "location")
+    location = _raw_header(outcome, "location")
     target = str(getattr(outcome, "text", "") or "")
-    body = outcome.body if isinstance(outcome.body, str) else ""
+    body = _raw_body(outcome)
     if success.get("location_contains") and str(success["location_contains"]) not in location:
         return False
     if success.get("url_contains"):
@@ -645,7 +696,11 @@ def login_user(
     proxy: str = "",
     tls_cert: str = "",
 ) -> LoginResult:
-    """Run one user's login recipe through the normal HTTP safety path."""
+    """Run one user's login recipe through the normal HTTP safety path.
+
+    The login starts without old cookies. A refused login drops the saved session.
+    Any other failure keeps it, because it says nothing about that session.
+    """
     if not isinstance(user, str) or not user.strip():
         raise HarnessError("user is required.")
     name = user.strip()
@@ -657,6 +712,28 @@ def login_user(
             "http-write approval for login if the server starts the session on POST. "
             f"Configured: {', '.join(identity_names(case)) or 'none'}."
         )
+    case_id = str(case.get("id", ""))
+    jar = f"login.{secrets.token_hex(8)}"
+    try:
+        result = _run_login(harness, case, ident, jar, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
+    finally:
+        _finish_login_jar(harness, case_id, name, jar, keep=False)
+    _auto_state(harness, case_id, name).note_login(result, _settings_mark(ident))
+    return result
+
+
+def _run_login(
+    harness: Any,
+    case: dict[str, Any],
+    ident: dict[str, Any],
+    jar: str,
+    *,
+    pacer: Any,
+    proxy: str,
+    tls_cert: str,
+) -> LoginResult:
+    name = str(ident["name"])
+    case_id = str(case.get("id", ""))
     problem_step, problem_detail = _session_config_problem(case, ident)
     if problem_step:
         return LoginResult(False, name, problem_step, problem_detail)
@@ -674,7 +751,6 @@ def login_user(
     )
     from gotiq.tools import _http_exchange
 
-    jar = session_jar_name(name)
     fmt = str(ident.get("login_format") or "form")
     request_ids: list[str] = []
     hidden: dict[str, str] = {}
@@ -695,25 +771,23 @@ def login_user(
     if page.request_id:
         request_ids.append(page.request_id)
     json_missing_page = fmt == "json" and page.status in (404, 405)
+
+    def failed(step: str, detail: str) -> LoginResult:
+        return LoginResult(False, name, step, detail, request_ids)
+
     if page.status is None or page.status >= 500:
-        return LoginResult(
-            False,
-            name,
-            "outside",
-            "login page did not answer "
-            f"(HTTP {page.status if page.status is not None else 'error'})",
-        )
+        shown = page.status if page.status is not None else "error"
+        return failed("outside", f"login page did not answer (HTTP {shown})")
     if not json_missing_page and not 200 <= page.status < 300:
-        return LoginResult(False, name, "outside", f"login page answered HTTP {page.status}")
+        return failed("outside", f"login page answered HTTP {page.status}")
     if not json_missing_page and ident.get("hidden_fields", True):
-        hidden = _hidden_inputs(page.body)
+        hidden = _hidden_inputs(_raw_body(page))
     try:
         pairs, field_names, scrub, used_totp = _build_login_body(ident, hidden)
     except _RecipeError as exc:
-        return LoginResult(False, name, exc.step, exc.detail)
+        return failed(exc.step, exc.detail)
     if fmt == "json":
-        payload = {key: value for key, value in pairs}
-        body_text = json.dumps(payload)
+        body_text = json.dumps(dict(pairs))
         content_type = "application/json"
     else:
         body_text = urllib.parse.urlencode(pairs)
@@ -735,38 +809,36 @@ def login_user(
             tls_cert=tls_cert,
         )
     except HarnessError as exc:
-        message = str(exc)
-        step = "outside"
-        if "http-write" in message or "outside recorded scope" in message or "budget" in message:
-            step = "outside"
-        return LoginResult(False, name, step, message)
+        return failed("outside", str(exc))
     if posted.request_id:
         request_ids.append(posted.request_id)
     if posted.status is None:
-        _forget_session(harness, str(case.get("id", "")), name)
-        return LoginResult(False, name, "outside", "login POST got no HTTP answer")
+        return failed("outside", "login POST got no HTTP answer")
     if posted.status >= 500:
-        _forget_session(harness, str(case.get("id", "")), name)
-        return LoginResult(False, name, "outside", f"login POST answered HTTP {posted.status}")
+        return failed("outside", f"login POST answered HTTP {posted.status}")
     if 200 <= posted.status < 400 and success_check_matches(ident, posted):
-        _record_session(
-            harness,
-            str(case.get("id", "")),
-            name,
-            {
-                "login_url": login_url,
-                "format": fmt,
-                "has_totp": used_totp,
-            },
-        )
+        with harness.store.edit_lock():
+            if not _finish_login_jar(harness, case_id, name, jar, keep=True):
+                return failed(
+                    "outside", "the login passed but set no cookie, so there is no session to save"
+                )
+            _record_session(
+                harness,
+                case_id,
+                name,
+                {
+                    "login_url": login_url,
+                    "format": fmt,
+                    "has_totp": used_totp,
+                    "login_request": posted.request_id,
+                },
+            )
         return LoginResult(True, name, "", "", request_ids)
-    _forget_session(harness, str(case.get("id", "")), name)
+    _forget_session(harness, case_id, name)
     step = _failure_step(posted.body, used_totp)
     if posted.status in (401, 403):
-        detail = f"server refused the login (HTTP {posted.status})"
-    else:
-        detail = f"success check did not match (HTTP {posted.status})"
-    return LoginResult(False, name, step, detail, request_ids)
+        return failed(step, f"server refused the login (HTTP {posted.status})")
+    return failed(step, f"success check did not match (HTTP {posted.status})")
 
 
 def _failure_step(body: Any, used_totp: bool) -> str:
@@ -780,6 +852,76 @@ def _failure_step(body: Any, used_totp: bool) -> str:
     return "code" if used_totp else "password"
 
 
+# ---- expired sessions --------------------------------------------------------
+
+_LOGIN_WORDS = (
+    "login",
+    "log-in",
+    "log_in",
+    "logon",
+    "signin",
+    "sign-in",
+    "sign_in",
+    "session-expired",
+    "session_expired",
+    "sessionexpired",
+    "session-timeout",
+)
+_LOGIN_CHALLENGE_RE = re.compile(
+    r"session[\w ]{0,20}(?:expired|timed out|not found|invalid)|(?:expired|invalid|no|missing) session"
+    r"|not (?:logged|signed)[ -]?in|(?:log|sign)[ -]?in (?:is )?(?:required|to continue|again)"
+    r"|(?:login|authentication|auth)[ _]required|(?:must|need to|please) (?:log|sign) ?in"
+    r"|authentication credentials were not provided|not authenticated|unauthenticated",
+    re.IGNORECASE,
+)
+
+
+def _shows_login_form(ident: dict[str, Any], page: str) -> bool:
+    """True when a page holds this recipe's login form, not just any password field."""
+    inputs = _page_inputs(page)
+    if not any(item.get("type", "").lower() == "password" for item in inputs):
+        return False
+    shown = {item.get("name", "") for item in inputs}
+    wanted = {
+        str(item.get("name"))
+        for item in ident.get("fields", [])
+        if isinstance(item, dict) and not item.get("totp")
+    }
+    return bool(wanted) and wanted <= shown
+
+
+def points_to_login(case: dict[str, Any], ident: dict[str, Any], url: str, location: str) -> bool:
+    """Whether a redirect from `url` leads to this user's login page."""
+    if not location.strip():
+        return False
+    target = urllib.parse.urlsplit(urllib.parse.urljoin(url, location.strip()))
+    query = urllib.parse.parse_qsl(target.query, keep_blank_values=True)
+    login = urllib.parse.urlsplit(
+        resolve_identity_url(case, ident, "login_url")
+        or resolve_identity_url(case, ident, "login_page")
+    )
+    if (target.netloc.lower(), target.path or "/") == (login.netloc.lower(), login.path or "/"):
+        wanted = urllib.parse.parse_qsl(login.query, keep_blank_values=True)
+        return all(pair in query for pair in wanted)
+    if _path_word_match(target.path, _LOGIN_WORDS):
+        return True
+    return any(
+        name.lower() in ("page", "action", "route", "view", "p", "do")
+        and value.lower().strip("/") in _LOGIN_WORDS
+        for name, value in query
+    )
+
+
+def is_login_page(case: dict[str, Any], ident: dict[str, Any], outcome: Any, *, url: str) -> bool:
+    """Whether an answer sends the user to log in, by redirect or by showing the form."""
+    status = outcome.status
+    if status is None:
+        return False
+    if 300 <= status < 400:
+        return points_to_login(case, ident, url, _raw_header(outcome, "location"))
+    return 200 <= status < 300 and _shows_login_form(ident, _raw_body(outcome))
+
+
 def session_died(
     case: dict[str, Any],
     ident: dict[str, Any],
@@ -787,33 +929,179 @@ def session_died(
     *,
     method: str,
     url: str,
+    opened_before: Callable[[], bool] | None = None,
 ) -> bool:
-    """Whether a named-user answer says the saved session is no longer valid."""
-    if is_login_or_logout_url(case, ident, url):
+    """Whether a named-user answer says the saved session is no longer valid.
+
+    A plain 403 or an ordinary redirect is a real answer for a logged-in user, not
+    an expired session, unless this same session could open the page before.
+    """
+    status = outcome.status
+    if status is None or is_login_or_logout_url(case, ident, url):
         return False
-    if outcome.status in (401, 403):
+    if status in (401, 440):
         return True
-    if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+    body = _raw_body(outcome)
+    read_only = method.upper() in _READ_METHODS
+    if status == 403 and (
+        _raw_header(outcome, "www-authenticate")
+        or _shows_login_form(ident, body)
+        or _LOGIN_CHALLENGE_RE.search(body[:4000])
+    ):
+        return True
+    if not read_only:
         return False
-    if str(ident.get("login_format") or "form") == "json":
+    if is_login_page(case, ident, outcome, url=url):
+        return True
+    if status == 403 or 300 <= status < 400:
+        return opened_before is not None and opened_before()
+    if not 200 <= status < 300 or str(ident.get("login_format") or "form") == "json":
         return False
     success = ident.get("success")
     if not isinstance(success, dict):
         return False
     marker = success.get("body_contains")
     selector = success.get("selector")
-    if not marker and not selector:
-        return False
-    content_type = _header_value(outcome.headers, "content-type").lower()
-    body = outcome.body if isinstance(outcome.body, str) else ""
-    if outcome.status is None or not 200 <= outcome.status < 400:
-        return False
+    content_type = _raw_header(outcome, "content-type").lower()
     if "html" not in content_type and not body.lstrip().startswith("<"):
         return False
     return bool(
         (marker and str(marker) not in body)
         or (selector and not _selector_present(body, str(selector)))
     )
+
+
+def opened_in_this_session(
+    harness: Any, case: dict[str, Any], user: str, method: str, url: str
+) -> bool:
+    """Whether the traffic log shows this login opening the same page with a 2xx answer."""
+    from gotiq import traffic
+    from gotiq.redact import mask_sensitive_url
+
+    case_id = str(case.get("id", ""))
+    record = _case_session_records(harness, case_id).get(user)
+    login_request = str(record.get("login_request") or "") if isinstance(record, dict) else ""
+    if not re.fullmatch(r"REQ-\d+", login_request):
+        return False
+    shown = mask_sensitive_url(
+        harness.store.scrub(url, target=True), hash_key=harness.store.redact_key()
+    )
+    for entry in traffic.entries_after(harness, case_id, int(login_request[4:])):
+        request, response = entry.get("request"), entry.get("response")
+        if (
+            isinstance(request, dict)
+            and isinstance(response, dict)
+            and request.get("identity") == user
+            and str(request.get("method")).upper() == method.upper()
+            and request.get("url") == shown
+            and isinstance(response.get("status"), int)
+            and 200 <= response["status"] < 300
+        ):
+            return True
+    return False
+
+
+class _AutoLogin:
+    """What this process remembers so that automatic logins cannot loop. Never saved."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.renewals: list[float] = []
+        self.paused_until = 0.0
+        self.failure: LoginResult | None = None
+        self.failed_until = 0.0
+        self.failed_settings = 0
+
+    def note_login(self, result: LoginResult, settings: int) -> None:
+        with self.lock:
+            if result.ok:
+                self.failure = None
+                self.paused_until = 0.0
+            elif result.request_ids:
+                self.failure = result
+                self.failed_settings = settings
+                # A refused password stays refused. Other failures may pass on their own.
+                wait = math.inf if result.step == "password" else RENEWAL_WINDOW_SECONDS
+                self.failed_until = time.monotonic() + wait
+
+    def note_renewal(self, *, helped: bool) -> None:
+        with self.lock:
+            now = time.monotonic()
+            self.renewals = [t for t in self.renewals if now - t < RENEWAL_WINDOW_SECONDS]
+            self.renewals.append(now)
+            if not helped or len(self.renewals) >= MAX_RENEWALS_PER_WINDOW:
+                self.paused_until = now + RENEWAL_WINDOW_SECONDS
+
+
+_AUTO_LOGINS: dict[tuple[str, str, str], _AutoLogin] = {}
+_AUTO_LOGINS_LOCK = threading.Lock()
+
+
+def _auto_state(harness: Any, case_id: str, user: str) -> _AutoLogin:
+    key = (str(harness.store.root), case_id, user)
+    with _AUTO_LOGINS_LOCK:
+        return _AUTO_LOGINS.setdefault(key, _AutoLogin())
+
+
+def _settings_mark(ident: dict[str, Any]) -> int:
+    """Changes when the recipe or one of its environment values changes. Kept in memory only."""
+    fields = [item for item in ident.get("fields", []) if isinstance(item, dict)]
+    names = [str(item.get("env") or "") for item in fields]
+    names.append(str(ident.get("totp_secret_env") or ""))
+    values = [os.environ.get(name, "") for name in names if name]
+    return hash((json.dumps(ident, sort_keys=True, default=str), *values))
+
+
+def auto_login(
+    harness: Any,
+    user: str,
+    *,
+    seen: str = "",
+    pacer: Any = None,
+    proxy: str = "",
+    tls_cert: str = "",
+) -> LoginResult:
+    """Log in because a request needs a session, at most once per expired session.
+
+    `seen` is the session stamp the caller used. When another request already renewed
+    that session, no new login is sent. A login the server refused is not repeated
+    until the settings change or a person or agent calls http_login.
+    """
+    case = harness.case()
+    ident = find_identity(case, user)
+    if ident is None:
+        raise HarnessError(identity_not_found_message(case))
+    state = _auto_state(harness, str(case.get("id", "")), user)
+    with state.lock:
+        if session_ready(harness, case, user) and session_stamp(harness, case, user) != seen:
+            return LoginResult(True, user)
+        failure = state.failure
+        if (
+            failure is not None
+            and state.failed_settings == _settings_mark(ident)
+            and time.monotonic() < state.failed_until
+        ):
+            detail = f"{failure.detail}; not tried again until the settings change or http_login"
+            return replace(failure, detail=detail, request_ids=[])
+        return login_user(harness, user, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
+
+
+def renewal_block(harness: Any, user: str) -> str:
+    """Why an expired session must not be renewed now, or an empty string."""
+    case = harness.case()
+    from gotiq.tools import _budget_limit
+
+    usage = case.get("usage")
+    used = int(usage.get("http_requests", 0) or 0) if isinstance(usage, dict) else 0
+    if used + RENEWAL_COST > _budget_limit(case):
+        return "the request budget left does not cover a new login and a retry"
+    if time.monotonic() < _auto_state(harness, str(case.get("id", "")), user).paused_until:
+        return "a fresh login moments ago did not change such an answer"
+    return ""
+
+
+def note_renewal(harness: Any, user: str, *, helped: bool) -> None:
+    _auto_state(harness, str(harness.case().get("id", "")), user).note_renewal(helped=helped)
 
 
 def login_failure_hint(harness: Any, user: str) -> str:
