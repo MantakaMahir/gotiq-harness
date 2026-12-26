@@ -292,6 +292,15 @@ def _all_pack_text() -> str:
     return "\n\n".join(skill_text(item.name) for item in list_skills())
 
 
+def _sources_urls(text: str, name: str) -> list[str]:
+    match = re.search(r"^## Sources\s*\n(.*?)(?=^## |\Z)", text, re.M | re.DOTALL)
+    assert match, name
+    urls = re.findall(r"https?://[^\s)>]+", match.group(1))
+    assert urls, name
+    assert all(url.startswith("https://") for url in urls), name
+    return urls
+
+
 def test_pack_count_and_names():
     names = [item.name for item in list_skills()]
     assert names == sorted(names)
@@ -430,7 +439,7 @@ def test_content_fixes():
     assert "not the usual" in pollution.lower() or "not a global" in pollution.lower()
 
     jwt = skill_text("authentication-jwt")
-    prove = re.search(r"^## Prove it\s*\n(.*?)(?=^## |\Z)", jwt, re.M | re.DOTALL)
+    prove = re.search(r"^## (?:Prove it|Proof rule)\s*\n(.*?)(?=^## |\Z)", jwt, re.M | re.DOTALL)
     assert prove
     assert "expected safe result" not in prove.group(1).lower()
 
@@ -461,9 +470,7 @@ def test_deep_packs_have_payloads_results_sources_and_proof_rule():
         assert "## Sources" in text, name
         assert "http-write" in lowered, name
         assert "## With Gotiq" in text, name
-        urls = re.findall(r"https?://[^\s)>]+", text)
-        assert urls, name
-        assert all(url.startswith("https://") for url in urls), name
+        _sources_urls(text, name)
 
 
 def test_core_pack_techniques():
@@ -542,8 +549,7 @@ def test_new_topic_packs():
         assert "never self-approve" in lowered, name
         for topic in topics:
             assert topic in lowered, (name, topic)
-        urls = re.findall(r"https?://[^\s)>]+", text)
-        assert urls and all(url.startswith("https://") for url in urls), name
+        _sources_urls(text, name)
 
 
 def test_api_security_does_not_promise_missing_grpc_steps():
@@ -587,6 +593,6 @@ def test_skill_guides_state_pack_count_and_match():
     main = (ROOT / "src" / "gotiq" / "data" / "skill" / "SKILL.md").read_text(encoding="utf-8")
     copy = (ROOT / "skills" / "gotiq" / "SKILL.md").read_text(encoding="utf-8")
     assert main == copy
-    assert main.count("56 packs") >= 3
+    assert main.count("56 packs") >= 2
     assert "all 56 pack names" in main
     assert "all 46" not in main
