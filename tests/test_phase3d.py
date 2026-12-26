@@ -449,6 +449,27 @@ def test_scope_allow_gate_refuses_entries_that_cannot_match_a_request(tmp_path):
     assert scope_allow(case).ok is True
 
 
+def test_private_key_cut_off_encrypted_and_double_escaped_are_masked():
+    line = "MIIEowIBAAKCAQEA" + "A" * 47
+    body = "\n".join([line] * 3)
+    encrypted = (
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "Proc-Type: 4,ENCRYPTED\n"
+        "DEK-Info: AES-128-CBC,0011223344556677\n\n" + body
+    )
+    masked_encrypted = mask_sensitive_text(encrypted)
+    assert "[redacted:private_key]" in masked_encrypted
+    assert line not in masked_encrypted
+    assert mask_sensitive_text(masked_encrypted) == masked_encrypted
+
+    inner = json.dumps({"raw_body": "-----BEGIN PRIVATE KEY-----\n" + body})
+    outer = json.dumps({"payload": inner})
+    masked_outer = mask_sensitive_text(outer)
+    assert "[redacted:private_key]" in masked_outer
+    assert line not in masked_outer
+    assert line not in json.dumps(mask_exchange_snapshot({"response": {"body": outer}}))
+
+
 def test_private_key_block_is_masked_raw_escaped_and_cut_off():
     body_lines = [
         f"MIIE{i:02d}ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"

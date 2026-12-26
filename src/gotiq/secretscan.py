@@ -6,7 +6,7 @@ import re
 
 _PRIVATE_KEY_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 _PRIVATE_KEY_END_RE = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
-_KEY_SEPARATORS = ("\\r\\n", "\\n", "\\r", "\r\n", "\n", "\r")
+_KEY_ESCAPED_SEP_RE = re.compile(r"(?:\\+r\\+n|\\+n|\\+r)")
 _KEY_LINE_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
 _KEY_HEADER_RE = re.compile(r"^[A-Za-z0-9-]+:\s*.+$")
 
@@ -39,9 +39,14 @@ SECRET_PATTERNS: dict[str, re.Pattern[str]] = {
 
 def _separator_at(text: str, index: int) -> int:
     """Length of a PEM line separator (raw or JSON-escaped) at index, or 0."""
-    for sep in _KEY_SEPARATORS:
-        if text.startswith(sep, index):
-            return len(sep)
+    if text.startswith("\r\n", index):
+        return 2
+    if text.startswith(("\n", "\r"), index):
+        return 1
+    if index < len(text) and text[index] == "\\":
+        match = _KEY_ESCAPED_SEP_RE.match(text, index)
+        if match is not None:
+            return match.end() - index
     return 0
 
 
@@ -54,6 +59,8 @@ def _key_line(text: str, start: int) -> tuple[int, str]:
     end = i
     while end < n:
         if text[end] in "\"'<":
+            break
+        if text[end] == "\\":
             break
         if _separator_at(text, end):
             break
@@ -82,6 +89,15 @@ def _consume_cut_off_key(text: str, start: int) -> int:
             return pos
         line_end, line = _key_line(text, pos + sep_len)
         if not line:
+            # Encrypted PEM headers are followed by a blank line and then the body.
+            # Cross it only when the next line still looks like key material.
+            next_sep = _separator_at(text, line_end)
+            if not next_sep:
+                return pos
+            _, peek = _key_line(text, line_end + next_sep)
+            if _KEY_LINE_RE.fullmatch(peek) or _KEY_HEADER_RE.fullmatch(peek):
+                pos = line_end
+                continue
             return pos
         end_match = _PRIVATE_KEY_END_RE.match(text, pos + sep_len)
         if end_match is not None:
