@@ -690,3 +690,10 @@ def test_the_control_for_a_leaking_page_is_a_path_below_it():
     assert "does not fit the finding target" in refused
     assert "made-up path below it" in refused
     assert "a made-up path below it" in agents.VERIFY_SYSTEM_PROMPT
+    exact = "GET /users/_debug/.kaiken-control-check"
+    assert exact in refused
+    brief = agents.build_blind_verify_prompt({}, {"id": "H-1", "target": "GET /users/_debug"})
+    assert exact in brief
+    # No page to go below, or a request that changes something: say nothing.
+    for target in ("GET /", "POST /users", "GET /orders/{id}", ""):
+        assert gates.control_path_below(target) == ""

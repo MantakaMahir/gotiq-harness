@@ -22,7 +22,7 @@ from kaiken import traffic
 from kaiken.bounding import bound_output
 from kaiken.coach import case_brief
 from kaiken.errors import HarnessError
-from kaiken.gates import SEVERITIES, second_check_problem
+from kaiken.gates import SEVERITIES, control_path_below, second_check_problem
 from kaiken.providers import (
     Provider,
     ToolResult,
@@ -220,9 +220,13 @@ def build_blind_verify_prompt(case: dict[str, Any], hyp: dict[str, Any]) -> str:
         "Run your own checks with the available tools. Does the target actually let someone do",
         "something they could not already do, and who is hurt? Use at least one tool call.",
         "Compare the attack with a control request, then finish with the JSON block.",
-        "",
-        "Facts to fill:",
     ]
+    if below := control_path_below(_one_line(hyp.get("target"), 300)):
+        lines += [
+            f"If the page itself is the leak, send this as the control: {below}",
+            "Do this even when a recorded control above used another path.",
+        ]
+    lines += ["", "Facts to fill:"]
     for key in VERIFY_FACTS:
         lines.append(f"- {key}: {VERIFY_FACT_QUESTIONS[key]}")
     lines.append("Return your answer in one fenced json block.")

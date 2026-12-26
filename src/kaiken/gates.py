@@ -704,6 +704,14 @@ def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
     return True
 
 
+def control_path_below(target: Any) -> str:
+    """A control for a page that is itself the leak: a made-up path below the target."""
+    method, _, _, _, path = _target_parts(target)
+    if method not in ("", "GET", "HEAD") or not path.strip("/") or "{" in path:
+        return ""
+    return f"{method or 'GET'} {path.rstrip('/')}/.kaiken-control-check"
+
+
 def _fit_path(raw_path: str) -> str:
     """Resolve dot segments and one or two encoding layers of a request or target path."""
     decoded = raw_path or "/"
@@ -1243,7 +1251,7 @@ def _proof_pair_problem(
                     f"{hid} attack request {attack_id} or control request {control_id} "
                     f"does not fit the finding target {target!r}. Use the same method and "
                     "path for both. When the page itself is the leak, use a made-up path below it as "
-                    "the control"
+                    "the control" + (f": {below}" if (below := control_path_below(target)) else "")
                 )
                 continue
             if not _requests_differ(attack_request, control_request):
