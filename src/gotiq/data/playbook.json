@@ -54,8 +54,23 @@
         "List the main assets: apps, APIs, repos, agents, data stores.",
         "List entry points a user or an attacker can reach.",
         "Mark trust boundaries: where data or control crosses a trust level.",
+        "Name the attacker: who is the attacker, and what could they gain?",
+        "Name what is critical: which data, money, access or safety must not be lost?",
         "Write a short summary of how the system works."
       ],
+      "threat_model": {
+        "fields": [
+          {
+            "path": "map.threat_model.attacker",
+            "prompt": "Who is the attacker? Name the person or role, their access and what they want."
+          },
+          {
+            "path": "map.threat_model.critical",
+            "prompt": "What is critical? Name the data, money, access or safety the business cannot lose."
+          }
+        ],
+        "hint": "Optional, not a gate. Record it with `gotiq set map.threat_model ...`; it is shown in the hand-over note and report."
+      },
       "gates": [
         {"id": "map.assets", "label": "At least one asset is listed"},
         {"id": "map.entrypoints", "label": "At least one entry point is listed"},
@@ -69,10 +84,11 @@
           "Writing 'surface unknown' before reading API docs, crawling or reading scripts.",
           "Testing random endpoints with no model of the system.",
           "Ignoring login, admin and recovery flows.",
-          "Missing third-party services and agent tools."
+          "Missing third-party services and agent tools.",
+          "Never naming who the attacker is or what is critical."
         ]
       },
-      "pro": "Read API docs, crawl and scripts first. Assets, entry points, trust boundaries, one-flow summary."
+      "pro": "Read API docs, crawl and scripts first. Assets, entry points, trust boundaries, attacker, critical data, one-flow summary."
     },
     {
       "id": "pick",

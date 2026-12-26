@@ -420,6 +420,30 @@ def created_match(case: dict[str, Any], url: str) -> dict[str, Any] | None:
     return None
 
 
+def _validate_threat_model(value: Any) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise HarnessError(
+            "map.threat_model must be a JSON object with attacker and critical text."
+        )
+    unknown = set(value) - {"attacker", "critical"}
+    if unknown:
+        raise HarnessError(
+            "unknown map.threat_model field(s): "
+            + ", ".join(sorted(str(x) for x in unknown))
+            + ". Use attacker and critical."
+        )
+    for key in ("attacker", "critical"):
+        if key not in value:
+            continue
+        item = value.get(key)
+        if not isinstance(item, str):
+            raise HarnessError(f"map.threat_model.{key} must be text.")
+        if len(item) > 4000:
+            raise HarnessError(f"map.threat_model.{key} must be at most 4000 characters.")
+
+
 def scope_request_summary(case: dict[str, Any], *, limit: int = 20) -> list[dict[str, Any]]:
     """Scope requests recorded on the case, oldest first, bounded."""
     raw = case.get("scope_requests")
@@ -680,6 +704,21 @@ class Harness:
                         "report.line needs report.file, for example report.file src/app.py."
                     )
                 parsed = normalized
+        if canonical == "map.threat_model" or canonical.startswith("map.threat_model."):
+            if canonical == "map.threat_model":
+                _validate_threat_model(parsed)
+            else:
+                if len(parts) != 3 or parts[2] not in ("attacker", "critical"):
+                    raise HarnessError("map.threat_model fields are: attacker, critical.")
+                raw_map = case.get("map")
+                current_map = raw_map if isinstance(raw_map, dict) else {}
+                raw_threat = current_map.get("threat_model")
+                current_threat = raw_threat if isinstance(raw_threat, dict) else {}
+                prospective = dict(current_threat)
+                prospective[parts[2]] = parsed
+                _validate_threat_model(prospective)
+        if canonical == "map" and isinstance(parsed, dict) and "threat_model" in parsed:
+            _validate_threat_model(parsed.get("threat_model"))
         if canonical == "scope.roe" or canonical.startswith("scope.roe."):
             from gotiq.roe import validate_roe
 

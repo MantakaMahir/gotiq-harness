@@ -128,7 +128,9 @@ incomplete instead of treating them as clean.
    scripts (for example `gotiq_js_routes`). Do not guess "surface unknown";
    Gotiq fills assets and entry points from the recorded surface. A request to
    the target is expected before the map is finished, and the gate warns when
-   none is recorded.
+   none is recorded. Name who is the attacker and what is critical in
+   `map.threat_model.attacker` and `map.threat_model.critical`; the map stage
+   prompts for both (optional, not a gate) and the report shows them.
 3. **pick**: pick leads from recorded requests and the recorded surface, one to
    three hypotheses with target, bug class, why, impact, plan, risk. The gate
    warns when no request to the target is recorded yet.
@@ -183,7 +185,7 @@ incomplete instead of treating them as clean.
   `scope.deny` (list; URL, path, host and wildcard-host entries block
   `http_request`), `scope.budget` (`{"max_requests": 40, "max_minutes": 30}`),
   `scope.rules` (list).
-- Map: `map.assets`, `map.entrypoints`, `map.trust_boundaries` (lists), `map.summary` (text).
+- Map: `map.assets`, `map.entrypoints`, `map.trust_boundaries` (lists), `map.summary` (text), `map.threat_model.attacker` and `map.threat_model.critical` (text: who is the attacker, what is critical).
 - Hypothesis item: `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk`.
   `risk` is `read_only`, `active` or `write`. Gotiq assigns the id (`H-1`, `H-2`, ...).
   Write one route per target: `METHOD /path` or `METHOD /path on http://host:port`

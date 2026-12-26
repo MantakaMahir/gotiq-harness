@@ -583,6 +583,7 @@ def _render_closed_report(case: dict[str, Any]) -> str:
     )
     lines.append("")
 
+    lines += _threat_model_lines(case)
     lines += _approval_lines(case)
     lines += _created_lines(case)
 
@@ -623,6 +624,32 @@ def _approval_lines(case: dict[str, Any]) -> list[str]:
             + (". No longer valid: the hypothesis changed afterwards" if stale else "")
         )
     return [*lines, ""]
+
+
+def _threat_model_payload(case: dict[str, Any]) -> dict[str, str]:
+    raw_map = case.get("map")
+    map_obj = raw_map if isinstance(raw_map, dict) else {}
+    raw_threat = map_obj.get("threat_model")
+    threat = raw_threat if isinstance(raw_threat, dict) else {}
+    return {
+        "attacker": _text(threat.get("attacker")),
+        "critical": _text(threat.get("critical")),
+    }
+
+
+def _threat_model_lines(case: dict[str, Any]) -> list[str]:
+    payload = _threat_model_payload(case)
+    attacker = payload["attacker"]
+    critical = payload["critical"]
+    if not attacker and not critical:
+        return []
+    lines = ["## Threat model", ""]
+    if attacker:
+        lines.append(f"- **Who is the attacker**: {_md_inline(attacker)}")
+    if critical:
+        lines.append(f"- **What is critical**: {_md_inline(critical)}")
+    lines.append("")
+    return lines
 
 
 def _created_lines(case: dict[str, Any]) -> list[str]:
@@ -1941,6 +1968,7 @@ def render_report(case: dict[str, Any]) -> str:
     )
     lines.append("")
 
+    lines += _threat_model_lines(case)
     lines += _approval_lines(case)
     lines += _created_lines(case)
 
@@ -2011,6 +2039,7 @@ def findings_json(case: dict[str, Any]) -> str:
         "draft": meta["draft"],
         "target": meta["target"],
         "authorisation": meta["authorisation"],
+        "threat_model": _threat_model_payload(case),
         "coverage": coverage,
         "surface": summarize(case),
         "not_tested": _not_tested_items(case),

@@ -464,6 +464,35 @@ def _created_status_lines(case: dict[str, Any]) -> list[str]:
     return ["Created test objects (clean up):"] + [f"  - {line}" for line in entries]
 
 
+def _threat_model_prompt_lines(stage: dict[str, Any]) -> list[str]:
+    """Prompts for the map stage threat model, read from playbook data."""
+    threat = stage.get("threat_model")
+    if not isinstance(threat, dict):
+        return []
+    lines: list[str] = []
+    raw_fields = threat.get("fields")
+    if isinstance(raw_fields, list):
+        prompts: list[str] = []
+        for item in raw_fields:
+            if not isinstance(item, dict):
+                continue
+            prompt = item.get("prompt")
+            if not isinstance(prompt, str) or not prompt.strip():
+                continue
+            path = item.get("path")
+            suffix = f" ({path})" if isinstance(path, str) and path.strip() else ""
+            prompts.append(f"  - {prompt.strip()}{suffix}")
+        if prompts:
+            lines.append("Threat model:")
+            lines += prompts
+    hint = threat.get("hint")
+    if isinstance(hint, str) and hint.strip():
+        if not lines:
+            lines.append("Threat model:")
+        lines.append(f"  {hint.strip()}")
+    return lines
+
+
 def _gate_lines(case: dict[str, Any], gate: GateResult) -> list[str]:
     labels = gate_labels(str(case.get("stage", "scope")))
     lines: list[str] = []
@@ -517,6 +546,9 @@ def render_next(
             lines += [f"  - {item}" for item in checklist]
         if stage.get("pro"):
             lines += ["", f"Pro note: {stage['pro']}"]
+    threat_lines = _threat_model_prompt_lines(stage)
+    if threat_lines:
+        lines += ["", *threat_lines]
     lines += ["", "Gate:"]
     lines += _gate_lines(case, gate)
     from gotiq.setup import gotiq_command
@@ -593,6 +625,9 @@ def render_explain(stage_id: str) -> str:
         "Checklist:",
     ]
     lines += [f"  - {item}" for item in stage.get("checklist", [])]
+    threat_lines = _threat_model_prompt_lines(stage)
+    if threat_lines:
+        lines += ["", *threat_lines]
     if coach.get("mistakes"):
         lines += ["", "Common mistakes:"]
         lines += [f"  - {item}" for item in coach.get("mistakes", [])]
