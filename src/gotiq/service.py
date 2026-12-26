@@ -600,7 +600,13 @@ class Harness:
             parse_deny_rules(parsed.get("deny"))
             if "allow" in parsed:
                 validate_allow_entries(parsed.get("allow"), root=self.store.root)
+        if canonical == "retest.run" or canonical.startswith("retest.run."):
+            raise HarnessError("retest.run is managed by the harness. Run `gotiq retest` instead.")
         if canonical == "retest" and isinstance(parsed, dict):
+            if "run" in parsed:
+                raise HarnessError(
+                    "retest.run is managed by the harness. Run `gotiq retest` instead."
+                )
             raw_outcome = parsed.get("outcome")
             if isinstance(raw_outcome, str):
                 parsed = {
@@ -826,6 +832,12 @@ class Harness:
         role: str = "",
         account: str = "",
     ) -> dict[str, Any]:
+        kind_text = self._require_text(kind, "kind")
+        if kind_text.lower().startswith("engine_proof"):
+            raise HarnessError(
+                "engine_proof evidence is recorded by the harness only when a proof script "
+                "or retest run passes its checks."
+            )
         if not isinstance(redacted, bool):
             raise HarnessError("redacted must be true or false.")
         linked_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
@@ -865,7 +877,7 @@ class Harness:
             if entry is None:
                 raise HarnessError(f"no recorded HTTP request {requested_id} in this case.")
         item: dict[str, Any] = {
-            "kind": self._require_text(kind, "kind"),
+            "kind": kind_text,
             "summary": summary_text,
             "reference": reference_text,
             "redacted": redacted,
@@ -1285,6 +1297,166 @@ class Harness:
             hyp["note"] = note.strip()
         self.store.append_audit(case, "resolved", f"{hypothesis_id}: {status}")
         return self._edit_result(case, f"Marked {hyp['id']} as {status}.")
+
+    # ---- proof scripts and retest --------------------------------------
+
+    def save_proof_script(self, script: str, *, name: str = "", hypothesis_id: str = "") -> str:
+        """Save a bounded proof script under .gotiq/proofs and an entry in the case."""
+        from gotiq import proof
+
+        record = proof.save_script(self, script, name=name, hypothesis_id=hypothesis_id)
+        return f"Saved proof script {record['id']} ({record['name']}, {record['size']} bytes)."
+
+    def get_proof_script(self, proof_id: str) -> dict[str, Any]:
+        """Return a saved proof script and its metadata."""
+        from gotiq import proof
+
+        return proof.get_script(self, proof_id)
+
+    def list_proof_scripts(self) -> list[dict[str, Any]]:
+        """List saved proof scripts (metadata only)."""
+        from gotiq import proof
+
+        return proof.list_scripts(self)
+
+    def _with_sandbox(self, sandbox: Any, action: Any) -> Any:
+        if sandbox is not None:
+            return action(sandbox)
+        from gotiq import traffic
+        from gotiq.sandbox import SandboxManager
+        from gotiq.scope import ShellNetworkPolicy
+
+        manager = SandboxManager(
+            self.store.root,
+            writable=False,
+            image="",
+            enabled=True,
+            policy=ShellNetworkPolicy(self),
+            open_egress=False,
+        )
+        manager.traffic_recorder = lambda event: traffic.record_shell_event(self, event)
+        try:
+            active = manager.get()
+            if active is None:
+                raise HarnessError("sandbox tools are disabled for this run (--no-sandbox)")
+            return action(active)
+        finally:
+            manager.close()
+
+    def run_proof_script(
+        self,
+        proof_id: str = "",
+        *,
+        script: str = "",
+        name: str = "",
+        hypothesis_id: str = "",
+        timeout: int = 120,
+        sandbox: Any = None,
+    ) -> dict[str, Any]:
+        """Run a saved proof script twice (attack and control) and record engine proof."""
+        from gotiq import proof
+
+        return self._with_sandbox(
+            sandbox,
+            lambda active: proof.run_proof_script(
+                self,
+                proof_id=proof_id,
+                script=script,
+                name=name,
+                hypothesis_id=hypothesis_id,
+                timeout=timeout,
+                sandbox=active,
+            ),
+        )
+
+    def retest(
+        self,
+        proof_id: str = "",
+        *,
+        request_id: str = "",
+        variants: list[dict[str, Any]] | None = None,
+        normal: dict[str, Any] | None = None,
+        hypothesis_id: str = "",
+        revision: str = "",
+        security_property: str = "",
+        timeout: int = 120,
+        sandbox: Any = None,
+        default_headers: dict[str, str] | None = None,
+        secret_header_names: frozenset[str] = frozenset(),
+        pacer: Any = None,
+        proxy: str = "",
+        tls_cert: str = "",
+        identity: str = "",
+        cookie_jar: str = "",
+    ) -> dict[str, Any]:
+        """Run the saved proof (script or recorded request) against the current app."""
+        from gotiq import proof
+
+        if proof_id and request_id:
+            raise HarnessError("pass proof_id or request_id, not both.")
+        if proof_id:
+            return self._with_sandbox(
+                sandbox,
+                lambda active: proof.run_script_retest(
+                    self,
+                    proof_id=proof_id,
+                    sandbox=active,
+                    timeout=timeout,
+                    hypothesis_id=hypothesis_id,
+                    revision=revision,
+                    security_property=security_property,
+                ),
+            )
+        if request_id:
+            return proof.run_recorded_retest(
+                self,
+                request_id=request_id,
+                variants=variants,
+                normal=normal,
+                hypothesis_id=hypothesis_id,
+                revision=revision,
+                security_property=security_property,
+                default_headers=default_headers,
+                secret_header_names=secret_header_names,
+                pacer=pacer,
+                proxy=proxy,
+                tls_cert=tls_cert,
+                identity=identity,
+                cookie_jar=cookie_jar,
+            )
+        raise HarnessError("proof_id or request_id is required.")
+
+    # ---- traffic import ------------------------------------------------
+
+    def import_har(self, path: str) -> str:
+        """Import a HAR file into the unified traffic log as via=har. Sends nothing."""
+        from gotiq import traffic
+
+        summary, discovered = traffic.import_har(self, path)
+        added_surface = 0
+        if discovered:
+            counts = self.record_surface(
+                discovered=discovered, source=f"har:{summary.get('file', '')}"
+            )
+            added_surface = int(counts.get("added", 0))
+        added = int(summary.get("added", 0))
+        message = (
+            f"Imported {added} HAR entries (via=har) from {summary.get('file', '')}: "
+            f"{summary.get('in_scope', 0)} in scope, {summary.get('out_of_scope', 0)} out of scope."
+        )
+        if added and summary.get("first_id"):
+            message += f" IDs {summary['first_id']} to {summary['last_id']}."
+        if summary.get("skipped"):
+            message += f" {summary['skipped']} malformed entries skipped."
+        if summary.get("duplicates"):
+            message += f" {summary['duplicates']} duplicate entries skipped."
+        if added_surface:
+            message += (
+                f" Added {added_surface} in-scope read-only endpoint(s) to the surface ledger "
+                "as untested."
+            )
+        message += " Sends nothing."
+        return message
 
     # ---- API surface ---------------------------------------------------
 

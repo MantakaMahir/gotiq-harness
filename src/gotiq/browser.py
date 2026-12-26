@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from gotiq import jsroutes
+from gotiq import jsroutes, traffic
 from gotiq.egress import Policy, ScopeProxy
 from gotiq.errors import HarnessError
 from gotiq.install import GITHUB_INSTALL_COMMAND
@@ -509,6 +509,10 @@ class BrowserSession:
             self._observed_dropped = 0
         if not raw:
             return "", ""
+        harness = getattr(self._scope, "_harness", None)
+        if harness is not None and callable(getattr(harness, "case", None)):
+            with contextlib.suppress(HarnessError, OSError):
+                traffic.record_browser_observations(harness, raw)
         report, candidates, page_url = self._summarize_observed(raw, dropped)
         surface_note = self._record_surface(page_url, candidates)
         return report, surface_note

@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -168,6 +169,7 @@ class DockerSandbox:
         policy: Policy | None = None,
         open_egress: bool = False,
         log: TrafficLog | None = None,
+        traffic_recorder: Callable[[dict[str, Any]], object] | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.image = image or os.environ.get("GOTIQ_SANDBOX_IMAGE") or DEFAULT_IMAGE
@@ -177,6 +179,7 @@ class DockerSandbox:
         self.policy = policy
         self.open_egress = open_egress
         self.log = log or TrafficLog()
+        self.traffic_recorder = traffic_recorder
         self.container_id = ""
         self.container_name = ""
         self._egress: SandboxEgress | None = None
@@ -283,7 +286,15 @@ class DockerSandbox:
             )
         # Root inside the container, so sandbox commands cannot stop the relay.
         python = ["docker", "exec", "-i", "-u", "0", "-w", "/", self.container_id, "python3", "-u"]
-        self._egress = SandboxEgress(relay_command(python, plan), self.policy, self.log)
+        if self.traffic_recorder is not None:
+            self._egress = SandboxEgress(
+                relay_command(python, plan),
+                self.policy,
+                self.log,
+                on_traffic=self.traffic_recorder,
+            )
+        else:
+            self._egress = SandboxEgress(relay_command(python, plan), self.policy, self.log)
         self._egress.start()
 
     def network_note(self) -> str:
@@ -310,12 +321,30 @@ class DockerSandbox:
 
     # ---- commands ------------------------------------------------------
 
+    @staticmethod
+    def _env_args(env: dict[str, str] | None) -> list[str]:
+        if env is None:
+            return []
+        if not isinstance(env, dict):
+            raise HarnessError("env must be an object")
+        args: list[str] = []
+        for raw_key, raw_value in env.items():
+            key = str(raw_key)
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key):
+                raise HarnessError(f"invalid environment variable name {key!r}")
+            value = str(raw_value)
+            if "\x00" in value or len(value) > 16_384:
+                raise HarnessError(f"environment variable {key} is not valid")
+            args += ["-e", f"{key}={value}"]
+        return args
+
     def _exec(
         self,
         argv: list[str],
         *,
         input_text: str | None = None,
         timeout: float = 120,
+        env: dict[str, str] | None = None,
     ) -> CommandResult:
         if self.container_id and self._plan != self._route_plan():
             # A network approval or scope change alters which relay routes the
@@ -324,7 +353,15 @@ class DockerSandbox:
             # drops the relay immediately.
             self.close()
         self.start()
-        full = ["docker", "exec", "-i", *_container_user_args(self.root), self.container_id, *argv]
+        full = [
+            "docker",
+            "exec",
+            "-i",
+            *self._env_args(env),
+            *_container_user_args(self.root),
+            self.container_id,
+            *argv,
+        ]
         guard = max(5.0, float(timeout) + 10.0)
         try:
             proc = subprocess.run(
@@ -406,13 +443,19 @@ class DockerSandbox:
         argv = [*self._timeout_prefix(timeout), "sh", "-c", script]
         return self._exec(argv, timeout=timeout)
 
-    def run_python(self, code: str, *, timeout: int = 120) -> CommandResult:
+    def run_python(
+        self,
+        code: str,
+        *,
+        timeout: int = 120,
+        env: dict[str, str] | None = None,
+    ) -> CommandResult:
         if not isinstance(code, str) or not code.strip():
             raise HarnessError("code is required")
         if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= 600:
             raise HarnessError("timeout must be between 1 and 600 seconds")
         argv = [*self._timeout_prefix(timeout), "python3", "-"]
-        return self._exec(argv, input_text=code, timeout=timeout)
+        return self._exec(argv, input_text=code, timeout=timeout, env=env)
 
 
 class SandboxManager:
@@ -432,6 +475,7 @@ class SandboxManager:
         self.policy = policy
         self.open_egress = open_egress
         self.log = TrafficLog()
+        self.traffic_recorder: Callable[[dict[str, Any]], object] | None = None
         self.writable = writable
         self.image = image
         self.enabled = enabled
@@ -450,6 +494,7 @@ class SandboxManager:
                     policy=self.policy,
                     open_egress=self.open_egress,
                     log=self.log,
+                    traffic_recorder=self.traffic_recorder,
                 )
                 sandbox.start()
                 self._sandbox = sandbox

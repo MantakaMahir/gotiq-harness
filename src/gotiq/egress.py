@@ -32,6 +32,7 @@ START_TIMEOUT = 20.0
 MAX_CONNECTIONS = 256
 MAX_PROXY_HEAD = 65_536
 MAX_LOGGED_HOSTS = 200
+MAX_SNIFF_BYTES = 8192
 
 
 class Policy(Protocol):
@@ -154,13 +155,163 @@ def relay_command(python: list[str], plan: RoutePlan) -> list[str]:
     return [*python, "-c", source, json.dumps(plan.routes)]
 
 
+class _Sniffer:
+    """Reads the first request and response head bytes the relay forwards.
+
+    Only what is visible on the wire is recorded: method, URL, headers and
+    status for plain HTTP; host and port for TLS or other TCP traffic. Bodies
+    are never buffered past the header block and never stored.
+    """
+
+    def __init__(self, host: str, port: int) -> None:
+        self.host = host
+        self.port = port
+        self.request = bytearray()
+        self.response = bytearray()
+        self.request_done = False
+        self.response_done = False
+
+    def add_request(self, data: bytes) -> None:
+        if self.request_done or not data:
+            return
+        room = MAX_SNIFF_BYTES - len(self.request)
+        if room > 0:
+            self.request.extend(data[:room])
+        if b"\r\n\r\n" in self.request or len(self.request) >= MAX_SNIFF_BYTES:
+            self.request_done = True
+
+    def add_response(self, data: bytes) -> None:
+        if self.response_done or not data:
+            return
+        room = MAX_SNIFF_BYTES - len(self.response)
+        if room > 0:
+            self.response.extend(data[:room])
+        if b"\r\n" in self.response or len(self.response) >= MAX_SNIFF_BYTES:
+            self.response_done = True
+
+    def _hostport(self) -> str:
+        default = 443 if self.port == 443 else 80
+        return self.host if self.port == default else f"{self.host}:{self.port}"
+
+    def _response_status(self) -> int | None:
+        if not self.response:
+            return None
+        line = bytes(self.response).split(b"\n", 1)[0].strip()
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].startswith(b"HTTP/") and parts[1].isdigit():
+            return int(parts[1])
+        return None
+
+    def record(self) -> dict[str, Any] | None:
+        raw = bytes(self.request)
+        if not raw:
+            return None
+        hostport = self._hostport()
+        if len(raw) >= 3 and raw[0] == 0x16 and raw[1] == 0x03:
+            return {
+                "host": self.host,
+                "port": self.port,
+                "tls": True,
+                "method": "TLS",
+                "url": f"https://{hostport}/",
+                "headers": {},
+                "status": None,
+                "visibility": "host_only",
+            }
+        text = raw.decode("latin-1")
+        lines = text.split("\r\n") if "\r\n" in text else text.split("\n")
+        first = lines[0].strip()
+        parts = first.split(" ", 2)
+        target = parts[1] if len(parts) >= 2 else ""
+        if (
+            len(parts) < 2
+            or not parts[0]
+            or not parts[0].replace("-", "").isalpha()
+            or not (target.startswith("/") or target.startswith(("http://", "https://")))
+        ):
+            return {
+                "host": self.host,
+                "port": self.port,
+                "tls": False,
+                "method": "TCP",
+                "url": f"tcp://{hostport}/",
+                "headers": {},
+                "status": None,
+                "visibility": "host_only",
+            }
+        method = parts[0].upper()
+        headers: dict[str, str] = {}
+        for line in lines[1:]:
+            if not line:
+                break
+            name, sep, value = line.partition(":")
+            if sep and name.strip() and len(headers) < 50:
+                headers[name.strip()[:120]] = value.strip()[:4096]
+        host_header = next((v for k, v in headers.items() if k.lower() == "host"), "")
+        if target.startswith(("http://", "https://")):
+            url = target
+        else:
+            url = f"http://{host_header or hostport}{target if target.startswith('/') else '/' + target}"
+        return {
+            "host": self.host,
+            "port": self.port,
+            "tls": False,
+            "method": method[:20],
+            "url": url,
+            "headers": headers,
+            "status": self._response_status(),
+            "visibility": "partial",
+        }
+
+
+class _SniffWriter:
+    """Writer wrapper that watches bytes sent to the upstream target."""
+
+    def __init__(self, writer: Any, sniffer: _Sniffer) -> None:
+        self._writer = writer
+        self._sniffer = sniffer
+
+    def write(self, data: bytes) -> Any:
+        self._sniffer.add_request(data)
+        return self._writer.write(data)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._writer, name)
+
+
+class _SniffReader:
+    """Reader wrapper that watches the first bytes returned by the target."""
+
+    def __init__(self, reader: Any, sniffer: _Sniffer) -> None:
+        self._reader = reader
+        self._sniffer = sniffer
+
+    async def read(self, size: int = -1) -> bytes:
+        data = await self._reader.read(size)
+        if data:
+            self._sniffer.add_response(data)
+        return data
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._reader, name)
+
+
 class _GotiqRelay(_relay.Relay):
     """The trusted end: checks scope, then opens the real connection."""
 
-    def __init__(self, loop: Any, read: Any, write: Any, policy: Policy, log: TrafficLog) -> None:
+    def __init__(
+        self,
+        loop: Any,
+        read: Any,
+        write: Any,
+        policy: Policy,
+        log: TrafficLog,
+        on_traffic: Callable[[dict[str, Any]], object] | None = None,
+    ) -> None:
         super().__init__(loop, read, write)
         self.policy = policy
         self.log = log
+        self.on_traffic = on_traffic
         self.ready: asyncio.Future[list[str]] = loop.create_future()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -186,9 +337,12 @@ class _GotiqRelay(_relay.Relay):
             return
         host, port, reader, writer = opened
         self.send(_relay.OPENED, connection.cid)
+        sniffer = _Sniffer(host, port) if self.on_traffic is not None else None
+        pump_reader: Any = _SniffReader(reader, sniffer) if sniffer is not None else reader
+        pump_writer: Any = _SniffWriter(writer, sniffer) if sniffer is not None else writer
         watcher = asyncio.ensure_future(self._watch(connection, host, port))
         try:
-            await connection.pump(reader, writer)
+            await connection.pump(pump_reader, pump_writer)
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
@@ -198,6 +352,11 @@ class _GotiqRelay(_relay.Relay):
                 bytes_sent=connection.bytes_out,
                 bytes_received=connection.bytes_in,
             )
+            if sniffer is not None and self.on_traffic is not None:
+                record = sniffer.record()
+                if record is not None:
+                    with contextlib.suppress(Exception):
+                        self.on_traffic(record)
 
     async def _watch(self, connection: Any, host: str, port: int) -> None:
         """Close an open connection once scope no longer allows it."""
@@ -257,10 +416,17 @@ def _ready_failures(payload: bytes) -> list[str]:
 class SandboxEgress:
     """Runs the relay for one sandbox. When it stops, the sandbox has no network."""
 
-    def __init__(self, command: list[str], policy: Policy, log: TrafficLog | None = None) -> None:
+    def __init__(
+        self,
+        command: list[str],
+        policy: Policy,
+        log: TrafficLog | None = None,
+        on_traffic: Callable[[dict[str, Any]], object] | None = None,
+    ) -> None:
         self.command = command
         self.policy = policy
         self.log = log or TrafficLog()
+        self.on_traffic = on_traffic
         self.unreachable: list[str] = []
         self._process: subprocess.Popen[bytes] | None = None
         self._thread: _LoopThread | None = None
@@ -310,6 +476,7 @@ class SandboxEgress:
             write,
             self.policy,
             self.log,
+            on_traffic=self.on_traffic,
         )
         self._relay = relay
         relay.start()

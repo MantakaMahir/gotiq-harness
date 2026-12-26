@@ -23,6 +23,7 @@ from gotiq import __version__
 from gotiq import browser as browser_module
 from gotiq import sandbox as sandbox_module
 from gotiq import skills as skills_module
+from gotiq import traffic as traffic_module
 from gotiq.coverage import coverage_report
 from gotiq.errors import HarnessError
 from gotiq.gates import is_approved
@@ -127,6 +128,36 @@ def build_server(
             harness = harness.for_case(active_id)
             pinned_id = active_id
             locked = case_scope_locked(harness.case())
+
+    def ensure_sandbox_manager() -> Any:
+        nonlocal sandbox_manager
+        if sandbox_manager is None:
+            sandbox_manager = sandbox_module.SandboxManager(
+                harness.store.root,
+                writable=False,
+                image="",
+                enabled=True,
+                policy=ShellNetworkPolicy(harness),
+                open_egress=False,
+            )
+            sandbox_manager.traffic_recorder = lambda event: traffic_module.record_shell_event(
+                harness, event
+            )
+        return sandbox_manager
+
+    def shared_options_with_sandbox() -> Any:
+        base = shared_options()
+        from gotiq.tools import ToolOptions
+
+        return ToolOptions(
+            pacer=base.pacer,
+            default_headers=dict(base.default_headers),
+            secret_header_names=base.secret_header_names,
+            proxy=base.proxy,
+            tls_cert=base.tls_cert,
+            oob_allow_network=base.oob_allow_network,
+            sandbox=ensure_sandbox_manager(),
+        )
 
     def close_browser() -> None:
         nonlocal browser_manager
@@ -1102,7 +1133,6 @@ def build_server(
         from gotiq.tools import ToolOptions, _terminal
 
         def execute() -> str:
-            nonlocal sandbox_manager
             harness.case()
             if not isinstance(command, str) or not command.strip():
                 raise HarnessError("command is required")
@@ -1118,18 +1148,9 @@ def build_server(
                 if raw.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw) or ".." in parts:
                     raise HarnessError("workdir must be a relative path inside /workspace")
             mark_network()
-            if sandbox_manager is None:
-                sandbox_manager = sandbox_module.SandboxManager(
-                    harness.store.root,
-                    writable=False,
-                    image="",
-                    enabled=True,
-                    policy=ShellNetworkPolicy(harness),
-                    open_egress=False,
-                )
             return str(
                 _terminal(
-                    ToolOptions(sandbox=sandbox_manager),
+                    ToolOptions(sandbox=ensure_sandbox_manager()),
                     command,
                     session=session,
                     timeout=timeout,
@@ -1138,6 +1159,93 @@ def build_server(
             )
 
         return run(execute)
+
+    @mcp.tool(annotations=networks)
+    def gotiq_proof_script(
+        action: Literal["save", "run", "list", "get"] = "list",
+        proof_id: str = "",
+        name: str = "",
+        script: str = "",
+        hypothesis_id: str = "",
+        timeout: int = 120,
+    ) -> str:
+        """Save, list, get or run a proof script stored under .gotiq/proofs. Run executes the
+        script in the Docker sandbox twice with one fresh random marker: attack mode must exit
+        cleanly and print the marker, control mode must exit cleanly and must not print it. Both
+        runs must reach the same route with a different payload or user in the unified traffic
+        log. A confirmed run records engine proof evidence tied to the request ids. Crashes,
+        missing traffic or a marker in control never confirm. The marker is never stored in the
+        script, case or traffic log."""
+        from gotiq.tools import _proof_script_tool
+
+        def execute() -> str:
+            harness.case()
+            if action == "run":
+                mark_network()
+                options = shared_options_with_sandbox()
+            else:
+                options = shared_options()
+            return _proof_script_tool(
+                harness,
+                options,
+                action=action,
+                proof_id=proof_id,
+                name=name,
+                script=script,
+                hypothesis_id=hypothesis_id,
+                timeout=timeout,
+            )
+
+        return run(execute)
+
+    @mcp.tool(annotations=networks)
+    def gotiq_retest(
+        proof_id: str = "",
+        request_id: str = "",
+        variants: list[dict[str, Any]] | str | None = None,
+        normal: dict[str, Any] | str | None = None,
+        hypothesis_id: str = "",
+        revision: str = "",
+        security_property: str = "",
+        timeout: int = 120,
+    ) -> str:
+        """Run the saved proof against the current app. Pass proof_id for a saved proof script,
+        which runs attack, control, two payload variants and one normal request through the
+        sandbox, or request_id for a recorded proof request (pass two or three variant request
+        objects and one normal request through the scope-checked HTTP tool). Decides reproduced,
+        partly_reproduced, not_reproduced or unclear, records fresh engine proof evidence and
+        stores the harness run record that the retest gates check. unclear never closes a
+        finding."""
+        from gotiq.tools import _retest_tool
+
+        def execute() -> str:
+            harness.case()
+            mark_network()
+            options = shared_options_with_sandbox() if proof_id else shared_options()
+            return _retest_tool(
+                harness,
+                options,
+                proof_id=proof_id,
+                request_id=request_id,
+                variants=variants,
+                normal=normal,
+                hypothesis_id=hypothesis_id,
+                revision=revision,
+                security_property=security_property,
+                timeout=timeout,
+            )
+
+        return run(execute)
+
+    @mcp.tool(annotations=records)
+    def gotiq_import_har(path: str) -> str:
+        """Import a HAR file into the unified traffic log as via=har. Sends nothing. The file
+        is capped at 32 MiB and 2000 entries. Headers, bodies and URLs are masked like all
+        traffic, each entry gets a REQ-n id and a stable source reference, and scope is
+        annotated against recorded scope. Imported in-scope read-only routes join the surface
+        ledger as untested. Use gotiq_http_history, gotiq_http_replay and gotiq_http_diff on
+        imported ids."""
+        return run(lambda: harness.import_har(path))
 
     @mcp.tool(annotations=reads)
     def gotiq_skill(name: str = "") -> str:

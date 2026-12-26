@@ -42,7 +42,7 @@ from gotiq.scan import (
     plan_task,
     resolve_header_env,
 )
-from gotiq.scope import describe_deny_entries
+from gotiq.scope import ShellNetworkPolicy, describe_deny_entries
 from gotiq.service import Harness
 from gotiq.skills import list_skills, skill_text
 
@@ -318,6 +318,37 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report", help="print the Markdown report")
     _add_path(p)
 
+    pf = sub.add_parser("proof", help="manage saved proof scripts")
+    pf_sub = pf.add_subparsers(dest="proof_command", required=True)
+    p = pf_sub.add_parser("save", help="save a proof script under .gotiq/proofs")
+    _add_path(p)
+    p.add_argument("name", help="short name for the proof script")
+    p.add_argument("--file", required=True, help="path to a Python proof script file")
+    p.add_argument("--hypothesis", default="", help="hypothesis id to link, for example H-1")
+    p = pf_sub.add_parser("list", help="list saved proof scripts")
+    _add_path(p)
+    p = pf_sub.add_parser("show", help="print one saved proof script")
+    _add_path(p)
+    p.add_argument("proof_id")
+    p = pf_sub.add_parser("run", help="run a saved proof script in attack and control mode")
+    _add_path(p)
+    p.add_argument("proof_id")
+    p.add_argument("--hypothesis", default="", help="hypothesis id to link, for example H-1")
+    p.add_argument("--timeout", type=int, default=120)
+
+    p = sub.add_parser("retest", help="run the saved proof against the current app")
+    _add_path(p)
+    p.add_argument("proof_id", nargs="?", default="")
+    p.add_argument("--request-id", default="", help="recorded proof request id for the old step")
+    p.add_argument(
+        "--variants", default="", help="JSON list of two or three variant request objects"
+    )
+    p.add_argument("--normal", default="", help="JSON normal request object")
+    p.add_argument("--hypothesis", default="")
+    p.add_argument("--revision", default="", help="revision or environment being retested")
+    p.add_argument("--property", default="", help="security property that must hold")
+    p.add_argument("--timeout", type=int, default=120)
+
     p = sub.add_parser("surface", help="show API endpoint coverage for the active case")
     _add_path(p)
     p.add_argument("--json", action="store_true", help="print the full summary as JSON")
@@ -329,6 +360,13 @@ def build_parser() -> argparse.ArgumentParser:
         "the request budget is spent (needs --reason)",
     )
     p.add_argument("--reason", default="", help="why the endpoint cannot be tested safely")
+
+    p = sub.add_parser(
+        "import-har",
+        help="import a HAR file into the unified traffic log as via=har (sends nothing)",
+    )
+    _add_path(p)
+    p.add_argument("har_path", help="path to the .har file")
 
     p = sub.add_parser(
         "export",
@@ -884,6 +922,130 @@ EXPORT_SUFFIX_FORMATS = {
     ".csv": "csv",
     ".coverage": "coverage",
 }
+
+
+def _cmd_proof_save(args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    try:
+        script = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise HarnessError(f"could not read proof script file {path}: {exc}") from None
+    print(_harness(args).save_proof_script(script, name=args.name, hypothesis_id=args.hypothesis))
+    return EXIT_OK
+
+
+def _cmd_proof_list(args: argparse.Namespace) -> int:
+    items = _harness(args).list_proof_scripts()
+    if not items:
+        print("No saved proof scripts.")
+        return EXIT_OK
+    for item in items:
+        linked = f" hypothesis={item['hypothesis_id']}" if item.get("hypothesis_id") else ""
+        print(
+            f"{item.get('id')}  {item.get('name')}  {item.get('size')} bytes{linked}  "
+            f"{item.get('path')}"
+        )
+    return EXIT_OK
+
+
+def _cmd_proof_show(args: argparse.Namespace) -> int:
+    info = _harness(args).get_proof_script(args.proof_id)
+    print(f"{info['id']} {info['name']} sha256={info['sha256']} bytes={info['size']}")
+    print(info["script"], end="" if str(info["script"]).endswith("\n") else "\n")
+    return EXIT_OK
+
+
+def _with_cli_sandbox(harness: Harness, action: Callable[[object], object]) -> object:
+    from gotiq import traffic
+
+    manager = SandboxManager(
+        harness.store.root,
+        writable=False,
+        image="",
+        enabled=True,
+        policy=ShellNetworkPolicy(harness),
+        open_egress=False,
+    )
+    manager.traffic_recorder = lambda event: traffic.record_shell_event(harness, event)
+    try:
+        sandbox = manager.get()
+        if sandbox is None:
+            raise HarnessError("sandbox tools are disabled for this run (--no-sandbox)")
+        return action(sandbox)
+    finally:
+        manager.close()
+
+
+def _cmd_proof_run(args: argparse.Namespace) -> int:
+    from gotiq import proof
+
+    harness = _harness(args)
+    result = _with_cli_sandbox(
+        harness,
+        lambda sandbox: harness.run_proof_script(
+            args.proof_id,
+            hypothesis_id=args.hypothesis,
+            timeout=args.timeout,
+            sandbox=sandbox,
+        ),
+    )
+    assert isinstance(result, dict)
+    print(proof.format_proof_result(result))
+    return EXIT_OK
+
+
+def _cmd_retest(args: argparse.Namespace) -> int:
+    from gotiq import proof
+
+    harness = _harness(args)
+    variants = None
+    if args.variants:
+        try:
+            loaded = json.loads(args.variants)
+        except json.JSONDecodeError:
+            raise HarnessError("--variants must be valid JSON") from None
+        if not isinstance(loaded, list):
+            raise HarnessError("--variants must be a JSON list")
+        variants = loaded
+    normal = None
+    if args.normal:
+        try:
+            loaded_normal = json.loads(args.normal)
+        except json.JSONDecodeError:
+            raise HarnessError("--normal must be valid JSON") from None
+        if not isinstance(loaded_normal, dict):
+            raise HarnessError("--normal must be a JSON object")
+        normal = loaded_normal
+    if args.proof_id:
+        result = _with_cli_sandbox(
+            harness,
+            lambda sandbox: harness.retest(
+                args.proof_id,
+                hypothesis_id=args.hypothesis,
+                revision=args.revision,
+                security_property=args.property,
+                timeout=args.timeout,
+                sandbox=sandbox,
+            ),
+        )
+    else:
+        result = harness.retest(
+            request_id=args.request_id,
+            variants=variants,
+            normal=normal,
+            hypothesis_id=args.hypothesis,
+            revision=args.revision,
+            security_property=args.property,
+            timeout=args.timeout,
+        )
+    assert isinstance(result, dict)
+    print(proof.format_retest_result(result))
+    return EXIT_OK
+
+
+def _cmd_import_har(args: argparse.Namespace) -> int:
+    print(_harness(args).import_har(args.har_path))
+    return EXIT_OK
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
@@ -1447,6 +1609,8 @@ def main(argv: list[str] | None = None) -> int:
         "close": _cmd_close,
         "report": _cmd_report,
         "surface": _cmd_surface,
+        "retest": _cmd_retest,
+        "import-har": _cmd_import_har,
         "export": _cmd_export,
         "setup": _cmd_setup,
         "doctor": _cmd_doctor,
@@ -1462,6 +1626,13 @@ def main(argv: list[str] | None = None) -> int:
         handler = _cmd_hypothesis_add
     elif args.command == "evidence":
         handler = _cmd_evidence_add
+    elif args.command == "proof":
+        handler = {
+            "save": _cmd_proof_save,
+            "list": _cmd_proof_list,
+            "show": _cmd_proof_show,
+            "run": _cmd_proof_run,
+        }.get(args.proof_command)
     elif args.command == "version":
         print(f"gotiq {__version__}")
         return EXIT_OK

@@ -38,7 +38,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from gotiq import __version__, checks, crawler, jsroutes, toolbox
+from gotiq import __version__, checks, crawler, jsroutes, toolbox, traffic
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
@@ -48,7 +48,7 @@ from gotiq.redact import (
     SENSITIVE_FIELD_WORDS,
     SENSITIVE_TEXT_RE,
     is_sensitive_field_name,
-    mask_sensitive_headers,
+    mask_header_value,
     mask_sensitive_text,
     mask_sensitive_url,
     redact_headers,
@@ -73,7 +73,7 @@ from gotiq.scope import normalize_path as scope_normalize_path
 from gotiq.secretscan import mask_secret_matches
 from gotiq.service import Harness, parse_text_list
 from gotiq.skills import skill_text
-from gotiq.store import append_jsonl, is_link, now_iso, path_parts, read_jsonl
+from gotiq.store import is_link, now_iso, path_parts, read_jsonl
 from gotiq.surface import (
     auto_skip_reason,
     classify_http_result,
@@ -654,14 +654,7 @@ def _mask_header_value(
     hash_key: str,
 ) -> str:
     """Mask one header value by name, configured secrets and known secret patterns."""
-    text_name = str(name)
-    single = {text_name: "" if value is None else str(value)}
-    red = redact_headers(single, secret_header_names, hash_key)
-    masked = mask_sensitive_headers(red, hash_key)
-    result = str(masked.get(text_name, ""))
-    if result:
-        result = mask_sensitive_text(result, hash_key=hash_key)
-    return result
+    return mask_header_value(name, value, secret_header_names, hash_key)
 
 
 def _masked_header_items(
@@ -1195,10 +1188,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _append_http_log(harness: Harness, entry: dict[str, Any]) -> str:
     """Append one traffic record. Returns an error note, or an empty string."""
     try:
-        entry = {**entry, "masked_by": MASKED_BY}
         # Agents and processes share this file, so only one may write at a time.
-        with harness.store.edit_lock():
-            append_jsonl(harness.store.evidence_path(), entry)
+        traffic.append_traffic(harness, {**entry, "via": entry.get("via") or "http"})
         return ""
     except (HarnessError, OSError) as exc:
         return f"Traffic log write failed: {exc}"
@@ -1930,6 +1921,7 @@ def _send_http_plan(
                 "id": request_id,
                 "case": case_id,
                 "ts": now_iso(),
+                "via": "http",
                 "request": plan.request_log,
                 "error": logged_error,
                 "elapsed_seconds": round(elapsed, 3),
@@ -2034,6 +2026,7 @@ def _send_http_plan(
         "id": request_id,
         "case": case_id,
         "ts": now_iso(),
+        "via": "http",
         "request": plan.request_log,
         "response": {
             "status": status,
@@ -2213,8 +2206,10 @@ def _http_exchange(
         if used >= limit:
             raise HarnessError(f"refused: request budget reached ({limit})")
         harness.store.assert_state_path(harness.store.evidence_path())
+        highest = traffic.highest_traffic_number(harness, case_id)
+        request_number = max(used, highest) + 1
         usage["http_requests"] = used + 1
-        request_id = f"REQ-{used + 1}"
+        request_id = f"REQ-{request_number}"
         harness.store.save_case(case)
     return _send_http_plan(
         harness,
@@ -2331,10 +2326,12 @@ def _http_batch(
                     f"{max(0, limit - used)} left in the request budget ({limit})"
                 )
             harness.store.assert_state_path(harness.store.evidence_path())
+            highest = traffic.highest_traffic_number(harness, case_id)
+            base = max(used, highest)
             usage["http_requests"] = used + needed
             harness.store.save_case(case)
             for offset, (index, plan) in enumerate(plans):
-                assigned.append((index, plan, f"REQ-{used + offset + 1}", used + offset + 1))
+                assigned.append((index, plan, f"REQ-{base + offset + 1}", used + offset + 1))
     outcomes: dict[int, HttpOutcome] = {}
     if assigned:
 
@@ -2505,6 +2502,7 @@ def _ws_append_log(
         "id": request_id,
         "case": case_id,
         "ts": now_iso(),
+        "via": "http",
         "request": {
             "method": "WS",
             "url": mask_sensitive_url(ws_url, hash_key=hash_key),
@@ -2527,7 +2525,7 @@ def _ws_append_log(
     return _append_http_log(harness, entry)
 
 
-def _ws_reserve_one(harness: Harness, case: dict[str, Any]) -> tuple[int, int, float | None]:
+def _ws_reserve_one(harness: Harness, case: dict[str, Any]) -> tuple[int, str, int, float | None]:
     limit = _budget_limit(case)
     usage = case.get("usage")
     if not isinstance(usage, dict):
@@ -2539,8 +2537,11 @@ def _ws_reserve_one(harness: Harness, case: dict[str, Any]) -> tuple[int, int, f
     if used >= limit:
         raise HarnessError(f"refused: request budget reached ({limit})")
     harness.store.assert_state_path(harness.store.evidence_path())
+    case_id = str(case.get("id", ""))
+    highest = traffic.highest_traffic_number(harness, case_id)
+    request_id = f"REQ-{max(used, highest) + 1}"
     usage["http_requests"] = used + 1
-    return used + 1, limit, budget_seconds_left
+    return used + 1, request_id, limit, budget_seconds_left
 
 
 def _ws_send_frame(sock: socket.socket, opcode: int, payload: bytes) -> None:
@@ -2846,8 +2847,7 @@ def _websocket(
                     and value not in scrub_values
                 ):
                     scrub_values.append(value)
-            used_count, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
-            request_id = f"REQ-{used_count}"
+            used_count, request_id, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
             harness.store.save_case(case)
             parsed_http = urlsplit(http_url)
             host_value = host_header or parsed_http.netloc
@@ -2965,8 +2965,7 @@ def _websocket(
                     "hypothesis or a recorded active-tests grant. Ask the user to run "
                     f"`{approve_cmd}` in their own terminal."
                 )
-            used_count, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
-            request_id = f"REQ-{used_count}"
+            used_count, request_id, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
             harness.store.save_case(case)
             case_id = str(case.get("id", ""))
         started = time.monotonic()
@@ -3031,8 +3030,7 @@ def _websocket(
             for check in (scope_authorization(case), scope_rules(case)):
                 if not check.ok:
                     raise HarnessError(check.message)
-            used_count, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
-            request_id = f"REQ-{used_count}"
+            used_count, request_id, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
             harness.store.save_case(case)
             case_id = str(case.get("id", ""))
         started = time.monotonic()
@@ -3202,11 +3200,15 @@ def _http_history(
     query: str = "",
     method: str = "",
     limit: int = 50,
+    via: str = "",
 ) -> str:
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 200:
         raise HarnessError("limit must be between 1 and 200")
     needle = query.strip().lower() if isinstance(query, str) else ""
     wanted_method = method.strip().upper() if isinstance(method, str) else ""
+    wanted_via = via.strip().lower() if isinstance(via, str) else ""
+    if wanted_via and wanted_via not in traffic.VIA_VALUES:
+        raise HarnessError("via must be one of: " + ", ".join(traffic.VIA_VALUES))
     rows: deque[str] = deque(maxlen=limit)
     for entry in _http_log_entries(harness):
         raw_req, raw_resp = entry.get("request"), entry.get("response")
@@ -3214,6 +3216,9 @@ def _http_history(
         resp: dict[str, Any] = raw_resp if isinstance(raw_resp, dict) else {}
         verb = str(req.get("method", ""))
         if wanted_method and verb.upper() != wanted_method:
+            continue
+        entry_via = str(entry.get("via") or "http").lower()
+        if wanted_via and entry_via != wanted_via:
             continue
         url = str(req.get("url", ""))
         body = str(req.get("body") or "")
@@ -3228,6 +3233,10 @@ def _http_history(
                 resp_headers,
                 resp_header_list,
                 str(entry.get("error") or ""),
+                entry_via,
+                str(entry.get("source") or ""),
+                str(entry.get("scope_status") or ""),
+                str(entry.get("visibility") or ""),
             )
         ).lower()
         if needle and needle not in haystack:
@@ -3236,7 +3245,13 @@ def _http_history(
         outcome = f"{status}" if status is not None else "ERR"
         rid = str(entry.get("id") or "?")
         ts = str(entry.get("ts") or "")
-        line = f"{rid}  {outcome:<4}  {verb:<6}  {url}  {ts}"
+        line = f"{rid}  {outcome:<4}  {verb:<6}  {url}  {ts}  via={entry_via}"
+        if entry.get("source"):
+            line += f"  source={entry['source']}"
+        if entry.get("scope_status"):
+            line += f"  scope={entry['scope_status']}"
+        if entry.get("visibility"):
+            line += f"  visibility={entry['visibility']}"
         if entry.get("error"):
             line += f"  error={entry['error']}"
         rows.append(line)
@@ -3281,6 +3296,20 @@ def _http_replay(
     raw_request = found.get("request")
     original: dict[str, Any] = raw_request if isinstance(raw_request, dict) else {}
     orig_method = str(original.get("method") or "GET")
+    found_via = str(found.get("via") or "http").lower()
+    found_visibility = str(found.get("visibility") or "")
+    if found_visibility == "host_only" or orig_method.upper() not in HTTP_METHODS:
+        raise HarnessError(
+            f"{request_id} was recorded with partial visibility (host metadata only) and "
+            "cannot be replayed. Send the request again with http_request."
+        )
+    if found_visibility == "partial" and orig_method.upper() not in READ_ONLY_METHODS:
+        source = found_via if found_via != "http" else "partial"
+        raise HarnessError(
+            f"{request_id} was recorded with partial visibility ({source}: method and URL only, "
+            "no headers or body) and cannot be replayed for a write. Send the request again with "
+            "http_request."
+        )
     orig_url = str(original.get("url") or "")
     raw_headers = original.get("headers")
     orig_headers: dict[str, Any] = dict(raw_headers) if isinstance(raw_headers, dict) else {}
@@ -4278,7 +4307,13 @@ def _sandbox_for(options: ToolOptions):
 
 def _network_note(sandbox: Any) -> str:
     note = sandbox.network_note()
-    return f"\n[{note}]" if note else ""
+    lines = [note] if note else []
+    if getattr(sandbox, "traffic_recorder", None) is not None:
+        lines.append(
+            "Sandbox traffic is logged as via=shell with partial visibility: method, URL and "
+            "status for plain HTTP; host and port only for TLS; bodies are not captured."
+        )
+    return "\n[" + " ".join(lines) + "]" if lines else ""
 
 
 def _command_tool_name(command: str) -> str:
@@ -4302,6 +4337,98 @@ def _command_tool_name(command: str) -> str:
         if name in toolbox.TOOLS:
             found = name
     return found
+
+
+def _proof_script_tool(
+    harness: Harness,
+    options: ToolOptions,
+    *,
+    action: str = "",
+    proof_id: str = "",
+    name: str = "",
+    script: str = "",
+    hypothesis_id: str = "",
+    timeout: int = 120,
+) -> str:
+    from gotiq import proof
+
+    chosen = action.strip().lower() if isinstance(action, str) else ""
+    if not chosen:
+        chosen = "run" if proof_id else "save" if script else "list"
+    if chosen == "save":
+        return harness.save_proof_script(script, name=name, hypothesis_id=hypothesis_id)
+    if chosen == "list":
+        items = harness.list_proof_scripts()
+        return json.dumps(items, indent=2, ensure_ascii=False)
+    if chosen == "get":
+        if not proof_id:
+            raise HarnessError("proof_id is required for action get")
+        return json.dumps(harness.get_proof_script(proof_id), indent=2, ensure_ascii=False)
+    if chosen == "run":
+        if not proof_id and not script:
+            raise HarnessError("proof_id or script is required for action run")
+        sandbox = _sandbox_for(options)
+        result = harness.run_proof_script(
+            proof_id,
+            script=script,
+            name=name,
+            hypothesis_id=hypothesis_id,
+            timeout=timeout,
+            sandbox=sandbox,
+        )
+        return proof.format_proof_result(result)
+    raise HarnessError("action must be one of: save, run, list, get")
+
+
+def _parse_tool_json(value: Any, name: str) -> Any:
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None if name in ("normal",) else []
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            raise HarnessError(f"{name} must be valid JSON") from None
+    return value
+
+
+def _retest_tool(
+    harness: Harness,
+    options: ToolOptions,
+    *,
+    proof_id: str = "",
+    request_id: str = "",
+    variants: Any = None,
+    normal: Any = None,
+    hypothesis_id: str = "",
+    revision: str = "",
+    security_property: str = "",
+    timeout: int = 120,
+) -> str:
+    from gotiq import proof
+
+    parsed_variants = _parse_tool_json(variants, "variants")
+    parsed_normal = _parse_tool_json(normal, "normal")
+    sandbox = None
+    if proof_id:
+        sandbox = _sandbox_for(options)
+    result = harness.retest(
+        proof_id,
+        request_id=request_id,
+        variants=parsed_variants if isinstance(parsed_variants, list) else None,
+        normal=parsed_normal if isinstance(parsed_normal, dict) else None,
+        hypothesis_id=hypothesis_id,
+        revision=revision,
+        security_property=security_property,
+        timeout=timeout,
+        sandbox=sandbox,
+        default_headers=options.default_headers,
+        secret_header_names=options.secret_header_names,
+        pacer=options.pacer,
+        proxy=options.proxy,
+        tls_cert=options.tls_cert,
+    )
+    return proof.format_retest_result(result)
 
 
 def _terminal(
@@ -4819,17 +4946,20 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "http_history",
-            "List captured traffic, newest last. Filter by query and method. Search covers URLs, "
-            "bodies, errors and response headers. Each entry has a request ID for http_replay.",
+            "List captured traffic from one history, newest last: the HTTP tool (via=http), "
+            "browser observations, sandbox shell relay traffic and imported HAR entries. Filter by "
+            "query, method and via (http, browser, shell, har). Search covers URLs, bodies, errors "
+            "and response headers. Each entry has a request ID for http_replay.",
             _object_schema(
                 {
                     "query": {"type": "string"},
                     "method": {"type": "string"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "via": {"type": "string", "enum": list(traffic.VIA_VALUES)},
                 }
             ),
-            lambda query="", method="", limit=50: _http_history(
-                harness, query=query, method=method, limit=limit
+            lambda query="", method="", limit=50, via="": _http_history(
+                harness, query=query, method=method, limit=limit, via=via
             ),
         ),
         Tool(
@@ -4969,6 +5099,85 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "Lead, not proof with request id and endpoint.",
             _object_schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
             lambda limit=40: _traffic_checks(harness, limit=limit),
+        ),
+        Tool(
+            "import_har",
+            "Import a HAR file into the unified traffic log as via=har. Sends nothing. Caps: file "
+            "up to 32 MiB and 2000 entries. Headers, bodies and URLs are masked like all traffic, "
+            "each entry gets a REQ-n id and a stable source reference, and scope is annotated in "
+            "scope or out of scope against recorded scope. Imported in-scope read-only routes join "
+            "the surface ledger as untested. Use http_history (via=har), http_replay and http_diff "
+            "on imported ids.",
+            _object_schema({"path": {"type": "string"}}, ["path"]),
+            lambda path: harness.import_har(path),
+        ),
+        Tool(
+            "proof_script",
+            "Save, list, get or run a proof script stored in the case. Actions: save, list, get, "
+            "run (default run when proof_id is given, save when only script is given). Run executes "
+            "the script in the Docker sandbox twice: attack mode must print the random run marker "
+            "and control mode must not. Both runs must reach the same route with a different "
+            "payload or user in the unified traffic log, and the script cannot see the marker "
+            "value anywhere on disk. A confirmed run records engine proof evidence tied to the "
+            "request ids. Crashes, missing traffic or a marker in control never confirm.",
+            _object_schema(
+                {
+                    "action": {"type": "string", "enum": ["save", "run", "list", "get"]},
+                    "proof_id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "script": {"type": "string"},
+                    "hypothesis_id": {"type": "string"},
+                    "timeout": {"type": "integer", "minimum": 1, "maximum": 600},
+                }
+            ),
+            lambda action="", proof_id="", name="", script="", hypothesis_id="", timeout=120: (
+                _proof_script_tool(
+                    harness,
+                    opts,
+                    action=action,
+                    proof_id=proof_id,
+                    name=name,
+                    script=script,
+                    hypothesis_id=hypothesis_id,
+                    timeout=timeout,
+                )
+            ),
+        ),
+        Tool(
+            "retest",
+            "Run the saved proof against the current app. Pass proof_id for a saved proof script "
+            "(runs attack, control, two payload variants and one normal request through the "
+            "sandbox), or request_id for a recorded proof request (requires variants and normal "
+            "request objects through the HTTP tool with scope, approval and budget checks). "
+            "Decides reproduced, partly_reproduced, not_reproduced or unclear, records fresh "
+            "engine proof evidence and stores the harness run record that the retest gates "
+            "check. unclear never closes a finding.",
+            _object_schema(
+                {
+                    "proof_id": {"type": "string"},
+                    "request_id": {"type": "string"},
+                    "variants": {"type": "array", "items": {"type": "object"}},
+                    "normal": {"type": "object"},
+                    "hypothesis_id": {"type": "string"},
+                    "revision": {"type": "string"},
+                    "security_property": {"type": "string"},
+                    "timeout": {"type": "integer", "minimum": 1, "maximum": 600},
+                }
+            ),
+            lambda proof_id="", request_id="", variants=None, normal=None, hypothesis_id="", revision="", security_property="", timeout=120: (
+                _retest_tool(
+                    harness,
+                    opts,
+                    proof_id=proof_id,
+                    request_id=request_id,
+                    variants=variants,
+                    normal=normal,
+                    hypothesis_id=hypothesis_id,
+                    revision=revision,
+                    security_property=security_property,
+                    timeout=timeout,
+                )
+            ),
         ),
         Tool(
             "crawl_site",

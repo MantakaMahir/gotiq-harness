@@ -160,6 +160,23 @@ def redact_headers(
     return masked
 
 
+def mask_header_value(
+    name: str,
+    value: object,
+    extra_names: frozenset[str] = frozenset(),
+    hash_key: str | bytes | None = None,
+) -> str:
+    """Mask one header value by name, configured secrets and known secret patterns."""
+    text_name = str(name)
+    single = {text_name: "" if value is None else str(value)}
+    red = redact_headers(single, extra_names, hash_key)
+    masked = mask_sensitive_headers(red, hash_key)
+    result = str(masked.get(text_name, ""))
+    if result:
+        result = mask_sensitive_text(result, hash_key=hash_key)
+    return result
+
+
 def _variants(value: str) -> set[str]:
     variants: set[str] = set()
     bases = {value}

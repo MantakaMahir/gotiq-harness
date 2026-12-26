@@ -39,9 +39,11 @@ TERMINAL_HYPOTHESIS_STATUSES = ("proven", "not_reproduced", "inconclusive", "dro
 RETEST_OUTCOMES = (
     "reproduced",
     "partially_reproduced",
+    "partly_reproduced",
     "not_reproduced",
     "not_run",
     "inconclusive",
+    "unclear",
 )
 _TARGET_GUIDANCE = (
     'Write one route per target as "METHOD /path" or "METHOD /path on http://host:port", '
@@ -1121,6 +1123,159 @@ def _proof_pair_problem(
     return reasons[0] if reasons else ""
 
 
+def _engine_request_route(request: Any) -> tuple[str, str, str, int, str] | None:
+    if not isinstance(request, dict):
+        return None
+    method = _text(request.get("method")).upper()
+    url = _text(request.get("url"))
+    if not method or not url:
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return None
+    scheme = parsed.scheme.lower()
+    port = parsed.port or (443 if scheme == "https" else 80)
+    path = parsed.path or "/"
+    if len(path) > 1:
+        path = path.rstrip("/") or "/"
+    return (method, scheme, parsed.hostname.lower(), port, path)
+
+
+def _engine_proof_pair_problem(
+    hid: str,
+    target: Any,
+    attacks: list[dict[str, Any]],
+    controls: list[dict[str, Any]],
+    traffic_entries: list[dict[str, Any]],
+) -> str:
+    reasons: list[str] = []
+    traffic_by_id = {
+        str(entry.get("id", "")).upper(): entry for entry in traffic_entries if entry.get("id")
+    }
+    for attack in attacks:
+        for control in controls:
+            if attack.get("kind") != "engine_proof" or control.get("kind") != "engine_proof":
+                reasons.append(
+                    f"{hid} mixes engine proof evidence with evidence that was not recorded by "
+                    "a harness proof run"
+                )
+                continue
+            attack_meta = attack.get("engine_proof")
+            control_meta = control.get("engine_proof")
+            if not isinstance(attack_meta, dict) or not isinstance(control_meta, dict):
+                reasons.append(f"{hid} engine proof evidence is missing its run details")
+                continue
+            if (
+                _text(attack_meta.get("outcome")) != "confirmed"
+                or _text(control_meta.get("outcome")) != "confirmed"
+            ):
+                reasons.append(f"{hid} engine proof evidence is not a confirmed run")
+                continue
+            script_id = _text(attack_meta.get("script_id"))
+            script_hash = _text(attack_meta.get("script_sha256"))
+            marker_hash = _text(attack_meta.get("marker_sha256"))
+            if (
+                not script_id
+                or not script_hash
+                or not marker_hash
+                or script_id != _text(control_meta.get("script_id"))
+                or script_hash != _text(control_meta.get("script_sha256"))
+                or marker_hash != _text(control_meta.get("marker_sha256"))
+            ):
+                reasons.append(f"{hid} engine proof attack and control do not share one script run")
+                continue
+            if (
+                attack_meta.get("marker_seen") is not True
+                or control_meta.get("marker_seen") is not False
+                or _text(attack_meta.get("role")) != "attack"
+                or _text(control_meta.get("role")) != "control"
+            ):
+                reasons.append(f"{hid} engine proof marker results are inconsistent")
+                continue
+            attack_id = _text(attack.get("request_id")).upper()
+            control_id = _text(control.get("request_id")).upper()
+            if (
+                not attack_id
+                or not control_id
+                or attack_id == control_id
+                or _text(attack_meta.get("request_id")).upper() != attack_id
+                or _text(control_meta.get("request_id")).upper() != control_id
+            ):
+                reasons.append(
+                    f"{hid} engine proof needs two different recorded attack and control requests"
+                )
+                continue
+            attack_exchange = attack.get("exchange")
+            control_exchange = control.get("exchange")
+            if not _got_answer(attack_exchange) or not _got_answer(control_exchange):
+                reasons.append(
+                    f"{hid} engine proof attack request {attack_id} or control request {control_id} "
+                    "has no recorded answer"
+                )
+                continue
+            attack_request = (
+                attack_exchange.get("request") if isinstance(attack_exchange, dict) else None
+            )
+            control_request = (
+                control_exchange.get("request") if isinstance(control_exchange, dict) else None
+            )
+            if not isinstance(attack_request, dict) or not isinstance(control_request, dict):
+                reasons.append(f"{hid} engine proof has no recorded request")
+                continue
+            if not _request_fits_target(target, attack_request) or not _request_fits_target(
+                target, control_request
+            ):
+                reasons.append(
+                    f"{hid} engine proof attack request {attack_id} or control request "
+                    f"{control_id} does not fit the finding target {target!r}"
+                )
+                continue
+            if not _requests_differ(attack_request, control_request):
+                reasons.append(
+                    f"{hid} engine proof attack request {attack_id} and control request "
+                    f"{control_id} are the same request; they must be different requests"
+                )
+                continue
+            attack_route = _engine_request_route(attack_request)
+            control_route = _engine_request_route(control_request)
+            if attack_route is None or attack_route != control_route:
+                reasons.append(
+                    f"{hid} engine proof attack and control did not reach the same route"
+                )
+                continue
+            if traffic_entries:
+                problems_for_run = ""
+                for request_id, request in (
+                    (attack_id, attack_request),
+                    (control_id, control_request),
+                ):
+                    entry = traffic_by_id.get(request_id)
+                    if entry is None:
+                        problems_for_run = (
+                            f"{hid} engine proof request {request_id} is missing from the "
+                            "traffic log"
+                        )
+                        break
+                    raw = entry.get("request")
+                    logged = raw if isinstance(raw, dict) else {}
+                    if _text(logged.get("method")).upper() != _text(
+                        request.get("method")
+                    ).upper() or _text(logged.get("url")) != _text(request.get("url")):
+                        problems_for_run = (
+                            f"{hid} engine proof request {request_id} does not match the "
+                            "traffic log"
+                        )
+                        break
+                if problems_for_run:
+                    reasons.append(problems_for_run)
+                    continue
+            return ""
+    return reasons[0] if reasons else ""
+
+
 def prove_evidence(case: dict[str, Any]) -> CheckResult:
     by_id = _evidence_by_id(case)
     problems: list[str] = []
@@ -1168,15 +1323,27 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                     "recorded control request (evidence with request_id and role attack/control)"
                 )
             else:
-                problem = _proof_pair_problem(
-                    hid,
-                    hyp.get("target"),
-                    attacks,
-                    controls,
-                    allow_same_answer=bool(
-                        changed_problem == "" and _is_changed_data_finding(hyp, recorded)
-                    ),
+                engine_used = any(
+                    item.get("kind") == "engine_proof" for item in (*attacks, *controls)
                 )
+                if engine_used:
+                    problem = _engine_proof_pair_problem(
+                        hid,
+                        hyp.get("target"),
+                        attacks,
+                        controls,
+                        _traffic_entries(case),
+                    )
+                else:
+                    problem = _proof_pair_problem(
+                        hid,
+                        hyp.get("target"),
+                        attacks,
+                        controls,
+                        allow_same_answer=bool(
+                            changed_problem == "" and _is_changed_data_finding(hyp, recorded)
+                        ),
+                    )
                 if problem:
                     problems.append(problem)
     if problems:
@@ -1738,12 +1905,146 @@ def _retest_outcome(retest: dict[str, Any]) -> str:
     return _text(retest.get("outcome")).lower().replace(" ", "_")
 
 
+def _canonical_retest_outcome(value: Any) -> str:
+    text = _text(value).lower().replace(" ", "_")
+    return "partly_reproduced" if text == "partially_reproduced" else text
+
+
+def _retest_run(retest: dict[str, Any]) -> dict[str, Any] | None:
+    raw = retest.get("run")
+    return raw if isinstance(raw, dict) and raw else None
+
+
+def _retest_is_fresh_evidence(item: dict[str, Any]) -> bool:
+    stage = _text(item.get("stage"))
+    if not stage:
+        return False
+    try:
+        return index_of(stage) >= index_of("retest")
+    except HarnessError:
+        return False
+
+
+def _retest_run_problem(run: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
+    if not _text(run.get("id")):
+        return "run record has no id"
+    outcome = _canonical_retest_outcome(run.get("outcome"))
+    if outcome not in ("reproduced", "partly_reproduced", "not_reproduced", "unclear"):
+        return f"run record outcome {run.get('outcome')!r} is not valid"
+    ids = run.get("evidence_ids")
+    if not isinstance(ids, list) or not ids:
+        return "run record has no fresh engine proof evidence"
+    for eid in ids:
+        item = by_id.get(str(eid))
+        if item is None:
+            return f"run evidence {eid} is missing from the case"
+        if not _text(item.get("kind")).startswith("engine_proof"):
+            return f"run evidence {eid} is not engine proof evidence"
+        if not _retest_is_fresh_evidence(item):
+            return f"run evidence {eid} is not fresh retest stage evidence"
+        meta = item.get("engine_proof")
+        if not isinstance(meta, dict):
+            return f"run evidence {eid} is missing its engine proof details"
+        if _canonical_retest_outcome(meta.get("outcome")) != outcome:
+            return f"run evidence {eid} outcome contradicts the run record"
+        meta_run = _text(meta.get("run_id"))
+        if meta_run and meta_run != _text(run.get("id")):
+            return f"run evidence {eid} belongs to a different retest run"
+    return ""
+
+
+def _retest_run_claims_problem(run: dict[str, Any], retest: dict[str, Any]) -> str:
+    outcome = _canonical_retest_outcome(run.get("outcome"))
+    claimed_outcome = _canonical_retest_outcome(retest.get("outcome"))
+    if claimed_outcome and claimed_outcome != outcome:
+        return (
+            f"Retest outcome {claimed_outcome} contradicts the harness retest run ({outcome}). "
+            "Run retest again or use the run result."
+        )
+    for key in ("poc_passed", "property_passed"):
+        if key not in retest or retest.get(key) is None:
+            continue
+        claimed = retest.get(key)
+        from_run = run.get(key)
+        if isinstance(claimed, bool) and isinstance(from_run, bool) and claimed != from_run:
+            return (
+                f"retest.{key} {str(claimed).lower()} contradicts the harness retest run "
+                f"({str(from_run).lower()})."
+            )
+        if isinstance(claimed, bool) and not isinstance(from_run, bool):
+            return f"retest.{key} contradicts the harness retest run, which has no answer."
+    ids = retest.get("evidence_ids")
+    run_ids = {str(eid) for eid in _list(run.get("evidence_ids"))}
+    if isinstance(ids, list) and ids and {str(eid) for eid in ids} != run_ids:
+        return (
+            "retest.evidence_ids must match the evidence recorded by the harness retest run: "
+            + ", ".join(sorted(run_ids))
+        )
+    return ""
+
+
+def _run_outcome_consistency_problem(outcome: str, poc: bool | None, prop: bool | None) -> str:
+    if outcome == "unclear":
+        return (
+            "The harness retest run is unclear. A crash, missing traffic or failed normal "
+            "request is not proof of a fix; fix the run and retest again."
+        )
+    if poc is None or prop is None:
+        return "The harness retest run record is missing poc_passed or property_passed."
+    if outcome == "not_reproduced" and not (poc is False and prop is True):
+        return (
+            "not_reproduced counts only when the old proof of concept fails (poc_passed false) "
+            "and the security property passes (property_passed true). A broken payload is not "
+            "proof of a fix."
+        )
+    if outcome == "partly_reproduced" and not (poc is False and prop is False):
+        return (
+            "partly_reproduced means the old proof of concept failed but the security property "
+            "still fails."
+        )
+    if outcome == "reproduced" and poc is not True:
+        return "reproduced requires poc_passed true."
+    return ""
+
+
 def retest_fields(case: dict[str, Any]) -> CheckResult:
     retest = _dict(case.get("retest"))
     by_id = _evidence_by_id(case)
+    run = _retest_run(retest)
+    if run is not None:
+        run_problem = _retest_run_problem(run, by_id)
+        if run_problem:
+            return CheckResult("retest.fields", False, "Retest run is invalid: " + run_problem)
+        outcome = _canonical_retest_outcome(run.get("outcome"))
+        if outcome == "unclear":
+            return CheckResult(
+                "retest.fields",
+                False,
+                "Retest run outcome is unclear. A crash, missing traffic or failed normal "
+                "request is not a result; run retest again.",
+            )
+        claims = _retest_run_claims_problem(run, retest)
+        if claims:
+            return CheckResult("retest.fields", False, claims)
+        problems = []
+        if not _has_text(retest.get("security_property")):
+            problems.append("security_property")
+        if not _has_text(retest.get("revision")):
+            problems.append("revision")
+        if not isinstance(run.get("poc_passed"), bool):
+            problems.append("run poc_passed (true or false)")
+        if not isinstance(run.get("property_passed"), bool):
+            problems.append("run property_passed (true or false)")
+        if problems:
+            return CheckResult("retest.fields", False, "Retest is missing: " + ", ".join(problems))
+        return CheckResult(
+            "retest.fields",
+            True,
+            "Retest fields are complete and match the harness retest run.",
+        )
     outcome = _retest_outcome(retest)
     if outcome == "not_run":
-        problems: list[str] = []
+        problems = []
         if not _has_text(retest.get("reason")):
             problems.append("reason (why the retest was not run)")
         for key in ("poc_passed", "property_passed"):
@@ -1810,6 +2111,26 @@ def retest_fields(case: dict[str, Any]) -> CheckResult:
 
 def retest_consistency(case: dict[str, Any]) -> CheckResult:
     retest = _dict(case.get("retest"))
+    by_id = _evidence_by_id(case)
+    run = _retest_run(retest)
+    if run is not None:
+        run_problem = _retest_run_problem(run, by_id)
+        if run_problem:
+            return CheckResult("retest.consistency", False, "Retest run is invalid: " + run_problem)
+        claims = _retest_run_claims_problem(run, retest)
+        if claims:
+            return CheckResult("retest.consistency", False, claims)
+        outcome = _canonical_retest_outcome(run.get("outcome"))
+        problem = _run_outcome_consistency_problem(
+            outcome, _retest_bool(run, "poc_passed"), _retest_bool(run, "property_passed")
+        )
+        if problem:
+            return CheckResult("retest.consistency", False, problem)
+        return CheckResult(
+            "retest.consistency",
+            True,
+            f"Outcome {outcome} matches the harness retest run results.",
+        )
     outcome = _retest_outcome(retest)
     poc = _retest_bool(retest, "poc_passed")
     prop = _retest_bool(retest, "property_passed")
@@ -1823,6 +2144,12 @@ def retest_consistency(case: dict[str, Any]) -> CheckResult:
         return CheckResult(
             "retest.consistency", True, "Retest marked not run; no test results claimed."
         )
+    if outcome == "unclear":
+        return CheckResult(
+            "retest.consistency",
+            False,
+            "unclear is not a retest result. Investigate the crash or missing evidence and run retest again.",
+        )
     if not outcome or poc is None or prop is None:
         return CheckResult(
             "retest.consistency", False, "Fill the retest outcome and both boolean results first."
@@ -1834,7 +2161,9 @@ def retest_consistency(case: dict[str, Any]) -> CheckResult:
             "not_reproduced counts only when the old proof of concept fails (poc_passed false) and the security "
             "property passes (property_passed true). A broken payload is not proof of a fix.",
         )
-    if outcome == "partially_reproduced" and not (poc is False and prop is False):
+    if outcome in ("partially_reproduced", "partly_reproduced") and not (
+        poc is False and prop is False
+    ):
         return CheckResult(
             "retest.consistency",
             False,
@@ -1849,10 +2178,29 @@ def retest_consistency(case: dict[str, Any]) -> CheckResult:
 
 def retest_weak_property(case: dict[str, Any]) -> CheckResult:
     retest = _dict(case.get("retest"))
-    if _retest_outcome(retest) == "not_run":
-        return CheckResult("retest.weak_property", True, "Retest was not run; no result claimed.")
-    poc = _retest_bool(retest, "poc_passed")
-    prop = _retest_bool(retest, "property_passed")
+    run = _retest_run(retest)
+    if run is not None:
+        run_problem = _retest_run_problem(run, _evidence_by_id(case))
+        if run_problem:
+            return CheckResult(
+                "retest.weak_property", False, "Retest run is invalid: " + run_problem
+            )
+        outcome = _canonical_retest_outcome(run.get("outcome"))
+        if outcome == "unclear":
+            return CheckResult(
+                "retest.weak_property",
+                False,
+                "The harness retest run is unclear; no security property result can be claimed.",
+            )
+        poc = _retest_bool(run, "poc_passed")
+        prop = _retest_bool(run, "property_passed")
+    else:
+        if _retest_outcome(retest) == "not_run":
+            return CheckResult(
+                "retest.weak_property", True, "Retest was not run; no result claimed."
+            )
+        poc = _retest_bool(retest, "poc_passed")
+        prop = _retest_bool(retest, "property_passed")
     if poc is True and prop is True:
         return CheckResult(
             "retest.weak_property",

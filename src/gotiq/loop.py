@@ -39,6 +39,7 @@ from gotiq.skills import skill_index
 from gotiq.store import duration_seconds, now_iso, read_jsonl
 from gotiq.surface import untested
 from gotiq.tools import Tool, ToolOptions, build_tools
+from gotiq.traffic import record_shell_event
 
 MAX_TOOLS_PER_TURN = 8
 TOOL_OUTPUT_MAX_LINES = 200
@@ -648,6 +649,7 @@ def run_loop(
         policy=shell_policy,
         open_egress=open_egress,
     )
+    sandbox_manager.traffic_recorder = lambda event: record_shell_event(pinned, event)
     browser_manager = BrowserManager(
         run_dir / "browser",
         policy,
