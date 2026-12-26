@@ -609,7 +609,7 @@ def test_header_masking_requires_a_whole_value_mask_match():
     headers = masked["request"]["headers"]
     assert secret not in json.dumps(masked)
     assert headers["X-User"] == mask_field_value(raw_user)
-    assert headers["X-Admin"] == mask_field_value("true")
+    assert headers["X-Admin"] == "true"
     assert headers["Authorization"] == "Bearer [redacted 24 chars] h=0123456789abcdef"
     assert headers["Cookie"] == mask_field_value(raw_cookie)
 

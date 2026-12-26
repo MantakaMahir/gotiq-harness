@@ -100,18 +100,27 @@ def test_target_accepts_normal_forms_and_rejects_two_routes(tmp_path):
     h.init(track="bounty", mode="pro")
     for target in (
         "GET /api/orders/2 on http://127.0.0.1:8080",
+        "GET /api/orders/2 ON http://127.0.0.1:8080",
         "/api/orders/{id}",
         "POST http://127.0.0.1:8080/api/checkout",
         "src/app.py",
         "src/app.py:12",
     ):
         h.add_hypothesis(**_lead(target=target))
-    assert [item["id"] for item in h.case()["hypotheses"]] == ["H-1", "H-2", "H-3", "H-4", "H-5"]
+    assert [item["id"] for item in h.case()["hypotheses"]] == [
+        "H-1",
+        "H-2",
+        "H-3",
+        "H-4",
+        "H-5",
+        "H-6",
+    ]
 
     for bad in (
         "GET /orders and /orders/1",
         "GET /orders, /orders/1",
         "GET /orders /orders/1",
+        "GET /a|/b",
         "GET orders",
         "GET /orders on not-a-url",
         "http://127.0.0.1:8080/a and http://127.0.0.1:8080/b",
@@ -123,14 +132,16 @@ def test_target_accepts_normal_forms_and_rejects_two_routes(tmp_path):
         assert "one route" in message
         assert "METHOD /path" in message
         assert "on http://host" in message
-    assert len(h.case()["hypotheses"]) == 5
+    assert len(h.case()["hypotheses"]) == 6
 
 
 def test_on_form_target_fits_the_named_host_and_path(tmp_path):
     request = {"method": "GET", "url": "http://127.0.0.1:8080/api/orders/2"}
     assert _request_fits_target("GET /api/orders/2 on http://127.0.0.1:8080", request)
+    assert _request_fits_target("GET /api/orders/2 ON http://127.0.0.1:8080", request)
     assert _request_fits_target("GET /api/orders/2", request)
     assert not _request_fits_target("GET /api/orders/2 on http://127.0.0.1:9999", request)
+    assert not _request_fits_target("GET /api/orders/2 on https://127.0.0.1:8080", request)
     assert not _request_fits_target("GET /api/orders/1 on http://127.0.0.1:8080", request)
     assert not _request_fits_target("POST /api/orders/2 on http://127.0.0.1:8080", request)
 
@@ -210,6 +221,25 @@ def test_pick_warns_when_finished_without_a_recorded_request(tmp_path):
     assert gate.passed
     assert "pick.recorded_request" in [c.id for c in gate.warnings]
     assert "Advanced to Prove the lead" in h.advance()
+
+
+def test_failed_connection_is_not_counted_as_a_recorded_request(tmp_path):
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    h = _map_ready_h(tmp_path, url=url)
+    h.set_field("map.assets", ["surface unknown"])
+    h.set_field("map.entrypoints", ["surface unknown"])
+    h.set_field("map.trust_boundaries", ["client to API"])
+    out = _http_request(h, url=f"{url}/nope")
+    assert "failed" in out.lower()
+    case = h.case()
+    assert case["map"]["assets"] == ["surface unknown"]
+    assert case["map"]["entrypoints"] == ["surface unknown"]
+    assert "map.recorded_request" in [c.id for c in h.gate().warnings]
 
 
 def test_recorded_surface_fills_assets_and_entrypoints(tmp_path):
@@ -317,6 +347,37 @@ def test_harness_normalizes_spaced_not_run_and_passes_retest_gate(tmp_path):
     case = h.case()
     assert case["retest"]["outcome"] == "not_run"
     assert retest_fields(case).ok is True and retest_consistency(case).ok is True
+
+
+def test_not_run_exports_show_not_run_instead_of_raw_flag():
+    import csv
+    import io
+
+    from gotiq.report import export_content
+
+    case = {
+        "id": "case-retest-export",
+        "title": "Retest export",
+        "status": "open",
+        "stage": "report",
+        "hypotheses": [
+            {
+                "id": "H-1",
+                "title": "A finding",
+                "status": "proven",
+                "severity": "low",
+                "evidence_ids": [],
+                "steps": [],
+            }
+        ],
+        "report": {"title": "T", "severity": "low", "summary": "S", "hypothesis_id": "H-1"},
+        "retest": {"outcome": "not_run", "reason": "No fix to retest."},
+    }
+    data = json.loads(export_content(case, "json"))
+    assert data["findings"][0]["retest_outcome"] == "not run"
+    rows = list(csv.DictReader(io.StringIO(export_content(case, "csv"))))
+    assert rows[0]["retest_outcome"] == "not run"
+    assert "not run" in export_content(case, "md").lower()
 
 
 def test_report_stage_tells_agent_it_can_close_without_a_fix(tmp_path):

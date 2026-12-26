@@ -8,6 +8,7 @@ a naive startswith check.
 from __future__ import annotations
 
 import ipaddress
+import os
 import posixpath
 import re
 import time
@@ -192,8 +193,13 @@ def parse_targets(items: Any) -> list[ScopeTarget]:
     for item in items:
         if not isinstance(item, str):
             continue
-        parsed = parse_http_url(item.strip())
+        value = item.strip()
+        if "?" in value or "#" in value:
+            continue
+        parsed = parse_http_url(value)
         if parsed is None:
+            continue
+        if parsed.parsed.query or parsed.parsed.fragment:
             continue
         prefix = _allow_url_path(parsed.parsed.path)
         if prefix is None:
@@ -217,7 +223,7 @@ _ALLOW_HINT = (
 )
 
 
-def allow_entry_problem(text: Any) -> str:
+def allow_entry_problem(text: Any, *, root: str | os.PathLike[str] | None = None) -> str:
     """Return why a scope.allow entry cannot match a request, or '' when it is usable.
 
     Local repository paths that exist are allowed for source-only work, but they
@@ -230,6 +236,13 @@ def allow_entry_problem(text: Any) -> str:
         return f"scope.allow entries cannot be empty. {_ALLOW_HINT}"
     parsed = parse_http_url(value)
     if parsed is not None:
+        if "?" in value or "#" in value or parsed.parsed.query or parsed.parsed.fragment:
+            base = f"{parsed.parsed.scheme}://{parsed.parsed.netloc}{parsed.parsed.path or ''}"
+            return (
+                f"scope.allow entry {value!r} has a query string or fragment, which scope "
+                "matching ignores. Write the base URL instead, for example "
+                f"{base!r} or {base.rstrip('/') + '/*'!r}. {_ALLOW_HINT}"
+            )
         if _allow_url_path(parsed.parsed.path) is None:
             return (
                 f"scope.allow entry {value!r} has an invalid path. Use a trailing /* only, "
@@ -240,8 +253,12 @@ def allow_entry_problem(text: Any) -> str:
     try:
         from pathlib import Path
 
-        if not any(ch in value for ch in "*?") and Path(value).expanduser().exists():
-            return ""
+        if not any(ch in value for ch in "*?"):
+            candidate = Path(value).expanduser()
+            if not candidate.is_absolute() and root is not None:
+                candidate = Path(root) / candidate
+            if candidate.exists():
+                return ""
     except OSError:
         pass
     if "://" in value:
@@ -254,12 +271,12 @@ def allow_entry_problem(text: Any) -> str:
     )
 
 
-def validate_allow_entries(items: Any) -> None:
+def validate_allow_entries(items: Any, *, root: str | os.PathLike[str] | None = None) -> None:
     """Refuse scope.allow entries that cannot match a request or a local target path."""
     if not isinstance(items, list):
         raise HarnessError(f"scope.allow must be a list. {_ALLOW_HINT}")
     for item in items:
-        problem = allow_entry_problem(item)
+        problem = allow_entry_problem(item, root=root)
         if problem:
             raise HarnessError(problem)
 

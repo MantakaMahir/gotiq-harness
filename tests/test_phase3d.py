@@ -10,13 +10,14 @@ from typing import Any
 import pytest
 
 from gotiq.errors import HarnessError
-from gotiq.gates import prove_evidence, scope_allow
+from gotiq.gates import _is_changed_data_finding, prove_evidence, scope_allow
 from gotiq.redact import (
     is_sensitive_field_name,
     mask_exchange_snapshot,
+    mask_sensitive_headers,
     mask_sensitive_text,
 )
-from gotiq.scope import in_scope, scope_targets
+from gotiq.scope import allow_entry_problem, in_scope, parse_targets, scope_targets
 from gotiq.service import Harness
 from gotiq.tools import _http_request
 
@@ -711,3 +712,183 @@ def test_toolbox_resources_are_general_and_multi_language():
     sqlmap = toolbox.get_tool("sqlmap").example_command
     assert "{target_url}/?id=1" in sqlmap
     assert "orders" not in sqlmap and "X-User" not in sqlmap
+
+
+def test_scope_allow_refuses_query_and_fragment_without_widening(tmp_path):
+    for bad in (
+        "http://app.test:8080/api?x=1",
+        "http://app.test:8080/api#frag",
+        "http://app.test:8080?x=1",
+        "http://app.test:8080#frag",
+    ):
+        problem = allow_entry_problem(bad)
+        assert problem, bad
+        assert "query" in problem.lower() or "fragment" in problem.lower()
+    assert allow_entry_problem("http://app.test:8080/api/*") == ""
+    assert parse_targets(["http://app.test:8080/api?x=1", "http://app.test:8080/api#f"]) == []
+    h = _empty_scope_case(tmp_path)
+    for bad in ("http://app.test:8080/api?x=1", "http://app.test:8080/api#frag"):
+        with pytest.raises(HarnessError, match=r"query|fragment"):
+            h.set_field("scope.allow", [bad])
+        assert h.case()["scope"].get("allow") in (None, [])
+    # A hand-edited case with a query entry must not widen to /api either.
+    case = h.case()
+    case["scope"]["allow"] = ["http://app.test:8080/api?x=1"]
+    assert not in_scope("http://app.test:8080/api/other", scope_targets(case))
+
+
+def test_changed_data_classifies_admin_wording_and_get_state_changes():
+    def hyp(method: str, text: str) -> dict[str, Any]:
+        return {
+            "id": "H-1",
+            "title": "t",
+            "bug_class": "broken access control",
+            "target": f"{method} /records/2",
+            "why": text,
+            "impact": text,
+            "test_plan": text,
+            "proof": text,
+            "status": "proven",
+            "evidence_ids": [],
+            "steps": [],
+        }
+
+    for method, text in (
+        ("POST", "One user can grant admin role to another user"),
+        ("POST", "Alice can set another user's email address"),
+        ("POST", "Alice assigns the admin role to Bob"),
+        ("POST", "Alice promotes Bob to admin"),
+        ("GET", "Alice deletes Bob's account"),
+    ):
+        recorded = [
+            {
+                "recorded": True,
+                "request_id": "REQ-1",
+                "exchange": {
+                    "request": {"method": method, "url": "http://app.test/records/2"},
+                    "response": {"status": 200},
+                },
+            }
+        ]
+        assert _is_changed_data_finding(hyp(method, text), recorded) is True, (method, text)
+
+    read_only = hyp("GET", "Another user's record is readable without a login.")
+    recorded_get = [
+        {
+            "recorded": True,
+            "request_id": "REQ-1",
+            "exchange": {
+                "request": {"method": "GET", "url": "http://app.test/records/2"},
+                "response": {"status": 200},
+            },
+        }
+    ]
+    assert _is_changed_data_finding(read_only, recorded_get) is False
+
+
+def test_failed_control_write_between_reads_does_not_spoil_clean_proof(tmp_path):
+    with _RecordServer(records_change=True) as lab:
+        h = _write_case(tmp_path, lab.url)
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h,
+            url="/records/2",
+            method="PUT",
+            body='{"name": "hacked"}',
+            headers={"X-Account": "alice"},
+        ).startswith("HTTP 200")
+        assert _http_request(
+            h, url="/records/2", method="PUT", body='{"name": "nope"}', identity="none"
+        ).startswith("HTTP 401")
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        _cite(h, request_id="REQ-1", role="normal", account="bob", summary="Before read")
+        _cite(h, request_id="REQ-2", role="attack", account="alice", summary="Attack write")
+        _cite(h, request_id="REQ-3", role="control", account="none", summary="Control write")
+        _cite(h, request_id="REQ-4", role="repeat", account="bob", summary="After read")
+        out = h.prove_hypothesis(
+            "H-1",
+            "The record changed from old to hacked after alice's write.",
+            ["E-1", "E-2", "E-3", "E-4"],
+            steps=["Read the record.", "Write as alice.", "Read it again."],
+            fix="Check ownership before updating.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="One account can change another account's data.",
+        )
+        assert "Marked H-1 as proven." in out
+        assert h.case()["hypotheses"][0]["status"] == "proven"
+        check = prove_evidence(h.case())
+        assert check.ok, check.message
+
+
+def test_xml_variants_and_prefixed_nested_json_secrets_are_masked():
+    xml_mixed = (
+        "<config><admin>true</admin><role>admin</role><password>xml-leaf-secret</password></config>"
+    )
+    cases = (
+        ("<config><password><![CDATA[xml-cdata-secret]]></password></config>", "xml-cdata-secret"),
+        (
+            "<config><password><value>xml-nested-secret</value></password></config>",
+            "xml-nested-secret",
+        ),
+        (xml_mixed, "xml-leaf-secret"),
+        (
+            '{"note": "see {\\"password\\": \\"prefixed-nested-secret\\"}"}',
+            "prefixed-nested-secret",
+        ),
+    )
+    for text, secret in cases:
+        masked = mask_sensitive_text(text)
+        assert secret not in masked, (text, masked)
+        assert mask_sensitive_text(masked) == masked
+    xml_identity = mask_sensitive_text(
+        "<config><user>alice</user><role>admin</role><password>hidden-value</password></config>"
+    )
+    assert "<user>alice</user>" in xml_identity
+    assert "<role>admin</role>" in xml_identity
+    assert "hidden-value" not in xml_identity
+
+
+def test_mid_name_secret_fields_and_identity_headers_stay_readable():
+    assert is_sensitive_field_name("db_password_hash") is True
+    assert is_sensitive_field_name("user_password_hash") is True
+    assert is_sensitive_field_name("mfa_secret_backup") is True
+    assert is_sensitive_field_name("user_agent") is False
+    payload = {
+        "db_password_hash": "HASH-SECRET-ONE",
+        "user_password_hash": "HASH-SECRET-TWO",
+        "mfa_secret_backup": "MFA-SECRET-THREE",
+    }
+    masked = mask_sensitive_text(json.dumps(payload))
+    for secret in payload.values():
+        assert secret not in masked
+
+    headers = {
+        "X-User": "alice",
+        "X-Admin": "true",
+        "X-Role": "admin",
+        "User-Agent": "gotiq/1.0",
+        "Authorization": "Bearer tok-secret-123",
+        "X-Session-Token": "sess-secret-456",
+    }
+    masked_headers = mask_sensitive_headers(headers)
+    assert masked_headers["X-User"] == "alice"
+    assert masked_headers["X-Admin"] == "true"
+    assert masked_headers["X-Role"] == "admin"
+    assert masked_headers["User-Agent"] == "gotiq/1.0"
+    assert "tok-secret-123" not in masked_headers["Authorization"]
+    assert "sess-secret-456" not in masked_headers["X-Session-Token"]
+    snapshot = mask_exchange_snapshot(
+        {
+            "request": {
+                "method": "GET",
+                "url": "http://127.0.0.1/api/me",
+                "headers": {"X-User": "alice", "X-Admin": "true", "X-Role": "admin"},
+                "body": "",
+            },
+            "response": {"status": 200, "headers": {}, "body": ""},
+        }
+    )
+    assert snapshot["request"]["headers"]["X-User"] == "alice"
+    assert snapshot["request"]["headers"]["X-Admin"] == "true"
+    assert snapshot["request"]["headers"]["X-Role"] == "admin"

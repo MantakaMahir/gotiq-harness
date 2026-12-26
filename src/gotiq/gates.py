@@ -56,7 +56,9 @@ _DATA_CHANGE_VERB = (
     r"(?:change(?:s|d|ing)?|modif(?:y|ies|ied|ying)|updat(?:e|es|ed|ing)|"
     r"overwrit(?:e|es|ing)|overwrote|overwritten|alter(?:s|ed|ing)?|tamper(?:s|ed|ing)?|"
     r"delet(?:e|es|ed|ing)|edit(?:s|ed|ing)?|reset(?:s|ting)?|replace(?:s|d|ing)?|"
-    r"writ(?:e|es|ing)|wrote|written)"
+    r"writ(?:e|es|ing)|wrote|written|grant(?:s|ed|ing)?|set(?:s|ting)?|"
+    r"assign(?:s|ed|ing)?|promot(?:e|es|ed|ing)|demot(?:e|es|ed|ing)|"
+    r"elevat(?:e|es|ed|ing))"
 )
 _DATA_CHANGE_OBJECT = (
     r"(?:data|record(?:s)?|account(?:s)?|profile(?:s)?|password(?:s)?|email(?:s)?|"
@@ -66,6 +68,11 @@ _DATA_CHANGE_OBJECT = (
 )
 _DATA_CHANGE_CLAIM_RE = re.compile(
     rf"\b{_DATA_CHANGE_VERB}\b[^.;\n]{{0,80}}\b{_DATA_CHANGE_OBJECT}\b", re.IGNORECASE
+)
+_DATA_CHANGE_ADMIN_RE = re.compile(
+    r"\b(?:promot|demot|elevat)\w*\b[^.;\n]{0,60}\b(?:to|as)\s+(?:an?\s+)?"
+    r"(?:admin|administrator|owner|root)\b",
+    re.IGNORECASE,
 )
 _DATA_CHANGE_REVERSE_RE = re.compile(
     rf"\b{_DATA_CHANGE_OBJECT}\b[^.;\n]{{0,60}}\b(?:changed|modified|updated|deleted|"
@@ -254,7 +261,7 @@ def scope_allow(case: dict[str, Any]) -> CheckResult:
         from gotiq.scope import validate_allow_entries
 
         try:
-            validate_allow_entries(allow)
+            validate_allow_entries(allow, root=_command_root() or None)
         except HarnessError as exc:
             return CheckResult("scope.allow", False, str(exc))
     return CheckResult(
@@ -330,11 +337,9 @@ def map_trust_boundaries(case: dict[str, Any]) -> CheckResult:
 
 
 def _has_recorded_request(case: dict[str, Any]) -> bool:
-    usage = _dict(case.get("usage"))
-    used = usage.get("http_requests")
-    if isinstance(used, (int, float)) and not isinstance(used, bool) and used > 0:
-        return True
     for endpoint in ledger(case):
+        if _text(endpoint.get("status_class")).lower() == "failed":
+            continue
         if _list(endpoint.get("request_ids")) or endpoint.get("status") in ("tested", "reached"):
             return True
     if any(
@@ -342,7 +347,12 @@ def _has_recorded_request(case: dict[str, Any]) -> bool:
         for item in _list(case.get("evidence"))
     ):
         return True
-    return any(bool(_dict(entry).get("request")) for entry in _traffic_entries(case))
+    for entry in _traffic_entries(case):
+        if not _dict(entry.get("request")) or entry.get("error"):
+            continue
+        if isinstance(entry.get("response"), dict):
+            return True
+    return False
 
 
 def map_recorded_request(case: dict[str, Any]) -> CheckResult:
@@ -491,7 +501,7 @@ def _target_parts(target: Any) -> tuple[str, str, str, int | None, str]:
         rest = words[1].strip() if len(words) > 1 else ""
     else:
         rest = text
-    match = re.match(r"^(\S+)\s+(?:on|at)\s+(\S+)$", rest)
+    match = re.match(r"^(\S+)\s+(?:on|at)\s+(\S+)$", rest, re.IGNORECASE)
     if match:
         route_part, base = match.group(1), match.group(2)
     else:
@@ -552,10 +562,10 @@ def target_problem(target: Any) -> str:
         if (
             "://" in text
             and any(ch.isspace() for ch in (words[1].strip() if len(words) > 1 else ""))
-            and not re.match(r"^\S+\s+(?:on|at)\s+\S+$", words[1].strip())
+            and not re.match(r"^\S+\s+(?:on|at)\s+\S+$", words[1].strip(), re.IGNORECASE)
         ):
             return _TARGET_GUIDANCE
-        if ",/" in text or ";/" in text:
+        if ",/" in text or ";/" in text or "|/" in text:
             return _TARGET_GUIDANCE
         return ""
     if "://" in text:
@@ -566,12 +576,12 @@ def target_problem(target: Any) -> str:
             return _TARGET_GUIDANCE
         return ""
     if text.startswith("/"):
-        if any(ch.isspace() for ch in text) or ",/" in text or ";/" in text:
+        if any(ch.isspace() for ch in text) or ",/" in text or ";/" in text or "|/" in text:
             return _TARGET_GUIDANCE
         return ""
     if any(ch.isspace() for ch in text):
         return _TARGET_GUIDANCE
-    if ",/" in text or ";/" in text:
+    if ",/" in text or ";/" in text or "|/" in text:
         return _TARGET_GUIDANCE
     return ""
 
@@ -594,8 +604,10 @@ def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
     if scheme and host:
         if host != (parsed_request.hostname or "").lower():
             return False
+        request_scheme = (parsed_request.scheme or "").lower()
+        if request_scheme and request_scheme != scheme:
+            return False
         if port is not None:
-            request_scheme = (parsed_request.scheme or "").lower()
             request_port = parsed_request.port or (443 if request_scheme == "https" else 80)
             if port != request_port:
                 return False
@@ -605,7 +617,7 @@ def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
         # Tolerant fallback for older cases and multi-route texts already in the case.
         words = text.split(None, 1)
         rest = words[1].strip() if len(words) == 2 and words[0].upper() in _METHOD_TOKENS else text
-        stripped = re.search(r"^(.*?)\s+(?:on|at)\s+\S+$", rest)
+        stripped = re.search(r"^(.*?)\s+(?:on|at)\s+\S+$", rest, re.IGNORECASE)
         if stripped:
             rest = stripped.group(1).strip()
         if "://" in rest:
@@ -796,10 +808,11 @@ def _is_changed_data_finding(hyp: dict[str, Any], recorded: list[dict[str, Any]]
     if isinstance(steps, list):
         text_parts += [str(step) for step in steps]
     text = "\n".join(text_parts)
-    claim = bool(_DATA_CHANGE_CLAIM_RE.search(text) or _DATA_CHANGE_REVERSE_RE.search(text))
-    if not claim:
-        return False
-    return "POST" in methods or target_method == "POST"
+    return bool(
+        _DATA_CHANGE_CLAIM_RE.search(text)
+        or _DATA_CHANGE_ADMIN_RE.search(text)
+        or _DATA_CHANGE_REVERSE_RE.search(text)
+    )
 
 
 def _traffic_entries(
@@ -939,12 +952,25 @@ def _changed_data_problem(
         )
     before_order = before[0]
     after_order = after[0]
+
+    def succeeded_write(item: dict[str, Any]) -> bool:
+        exchange = item.get("exchange")
+        if not isinstance(exchange, dict):
+            return False
+        response = exchange.get("response")
+        if not isinstance(response, dict):
+            return False
+        status = response.get("status")
+        return isinstance(status, int) and not isinstance(status, bool) and 200 <= status < 300
+
     for index, item in enumerate(recorded_items):
         if id(item) in (id(attack), id(before_item), id(after_item)):
             continue
         method, url = _request_parts(item)
         item_id = _text(item.get("request_id")).upper()
         if method not in WRITE_METHODS or not _same_record_url(attack_url, url):
+            continue
+        if not succeeded_write(item):
             continue
         order = orders[index]
         if order <= before_order or order >= after_order:
@@ -959,6 +985,12 @@ def _changed_data_problem(
         for entry in traffic:
             request = entry.get("request")
             if not isinstance(request, dict) or entry.get("error"):
+                continue
+            response = entry.get("response")
+            if not isinstance(response, dict):
+                continue
+            status = response.get("status")
+            if not isinstance(status, int) or isinstance(status, bool) or not 200 <= status < 300:
                 continue
             entry_id = _text(entry.get("id")).upper()
             match = re.fullmatch(r"REQ-(\d+)", entry_id)

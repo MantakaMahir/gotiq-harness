@@ -236,8 +236,13 @@ def _field_kind(name: str) -> str:
     low = _normalize_field_name(name)
     if not low:
         return ""
+    tokens = set(low.split("_"))
     for word in SECRET_FIELD_WORDS:
         if low == word or low.endswith("_" + word) or low.startswith(word + "_"):
+            return "secret"
+        if "_" in word and f"_{word}_" in f"_{low}_":
+            return "secret"
+        if "_" not in word and word in tokens:
             return "secret"
     for word in IDENTITY_FIELD_WORDS:
         if low == word or low.endswith("_" + word):
@@ -347,9 +352,9 @@ def mask_field_value(value: Any, hash_key: str | bytes | None = None) -> str:
     return f"{prefix}[masked {len(text)} chars]{suffix}"
 
 
-_XML_ELEMENT_RE = re.compile(
-    r"<(?P<tag>[A-Za-z_][\w:.-]*)(?P<attrs>[^<>]*)>(?P<body>[^<]*)</(?P=tag)\s*>",
-    re.IGNORECASE | re.DOTALL,
+_XML_OPEN_RE = re.compile(
+    r"<(?P<tag>[A-Za-z_][\w:.-]*)(?P<attrs>(?:\"[^\"]*\"|'[^']*'|[^<>\"'])*?)(?P<empty>/?)>",
+    re.DOTALL,
 )
 _HTML_INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
 _HTML_ATTR_RE = re.compile(
@@ -358,28 +363,101 @@ _HTML_ATTR_RE = re.compile(
 )
 
 
+def _xml_plain_text(body: str) -> str:
+    body = re.sub(r"<!\[CDATA\[(.*?)\]\]>", lambda m: m.group(1), body, flags=re.DOTALL)
+    return re.sub(r"<[^>]*>", "", body)
+
+
+def _find_xml_close(text: str, tag: str, start: int) -> tuple[int, int] | None:
+    pattern = re.compile(
+        rf"<(?P<close>/)?{re.escape(tag)}(?=[\s/>])[^<>]*>", re.IGNORECASE | re.DOTALL
+    )
+    depth = 1
+    pos = start
+    while True:
+        match = pattern.search(text, pos)
+        if match is None:
+            return None
+        token = match.group(0)
+        if match.group("close"):
+            depth -= 1
+            if depth == 0:
+                return match.start(), match.end()
+        elif not token.rstrip().endswith("/>"):
+            depth += 1
+        pos = match.end()
+
+
 def _mask_xml_elements(text: str, hash_key: str | bytes | None = None) -> str:
     """Mask text values of XML elements whose local name is sensitive."""
-
-    def replace(match: re.Match[str]) -> str:
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        lt = text.find("<", pos)
+        if lt < 0:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:lt])
+        if text.startswith("<!--", lt):
+            end = text.find("-->", lt + 4)
+            end = n if end < 0 else end + 3
+            out.append(text[lt:end])
+            pos = end
+            continue
+        if text.startswith("<![CDATA[", lt):
+            end = text.find("]]>", lt + 9)
+            end = n if end < 0 else end + 3
+            out.append(text[lt:end])
+            pos = end
+            continue
+        if text.startswith(("<?", "<!"), lt):
+            end = text.find(">", lt + 2)
+            end = n if end < 0 else end + 1
+            out.append(text[lt:end])
+            pos = end
+            continue
+        match = _XML_OPEN_RE.match(text, lt)
+        if match is None:
+            out.append("<")
+            pos = lt + 1
+            continue
         tag = match.group("tag")
+        if match.group("empty"):
+            out.append(match.group(0))
+            pos = match.end()
+            continue
+        close = _find_xml_close(text, tag, match.end())
+        if close is None:
+            out.append(match.group(0))
+            pos = match.end()
+            continue
+        close_start, close_end = close
+        inner = text[match.end() : close_start]
         local = tag.rsplit(":", 1)[-1]
-        body = match.group("body")
         kind = _field_kind(local)
-        if not body or not kind:
-            return match.group(0)
-        if kind == "identity" and _identity_value_kept(body, local):
-            return match.group(0)
-        masked = mask_field_value(body, hash_key=hash_key)
-        if masked == body:
-            return match.group(0)
-        start, end = match.span("body")
-        whole = match.group(0)
-        body_start = start - match.start()
-        body_end = end - match.start()
-        return whole[:body_start] + masked + whole[body_end:]
-
-    return _XML_ELEMENT_RE.sub(replace, text)
+        if kind == "secret":
+            plain = _xml_plain_text(inner)
+            masked_body = mask_field_value(plain, hash_key=hash_key) if plain else ""
+            out.append(match.group(0))
+            out.append(masked_body or _mask_xml_elements(inner, hash_key=hash_key))
+            out.append(text[close_start:close_end])
+        elif kind == "identity":
+            plain = _xml_plain_text(inner)
+            if _identity_value_kept(plain, local):
+                out.append(match.group(0))
+                out.append(inner)
+                out.append(text[close_start:close_end])
+            else:
+                out.append(match.group(0))
+                out.append(mask_field_value(plain, hash_key=hash_key))
+                out.append(text[close_start:close_end])
+        else:
+            out.append(match.group(0))
+            out.append(_mask_xml_elements(inner, hash_key=hash_key))
+            out.append(text[close_start:close_end])
+        pos = close_end
+    return "".join(out)
 
 
 def _attr_value(attrs: list[re.Match[str]], name: str) -> str:
@@ -450,7 +528,43 @@ def _mask_nested_string(
                 prefix = text[: len(text) - len(stripped)]
                 return prefix + json.dumps(masked_data, ensure_ascii=False)
     if "<" in text and ">" in text:
-        return _mask_markup(text, hash_key=hash_key)
+        masked_markup = _mask_markup(text, hash_key=hash_key)
+        if masked_markup != text:
+            return masked_markup
+    if "{" in text or "[" in text:
+        decoder = json.JSONDecoder()
+        out: list[str] = []
+        pos = 0
+        i = 0
+        changed = False
+        n = len(text)
+        while i < n:
+            if text[i] not in "{[":
+                i += 1
+                continue
+            if text.startswith(("[masked", "[redacted"), i):
+                i += 1
+                continue
+            try:
+                data, end = decoder.raw_decode(text[i:])
+            except (ValueError, RecursionError):
+                i += 1
+                continue
+            if not isinstance(data, (dict, list)):
+                i += 1
+                continue
+            masked_data = _mask_sensitive_data(data, hash_key=hash_key, strong_only=strong_only)
+            if masked_data != data:
+                out.append(text[pos:i])
+                out.append(json.dumps(masked_data, ensure_ascii=False))
+                pos = i + end
+                i = pos
+                changed = True
+            else:
+                i += 1
+        if changed:
+            out.append(text[pos:])
+            return "".join(out)
     return text
 
 
@@ -608,7 +722,15 @@ def mask_sensitive_headers(headers: Any, hash_key: str | bytes | None = None) ->
     for name, value in headers.items():
         name_text = str(name)
         if _is_sensitive_header_name(name_text):
-            masked[name_text] = _mask_header_value(value, hash_key=hash_key)
+            identity_kept = (
+                _field_kind(name_text) == "identity"
+                and _identity_value_kept(value, name_text)
+                and not (isinstance(value, str) and len(value.strip()) > 20)
+            )
+            if identity_kept:
+                masked[name_text] = value
+            else:
+                masked[name_text] = _mask_header_value(value, hash_key=hash_key)
         else:
             masked[name_text] = value
     return masked

@@ -537,7 +537,7 @@ class Harness:
         if canonical == "scope.allow":
             from gotiq.scope import validate_allow_entries
 
-            validate_allow_entries(parsed)
+            validate_allow_entries(parsed, root=self.store.root)
         if canonical == "scope.deny":
             from gotiq.scope import parse_deny_rules
 
@@ -547,7 +547,7 @@ class Harness:
 
             parse_deny_rules(parsed.get("deny"))
             if "allow" in parsed:
-                validate_allow_entries(parsed.get("allow"))
+                validate_allow_entries(parsed.get("allow"), root=self.store.root)
         if canonical == "retest" and isinstance(parsed, dict):
             raw_outcome = parsed.get("outcome")
             if isinstance(raw_outcome, str):
@@ -589,7 +589,10 @@ class Harness:
 
             current = case.get("scope", {}).get("allow", [])
             incoming = parsed if isinstance(parsed, list) else [parsed]
-            validate_allow_entries([*(current if isinstance(current, list) else []), *incoming])
+            validate_allow_entries(
+                [*(current if isinstance(current, list) else []), *incoming],
+                root=self.store.root,
+            )
         if canonical == "scope.deny":
             from gotiq.scope import parse_deny_rules
 
@@ -1395,7 +1398,9 @@ class Harness:
                     content_type=content_type,
                     identity=identity,
                 )
-            map_changed = self._sync_map_from_surface(case, method=method, url=url)
+            map_changed = (
+                False if failed else self._sync_map_from_surface(case, method=method, url=url)
+            )
             total_dropped = parsed_dropped + cap_dropped
             if total_dropped:
                 surface = case.get("surface")

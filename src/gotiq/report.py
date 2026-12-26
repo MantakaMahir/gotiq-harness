@@ -356,7 +356,7 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                 "severity": severity,
                 "severity_reason": reason,
                 "status": "fixed" if (is_reported and fixed) else "proven",
-                "retest_outcome": retest_outcome if is_reported else "",
+                "retest_outcome": _retest_display(retest_outcome) if is_reported else "",
                 "reported": is_reported,
                 "bug_class": _text(hyp.get("bug_class")),
                 "target": _text(hyp.get("target")),
