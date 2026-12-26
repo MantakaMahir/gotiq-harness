@@ -321,8 +321,22 @@ class _Checker:
         self.steps.append(step)
         return step
 
+    def _absolute(self, url: str) -> str:
+        if "://" in url:
+            return url
+        from gotiq.scope import scope_targets
+
+        targets = scope_targets(self.harness.case())
+        if not targets:
+            raise HarnessError(
+                "No valid HTTP targets in scope. Add an http(s) URL to scope.allow first."
+            )
+        return targets[0].origin + url
+
     def _url_with(self, value: str, *, encoded: bool = False, safe: str = "") -> str:
-        return _with_query_param(self.url, self.param, value, encoded=encoded, safe=safe)
+        return _with_query_param(
+            self._absolute(self.url), self.param, value, encoded=encoded, safe=safe
+        )
 
     # -- verdict and proof -------------------------------------------------
 
@@ -936,6 +950,155 @@ class TimingChecker(_Checker):
         )
 
 
+# ---- open redirect ----------------------------------------------------------
+
+
+_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+_META_REFRESH_RE = re.compile(
+    r"<meta[^>]+http-equiv\s*=\s*[\"']?refresh[\"']?[^>]*content\s*=\s*[\"']"
+    r"[^\"']*?url\s*=\s*([^\"'>\s]+)",
+    re.IGNORECASE,
+)
+_META_REFRESH_REVERSED_RE = re.compile(
+    r"<meta[^>]+content\s*=\s*[\"'][^\"']*?url\s*=\s*([^\"'>\s]+)[^>]*"
+    r"http-equiv\s*=\s*[\"']?refresh",
+    re.IGNORECASE,
+)
+_REFRESH_HEADER_RE = re.compile(r"^\s*\d*\s*[;,]?\s*url\s*=\s*(.+?)\s*$", re.IGNORECASE)
+
+
+def _header_value(headers: dict[str, str], name: str) -> str:
+    wanted = name.lower()
+    for key, value in (headers or {}).items():
+        if str(key).lower() == wanted:
+            return str(value)
+    return ""
+
+
+def _redirect_target(step: _Step, request_url: str) -> str:
+    """Where a response redirects (Location, Refresh header or meta refresh), or ''."""
+    location = _header_value(step.headers, "location").strip()
+    if step.status is not None and 300 <= step.status < 400 and location:
+        return urllib.parse.urljoin(request_url, location)
+    refresh = _header_value(step.headers, "refresh").strip()
+    if refresh:
+        match = _REFRESH_HEADER_RE.match(refresh)
+        if match:
+            return urllib.parse.urljoin(request_url, match.group(1).strip("\"'"))
+    body = step.body or ""
+    for pattern in (_META_REFRESH_RE, _META_REFRESH_REVERSED_RE):
+        match = pattern.search(body)
+        if match:
+            return urllib.parse.urljoin(request_url, html.unescape(match.group(1)))
+    return ""
+
+
+def _points_to(target: str, wanted_host: str) -> bool:
+    if not target:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(target)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    return (parsed.hostname or "").lower() == wanted_host.lower()
+
+
+class OpenRedirectChecker(_Checker):
+    """External marker host in a redirect parameter against a plain-token control."""
+
+    name = "open_redirect"
+
+    def __init__(
+        self,
+        harness: Any,
+        options: ToolOptions,
+        *,
+        value: str = "",
+        external_host: str = "gotiq-checker.invalid",
+        **kwargs: Any,
+    ) -> None:
+        self.value = value.strip() if isinstance(value, str) else ""
+        host_text = external_host.strip().lower() if isinstance(external_host, str) else ""
+        if not host_text or len(host_text) > 200 or not _HOSTNAME_RE.fullmatch(host_text):
+            raise HarnessError(
+                "external_host must be a host name such as example.invalid (letters, digits, "
+                "hyphens and at least one dot; no scheme, port or path)"
+            )
+        self.external_host = host_text
+        super().__init__(harness, options, **kwargs)
+
+    def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
+        orig = _original_value(self.url, self.param, self.value)
+        details: dict[str, Any] = {"external_host": self.external_host, "rounds": []}
+        passes: list[bool] = []
+        trios: list[tuple[_Step, _Step, _Step]] = []
+        unclear = ""
+        for r in range(self.rounds):
+            wanted_host = f"gq{secrets.token_hex(4)}.{self.external_host}"
+            attack_value = f"https://{wanted_host}/gq-redirect"
+            control_value = f"gq{secrets.token_hex(4)}"
+            normal_url = self._url_with(orig)
+            attack_url = self._url_with(attack_value)
+            control_url = self._url_with(control_value)
+            normal = self._send(r, "normal", "baseline", normal_url)
+            attack = self._send(r, "attack", "external marker URL", attack_url)
+            control = self._send(r, "control", "plain token control", control_url)
+            trios.append((normal, attack, control))
+            if not _answered(normal) or not _answered(attack) or not _answered(control):
+                unclear = "a request got no usable answer (network failure or rate limit)"
+                continue
+            attack_target = _redirect_target(attack, attack_url)
+            control_target = _redirect_target(control, control_url)
+            normal_target = _redirect_target(normal, normal_url)
+            attack_ok = _points_to(attack_target, wanted_host)
+            control_ok = not _points_to(control_target, wanted_host)
+            normal_ok = not _points_to(normal_target, wanted_host)
+            passes.append(bool(attack_ok and control_ok and normal_ok))
+            details["rounds"].append(
+                {
+                    "round": r + 1,
+                    "attack_status": attack.status,
+                    "control_status": control.status,
+                    "attack_points_to_marker": attack_ok,
+                    "control_points_to_marker": not control_ok,
+                }
+            )
+        if unclear:
+            return "unclear", unclear, details, None
+        if all(passes):
+            decisive = [step for trio in trios for step in trio]
+            return (
+                "confirmed",
+                (
+                    f"open redirect confirmed: attack answers pointed to the "
+                    f"{self.external_host} marker host while plain-token controls did not, "
+                    f"across {self.rounds} rounds"
+                ),
+                details,
+                decisive,
+            )
+        if any(passes):
+            return (
+                "unclear",
+                "redirect to the marker host appeared in some rounds but not all; repeats did not agree",
+                details,
+                None,
+            )
+        return (
+            "not_confirmed",
+            (
+                f"no attack answer pointed to the external marker host instead of the target "
+                f"origin in {self.rounds} rounds"
+            ),
+            details,
+            None,
+        )
+
+
 # ---- registry ---------------------------------------------------------------
 
 CHECKERS: dict[str, type[_Checker]] = {
@@ -943,6 +1106,7 @@ CHECKERS: dict[str, type[_Checker]] = {
     "ssti": SSTIChecker,
     "path_traversal": PathTraversalChecker,
     "timing": TimingChecker,
+    "open_redirect": OpenRedirectChecker,
 }
 
 
@@ -987,5 +1151,7 @@ def run_checker(
         kwargs["margin"] = extra.get("margin")
         if kwargs["delay"] is None:
             kwargs["delay"] = 2.0
+    if name == "open_redirect":
+        kwargs["external_host"] = extra.get("external_host", "gotiq-checker.invalid")
     result = cls(harness, options_obj, **kwargs).execute()
     return json.dumps(result, indent=2, ensure_ascii=False)

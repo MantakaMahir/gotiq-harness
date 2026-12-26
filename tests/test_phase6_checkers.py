@@ -71,8 +71,32 @@ class _VulnHandler(BaseHTTPRequestHandler):
                 self._send(200, "index page")
         elif parsed.path in ("/timing", "/timing_pg", "/timing_flaky", "/timing_safe"):
             self._timing(query.get("id", [""])[0], parsed.path)
+        elif parsed.path in ("/redirect", "/redirect_meta", "/redirect_safe", "/redirect_reflect"):
+            self._redirect(query.get("next", [""])[0], parsed.path)
         else:
             self._send(404, "not found")
+
+    def _redirect(self, value: str, path: str) -> None:
+        external = value.startswith(("http://", "https://"))
+        if path == "/redirect":
+            if external or value.startswith("/"):
+                self._send(302, "moved", {"Location": value})
+            else:
+                self._send(200, "home page")
+        elif path == "/redirect_meta":
+            if external:
+                body = (
+                    "<html><head>"
+                    f'<meta http-equiv="refresh" content="0; url={value}">'
+                    "</head><body>loading</body></html>"
+                )
+                self._send(200, body)
+            else:
+                self._send(200, "home page")
+        elif path == "/redirect_safe":
+            self._send(302, "moved", {"Location": "/home"})
+        elif path == "/redirect_reflect":
+            self._send(302, "moved", {"Location": "/login?next=" + value.replace(" ", "")})
 
     def _timing(self, value: str, path: str) -> None:
         if path == "/timing_safe":
@@ -556,3 +580,62 @@ def test_timing_rejects_template_without_delay_and_bad_delay(tmp_path, vuln_serv
         )
     with pytest.raises(HarnessError, match="delay must be"):
         _run(h, checker="timing", url=f"{base}/timing?id=1", param="id", delay=9)
+
+
+# ---- open redirect ----------------------------------------------------------
+
+
+def test_open_redirect_confirmed_from_location_header(tmp_path, vuln_server):
+    base, server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="open_redirect", url=f"{base}/redirect?next=/home", param="next")
+    assert result["verdict"] == "confirmed"
+    assert "redirect" in result["reason"].lower()
+    assert len(server.records) == 6
+    attack_url = unquote(server.records[1])
+    assert ".gotiq-checker.invalid/" in attack_url
+    assert server.records[2].startswith("/redirect?next=gq")  # plain non-redirect control
+
+
+def test_open_redirect_confirmed_from_meta_refresh(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="open_redirect", url=f"{base}/redirect_meta?next=/home", param="next")
+    assert result["verdict"] == "confirmed"
+
+
+def test_open_redirect_same_origin_is_not_confirmed(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="open_redirect", url=f"{base}/redirect_safe?next=/home", param="next")
+    assert result["verdict"] == "not_confirmed"
+
+
+def test_open_redirect_reflected_same_origin_path_is_not_confirmed(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(
+        h, checker="open_redirect", url=f"{base}/redirect_reflect?next=/home", param="next"
+    )
+    assert result["verdict"] == "not_confirmed"
+
+
+def test_open_redirect_custom_external_host_and_bad_host(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    with pytest.raises(HarnessError, match="external_host"):
+        _run(
+            h,
+            checker="open_redirect",
+            url=f"{base}/redirect?next=/home",
+            param="next",
+            external_host="evil host/path",
+        )
+    result = _run(
+        h,
+        checker="open_redirect",
+        url=f"{base}/redirect?next=/home",
+        param="next",
+        external_host="example.test",
+    )
+    assert result["verdict"] == "confirmed"
