@@ -38,7 +38,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from gotiq import __version__, auth, authmatrix, checks, crawler, jsroutes, toolbox, traffic
+from gotiq import __version__, auth, authmatrix, canaries, checks, crawler, jsroutes, toolbox, traffic
 from gotiq.coverage import probe_signals
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
@@ -2056,6 +2056,13 @@ def _send_http_plan(
     cleaned_resp_items = [
         (name, scrub_secret_values(value, plan.scrub_values)) for name, value in resp_header_items
     ]
+    canary_hits: list[Any] = []
+    try:
+        resp_text, cleaned_resp_items, canary_hits = canaries.scan_and_redact(
+            harness, resp_text, cleaned_resp_items
+        )
+    except Exception:
+        canary_hits = []
     cleaned_resp_headers = _headers_dict_from_items(cleaned_resp_items)
     logged_resp_text = mask_sensitive_text(resp_text, hash_key=hash_key)
     if len(logged_resp_text) > MAX_STORED_BODY_CHARS:
@@ -2138,6 +2145,30 @@ def _send_http_plan(
         resp_text,
         plan.identity,
     )
+    canary_note = ""
+    if canary_hits:
+        try:
+            matched_canaries = canaries.record_canary_hits(
+                harness,
+                hits=canary_hits,
+                request_id=request_id,
+                target_url=plan.target_url,
+                source="http",
+            )
+            if matched_canaries:
+                pieces = []
+                for item in matched_canaries:
+                    state = (
+                        "already recorded"
+                        if item.get("already_recorded")
+                        else f"engine proof {item.get('proof_id')}"
+                    )
+                    pieces.append(f"{item.get('canary_id')} ({state})")
+                canary_note = (
+                    "\nPlanted canary matched: " + ", ".join(pieces) + ". The value was redacted."
+                )
+        except Exception:
+            canary_note = ""
     surface_note = _track_surface(
         harness,
         method="" if plan.override else plan.verb,
@@ -2201,7 +2232,7 @@ def _send_http_plan(
             f"{plan.identity_line}\n"
             f"Requests used: {used_count}/{limit}\n"
             f"Elapsed: {elapsed:.2f}s\n"
-            f"{log_line}{surface_note}{header_block}\n\n{wrapped}"
+            f"{log_line}{surface_note}{canary_note}{header_block}\n\n{wrapped}"
         ),
         status=status,
         headers=cleaned_resp_headers,
@@ -3457,6 +3488,107 @@ def _traffic_checks(harness: Harness, *, limit: int = 40) -> str:
         return checks.format_checks(entries, limit=limit)
     except ValueError as exc:
         raise HarnessError(str(exc)) from None
+
+
+def canary_check(harness: Harness, *, request_id: str = "", limit: int = 200) -> str:
+    """Scan recorded HTTP answers for registered canaries and record engine proofs."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise HarnessError("limit must be between 1 and 500")
+    items = canaries.list_canaries(harness)
+    if not items:
+        return json.dumps(
+            {
+                "canaries": 0,
+                "checked_requests": 0,
+                "matches": [],
+                "message": (
+                    "No planted canaries in this case. Ask the owner to run "
+                    "`gotiq canary add` in their own terminal."
+                ),
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    if isinstance(request_id, str) and request_id.strip():
+        entries = [_find_http_entry(harness, request_id)]
+    else:
+        entries = list(_http_log_entries(harness))[-limit:]
+    result = canaries.check_entries(harness, entries, items=items)
+    return json.dumps(result, indent=2, ensure_ascii=False)
+
+
+def _owner_canary_command(
+    harness: Harness, *, name: str, notes: str = "", location: str = ""
+) -> str:
+    from gotiq.setup import gotiq_command
+
+    def quote(value: str) -> str:
+        if os.name == "nt":
+            return '"' + value.replace('"', '\\"') + '"'
+        return shlex.quote(value)
+
+    path = str(harness.store.root)
+    parts = [
+        gotiq_command(),
+        "canary",
+        "add",
+        "--path",
+        quote(path),
+        "--name",
+        quote(name),
+    ]
+    if notes:
+        parts.extend(["--notes", quote(notes)])
+    if location:
+        parts.extend(["--location", quote(location)])
+    return " ".join(parts)
+
+
+def canary_tool(
+    harness: Harness,
+    *,
+    action: str,
+    canary_id: str = "",
+    name: str = "",
+    notes: str = "",
+    location: str = "",
+    request_id: str = "",
+    limit: int = 200,
+) -> str:
+    """Tool counterpart for planted canaries. Add only returns the owner command."""
+    wanted = action.strip().lower() if isinstance(action, str) else ""
+    if wanted == "add":
+        clean_name = name.strip() if isinstance(name, str) else ""
+        if not clean_name:
+            raise HarnessError("name is required")
+        clean_notes = notes.strip() if isinstance(notes, str) else ""
+        clean_location = location.strip() if isinstance(location, str) else ""
+        command = _owner_canary_command(
+            harness, name=clean_name, notes=clean_notes, location=clean_location
+        )
+        return json.dumps(
+            {
+                "action": "owner_only",
+                "message": (
+                    "A planted canary value is generated and shown once in the owner's "
+                    "own terminal only. It is never stored or shown to the agent. Ask the "
+                    "owner to run this command and place the value in the application."
+                ),
+                "command": command,
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    if wanted == "list":
+        return json.dumps({"items": canaries.list_canaries(harness)}, indent=2, ensure_ascii=False)
+    if wanted == "remove":
+        if not isinstance(canary_id, str) or not canary_id.strip():
+            raise HarnessError("canary_id is required")
+        removed = canaries.remove_canary(harness, canary_id)
+        return json.dumps({"removed": removed}, indent=2, ensure_ascii=False)
+    if wanted == "check":
+        return canary_check(harness, request_id=request_id, limit=limit)
+    raise HarnessError("action must be one of: add, list, remove, check")
 
 
 def _http_replay(
@@ -5470,6 +5602,42 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     revision=revision,
                     security_property=security_property,
                     timeout=timeout,
+                )
+            ),
+        ),
+        Tool(
+            "canary",
+            "Manage planted secret canaries (hash-only private store). Actions: add asks for "
+            "the owner command and never generates or shows a value to you; list returns stored "
+            "metadata with no value; remove deletes a canary by id; check scans recorded HTTP "
+            "answers for stored canary hashes and records any match as engine proof tied to the "
+            "request id. Every HTTP response is scanned automatically and matched values are "
+            "redacted before you see or store them.",
+            _object_schema(
+                {
+                    "action": {"type": "string", "enum": ["add", "list", "remove", "check"]},
+                    "canary_id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "notes": {"type": "string"},
+                    "location": {"type": "string"},
+                    "request_id": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                },
+                ["action"],
+            ),
+            lambda action, canary_id="", name="", notes="", location="", request_id="", limit=200: (
+                canary_tool(
+                    harness,
+                    action=action,
+                    canary_id=canary_id,
+                    name=name,
+                    notes=notes,
+                    location=location,
+                    request_id=request_id,
+                    limit=limit,
+                )
+            ),
+        ),
                 )
             ),
         ),

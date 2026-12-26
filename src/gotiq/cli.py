@@ -274,6 +274,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="test account that sent the recorded request, for example alice (requires --request-id)",
     )
 
+    can = sub.add_parser("canary", help="manage planted secret canaries")
+    can_sub = can.add_subparsers(dest="canary_command", required=True)
+    p = can_sub.add_parser("add", help="generate a canary and show its value once to the owner")
+    _add_path(p)
+    p.add_argument("--name", required=True, help="short name for this canary")
+    p.add_argument("--notes", default="", help="private note about where it was placed")
+    p.add_argument("--location", default="", help="where it was placed, for example GET /debug")
+    p = can_sub.add_parser("list", help="list canary metadata without values")
+    _add_path(p)
+    p = can_sub.add_parser("remove", help="remove a canary by id")
+    _add_path(p)
+    p.add_argument("canary_id")
+    p = can_sub.add_parser("check", help="scan recorded HTTP answers for canary hashes")
+    _add_path(p)
+    p.add_argument("--request-id", default="", help="scan one recorded request, for example REQ-1")
+    p.add_argument("--limit", type=int, default=200, help="how many recent answers to scan")
+
     p = sub.add_parser("prove", help="mark a hypothesis proven with proof and evidence ids")
     _add_path(p)
     p.add_argument("hypothesis_id")
@@ -842,6 +859,60 @@ def _cmd_evidence_add(args: argparse.Namespace) -> int:
         )
     )
     return EXIT_OK
+
+
+def _cmd_canary(args: argparse.Namespace) -> int:
+    from gotiq import canaries
+
+    harness = _harness(args)
+    command = getattr(args, "canary_command", "")
+    if command == "add":
+        result = canaries.add_canary(
+            harness,
+            name=args.name,
+            notes=args.notes,
+            location=args.location,
+        )
+        value = result["value"]
+        print(f"Planted canary {result['id']} created.")
+        print(f"Name: {result['name']}")
+        if result["location"]:
+            print(f"Location: {result['location']}")
+        print(f"Value (shown once, not stored): {value}")
+        print(
+            "Place this value in the application, then remove it with "
+            f"`gotiq canary remove {result['id']}` when done. Only its hash is stored."
+        )
+        return EXIT_OK
+    if command == "list":
+        items = canaries.list_canaries(harness)
+        if not items:
+            print("No planted canaries in this case.")
+            return EXIT_OK
+        for item in items:
+            line = f"{item['id']}  {item['name']}"
+            if item["location"]:
+                line += f"  [{item['location']}]"
+            if item["notes"]:
+                line += f"  {item['notes']}"
+            print(line)
+        return EXIT_OK
+    if command == "remove":
+        removed = canaries.remove_canary(harness, args.canary_id)
+        print(f"Removed planted canary {removed['id']} ({removed['name']}).")
+        return EXIT_OK
+    if command == "check":
+        from gotiq.tools import canary_check
+
+        print(
+            canary_check(
+                harness,
+                request_id=getattr(args, "request_id", ""),
+                limit=getattr(args, "limit", 200),
+            )
+        )
+        return EXIT_OK
+    raise HarnessError("canary needs a subcommand: add, list, remove or check")
 
 
 def _cmd_prove(args: argparse.Namespace) -> int:
@@ -1715,6 +1786,8 @@ def main(argv: list[str] | None = None) -> int:
             "show": _cmd_proof_show,
             "run": _cmd_proof_run,
         }.get(args.proof_command)
+    elif args.command == "canary":
+        handler = _cmd_canary
     elif args.command == "version":
         print(f"gotiq {__version__}")
         return EXIT_OK
