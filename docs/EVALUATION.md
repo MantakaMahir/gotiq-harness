@@ -166,10 +166,10 @@ suite never makes live model calls and uses loopback fakes only. No live
 
 Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/` (or
 `<out>/runs/<target>-<mode>-r<N>/` when more than one mode runs), holding the full
-`.kaiken` state, the scan artifacts (`report.md`, `findings.json`, `findings.sarif`) and
-`scan_stdout.log` / `scan_stderr.log`. A baseline run writes `findings.json` and
-`run.json` directly in its workspace and labels them `baseline-no-kaiken`. The harness writes `<out>/summary.json` (per-run
-scores, aggregates, metadata and per-mode budgets) and `<out>/summary.md` (a per-target
+`.kaiken` state, the scan artifacts (`report.md`, `findings.json`, `findings.sarif`,
+`coverage.json`) and `scan_stdout.log` / `scan_stderr.log`. A baseline run writes
+`findings.json` and `run.json` directly in its workspace. Its `findings.json` has the
+label `baseline-no-kaiken`. The harness writes `<out>/summary.json` (per-run scores, aggregates, metadata and per-mode budgets) and `<out>/summary.md` (a per-target
 table, a budget line and per-run lines that name the mode it ran). Publish the summary
 together with the raw run directories so a result can be reproduced and checked. The SARIF artifact uses CWE-based rule ids when a finding records a
 CWE and carries `physicalLocation` only when a real file and line are recorded. Web findings
