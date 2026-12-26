@@ -326,9 +326,10 @@ safe point; `message_agent` queues a root message for a running helper and
 reports clearly when it already finished. A child runs its own provider from
 `provider.fork()` against the same pinned case. Its tool options set
 `readonly=True`, `agents=None` and `include_agent_tools=False`, leaving a
-22-tool belt: harness read tools, file tools, HTTP tools (including body, batch,
-history, replay, diff and WebSocket), `js_routes`, `surface_sweep`, the `oob_*`
-callback tools, browser, `load_skill` and `gotiq_surface`. It has no shell or Python tool. It
+24-tool belt: harness read tools, file tools, HTTP tools (including body, batch,
+history, replay, diff and WebSocket), `js_routes`, `crawl_site`,
+`traffic_checks`, `surface_sweep`, the `oob_*` callback tools, browser,
+`load_skill` and `gotiq_surface`. It has no shell or Python tool. It
 cannot edit the case, approve, advance, close, change scope or approvals, or
 spawn or control another child. Each child gets its own browser manager and
 session from `BrowserManager.child()` with the same scope policy, artifacts
@@ -649,7 +650,7 @@ is capped at 100 API paths, 60 page routes and 15 hosts. Only GET paths from a
 `fetch()` or client call on the page's own origin join the ledger, at most 40 per
 call, because every ledger entry can block the report. When the code sets a base
 URL on another host, only `fetch()` paths join. Those hosts are reported and
-never contacted. The tool is in the 22-tool read-only subagent belt with the
+never contacted. The tool is in the 24-tool read-only subagent belt with the
 same scope, budget, approval, secret masking and untrusted-data rules.
 
 `surface_sweep` (own loop) and `gotiq_surface_sweep` (MCP) probe untested
@@ -683,6 +684,29 @@ scope filter, auto-skip rules, caps, dropped count and dedupe.
 short secret-checked reference stored as `test_reference`. These MCP records
 and typed evidence are agent attestations; Gotiq cannot verify a request it did
 not send, and exports label typed evidence accordingly.
+
+A browser action reports dialogs (dismissed by default, or accepted with
+`dialog="accept"`), console messages and page errors in a bounded, masked block
+labelled untrusted data. Console text and errors are masked with the same
+secret rules as HTTP traffic. The element list puts inputs, buttons, selects and
+textareas before links and `role=button` nodes, caps the JSON at 4,000 chars,
+and states how many elements were left out. Page-load requests seen by the
+proxy are deduplicated per method and path, with static assets listed
+separately from API-like requests; same-origin read-only API-like requests join
+the surface ledger as untested without spending the HTTP budget or claiming a
+test. Only the run's own active loopback callback listener port is allowed in
+addition to normal scope, and it still needs the case to be open and within
+the time budget; other loopback ports stay blocked.
+
+`crawl_site` crawls same-origin HTML pages through `_http_exchange`, one budget
+request per page, capped by `max_pages` and `max_depth`. It reports pages,
+query parameters, links and forms bounded; write forms are reported as found
+and needing approval and are never submitted. Discovered endpoints join the
+surface ledger with writes skipped for approval. `traffic_checks` runs passive
+checks over the recorded traffic log: CORS reflection, cookie flags, source
+maps, secret patterns, routes open without login, security headers and allowed
+methods. It sends nothing, spends no budget, changes no state and labels every
+result `Lead, not proof`. Secret values and cookie values are masked.
 
 The MCP server exposes the own-loop toolbox through five more tools, with one
 server lifecycle that closes them cleanly. `gotiq_browser` wraps `BrowserManager`

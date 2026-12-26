@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import http.client
 import json
-import socket
-from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import ProxyHandler, build_opener
 
 import pytest
 
-from gotiq import oob
 from gotiq.errors import HarnessError
 from gotiq.oob import MAX_REPLY_BODY_BYTES, OutOfBandListener
 
@@ -331,8 +328,8 @@ class FakePlaywright:
 
 
 def _install_fake_playwright(monkeypatch):
-    from types import ModuleType
     import sys as _sys
+    from types import ModuleType
 
     state = {}
 
@@ -624,3 +621,381 @@ def test_browser_page_load_requests_are_listed_and_fed_to_surface_read_only(tmp_
     # Page-load requests did not spend the HTTP request budget or claim tests.
     assert h.case()["usage"].get("http_requests", 0) == 0
     assert session.act("snapshot").find("/api/orders") == -1
+
+
+# ---- 4.18 passive traffic checks --------------------------------------------
+
+
+def _log_entry(
+    rid: str,
+    *,
+    method: str = "GET",
+    url: str = "https://app.test/api/orders",
+    status: int | None = 200,
+    req_headers: dict | None = None,
+    req_body: str = "",
+    identity: str = "operator",
+    resp_headers: dict | None = None,
+    headers_list: list | None = None,
+    body: str = "",
+    content_type: str = "application/json",
+):
+    raw_req = {
+        "method": method,
+        "url": url,
+        "headers": req_headers or {},
+        "body": req_body,
+        "identity": identity,
+    }
+    entry = {"id": rid, "ts": "2026-12-26T00:00:00Z", "request": raw_req}
+    if status is not None:
+        entry["response"] = {
+            "status": status,
+            "headers": resp_headers or {},
+            "headers_list": headers_list or [],
+            "body": body,
+            "content_type": content_type,
+        }
+    else:
+        entry["error"] = "connection refused"
+    return entry
+
+
+def _checks(entries, **kwargs):
+    from gotiq.checks import format_checks, run_checks
+
+    leads = run_checks(entries, **kwargs)
+    return leads, format_checks(entries, **kwargs)
+
+
+def test_checks_cors_and_cookie_flags_true_and_false():
+    reflected = _log_entry(
+        "REQ-1",
+        url="https://app.test/api/me",
+        req_headers={"Origin": "https://evil.test"},
+        resp_headers={
+            "Access-Control-Allow-Origin": "https://evil.test",
+            "Access-Control-Allow-Credentials": "true",
+        },
+        body='{"ok":true}',
+    )
+    wildcard_plain = _log_entry(
+        "REQ-2",
+        req_headers={"Origin": "https://app.test"},
+        resp_headers={"Access-Control-Allow-Origin": "*"},
+        body="{}",
+    )
+    safe_cookie = _log_entry(
+        "REQ-3",
+        url="https://app.test/login",
+        resp_headers={"Set-Cookie": "session=SECRET-COOKIE-VALUE; Secure; HttpOnly; SameSite=Lax"},
+        body="{}",
+    )
+    weak_cookie = _log_entry(
+        "REQ-4",
+        url="https://app.test/login",
+        headers_list=[
+            ["Set-Cookie", "sid=SECRET-COOKIE-VALUE; Path=/"],
+            ["Set-Cookie", "theme=SESSIONVALUE2; Secure; HttpOnly; SameSite=Strict"],
+        ],
+        body="{}",
+    )
+    leads, text = _checks([reflected, wildcard_plain, safe_cookie, weak_cookie])
+    by = {(lead["check"], lead["request_id"]): lead for lead in leads}
+    assert ("cors", "REQ-1") in by
+    assert "reflects" in by[("cors", "REQ-1")]["detail"].lower()
+    assert ("cors", "REQ-2") not in by
+    assert ("cookie_flags", "REQ-3") not in by
+    assert ("cookie_flags", "REQ-4") in by
+    detail = by[("cookie_flags", "REQ-4")]["detail"]
+    assert "sid" in detail and "HttpOnly" in detail and "SameSite" in detail and "Secure" in detail
+    assert "SECRET-COOKIE-VALUE" not in text
+    assert "Lead, not proof" in text
+    assert "REQ-1" in text and "/api/me" in text
+
+
+def test_checks_source_maps_secrets_headers_methods_and_auth_routes():
+    secret_value = "AKIAABCDEFGHIJKLMNOP"
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"
+    entries = [
+        _log_entry(
+            "REQ-1",
+            url="https://app.test/app.js",
+            resp_headers={"Content-Type": "application/javascript"},
+            body=f"//# sourceMappingURL=app.js.map\nconst k='{secret_value}';// {jwt}",
+            content_type="application/javascript",
+        ),
+        _log_entry(
+            "REQ-2",
+            url="https://app.test/api/admin/users",
+            identity="none",
+            req_headers={"Accept": "application/json"},
+            body='{"users":[{"name":"a"}]}',
+            headers_list=[],
+        ),
+        _log_entry(
+            "REQ-3",
+            url="https://app.test/api/orders",
+            identity="operator",
+            req_headers={"Cookie": "[redacted 12 chars]"},
+            body='{"orders":[]}',
+        ),
+        _log_entry(
+            "REQ-4",
+            url="https://app.test/api/private",
+            identity="none",
+            status=401,
+            body='{"error":"login"}',
+        ),
+        _log_entry(
+            "REQ-5",
+            url="https://app.test/index",
+            resp_headers={"Content-Type": "text/html", "Allow": "GET, OPTIONS"},
+            body="<html><script>1</script></html>",
+            content_type="text/html",
+        ),
+        _log_entry(
+            "REQ-6",
+            method="OPTIONS",
+            url="https://app.test/api/orders",
+            resp_headers={"Allow": "GET, HEAD, PUT, DELETE, TRACE"},
+            body="",
+        ),
+        _log_entry(
+            "REQ-7",
+            url="https://app.test/safe",
+            resp_headers={
+                "Content-Type": "text/html",
+                "Content-Security-Policy": "default-src 'self'",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+                "Strict-Transport-Security": "max-age=31536000",
+            },
+            body="<html></html>",
+            content_type="text/html",
+        ),
+    ]
+    leads, text = _checks(entries)
+    by = {(lead["check"], lead["request_id"]) for lead in leads}
+    assert ("source_maps", "REQ-1") in by
+    assert ("secrets", "REQ-1") in by
+    assert secret_value not in text and jwt not in text
+    assert "[redacted:aws_access_key]" in text
+    assert ("open_routes", "REQ-2") in by
+    assert ("open_routes", "REQ-3") not in by
+    assert ("open_routes", "REQ-4") not in by
+    assert ("security_headers", "REQ-5") in by
+    assert ("allowed_methods", "REQ-6") in by
+    assert any(
+        lead["check"] == "security_headers"
+        and lead["request_id"] == "REQ-5"
+        and "Content-Security-Policy" in lead["detail"]
+        for lead in leads
+    )
+    assert ("security_headers", "REQ-7") not in by
+    assert ("allowed_methods", "REQ-5") not in by
+
+
+def test_checks_output_is_bounded_and_passive_tool_does_not_spend_or_mark(tmp_path):
+    from gotiq.checks import format_checks
+    from gotiq.service import Harness
+    from gotiq.tools import _append_http_log, _traffic_checks
+
+    many = [
+        _log_entry(
+            f"REQ-{i}",
+            url=f"https://app.test/api/item/{i}",
+            identity="none",
+            body='{"items":[]}',
+        )
+        for i in range(1, 80)
+    ]
+    text = format_checks(many, limit=10)
+    assert "Lead, not proof" in text
+    assert len(text) < 6_000
+    assert "not shown" in text.lower()
+
+    h = Harness(tmp_path)
+    h.init(name="Checks")
+    h.set_field("scope.authorization", "Self-owned local lab")
+    h.set_field("scope.allow", json.dumps(["https://app.test"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+    h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+    case_id = h.case()["id"]
+    for entry in many[:3]:
+        _append_http_log(
+            h,
+            {
+                **entry,
+                "case": case_id,
+                "masked_by": "Gotiq",
+            },
+        )
+    before = h.case()
+    out = _traffic_checks(h, limit=20)
+    after = h.case()
+    assert "Lead, not proof" in out
+    assert "REQ-1" in out and "/api/item/1" in out
+    assert "No new requests" in out or "passive" in out.lower()
+    assert after["usage"] == before["usage"]
+    assert after.get("surface") == before.get("surface")
+    assert after["hypotheses"] == before["hypotheses"]
+    # Empty log gives a clear passive answer.
+    fresh = Harness(tmp_path / "empty")
+    fresh.init()
+    empty = _traffic_checks(fresh)
+    assert "No recorded HTTP traffic" in empty or "Lead, not proof" in empty
+
+
+# ---- 4.6 crawl_site tool and 4.7 GraphQL through sweep ---------------------
+
+
+def _crawl_server():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send(self, status, ctype, text):
+            data = text.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def do_GET(self):
+            self.server.requests.append((self.command, self.path))
+            path = self.path.split("?", 1)[0]
+            if path == "/":
+                self._send(
+                    200,
+                    "text/html",
+                    "<html><title>Shop</title>"
+                    '<a href="/search?q=hello">Search</a>'
+                    '<a href="/about">About</a>'
+                    '<a href="/logout">Out</a>'
+                    '<form action="/login" method="post">'
+                    '<input name="user"><input name="password" type="password"></form>'
+                    '<form action="/search" method="get"><input name="q"></form>'
+                    "</html>",
+                )
+            elif path == "/about":
+                self._send(200, "text/html", "<title>About</title><p>About us</p>")
+            elif path == "/search":
+                self._send(200, "text/html", "<title>Results</title>")
+            else:
+                self._send(404, "text/plain", "not found")
+
+        def do_POST(self):
+            self.server.requests.append((self.command, self.path))
+            self._send(200, "text/plain", "posted")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.requests = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    return server, f"http://{host}:{port}", thread
+
+
+def test_crawl_site_fetches_through_http_rules_and_tracks_write_forms(tmp_path):
+    from gotiq.service import Harness
+    from gotiq.tools import _crawl_site
+
+    server, base, thread = _crawl_server()
+    try:
+        h = Harness(tmp_path)
+        h.init(name="Crawl")
+        h.set_field("scope.authorization", "Self-owned local lab")
+        h.set_field("scope.allow", json.dumps([base]))
+        h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+        h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+        out = _crawl_site(h, url="/", max_pages=5, max_depth=1, extra_paths=())
+        data = json.loads(out)
+        assert data["origin"] == base
+        assert data["pages_fetched"] >= 2
+        assert data["pages"][0]["url"].endswith("/")
+        forms = data["pages"][0]["forms"]
+        login = next(f for f in forms if f["method"] == "POST")
+        assert login["needs_approval"] is True
+        assert "needs approval" in login["note"].lower()
+        assert all(method != "POST" for method, _path in server.requests)
+        assert ("GET", "/logout") not in server.requests
+        # Read pages are read-only candidates; write form is tracked as skipped for approval.
+        endpoints = {(ep["method"], ep["path"]): ep for ep in h.case()["surface"]["endpoints"]}
+        assert endpoints[("GET", "/about")]["status"] == "untested"
+        assert ("POST", "/login") in endpoints
+        assert endpoints[("POST", "/login")]["status"] == "skipped"
+        assert "http-write approval" in endpoints[("POST", "/login")]["skip_reason"]
+        assert ("GET", "/logout") in endpoints
+        assert endpoints[("GET", "/logout")]["status"] == "skipped"
+        usage = h.case()["usage"]
+        assert usage["http_requests"] == data["fetched"]
+        assert isinstance(data["query_parameters"], list)
+        assert any(p["name"] == "q" for p in data["query_parameters"])
+        assert len(out) < 20_000
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_crawl_site_stops_when_budget_is_spent(tmp_path, monkeypatch):
+    from gotiq import tools as tools_module
+    from gotiq.service import Harness
+
+    server, base, thread = _crawl_server()
+    try:
+        h = Harness(tmp_path)
+        h.init(name="Crawl budget")
+        h.set_field("scope.authorization", "Self-owned local lab")
+        h.set_field("scope.allow", json.dumps([base]))
+        h.set_field("scope.budget", json.dumps({"max_requests": 1}))
+        h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+        out = json.loads(
+            tools_module._crawl_site(h, url="/", max_pages=5, max_depth=1, extra_paths=())
+        )
+        assert h.case()["usage"]["http_requests"] == 1
+        assert any("budget" in note.lower() for note in out["notes"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_graphql_import_through_surface_sweep_is_never_auto_probed(tmp_path):
+    from gotiq.service import Harness
+    from gotiq.tools import _surface_sweep, record_surface_document
+
+    server, base, thread = _crawl_server()
+    try:
+        h = Harness(tmp_path)
+        h.init(name="GraphQL sweep")
+        h.set_field("scope.authorization", "Self-owned local lab")
+        h.set_field("scope.allow", json.dumps([base]))
+        h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+        h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+        sdl = (
+            "type Query { user(id: ID): User } "
+            "type Mutation { login(user: String): Auth transfer(to: ID): Result }"
+        )
+        result = record_surface_document(h, document_url=f"{base}/graphql", text=sdl)
+        assert result["kind"] == "graphql" or result["added"] == 3
+        assert result["added"] == 3
+        endpoints = {(ep["method"], ep["path"]): ep for ep in h.case()["surface"]["endpoints"]}
+        mutation = endpoints[("MUTATION login", "/graphql")]
+        assert mutation["status"] == "skipped"
+        assert "http-write approval" in mutation["skip_reason"]
+        out = _surface_sweep(h, limit=10)
+        assert server.requests == []
+        assert "MUTATION login" in out or "not probed" in out
+        assert "http-write approval" in out
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

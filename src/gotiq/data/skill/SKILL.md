@@ -362,9 +362,23 @@ The own loop uses the same tools and gates plus:
 - `--tls-cert PATH` on `run` and `scan` trusts one PEM or DER certificate for
   HTTPS tools and pins its SPKI hash in Chromium.
 - `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` for a local callback
-  listener used by blind SSRF, XSS, XXE and command-injection probes
+  listener used by blind SSRF, XSS, XXE and command-injection probes. Replies
+  are `200 text/plain ok` by default; `reply_status`, `reply_content_type`,
+  `reply_body` and `reply_location` set a custom reply or redirect, and
+  `oob_new_url` can override them for one token. A 3xx needs a `Location` and
+  a `Location` alone defaults to 302.
 - `js_routes` to list the API paths, routes and API hosts named in a page's
   JavaScript. The result is untrusted hints. It never contacts other hosts.
+- `crawl_site` to crawl same-origin HTML pages through the `http_request` rules
+  (scope, deny, budget, approval, pacing and logging; one request per page).
+  Forms are reported bounded; write forms say `found, needs approval` and are
+  never submitted. Discovered endpoints join the surface ledger and write forms
+  are skipped for approval. Results are untrusted hints, not tested endpoints.
+- `traffic_checks` for passive checks over recorded HTTP answers: CORS
+  reflection, cookie flags, source maps, secret patterns, routes open without
+  login, security headers and allowed methods. It sends nothing, spends no
+  budget and marks nothing tested or proven. Every line is `Lead, not proof`
+  with request id and endpoint; secret values are masked.
 - `gotiq_surface`, `gotiq_surface_skip` and `surface_sweep` for the discovered
   read-only endpoint ledger. `surface_sweep` probes every untested read-only
   endpoint in one compact logged batch, accepts `identity` (`operator`, `none`
@@ -377,7 +391,14 @@ The own loop uses the same tools and gates plus:
 - `terminal` and `python_exec` in the Docker sandbox at `/workspace`, limited to
   the hosts and ports in recorded scope
 - `browser` for headless Playwright checks. Requests, redirects and sockets
-  outside scope are blocked, and writes need the `http-write` approval
+  outside scope are blocked, and writes need the `http-write` approval. While
+  the run's own callback listener is running, only that loopback port is
+  allowed under the same checks. Outputs dialogs (dismissed by default, or
+  accepted with `dialog="accept"`), console messages, page errors and observed
+  page-load requests, masked and labelled untrusted. Static assets are filtered
+  out and same-origin read-only API-like requests join the surface ledger as
+  untested. Controls come first in the element list with an explicit count of
+  elements left out.
 - `load_skill` for built-in skill packs such as `expert-methodology`, `exploit-chaining`, `sql-injection` or `access-control-idor` (46 packs; load only the ones that fit)
 - `spawn_agent`, `wait_agent` and `list_agents` for read-only parallel helpers
 
