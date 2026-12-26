@@ -1285,10 +1285,11 @@ def build_server(
         model text. Probes: ai_secret (registered planted canary hash comes back while
         normal and control stay clean), ai_callback (issued OOB callback from chat or
         markdown input), ai_tool (tool side action calls the issued OOB URL with its
-        own per-run nonce; a custom template must contain {oob} and {nonce}) and ai_mcp (JSON-RPC tools/list returns tools while an
-        unknown-method control does not). Sends a normal request, an attack and a
-        near-identical control for at least 2 rounds. Needs active-tests or an approved
-        hypothesis whose target is this POST address, plus http-write approval. Unavailable probes send nothing and return
+        own per-run nonce; a custom template must contain {oob} and {nonce}) and ai_mcp
+        (JSON-RPC tools/list returns tools while an unknown-method control does not).
+        Sends a normal request, an attack and a near-identical control for at least 2
+        rounds. Needs active-tests or an approved hypothesis whose target is this POST
+        address, plus http-write approval. Unavailable probes send nothing and return
         unclear. Model text alone is never proof. Callback probes use the running
         gotiq_oob listener."""
         from gotiq.ai_check import run_ai_check
