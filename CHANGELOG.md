@@ -152,9 +152,11 @@ own alpha track.
   multi-language Opengrep rules for the main bug types, a bounded second Nuclei
   command over useful template groups from the full offline set, and a generic
   SQLMap example.
-- Sandbox image version 6 carries those resources. CI builds the real sandbox
-  image when its files change and weekly, runs the Docker sandbox tests on it and
-  runs each of the ten example commands against a local server.
+- Sandbox image version 6 carries those resources. The build downloads a pinned
+  templates archive instead of calling the rate-limited update endpoint. CI
+  builds the real sandbox image when its files change and weekly, runs the
+  Docker sandbox tests on it and runs each of the ten example commands against a
+  local server.
 - The map stage tells the agent to read API docs, crawl pages and read in-scope
   scripts first. Recorded surface fills empty or guessed assets and entry points.
   Map and pick gates warn when no request to the target is recorded yet. Before

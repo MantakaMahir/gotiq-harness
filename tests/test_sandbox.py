@@ -259,6 +259,7 @@ def test_sandbox_manager_lazy_start_ready_and_close(tmp_path, monkeypatch):
         ready.ensure_ready()
 
     monkeypatch.setattr(sb, "docker_available", lambda: (True, "Docker 29.8.2"))
+    monkeypatch.setattr(sb, "image_is_outdated", lambda image: False)
     events.clear()
     ensure_manager = sb.SandboxManager(tmp_path)
     line = ensure_manager.ensure_ready()
@@ -273,6 +274,7 @@ def test_outdated_bundled_image_is_reported(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0, label["value"] + "\n", "")
 
     monkeypatch.setattr(sb, "_call", inspect)
+    monkeypatch.setattr(sb, "docker_available", lambda: (True, "Docker 29.8.2"))
     assert sb.image_is_outdated(sb.DEFAULT_IMAGE) is True
     assert "gotiq sandbox build" in sb.SandboxManager(tmp_path).ensure_ready()
     label["value"] = sb.IMAGE_VERSION
@@ -292,7 +294,9 @@ def test_bundled_dockerfile_exists_and_lists_tools():
         assert tool in text
     assert "USER pentester" in text
     # A scoped sandbox cannot download templates, so the image must carry them.
-    assert "RUN nuclei -update-templates" in text
+    assert "NUCLEI_TEMPLATES_VERSION" in text
+    assert "nuclei-templates/archive/refs/tags" in text
+    assert "nuclei -tl -silent -duc" in text
     assert 'CMD ["sleep", "infinity"]' in text
 
 

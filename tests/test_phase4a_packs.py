@@ -72,7 +72,8 @@ def test_dockerfile_installs_and_wires_every_tool():
     assert "printf" in dockerfile
     assert "USER pentester" in dockerfile
     assert 'LABEL co.gotiq.sandbox.version="6"' in dockerfile
-    assert "nuclei -update-templates" in dockerfile
+    assert "nuclei-templates/archive/refs/tags" in dockerfile
+    assert "nuclei -tl -silent -duc" in dockerfile
 
 
 def test_example_commands_are_templated_and_stay_in_scope():

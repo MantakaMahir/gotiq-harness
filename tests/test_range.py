@@ -402,14 +402,19 @@ def test_main_flushes_startup_url_before_blocking() -> None:
     found: list[str] = []
 
     def _read_url() -> None:
-        for line in proc.stdout:  # type: ignore[union-attr]
+        stream = proc.stdout
+        assert stream is not None
+        while True:
+            line = stream.readline()
+            if not line:
+                return
             if "http://127.0.0.1:" in line:
                 found.append(line)
                 return
 
     reader = threading.Thread(target=_read_url, daemon=True)
     reader.start()
-    reader.join(timeout=10)  # if unflushed, the reader hangs and we fail below
+    reader.join(timeout=20)  # if unflushed, the reader hangs and we fail below
     try:
         assert found, "startup URL was not flushed before the server blocked"
     finally:

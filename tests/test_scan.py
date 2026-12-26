@@ -806,6 +806,7 @@ def test_cli_sandbox_status_and_build(tmp_path, capsys, monkeypatch):
 
     monkeypatch.setattr("gotiq.cli.docker_available", lambda: (True, "Docker 29.8.2"))
     monkeypatch.setattr("gotiq.cli.image_exists", lambda image: True)
+    monkeypatch.setattr("gotiq.cli.image_is_outdated", lambda image: False)
     assert main(["sandbox", "status", "--path", str(tmp_path)]) == EXIT_OK
     out = capsys.readouterr().out
     assert "Docker: available (Docker 29.8.2)" in out

@@ -10,13 +10,14 @@ ENV DEBIAN_FRONTEND=noninteractive
 ARG TARGETARCH
 ARG OSV_SCANNER_VERSION=v2.8.1
 ARG OPENGREP_VERSION=v2.2.0
+ARG NUCLEI_TEMPLATES_VERSION=v10.5.4
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl wget git jq ripgrep less procps file xxd \
     python3 python3-pip python3-venv \
     dnsutils netcat-openbsd iproute2 iputils-ping whois \
     nmap sqlmap ffuf nuclei subfinder naabu whatweb wafw00f \
-    httpx-toolkit katana gitleaks \
+    httpx-toolkit katana gitleaks tar \
     && rm -rf /var/lib/apt/lists/*
 
 # Kali ships ProjectDiscovery httpx as httpx-toolkit. Expose the usual name.
@@ -82,8 +83,17 @@ ENV HOME=/home/pentester
 USER pentester
 
 # Sandbox commands cannot download anything during a scan, so the templates ship
-# with the image. Rebuild with `gotiq sandbox build` to refresh them.
-RUN nuclei -update-templates -silent && test "$(nuclei -tl -silent -duc | wc -l)" -gt 1000
+# with the image. Rebuild with `gotiq sandbox build` to refresh them. Download a
+# pinned release archive instead of the GitHub API call that `-update-templates`
+# makes, which is rate-limited on shared CI runners.
+RUN mkdir -p /home/pentester/.local/nuclei-templates \
+    && curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+        -o /tmp/nuclei-templates.tar.gz \
+        "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/${NUCLEI_TEMPLATES_VERSION}.tar.gz" \
+    && tar -xzf /tmp/nuclei-templates.tar.gz -C /home/pentester/.local/nuclei-templates --strip-components=1 \
+    && rm -f /tmp/nuclei-templates.tar.gz \
+    && test "$(find /home/pentester/.local/nuclei-templates -name '*.yaml' | wc -l)" -gt 1000 \
+    && test "$(nuclei -tl -silent -duc | wc -l)" -gt 1000
 
 # Keep a small offline set for fast sandbox scans in the default example command.
 RUN cp /home/pentester/.local/nuclei-templates/http/misconfiguration/http-missing-security-headers.yaml \
