@@ -6,7 +6,7 @@ import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
@@ -46,8 +46,18 @@ class _VulnHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/safe":
             value = query.get("id", [""])[0]
             self._send(200, f"<html>No results for {value}</html>")
+        elif parsed.path == "/ssti":
+            value = query.get("name", [""])[0]
+            self._ssti(value)
         else:
             self._send(404, "not found")
+
+    def _ssti(self, value: str) -> None:
+        curly = re.fullmatch(r"\{\{(\d+)\*(\d+)\}\}", value)
+        if curly:
+            self._send(200, f"<html>Hello {int(curly.group(1)) * int(curly.group(2))}</html>")
+            return
+        self._send(200, f"<html>Hello {value}</html>")
 
     def _sqli(self, value: str) -> None:
         match = re.search(r"AND '([A-Za-z0-9]+)'='([A-Za-z0-9]+)'", value)
@@ -324,3 +334,42 @@ def test_agent_cannot_set_engine_proofs_field(tmp_path, vuln_server):
         h.set_field("engine_proofs.0", {"verdict": "confirmed"})
     with pytest.raises(HarnessError, match="managed by the harness"):
         h.add_item("engine_proofs", {"verdict": "confirmed"})
+
+
+# ---- template injection -----------------------------------------------------
+
+
+def test_ssti_confirmed_with_two_random_numbers_and_plain_control(tmp_path, vuln_server):
+    base, server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="ssti", url=f"{base}/ssti?name=bob", param="name")
+    assert result["verdict"] == "confirmed"
+    assert "template" in result["reason"].lower()
+    assert len(server.records) == 6  # first engine form confirmed after 2 rounds
+    attacks = [record for record in server.records if record.startswith("/ssti?name=%7B%7B")]
+    assert len(attacks) == 2
+    products = []
+    for record in attacks:
+        raw = unquote(record.split("name=", 1)[1])
+        match = re.search(r"(\d+)\*(\d+)", raw)
+        assert match
+        a, b = int(match.group(1)), int(match.group(2))
+        assert 100 <= a <= 999 and 100 <= b <= 999
+        products.append(a * b)
+    assert products[0] != products[1]
+
+
+def test_ssti_not_confirmed_on_reflecting_page(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base, budget=80)
+    result = _run(h, checker="ssti", url=f"{base}/safe?id=bob", param="id")
+    assert result["verdict"] == "not_confirmed"
+    assert len(result["requests"]) == 24  # 4 engine forms, 3 requests, 2 rounds
+
+
+def test_ssti_planned_budget_is_checked_before_spending(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base, budget=12)
+    with pytest.raises(HarnessError, match="needs 24 request"):
+        _run(h, checker="ssti", url=f"{base}/ssti?name=bob", param="name")
+    assert h.case()["usage"]["http_requests"] == 0

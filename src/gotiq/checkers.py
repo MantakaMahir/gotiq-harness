@@ -554,10 +554,109 @@ class SQLiChecker(_Checker):
         super().__init__(harness, options, **kwargs)
 
 
+# ---- template injection -----------------------------------------------------
+
+
+SSTI_FORMS: tuple[tuple[str, str], ...] = (
+    ("curly", "{{%d*%d}}"),
+    ("dollar", "${%d*%d}"),
+    ("erb", "<%%= %d*%d %%>"),
+    ("hash", "#{%d*%d}"),
+)
+
+
+class SSTIChecker(_Checker):
+    """Two harness-made numbers per round; the product must appear only in the attack answer."""
+
+    name = "ssti"
+
+    def planned_requests(self) -> int:
+        return 3 * self.rounds * len(SSTI_FORMS)
+
+    def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
+        orig = _original_value(self.url, self.param, self.value)
+        details: dict[str, Any] = {"forms": {}}
+        first_unclear = ""
+        for form_name, template in SSTI_FORMS:
+            passes: list[bool] = []
+            trios: list[tuple[_Step, _Step, _Step]] = []
+            form_unclear = ""
+            for r in range(self.rounds):
+                a = 100 + secrets.randbelow(900)
+                b = 100 + secrets.randbelow(900)
+                product = a * b
+                expression = template % (a, b)
+                plain_text = f"{a}*{b}"
+                normal = self._send(r, "normal", f"{form_name} baseline", self._url_with(orig))
+                attack = self._send(
+                    r, "attack", f"{form_name} expression", self._url_with(expression)
+                )
+                control = self._send(
+                    r, "control", f"{form_name} plain text", self._url_with(plain_text)
+                )
+                trios.append((normal, attack, control))
+                if not _usable_baseline(normal):
+                    form_unclear = (
+                        f"{form_name} form baseline got status {_status_text(normal)}; "
+                        "cannot compare answers"
+                    )
+                elif not _answered(attack) or not _answered(control):
+                    form_unclear = (
+                        f"{form_name} form attack or control got no usable answer "
+                        "(network failure or rate limit)"
+                    )
+                else:
+                    evaluated = (
+                        attack.status is not None
+                        and 200 <= attack.status < 400
+                        and str(product) in (attack.body or "")
+                        and str(product) not in (normal.body or "")
+                        and str(product) not in (control.body or "")
+                    )
+                    passes.append(evaluated)
+            details["forms"][form_name] = {"rounds": passes}
+            if form_unclear:
+                first_unclear = first_unclear or form_unclear
+                continue
+            if all(passes):
+                decisive = [step for trio in trios for step in trio]
+                return (
+                    "confirmed",
+                    (
+                        f"template injection ({form_name} form) confirmed: the product of two "
+                        f"harness numbers appeared only in attack answers across {self.rounds} rounds"
+                    ),
+                    details,
+                    decisive,
+                )
+            if any(passes):
+                first_unclear = (
+                    f"{form_name} form evaluated in some rounds but not all; repeats did not agree"
+                )
+        if first_unclear:
+            return "unclear", first_unclear, details, None
+        return (
+            "not_confirmed",
+            (
+                f"no template arithmetic form evaluated across {self.rounds} rounds "
+                f"({len(SSTI_FORMS)} forms tested with plain-text controls)"
+            ),
+            details,
+            None,
+        )
+
+    def __init__(
+        self, harness: Any, options: ToolOptions, *, value: str = "", **kwargs: Any
+    ) -> None:
+        self.value = value.strip() if isinstance(value, str) else ""
+        super().__init__(harness, options, **kwargs)
+
+
 # ---- registry ---------------------------------------------------------------
 
 CHECKERS: dict[str, type[_Checker]] = {
     "sqli": SQLiChecker,
+    "ssti": SSTIChecker,
 }
 
 
@@ -591,7 +690,7 @@ def run_checker(
         "cookie_jar": cookie_jar,
         "rounds": rounds,
     }
-    if name == "sqli":
+    if name in ("sqli", "ssti"):
         kwargs["value"] = value
     result = cls(harness, options_obj, **kwargs).execute()
     return json.dumps(result, indent=2, ensure_ascii=False)
