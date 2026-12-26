@@ -91,6 +91,34 @@ def test_foreign_base_url_keeps_existing_hint_behavior():
     assert not any(route.path == "/v1/orders" for route in hints.routes)
 
 
+def test_dynamic_base_urls_are_not_treated_as_same_origin():
+    hints = _js(
+        "const BASE=getBase();const api=axios.create({baseURL: BASE});"
+        'api.get("/orders");getBase().get("/hidden");'
+    )
+    normal = {(r.method, r.path) for r in hints.routes if r.kind != "base-unknown"}
+    assert ("GET", "/orders") not in normal
+    assert ("GET", "/hidden") not in normal
+    unknown = {(r.method, r.path) for r in hints.routes if r.kind == "base-unknown"}
+    assert {("GET", "/orders"), ("GET", "/hidden")} <= unknown
+
+
+def test_base_url_identifier_constants_are_resolved():
+    same = _js('const BASE="/api/v2";const api=axios.create({baseURL: BASE});api.get("/users")')
+    assert ("GET", "/api/v2/users") in _routes(same)
+    foreign = _js(
+        'const BASE="https://api.shop.test/v1";const api=axios.create({baseURL: BASE});'
+        'api.get("/orders")'
+    )
+    assert set(foreign.hosts) == {"https://api.shop.test"}
+    assert "https://api.shop.test" in foreign.api_hosts
+    assert not any(r.kind != "base-unknown" and r.path == "/v1/orders" for r in foreign.routes)
+    unknown = _js('const BASE=getBase();const api=axios.create({baseURL: BASE});api.get("/orders")')
+    assert ("GET", "/orders") not in {
+        (r.method, r.path) for r in unknown.routes if r.kind != "base-unknown"
+    }
+
+
 def test_resolves_fetch_wrappers_and_url_variables():
     hints = _js(
         'const api="/api/v2";function req(path, opts){return fetch(api + path, opts)}'

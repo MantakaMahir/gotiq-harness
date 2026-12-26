@@ -1003,6 +1003,48 @@ def test_crawl_site_skips_out_of_scope_links_and_keeps_going(tmp_path):
         thread.join(timeout=5)
 
 
+def test_crawl_site_does_not_label_a_test_input_refusal_as_out_of_scope(tmp_path):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from gotiq.service import Harness
+    from gotiq.tools import _crawl_site
+
+    page = '<a href="/app/x?q=%3Cscript%3E">probe</a>'
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            data = page.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        h = Harness(tmp_path)
+        h.init(name="Refusal labels")
+        h.set_field("scope.authorization", "Self-owned local lab")
+        h.set_field("scope.allow", json.dumps([base + "/app"]))
+        h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+        h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+        out = json.loads(_crawl_site(h, url="/app", max_pages=3, max_depth=1, extra_paths=()))
+        notes = " ".join(out["notes"])
+        assert "out-of-scope link" not in notes
+        assert "test input" in notes
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 # ---- 4.6 crawl_site tool and 4.7 GraphQL through sweep ---------------------
 
 

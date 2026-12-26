@@ -346,27 +346,66 @@ def _base_path(raw: str, page_origin: str) -> str | None:
     return None
 
 
-def _collect_bases(text: str, page_origin: str) -> tuple[str, dict[str, str | None]]:
+_UNKNOWN_BASE = object()
+_BASE_ANY = re.compile(r"""\bbaseURL["']?\s*[:=]\s*""", re.I)
+_CONFIG_ANY_BASE = re.compile(r"""\bbaseURL["']?\s*:\s*""", re.I)
+_CLIENT_CALL_END = re.compile(
+    r"\)\s*\.\s*(?:get|post|put|patch|delete|head|options)\s*\(\s*$", re.I
+)
+
+
+def _base_expression(text: str, page_origin: str, constants: dict[str, str]) -> str | object | None:
+    """Resolve a baseURL value: same-origin path string, None for foreign/unusable, or unknown."""
+    stripped = text.lstrip()
+    if not stripped:
+        return _UNKNOWN_BASE
+    quote = stripped[0]
+    if quote in "\"'`":
+        parsed = _string_at(stripped, 0)
+        if parsed is None:
+            return _UNKNOWN_BASE
+        value = parsed[0]
+        if quote == "`":
+            value = _resolve_constants_in_template(value, constants)
+            if "${" in value:
+                return _UNKNOWN_BASE
+        result = _base_path(value, page_origin)
+        return result if result is not None else None
+    match = re.match(r"([A-Za-z_$][\w$]{0,40})\b", stripped)
+    if match and match.group(1) in constants:
+        result = _base_path(constants[match.group(1)], page_origin)
+        return result if result is not None else None
+    return _UNKNOWN_BASE
+
+
+def _collect_bases(
+    text: str, page_origin: str, constants: dict[str, str] | None = None
+) -> tuple[str | object, dict[str, str | object | None]]:
+    constants = constants or {}
+    creates = list(_CREATE_INSTANCE.finditer(text))[:200]
+    config_spans = [(match.start(2), match.end(2)) for match in creates]
     candidates: list[str] = []
-    for match in _BASE_PROP.finditer(text):
-        raw = match.group(2) if match.group(2) is not None else match.group(3)
-        if raw is None:
+    dynamic_global = False
+    for match in _BASE_ANY.finditer(text):
+        if any(start <= match.start() < end for start, end in config_spans):
             continue
-        parsed = _base_path(raw, page_origin)
-        if parsed is not None and parsed not in candidates:
-            candidates.append(parsed)
-    global_base = candidates[0] if len(candidates) == 1 else ""
-    instances: dict[str, str | None] = {}
-    for match in _CREATE_INSTANCE.finditer(text):
+        resolved = _base_expression(text[match.end() : match.end() + 220], page_origin, constants)
+        if resolved is _UNKNOWN_BASE:
+            dynamic_global = True
+        elif isinstance(resolved, str) and resolved not in candidates:
+            candidates.append(resolved)
+    global_base: str | object = (
+        _UNKNOWN_BASE if dynamic_global else (candidates[0] if len(candidates) == 1 else "")
+    )
+    instances: dict[str, str | object | None] = {}
+    for match in creates:
         name, config = match.group(1), match.group(2)
-        base_match = _CONFIG_BASE.search(config)
+        base_match = _CONFIG_ANY_BASE.search(config)
         if base_match is None:
             continue
-        raw = base_match.group(2) if base_match.group(2) is not None else base_match.group(3)
-        if raw is None:
-            continue
-        parsed = _base_path(raw, page_origin)
-        instances[name] = parsed if parsed is not None else None
+        instances[name] = _base_expression(
+            config[base_match.end() : base_match.end() + 220], page_origin, constants
+        )
     return global_base, instances
 
 
@@ -378,12 +417,22 @@ def _join_base(base: str | None, path: str) -> str:
     return clean_path(base.rstrip("/") + path)
 
 
-def _client_base(before: str, bases: tuple[str, dict[str, str | None]]) -> str:
+def _client_base(
+    before: str, bases: tuple[str | object, dict[str, str | object | None]]
+) -> tuple[str, bool]:
+    """Return (same-origin base path, unknown). Unknown means do not treat as this site's path."""
     global_base, instances = bases
+    if _CLIENT_CALL_END.search(before):
+        return "", True
     receiver = _RECEIVER_CALL.search(before)
     if receiver and receiver.group(1) in instances:
-        return instances[receiver.group(1)] or ""
-    return global_base
+        value = instances[receiver.group(1)]
+        if value is _UNKNOWN_BASE:
+            return "", True
+        return (value if isinstance(value, str) else ""), False
+    if global_base is _UNKNOWN_BASE:
+        return "", True
+    return (global_base if isinstance(global_base, str) else ""), False
 
 
 def _tail_with_end(js: str, end: int, constants: dict[str, str]) -> tuple[str, int]:
@@ -763,7 +812,7 @@ def extract(js: str, script_url: str, page_origin: str) -> ScriptHints:
     text = js.replace("\\u002F", "/").replace("\\/", "/").replace('\\"', '"')
     seen: set[Route] = set()
     constants = _collect_constants(text)
-    bases = _collect_bases(text, page_origin)
+    bases = _collect_bases(text, page_origin, constants)
     wrappers = _collect_wrappers(text, constants)
 
     def add(route: Route) -> None:
@@ -819,7 +868,11 @@ def extract(js: str, script_url: str, page_origin: str) -> ScriptHints:
             add(Route(route_method, clean, "base-unknown", True))
             return
         if route_kind == "client":
-            clean = _join_base(_client_base(before, bases), clean)
+            base, base_unknown = _client_base(before, bases)
+            if base_unknown:
+                add(Route(route_method, clean, "base-unknown", True))
+                return
+            clean = _join_base(base, clean)
             if not clean:
                 return
         add(Route(route_method, clean, route_kind))

@@ -523,16 +523,20 @@ def _hypothesis_fits_url(target: str, url: str) -> bool:
     return wanted == "/" or req_path == wanted or req_path.startswith(wanted + "/")
 
 
+class ScopeRefusal(HarnessError):
+    """Refusal because a URL is outside scope or not a valid scope path."""
+
+
 def _scope_refusal(
     url: str,
     access: UrlAccess,
     targets: list[Any],
     denied: list[Any],
-) -> HarnessError:
+) -> ScopeRefusal:
     """Build a refusal message with the true reason for a URL that is not allowed."""
     allowed = ", ".join(f"{t.origin}{t.prefix}" for t in targets)
     if access.reason == "bad_url":
-        return HarnessError(f"refused: {url_parse_hint(url)}")
+        return ScopeRefusal(f"refused: {url_parse_hint(url)}")
     if access.reason == "invalid_path":
         if access.detail == "backslash":
             detail = "URL path contains a backslash. Use forward slashes."
@@ -540,14 +544,14 @@ def _scope_refusal(
             detail = "URL path contains an encoded control character."
         else:
             detail = "URL path could not be normalized safely."
-        return HarnessError(f"refused: {detail}")
+        return ScopeRefusal(f"refused: {detail}")
     if access.reason == "path_deny_traversal":
-        return HarnessError(
+        return ScopeRefusal(
             f"refused: {url} uses a dot segment or encoded delimiter, and a path deny rule "
             "applies. Traversal test forms are not allowed while a path deny rule is set."
         )
     if access.reason == "path_scoped_traversal":
-        return HarnessError(
+        return ScopeRefusal(
             f"refused: {url} is outside recorded scope for a path-scoped target. "
             f"Allowed: {allowed}. Dot segments and encoded delimiters are allowed only when "
             "the whole origin is in scope and no path deny rule applies."
@@ -556,11 +560,11 @@ def _scope_refusal(
         " Denied: " + ", ".join(describe_deny(rule) for rule in denied) + "." if denied else ""
     )
     if access.reason == "denied":
-        return HarnessError(
+        return ScopeRefusal(
             f"refused: {url} is outside recorded scope. Allowed: {allowed}. Denied by a deny "
             f"rule.{denied_note}"
         )
-    return HarnessError(
+    return ScopeRefusal(
         f"refused: {url} is outside recorded scope. Allowed: {allowed}.{denied_note} "
         "Use a plain URL without dot segments, backslashes or encoded delimiters."
     )
@@ -624,6 +628,23 @@ def _headers_dict_from_items(items: list[tuple[str, str]]) -> dict[str, str]:
             keys[lower] = text_name
             out[text_name] = str(value)
     return out
+
+
+def _body_digest(text: str, hash_key: str) -> str:
+    """Keyed digest of the raw body, canonicalizing JSON so key order/space does not count.
+
+    Computed before secret-value scrubbing so masking cannot hide a real difference.
+    """
+    material = text
+    stripped = text.strip()
+    if stripped[:1] in ("{", "["):
+        try:
+            parsed = json.loads(stripped)
+        except (ValueError, RecursionError):
+            parsed = None
+        else:
+            material = json.dumps(parsed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hmac.new(hash_key.encode("utf-8"), material.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _mask_header_value(
@@ -900,8 +921,10 @@ def _tls_context(tls_cert: str) -> ssl.SSLContext:
         if b"-----BEGIN CERTIFICATE-----" in raw:
             return ssl.create_default_context(cafile=str(path))
         # create_default_context(cafile=...) only reads PEM; accept DER bytes too.
+        # Start from an empty context so only the named certificate is trusted, not
+        # the system CA store.
         pem = ssl.DER_cert_to_PEM_cert(raw)
-        context = ssl.create_default_context()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.load_verify_locations(cadata=pem)
         return context
     except (ssl.SSLError, OSError, ValueError) as exc:
@@ -1543,6 +1566,7 @@ class HttpOutcome:
     truncated: bool = False
     identity: str = "operator"
     elapsed: float = 0.0
+    masked_headers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -1969,6 +1993,7 @@ def _send_http_plan(
             resp_text = decoded_bytes.decode("utf-8", errors="replace")
         if decode_note:
             read_error = f"{read_error}; {decode_note}" if read_error else decode_note
+    raw_resp_text = resp_text
     resp_text = scrub_secret_values(resp_text, plan.scrub_values)
     cleaned_resp_items = [
         (name, scrub_secret_values(value, plan.scrub_values)) for name, value in resp_header_items
@@ -2004,9 +2029,7 @@ def _send_http_plan(
         cleaned_resp_items, plan.secret_header_names, hash_key
     )
     source_map_ref, source_map_mentioned = checks.source_map_scan(resp_text)
-    body_digest = hmac.new(
-        hash_key.encode("utf-8"), resp_text.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
+    body_digest = _body_digest(raw_resp_text, hash_key)
     log_entry: dict[str, Any] = {
         "id": request_id,
         "case": case_id,
@@ -2088,10 +2111,17 @@ def _send_http_plan(
         note += f"\n... [{store_note}]"
     if stored_truncated:
         note += f"\n... [stored body kept the first {MAX_STORED_BODY_CHARS} chars]"
-    location = _header_from_items(cleaned_resp_items, "location")
+    masked_location = next(
+        (
+            str(value)
+            for name, value in masked_response_header_list
+            if str(name).lower() == "location"
+        ),
+        "",
+    )
     redirect_note = (
-        f"\nRedirect not followed. Location: {location}"
-        if status is not None and 300 <= status < 400 and location
+        f"\nRedirect not followed. Location: {masked_location}"
+        if status is not None and 300 <= status < 400 and masked_location
         else ""
     )
     wrapped = wrap_untrusted(f"{shown}{note}{redirect_note}", "HTTP response")
@@ -2107,6 +2137,7 @@ def _send_http_plan(
         ),
         status=status,
         headers=cleaned_resp_headers,
+        masked_headers=masked_response_headers,
         body=resp_text,
         request_id=request_id,
         truncated=truncated,
@@ -3687,8 +3718,8 @@ def _js_routes(
         first = fetch(page_url)
         if first.status is None:
             return first.text
-        location = next((v for k, v in first.headers.items() if k.lower() == "location"), "")
-        if 300 <= first.status < 400:
+        location = next((v for k, v in first.masked_headers.items() if k.lower() == "location"), "")
+        if 300 <= first.status < 400 and location:
             notes.append(f"The page redirects to {location}. Call js_routes with that URL.")
         is_script = urlsplit(page_url).path.endswith((".js", ".mjs"))
         hints = (
@@ -3772,7 +3803,11 @@ def _route_summary(
                 api[key] = (name, unknown_base)
             elif existing[1] and not unknown_base:
                 api[key] = (name, False)
-            if route.method == "GET" and route.kind in ("fetch", "client"):
+            if (
+                route.method == "GET"
+                and route.kind in ("fetch", "client")
+                and not route.base_unknown
+            ):
                 (fetched if route.kind == "fetch" else clients)[route.path] = None
         for host, paths in hints.hosts.items():
             item = hosts.setdefault(host, {"paths": set(), "source": name})
@@ -3916,15 +3951,10 @@ def _crawl_site(
                 tls_cert=tls_cert,
             )
         except HarnessError as exc:
-            message = str(exc)
-            lowered = message.lower()
-            scope_refusal = message.startswith("refused:") and not (
-                "budget" in lowered or "case is closed" in lowered
-            )
-            if scope_refusal:
+            if isinstance(exc, ScopeRefusal):
                 scope_skips.append(target)
                 return SimpleNamespace(url=target, status=None, headers={}, body="")
-            stop_error = message
+            stop_error = str(exc)
             return SimpleNamespace(url=target, status=None, headers={}, body="")
         fetched += 1
         return outcome

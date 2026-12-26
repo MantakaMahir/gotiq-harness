@@ -340,6 +340,30 @@ class _CoreHandler(BaseHTTPRequestHandler):
                 json.dumps({"value": value, "same": True}).encode(),
             )
             return
+        if path == "/redirect-secret":
+            self._send(
+                302,
+                [
+                    ("Content-Type", "text/plain"),
+                    ("Location", "/reset?token=tokensecret1234567890"),
+                    ("X-Trace-Id", "AKIAABCDEFGHIJKLMNOP"),
+                ],
+                b"",
+            )
+            return
+        if path == "/echo-auth":
+            auth = self.headers.get("Authorization") or ""
+            self._send(
+                200,
+                {"Content-Type": "application/json"},
+                json.dumps({"echo": auth}).encode(),
+            )
+            return
+        if path == "/json-order":
+            variant = record["query"].get("v", ["1"])[0]
+            raw = b'{"a":1,"b":2}' if variant == "1" else b'{"b": 2, "a": 1}'
+            self._send(200, {"Content-Type": "application/json"}, raw)
+            return
         if path in ("/trace", "/propfind"):
             self._send(
                 200,
@@ -833,6 +857,59 @@ def test_tls_cert_accepts_der_certificate_for_http(tmp_path):
         assert "failed" in wrong.lower() and "certificate" in wrong.lower()
     finally:
         target.close()
+
+
+def test_redirect_location_note_is_masked(tmp_path, core_server):
+    from gotiq.tools import _js_routes
+
+    h = _harness(tmp_path / "redirect", [core_server.url], budget=5)
+    out = _http_request(h, url="/redirect-secret")
+    assert "HTTP 302" in out
+    assert "tokensecret1234567890" not in out
+    assert "AKIAABCDEFGHIJKLMNOP" not in out
+    assert "Redirect not followed" in out
+    h2 = _harness(tmp_path / "redirect-js", [core_server.url], budget=5)
+    js_out = _js_routes(h2, url="/redirect-secret", track=False)
+    assert "tokensecret1234567890" not in js_out
+
+
+def test_der_cert_context_trusts_only_the_named_cert(tmp_path):
+    from gotiq.tools import _tls_context
+
+    der = tmp_path / "cert1.der"
+    der.write_bytes(ssl.PEM_cert_to_DER_cert(CERT1_PEM))
+    pem = tmp_path / "cert1.pem"
+    pem.write_text(CERT1_PEM, encoding="utf-8")
+    der_stats = _tls_context(str(der)).cert_store_stats()
+    pem_stats = _tls_context(str(pem)).cert_store_stats()
+    assert der_stats["x509_ca"] == pem_stats["x509_ca"]
+    assert der_stats["x509"] == pem_stats["x509"]
+    assert der_stats["x509_ca"] < 10
+
+
+def test_http_diff_sees_scrubbed_secret_value_difference(tmp_path, core_server):
+    h = _harness(tmp_path, [core_server.url], budget=5)
+    _http_request(h, url="/echo-auth", headers={"Authorization": "Bearer SECRETALPHA1234567890"})
+    _http_request(h, url="/echo-auth", headers={"Authorization": "Bearer SECRETBETA1234567890"})
+    raw_log = h.store.evidence_path().read_text(encoding="utf-8")
+    assert "SECRETALPHA1234567890" not in raw_log
+    assert "SECRETBETA1234567890" not in raw_log
+    result = json.loads(_http_diff(h, baseline_id="REQ-1", comparison_id="REQ-2"))
+    assert result["body_equal"] is False
+    assert result["response_changed"] is True
+    dumped = json.dumps(result)
+    assert "SECRETALPHA1234567890" not in dumped
+    assert "SECRETBETA1234567890" not in dumped
+
+
+def test_http_diff_json_key_order_is_equal(tmp_path, core_server):
+    h = _harness(tmp_path, [core_server.url], budget=5)
+    _http_request(h, url="/json-order?v=1")
+    _http_request(h, url="/json-order?v=2")
+    result = json.loads(_http_diff(h, baseline_id="REQ-1", comparison_id="REQ-2"))
+    assert result["body_equal"] is True
+    assert result["response_changed"] is False
+    assert "masked secret values differ" not in json.dumps(result)
 
 
 def test_tls_cert_cli_flag_and_loop_plumbing(tmp_path, monkeypatch):
