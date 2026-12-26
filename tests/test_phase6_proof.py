@@ -1,0 +1,880 @@
+"""Phase 6.6 and 6.7: proof scripts run twice, retest by running saved proof."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from gotiq import gates, traffic
+from gotiq import range as range_module
+from gotiq import sandbox as sandbox_module
+from gotiq.cli import main as cli_main
+from gotiq.errors import HarnessError
+from gotiq.service import Harness
+from gotiq.store import read_jsonl
+from gotiq.tools import ToolOptions, _http_request, build_tools
+
+
+def _case(tmp_path: Path, allow: list[str], *, budget: int = 30) -> Harness:
+    h = Harness(tmp_path)
+    h.init(name="Proof case")
+    h.set_field("scope.authorization", "Self-owned test target")
+    h.set_field("scope.allow", json.dumps(allow))
+    h.set_field("scope.budget", json.dumps({"max_requests": budget}))
+    h.set_field("scope.rules", json.dumps(["read-only checks"]))
+    return h
+
+
+def _proof_evidence(h: Harness) -> list[dict]:
+    return [e for e in h.case().get("evidence", []) if e.get("kind", "").startswith("engine_proof")]
+
+
+def _raw_case(h: Harness) -> str:
+    return h.store.case_path(h.case()["id"]).read_text(encoding="utf-8")
+
+
+def _raw_traffic(h: Harness) -> str:
+    path = h.store.evidence_path()
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+class LocalScriptSandbox:
+    """Runs a proof script in a host Python subprocess against loopback only.
+
+    It mirrors the real sandbox protocol by passing env vars and logging the
+    requests the local target actually received as via=shell traffic.
+    """
+
+    def __init__(self, harness: Harness, server, *, records_attr: str = "records") -> None:
+        self.harness = harness
+        self.server = server
+        self.records_source = getattr(server, records_attr)
+        self.calls: list[dict[str, str]] = []
+        self.run_python_available = True
+
+    def run_python(self, code: str, *, timeout: int = 120, env: dict[str, str] | None = None):
+        env_map = dict(env or {})
+        self.calls.append(env_map)
+        before = len(self.records_source)
+        proc = subprocess.run(
+            [sys.executable, "-"],
+            input=code,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            env={**os.environ, **env_map},
+        )
+        new_records = self.records_source[before:]
+        for record in new_records:
+            headers = record.get("headers") or {}
+            traffic.record_shell_event(
+                self.harness,
+                {
+                    "host": "127.0.0.1",
+                    "port": self.server.port,
+                    "method": str(record.get("method", "GET")),
+                    "url": f"http://127.0.0.1:{self.server.port}{record.get('path', '/')}",
+                    "headers": headers,
+                    "status": int(record.get("status", 200)),
+                },
+            )
+        output = (proc.stdout or "") + (proc.stderr or "")
+        return SimpleNamespace(
+            exit_code=proc.returncode, output=output, timed_out=False, truncated=False
+        )
+
+
+def _orders_script(
+    base_url: str,
+    *,
+    crash_control: bool = False,
+    always_print: bool = False,
+    no_attack_request: bool = False,
+    same_request: bool = False,
+) -> str:
+    return f"""import json
+import os
+import sys
+import urllib.request
+
+BASE = {base_url!r}
+MARKER = os.environ["GOTIQ_MARKER"]
+MODE = os.environ.get("GOTIQ_MODE", "attack")
+if {crash_control!r} and MODE == "control":
+    sys.exit(7)
+if {always_print!r}:
+    print(MARKER)
+    sys.exit(0)
+if MODE == "attack" and {no_attack_request!r}:
+    print(MARKER)
+    sys.exit(0)
+if {same_request!r}:
+    path = "/api/orders?id=1"
+else:
+    path = "/api/orders?id=1" if MODE in ("control", "normal") else "/api/orders?id=2"
+try:
+    with urllib.request.urlopen(BASE + path, timeout=5) as resp:
+        status = resp.status
+        data = json.loads(resp.read().decode("utf-8"))
+except Exception as exc:
+    print("request failed: " + str(exc), file=sys.stderr)
+    sys.exit(4)
+if {same_request!r}:
+    if MODE == "attack":
+        print(MARKER)
+    sys.exit(0)
+if MODE == "attack" and status == 200 and data.get("owner") == "user-2":
+    print(MARKER)
+"""
+
+
+def _range_script(base_url: str) -> str:
+    return f"""import os
+import urllib.error
+import urllib.request
+
+BASE = {base_url!r}
+MARKER = os.environ.get("GOTIQ_MARKER", "")
+MODE = os.environ.get("GOTIQ_MODE", "attack")
+VARIANT = os.environ.get("GOTIQ_VARIANT", "old")
+PAYLOADS = {{
+    "old": "http://127.0.0.1/internal/secret",
+    "v1": "http://localhost/internal/secret",
+    "v2": "http://127.0.0.1/internal/secret/",
+}}
+if MODE == "normal":
+    url = BASE + "/"
+else:
+    target = PAYLOADS.get(VARIANT, PAYLOADS["old"])
+    if MODE == "control":
+        target = "http://127.0.0.1/api/orders/1"
+    url = BASE + "/fetch?url=" + target
+try:
+    with urllib.request.urlopen(url, timeout=5) as resp:
+        status = resp.status
+        body = resp.read().decode("utf-8")
+except urllib.error.HTTPError as exc:
+    status = exc.code
+    body = exc.read().decode("utf-8")
+if MODE == "attack" and status == 200 and "FAKE-INTERNAL-SECRET" in body:
+    print(MARKER)
+"""
+
+
+class FakeManager:
+    def __init__(self, sandbox) -> None:
+        self.sandbox = sandbox
+
+    def get(self):
+        return self.sandbox
+
+
+# ---- box 6.6: saved proof scripts -----------------------------------------
+
+
+def test_proof_script_is_stored_bounded_retrievable_and_reserved(tmp_path):
+    h = _case(tmp_path, ["http://127.0.0.1:9"])
+    script = "print('hello')\n"
+    out = h.save_proof_script(script, name="orders-proof")
+    assert "P-1" in out
+    info = h.get_proof_script("P-1")
+    assert info["id"] == "P-1"
+    assert info["name"] == "orders-proof"
+    assert info["script"] == script
+    assert info["sha256"] == hashlib.sha256(script.encode("utf-8")).hexdigest()
+    files = list((h.store.state_dir / "proofs").glob("*.py"))
+    assert len(files) == 1 and files[0].read_text(encoding="utf-8") == script
+    assert "print('hello')" not in _raw_case(h)
+    listed = h.list_proof_scripts()
+    assert len(listed) == 1 and listed[0]["id"] == "P-1"
+
+    with pytest.raises(HarnessError, match="managed by the harness"):
+        h.set_field("proofs", "[]")
+    with pytest.raises(HarnessError, match="managed by the harness"):
+        h.add_item("proofs", {"id": "P-9"})
+    with pytest.raises(HarnessError, match="managed by the harness"):
+        h.set_field("proofs", json.dumps([{"id": "P-9"}]))
+    with pytest.raises(HarnessError, match="required"):
+        h.save_proof_script("   ")
+    too_big = "x" * (64 * 1024 + 1)
+    with pytest.raises(HarnessError, match="64"):
+        h.save_proof_script(too_big)
+    with pytest.raises(HarnessError, match="P-404"):
+        h.get_proof_script("P-404")
+    with pytest.raises(HarnessError, match="name"):
+        h.save_proof_script("print(1)\n", name="bad name/../../x")
+
+
+def test_proof_script_attack_and_control_confirms_and_records_engine_evidence(
+    tmp_path, http_server
+):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    target = f"GET /api/orders on http://127.0.0.1:{http_server.port}"
+    h.add_hypothesis(
+        title="Other user's order",
+        bug_class="IDOR",
+        target=target,
+        why="order id is not tied to user",
+        impact="read another user's order",
+        test_plan="request order 2 as another user",
+        risk="read_only",
+        severity="high",
+    )
+    script = _orders_script(http_server.url)
+    saved = h.save_proof_script(script, name="orders-idor", hypothesis_id="H-1")
+    assert "P-1" in saved
+    fake = LocalScriptSandbox(h, http_server)
+    result = h.run_proof_script("P-1", sandbox=fake)
+    assert result["outcome"] == "confirmed"
+    assert len(fake.calls) == 2
+    attack_env, control_env = fake.calls
+    assert attack_env["GOTIQ_MODE"] == "attack"
+    assert attack_env["GOTIQ_CONTROL"] == "0"
+    assert control_env["GOTIQ_MODE"] == "control"
+    assert control_env["GOTIQ_CONTROL"] == "1"
+    marker = attack_env["GOTIQ_MARKER"]
+    assert marker == control_env["GOTIQ_MARKER"]
+    assert marker not in script
+    assert marker not in _raw_case(h)
+    assert marker not in _raw_traffic(h)
+    assert marker not in h.get_proof_script("P-1")["script"]
+
+    evidence = _proof_evidence(h)
+    assert len(evidence) == 2
+    by_role = {e["role"]: e for e in evidence}
+    assert set(by_role) == {"attack", "control"}
+    for item in evidence:
+        assert item["recorded"] is True
+        assert item["hypothesis_id"] == "H-1"
+        assert item["request_id"].startswith("REQ-")
+        meta = item["engine_proof"]
+        assert meta["outcome"] == "confirmed"
+        assert meta["script_id"] == "P-1"
+        assert meta["marker_sha256"] == hashlib.sha256(marker.encode()).hexdigest()
+    assert by_role["attack"]["engine_proof"]["marker_seen"] is True
+    assert by_role["control"]["engine_proof"]["marker_seen"] is False
+    assert by_role["attack"]["request_id"] != by_role["control"]["request_id"]
+    assert "E-1" in result["evidence_ids"] and "E-2" in result["evidence_ids"]
+    assert result["attack_request_id"] and result["control_request_id"]
+    entries = list(read_jsonl(h.store.evidence_path()))
+    assert [e["id"] for e in entries[:2]] == [
+        by_role["attack"]["request_id"],
+        by_role["control"]["request_id"],
+    ]
+    assert {e["via"] for e in entries[:2]} == {"shell"}
+
+    # The proof is accepted by the existing prove gate and marked high severity.
+    prove_out = h.prove_hypothesis(
+        "H-1", "Order 2 is readable by another user.", ["E-1", "E-2"], severity="high"
+    )
+    assert "proven" in prove_out.lower()
+    check = gates.prove_evidence(h.case())
+    assert check.ok is True, check.message
+
+    # A second run creates a fresh marker and fresh evidence.
+    second = h.run_proof_script("P-1", sandbox=fake)
+    assert second["outcome"] == "confirmed"
+    second_marker = fake.calls[-2]["GOTIQ_MARKER"]
+    assert second_marker != marker
+    assert len(_proof_evidence(h)) == 4
+
+
+def test_engine_proof_kind_cannot_be_spoofed_through_public_evidence(tmp_path):
+    h = _case(tmp_path, ["http://127.0.0.1:9"])
+    h.add_hypothesis(
+        title="Spoof",
+        bug_class="IDOR",
+        target="GET /api/orders on http://127.0.0.1:9",
+        why="x",
+        impact="x",
+        test_plan="x",
+    )
+    with pytest.raises(HarnessError, match="engine_proof"):
+        h.add_evidence(
+            kind="engine_proof",
+            summary="fake",
+            hypothesis_id="H-1",
+        )
+    with pytest.raises(HarnessError, match="engine_proof"):
+        h.record_finding(
+            hypothesis_id="H-1",
+            evidence=[{"kind": "engine_proof", "summary": "fake"}],
+            proof="fake",
+        )
+    assert _proof_evidence(h) == []
+
+
+def test_proof_script_control_crash_is_unclear(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.save_proof_script(_orders_script(http_server.url, crash_control=True))
+    fake = LocalScriptSandbox(h, http_server)
+    result = h.run_proof_script("P-1", sandbox=fake)
+    assert result["outcome"] == "unclear"
+    assert "control" in result["reason"].lower()
+    assert result["evidence_ids"] == []
+    assert _proof_evidence(h) == []
+
+
+def test_proof_script_control_printing_marker_is_failed(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.save_proof_script(_orders_script(http_server.url, always_print=True))
+    fake = LocalScriptSandbox(h, http_server)
+    result = h.run_proof_script("P-1", sandbox=fake)
+    assert result["outcome"] == "failed"
+    assert "control" in result["reason"].lower()
+    assert "marker" in result["reason"].lower()
+    assert _proof_evidence(h) == []
+
+
+def test_proof_script_missing_marker_in_attack_is_not_confirmed(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.save_proof_script(_orders_script(http_server.url))
+    # Force an attack miss by pointing the attack at a benign order id.
+    h.save_proof_script(
+        _orders_script(http_server.url).replace(
+            '"/api/orders?id=1" if MODE in ("control", "normal") else "/api/orders?id=2"',
+            '"/api/orders?id=1"',
+        )
+    )
+    fake = LocalScriptSandbox(h, http_server)
+    result = h.run_proof_script("P-2", sandbox=fake)
+    assert result["outcome"] in ("failed", "unclear")
+    assert _proof_evidence(h) == []
+
+
+def test_proof_script_no_attack_traffic_is_unclear(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.save_proof_script(_orders_script(http_server.url, no_attack_request=True))
+    fake = LocalScriptSandbox(h, http_server)
+    result = h.run_proof_script("P-1", sandbox=fake)
+    assert result["outcome"] == "unclear"
+    assert "traffic" in result["reason"].lower()
+    assert _proof_evidence(h) == []
+
+
+def test_proof_script_same_request_in_control_is_unclear(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.save_proof_script(_orders_script(http_server.url, same_request=True))
+    fake = LocalScriptSandbox(h, http_server)
+    result = h.run_proof_script("P-1", sandbox=fake)
+    assert result["outcome"] == "unclear"
+    assert "same request" in result["reason"].lower() or "different" in result["reason"].lower()
+    assert _proof_evidence(h) == []
+
+
+def test_proof_script_reports_sandbox_unavailable_honestly(tmp_path, http_server, monkeypatch):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.save_proof_script(_orders_script(http_server.url))
+    monkeypatch.setattr(sandbox_module, "docker_available", lambda: (False, "docker missing"))
+    with pytest.raises(HarnessError, match="Docker sandbox is unavailable"):
+        h.run_proof_script("P-1")
+
+
+def test_proof_script_tool_is_available_and_excluded_from_readonly_belt(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    fake = LocalScriptSandbox(h, http_server)
+    tools = {tool.name: tool for tool in build_tools(h, ToolOptions(sandbox=FakeManager(fake)))}
+    assert "proof_script" in tools
+    saved = tools["proof_script"].handler(
+        action="save", name="orders", script=_orders_script(http_server.url)
+    )
+    assert "P-1" in str(saved)
+    listed = tools["proof_script"].handler(action="list")
+    assert "P-1" in str(listed)
+    got = tools["proof_script"].handler(action="get", proof_id="P-1")
+    assert "GOTIQ_MARKER" in str(got)
+    run = tools["proof_script"].handler(action="run", proof_id="P-1")
+    assert "confirmed" in str(run).lower()
+    readonly = {
+        tool.name for tool in build_tools(h, ToolOptions(sandbox=FakeManager(fake), readonly=True))
+    }
+    assert "proof_script" not in readonly
+
+
+# ---- box 6.7: retest runs ---------------------------------------------------
+
+
+class _RecordingRangeHandler(range_module._RangeHandler):
+    def _json(self, status: int, payload: dict) -> None:
+        self.server.request_records.append(
+            {
+                "method": self.command,
+                "path": self.path,
+                "headers": {k.lower(): v for k, v in self.headers.items()},
+                "status": status,
+            }
+        )
+        super()._json(status, payload)
+
+
+def _range_server(mode: str):
+    server = range_module._RangeHTTPServer(("127.0.0.1", 0), _RecordingRangeHandler, mode)
+    server.request_records = []
+    wrapped = range_module.RangeServer(server, mode)
+    wrapped.request_records = server.request_records
+    return wrapped
+
+
+def _save_range_proof(h: Harness, server) -> str:
+    h.save_proof_script(_range_script(server.url), name="ssrf-proof")
+    return "P-1"
+
+
+def test_retest_weak_fix_is_partly_reproduced_range_loopback_only(tmp_path):
+    server = _range_server("weak")
+    try:
+        h = _case(tmp_path, [f"{server.url}/fetch", f"{server.url}/"])
+        proof_id = _save_range_proof(h, server)
+        fake = LocalScriptSandbox(h, server, records_attr="request_records")
+        result = h.retest(
+            proof_id=proof_id,
+            sandbox=fake,
+            revision="weak-1",
+            security_property="SSRF fetch must not reveal the internal secret.",
+        )
+        assert result["outcome"] in ("partly_reproduced", "partially_reproduced")
+        case = h.case()
+        retest = case["retest"]
+        assert retest["outcome"] in ("partly_reproduced", "partially_reproduced")
+        assert retest["poc_passed"] is False
+        assert retest["property_passed"] is False
+        assert retest["revision"] == "weak-1"
+        run = retest["run"]
+        assert run["source"] == "script"
+        assert run["outcome"] == retest["outcome"]
+        variants = {item["variant"]: item for item in run["variants"]}
+        assert set(variants) >= {"old", "v1", "v2"}
+        assert variants["old"]["marker_seen"] is False
+        assert variants["v1"]["marker_seen"] is True
+        assert run["normal"]["ok"] is True
+        assert run["normal"]["request_id"]
+        assert gates.retest_fields(case).ok is True
+        assert gates.retest_consistency(case).ok is True
+        assert gates.retest_weak_property(case).ok is True
+        evidence = [e for e in case["evidence"] if e["id"] in retest["evidence_ids"]]
+        assert evidence and all(e["stage"] == "retest" for e in evidence)
+        assert all(e["kind"].startswith("engine_proof") for e in evidence)
+        assert evidence[0]["engine_proof"]["outcome"] == run["outcome"]
+    finally:
+        server.stop()
+
+
+def test_retest_fixed_range_is_not_reproduced(tmp_path):
+    server = _range_server("fixed")
+    try:
+        h = _case(tmp_path, [f"{server.url}/fetch", f"{server.url}/"])
+        proof_id = _save_range_proof(h, server)
+        fake = LocalScriptSandbox(h, server, records_attr="request_records")
+        result = h.retest(
+            proof_id=proof_id,
+            sandbox=fake,
+            revision="fixed-1",
+            security_property="SSRF fetch must not reveal the internal secret.",
+        )
+        assert result["outcome"] == "not_reproduced"
+        case = h.case()
+        assert case["retest"]["outcome"] == "not_reproduced"
+        assert case["retest"]["poc_passed"] is False
+        assert case["retest"]["property_passed"] is True
+        assert gates.retest_fields(case).ok is True
+        assert gates.retest_consistency(case).ok is True
+        assert gates.retest_weak_property(case).ok is True
+    finally:
+        server.stop()
+
+
+def test_retest_vulnerable_range_is_reproduced(tmp_path):
+    server = _range_server("vulnerable")
+    try:
+        h = _case(tmp_path, [f"{server.url}/fetch", f"{server.url}/"])
+        proof_id = _save_range_proof(h, server)
+        fake = LocalScriptSandbox(h, server, records_attr="request_records")
+        result = h.retest(
+            proof_id=proof_id,
+            sandbox=fake,
+            revision="vuln-1",
+            security_property="SSRF fetch must not reveal the internal secret.",
+        )
+        assert result["outcome"] == "reproduced"
+        assert h.case()["retest"]["poc_passed"] is True
+        assert gates.retest_consistency(h.case()).ok is True
+    finally:
+        server.stop()
+
+
+def test_retest_crash_or_bad_normal_is_unclear_and_never_closes(tmp_path, http_server):
+    server = _range_server("fixed")
+    try:
+        h = _case(tmp_path, [f"{server.url}/fetch", f"{server.url}/"])
+        h.save_proof_script(
+            _range_script(server.url).replace(
+                'if MODE == "normal":\n    url = BASE + "/"',
+                'if MODE == "normal":\n    url = BASE + "/missing-normal"',
+            )
+        )
+        fake = LocalScriptSandbox(h, server, records_attr="request_records")
+        result = h.retest(
+            proof_id="P-1",
+            sandbox=fake,
+            revision="fixed-1",
+            security_property="SSRF fetch must not reveal the internal secret.",
+        )
+        assert result["outcome"] == "unclear"
+        case = h.case()
+        assert case["retest"]["outcome"] == "unclear"
+        assert gates.retest_fields(case).ok is False
+        assert gates.retest_consistency(case).ok is False
+    finally:
+        server.stop()
+
+
+def test_retest_gates_run_backed_matching_and_contradictions(tmp_path):
+    good = {
+        "retest": {
+            "outcome": "not_reproduced",
+            "poc_passed": False,
+            "property_passed": True,
+            "security_property": "x",
+            "revision": "r1",
+            "evidence_ids": ["E-1"],
+            "run": {
+                "id": "RT-1",
+                "source": "script",
+                "outcome": "not_reproduced",
+                "poc_passed": False,
+                "property_passed": True,
+                "evidence_ids": ["E-1"],
+                "variants": [{"variant": "old", "marker_seen": False}],
+                "normal": {"ok": True},
+            },
+        },
+        "evidence": [
+            {
+                "id": "E-1",
+                "kind": "engine_proof",
+                "stage": "retest",
+                "summary": "retest run",
+                "recorded": True,
+                "engine_proof": {"outcome": "not_reproduced", "source": "script"},
+            }
+        ],
+    }
+    assert gates.retest_fields(good).ok is True
+    assert gates.retest_consistency(good).ok is True
+    assert gates.retest_weak_property(good).ok is True
+
+    wrong_outcome = json.loads(json.dumps(good))
+    wrong_outcome["retest"]["outcome"] = "reproduced"
+    wrong_outcome["retest"]["poc_passed"] = True
+    assert gates.retest_fields(wrong_outcome).ok is False
+    assert gates.retest_consistency(wrong_outcome).ok is False
+
+    wrong_bool = json.loads(json.dumps(good))
+    wrong_bool["retest"]["property_passed"] = False
+    assert gates.retest_fields(wrong_bool).ok is False
+
+    wrong_evidence = json.loads(json.dumps(good))
+    wrong_evidence["retest"]["evidence_ids"] = ["E-9"]
+    assert gates.retest_fields(wrong_evidence).ok is False
+
+    unclear = {
+        "retest": {
+            "outcome": "unclear",
+            "security_property": "x",
+            "revision": "r1",
+            "evidence_ids": ["E-1"],
+            "run": {
+                "id": "RT-1",
+                "source": "script",
+                "outcome": "unclear",
+                "poc_passed": None,
+                "property_passed": None,
+                "evidence_ids": ["E-1"],
+                "variants": [],
+                "normal": {"ok": False},
+            },
+        },
+        "evidence": [
+            {
+                "id": "E-1",
+                "kind": "engine_proof",
+                "stage": "retest",
+                "summary": "unclear retest run",
+                "recorded": True,
+                "engine_proof": {"outcome": "unclear", "source": "script"},
+            }
+        ],
+    }
+    assert gates.retest_fields(unclear).ok is False
+    assert gates.retest_consistency(unclear).ok is False
+    assert gates.retest_weak_property(unclear).ok is False
+
+    # Old-style cases without a run record keep working.
+    old_style = {
+        "retest": {
+            "outcome": "not_reproduced",
+            "poc_passed": False,
+            "property_passed": True,
+            "security_property": "x",
+            "revision": "r1",
+            "evidence_ids": ["E-1"],
+        },
+        "evidence": [
+            {"id": "E-1", "kind": "note", "stage": "retest", "summary": "fresh retest note"}
+        ],
+    }
+    assert gates.retest_fields(old_style).ok is True
+    assert gates.retest_consistency(old_style).ok is True
+    assert gates.retest_weak_property(old_style).ok is True
+
+
+def test_retest_recorded_request_path_runs_variants_and_normal(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"], budget=10)
+    _http_request(h, url="/api/orders?id=2")
+    _http_request(h, url="/api/orders?id=1")
+    h.add_hypothesis(
+        title="Order 2 IDOR",
+        bug_class="IDOR",
+        target=f"GET /api/orders on http://127.0.0.1:{http_server.port}",
+        why="no ownership check",
+        impact="read another user's order",
+        test_plan="request id=2 as another user",
+        risk="read_only",
+    )
+    h.add_evidence(
+        kind="http",
+        summary="attack request",
+        hypothesis_id="H-1",
+        request_id="REQ-1",
+        role="attack",
+    )
+    h.add_evidence(
+        kind="http",
+        summary="control request",
+        hypothesis_id="H-1",
+        request_id="REQ-2",
+        role="control",
+    )
+    h.prove_hypothesis("H-1", "Order 2 is readable.", ["E-1", "E-2"])
+    result = h.retest(
+        request_id="REQ-1",
+        variants=[
+            {"method": "GET", "url": "/api/orders?id=3"},
+            {"method": "GET", "url": "/api/orders?id=4"},
+        ],
+        normal={"method": "GET", "url": "/api/echo"},
+        hypothesis_id="H-1",
+        revision="rec-1",
+        security_property="Order access is scoped to the owner.",
+    )
+    assert result["outcome"] == "reproduced"
+    case = h.case()
+    run = case["retest"]["run"]
+    assert run["source"] == "recorded"
+    assert len(run["variants"]) == 3
+    assert run["normal"]["ok"] is True
+    assert {item["variant"] for item in run["variants"]} == {"old", "v1", "v2"}
+    assert all(item["request_id"].startswith("REQ-") for item in run["variants"])
+    assert run["normal"]["request_id"].startswith("REQ-")
+    assert gates.retest_fields(case).ok is True
+    assert gates.retest_consistency(case).ok is True
+
+    # Scope is enforced for variant requests: an out-of-scope variant raises.
+    with pytest.raises(HarnessError):
+        h.retest(
+            request_id="REQ-1",
+            variants=[
+                {"method": "GET", "url": "http://example.test/api/orders?id=3"},
+                {"method": "GET", "url": "/api/orders?id=4"},
+            ],
+            normal={"method": "GET", "url": "/api/echo"},
+            revision="rec-2",
+            security_property="Order access is scoped to the owner.",
+        )
+
+
+def test_retest_recorded_normal_failure_is_unclear(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"], budget=10)
+    _http_request(h, url="/api/orders?id=2")
+    result = h.retest(
+        request_id="REQ-1",
+        variants=[
+            {"method": "GET", "url": "/api/orders?id=3"},
+            {"method": "GET", "url": "/api/orders?id=4"},
+        ],
+        normal={"method": "GET", "url": "/api/missing"},
+        revision="rec-1",
+        security_property="Order access is scoped to the owner.",
+    )
+    assert result["outcome"] == "unclear"
+    assert gates.retest_consistency(h.case()).ok is False
+
+
+def test_retest_and_proof_cli_commands(tmp_path, http_server, capsys, monkeypatch):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    script_path = tmp_path / "proof.py"
+    script_path.write_text(_orders_script(http_server.url), encoding="utf-8")
+    code = cli_main(
+        ["proof", "save", "orders", "--file", str(script_path), "--path", str(tmp_path)]
+    )
+    assert code == 0
+    assert "P-1" in capsys.readouterr().out
+    code = cli_main(["proof", "list", "--path", str(tmp_path)])
+    assert code == 0
+    assert "P-1" in capsys.readouterr().out
+    code = cli_main(["proof", "show", "P-1", "--path", str(tmp_path)])
+    assert code == 0
+    assert "GOTIQ_MARKER" in capsys.readouterr().out
+
+    fake = LocalScriptSandbox(h, http_server)
+
+    class FakeManager:
+        def __init__(self, *args, **kwargs):
+            self.traffic_recorder = None
+
+        def get(self):
+            return fake
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("gotiq.cli.SandboxManager", FakeManager)
+    code = cli_main(
+        [
+            "proof",
+            "run",
+            "P-1",
+            "--path",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "confirmed" in out.lower()
+    code = cli_main(
+        [
+            "retest",
+            "P-1",
+            "--revision",
+            "cli-1",
+            "--property",
+            "Order access is scoped to the owner.",
+            "--path",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "reproduced" in out.lower()
+
+    code = cli_main(["retest", "P-404", "--path", str(tmp_path)])
+    assert code != 0
+
+
+def test_mcp_proof_script_retest_and_import_har(tmp_path, http_server):
+    pytest.importorskip("mcp")
+    from mcp import Client
+
+    from gotiq.mcp_server import build_server
+
+    h = _case(tmp_path, [f"{http_server.url}/api"], budget=10)
+    _http_request(h, url="/api/orders?id=2")
+    h.add_hypothesis(
+        title="Order 2 IDOR",
+        bug_class="IDOR",
+        target=f"GET /api/orders on http://127.0.0.1:{http_server.port}",
+        why="no ownership check",
+        impact="read another user's order",
+        test_plan="request id=2 as another user",
+        risk="read_only",
+    )
+    h.add_evidence(
+        kind="http",
+        summary="attack request",
+        hypothesis_id="H-1",
+        request_id="REQ-1",
+        role="attack",
+    )
+    har_file = tmp_path / "capture.har"
+    har_file.write_text(
+        json.dumps(
+            {
+                "log": {
+                    "version": "1.2",
+                    "entries": [
+                        {
+                            "request": {
+                                "method": "GET",
+                                "url": f"{http_server.url}/api/orders?id=2",
+                                "headers": [],
+                            },
+                            "response": {"status": 200, "headers": [], "content": {"text": "ok"}},
+                        }
+                    ],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    async def call(client, name, arguments=None):
+        result = await client.call_tool(name, arguments or {})
+        text = "\n".join(getattr(item, "text", "") for item in result.content)
+        return bool(result.is_error), text
+
+    async def scenario():
+        async with Client(build_server(tmp_path)) as client:
+            is_error, text = await call(
+                client,
+                "gotiq_proof_script",
+                {"action": "save", "name": "orders-mcp", "script": _orders_script(http_server.url)},
+            )
+            assert is_error is False, text
+            assert "P-1" in text
+            is_error, text = await call(client, "gotiq_proof_script", {"action": "list"})
+            assert is_error is False and "P-1" in text
+            is_error, text = await call(
+                client, "gotiq_proof_script", {"action": "get", "proof_id": "P-1"}
+            )
+            assert is_error is False and "GOTIQ_MARKER" in text
+            is_error, text = await call(client, "gotiq_import_har", {"path": str(har_file)})
+            assert is_error is False, text
+            assert "Imported 1" in text and "REQ-2" in text
+            is_error, text = await call(
+                client,
+                "gotiq_retest",
+                {
+                    "request_id": "REQ-1",
+                    "variants": [
+                        {"method": "GET", "url": "/api/orders?id=3"},
+                        {"method": "GET", "url": "/api/orders?id=4"},
+                    ],
+                    "normal": {"method": "GET", "url": "/api/echo"},
+                    "hypothesis_id": "H-1",
+                    "revision": "mcp-1",
+                    "security_property": "Order access is scoped to the owner.",
+                },
+            )
+            assert is_error is False, text
+            assert "reproduced" in text.lower()
+            is_error, text = await call(
+                client, "gotiq_proof_script", {"action": "get", "proof_id": "P-404"}
+            )
+            assert is_error is True and "P-404" in text
+
+    asyncio.run(scenario())
+    case = h.case()
+    assert case["retest"]["run"]["source"] == "recorded"
+    entries = list(read_jsonl(h.store.evidence_path()))
+    imported = [entry for entry in entries if entry.get("via") == "har"]
+    assert len(imported) == 1
+    assert imported[0]["id"] == "REQ-2"
+    assert imported[0]["source"] == "har:capture.har#0"

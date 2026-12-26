@@ -115,6 +115,9 @@ MCP_TOOLS = {
     "gotiq_oob",
     "gotiq_sandbox",
     "gotiq_skill",
+    "gotiq_proof_script",
+    "gotiq_retest",
+    "gotiq_import_har",
 }
 
 HELPER_TOOLS = {"spawn_agent", "wait_agent", "list_agents", "stop_agent", "message_agent"}
