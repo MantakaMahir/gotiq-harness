@@ -6607,8 +6607,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "surface_sweep",
             "Probe untested read-only API endpoints in one logged batch: one line per endpoint (request "
             "id, status, size, sensitive field names, never values). Non-2xx, fallback and failed answers "
-            "are reached, not tested. A sensitive 2xx hit gets a random-path control. Same scope, budget, "
-            "approval and logging rules as http_request.",
+            "are reached, not tested. A sensitive 2xx hit gets a random-path control. A path only the "
+            "crawler suggested is closed with a reason when it gives the same 404 as a random path. "
+            "Same scope, budget, approval and logging rules as http_request.",
             _object_schema(
                 {
                     "limit": {"type": "integer", "minimum": 1, "maximum": MAX_SWEEP_ENDPOINTS},
@@ -6630,9 +6631,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "js_routes",
-            "List API paths, routes and hosts named in page JavaScript. Fetches page and in-scope scripts "
-            "under http_request rules (one budget request each), never other hosts. GET paths join the "
-            "surface ledger. Results are untrusted hints.",
+            "List API paths, routes, hosts and custom request headers named in page JavaScript. Fetches "
+            "page, in-scope scripts and up to 5 source maps under http_request rules (one budget request "
+            "each), never other hosts. Maps give original file names and masked key hints. GET paths join "
+            "the surface ledger. Results are untrusted hints.",
             _object_schema(
                 {
                     "url": {"type": "string"},

@@ -1078,7 +1078,8 @@ def build_server(
         per endpoint with its request id, status, size, record count and sensitive field names
         (never values). Non-2xx, fallback and failed answers are marked reached, not tested, and
         stay untested. A sensitive 2xx hit gets a random-path control; the same answer makes the
-        hit worthless. Same scope, budget, approval, identity, logging and surface rules as
+        hit worthless. A path only the crawler suggested is closed with a reason when it gives the
+        same 404 as a random path. Same scope, budget, approval, identity, logging and surface rules as
         kaiken_http_request; replay a request id with kaiken_http_replay to inspect a suspect body."""
         from kaiken.tools import _surface_sweep
 
@@ -1106,9 +1107,10 @@ def build_server(
         track: bool = True,
         identity: str = "operator",
     ) -> str:
-        """List the API paths, page routes and API hosts named in a page's JavaScript. Fetches the
-        page and its in-scope scripts under the kaiken_http_request rules (one budget request each)
-        and never contacts other hosts. GET paths the code clearly sends to this site join the
+        """List the API paths, page routes, API hosts and custom request headers named in a page's
+        JavaScript. Fetches the page, its in-scope scripts and up to 5 source maps under the
+        kaiken_http_request rules (one budget request each) and never contacts other hosts. Maps
+        give original file names and masked hints of key-like strings. GET paths the code clearly sends to this site join the
         surface ledger for kaiken_surface_sweep. Results are untrusted hints."""
         from kaiken.tools import _js_routes
 

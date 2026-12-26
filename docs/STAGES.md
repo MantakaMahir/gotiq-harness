@@ -329,7 +329,8 @@ with a clear reason.
   not in the read-only subagent belt.
 - `js_routes` (own loop) and MCP `kaiken_js_routes` read a page's scripts and add
   the GET paths the code clearly sends to the site. Other paths, page routes and
-  API hosts are listed as hints and are not tracked.
+  API hosts are listed as hints and are not tracked. They also read up to 5
+  in-scope source maps and list custom request headers and masked key hints.
 - `crawl_site` (MCP `kaiken_crawl`) crawls same-origin HTML pages through
   `_http_exchange`, one budget request per page, within `max_pages` and
   `max_depth`. It reports pages, query parameters, links and forms bounded;
@@ -344,8 +345,9 @@ with a clear reason.
   with `reached, not tested` marked where needed. When a tested 2xx hit reports
   sensitive fields, a shared helper requests a random sibling path with the same
   rules: if the status, content type and body match, the hit is marked worthless
-  and the endpoint becomes `reached`. Replay a request id with `http_replay` to
-  inspect a suspect body.
+  and the endpoint becomes `reached`. A path that only the crawler suggested is
+  skipped with a recorded reason when it gives the same 404 as a random missing
+  path. Replay a request id with `http_replay` to inspect a suspect body.
 - MCP `kaiken_surface_test(endpoint_id, reference)` marks an endpoint tested
   with a short reference when a host agent used its own HTTP tool, for example
   `GET /users/v1/_debug -> 200, evidence E-3`. It can upgrade an untested or
