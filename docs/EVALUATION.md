@@ -39,12 +39,27 @@ The `range`, `spa_lab`, `stack_lab` and `clean_app` labs are stdlib Python, bind
 
 ## Baseline without Gotiq
 
-`evals/baseline.py` runs the same model against the same target with one plain
-read-only `fetch_url` tool and no Gotiq stages, gates, evidence rules, budget checks or
-case files. The model gets the target URL, fetches pages, and returns a JSON array of
-findings. Those findings are scored with the same oracle and scorer, so the benchmark
-can show whether Gotiq helps over the model alone. `evals/run_eval.py --baseline`
-uses it and writes the same run layout.
+`evals/baseline.py` runs the same model and provider against the same target with one
+plain read-only `fetch_url` tool and no Gotiq stages, gates, evidence rules, budget
+checks or case files. The model gets the target URL, fetches pages, and returns a JSON
+array of findings. Those findings are scored with the same oracle and scorer, so the
+benchmark can show whether Gotiq helps over the model alone. `evals/run_eval.py
+--baseline` uses it and writes the same run layout.
+
+Both runners use the same per-mode budget from `gotiq.scan.SCAN_MODES`:
+
+| Mode | Max turns | Max requests | Max minutes |
+|---|---|---|---|
+| `quick` | 40 | 100 | 15 |
+| `standard` | 120 | 300 | 60 |
+| `deep` | 300 | 800 | 240 |
+
+With `--all-modes --baseline`, each mode's baseline row gets its own matching budget
+(so quick, standard and deep differ), and the run summary records the caps under
+`max_turns`, `max_requests`, `max_minutes` and `metadata.budgets`. Explicit
+`--max-turns`, `--max-requests` or `--max-minutes` overrides apply to every selected
+mode for both Gotiq and the baseline. The baseline fetch tool only requests the
+target origin and refuses an off-origin redirect before following it.
 
 ## Scoring definitions
 
@@ -127,10 +142,11 @@ evals/labs/public_labs.sh down      # stops only the gotiq-eval-* containers
 
 `--targets all` runs every target. Other options: `--scan-mode`, `--modes quick
 standard deep` or `--all-modes` to run all three effort modes for every target,
-`--baseline` for the model without Gotiq, `--input-cost-per-million` and
-`--output-cost-per-million` for cost and cost per confirmed bug, `--max-requests`,
-`--max-minutes`, `--fail-on` (default `high`), `--instruction` (override the scan
-prompt) and `--python` (default the current interpreter).
+`--baseline` for the same model and provider without Gotiq (using the same per-mode
+budgets), `--input-cost-per-million` and `--output-cost-per-million` for cost and cost
+per confirmed bug, `--max-turns`, `--max-requests`, `--max-minutes` (override the
+per-mode caps in both runners), `--fail-on` (default `high`), `--instruction` (override
+the scan prompt) and `--python` (default the current interpreter).
 
 Run the clean app and a baseline comparison the same way:
 
@@ -141,6 +157,11 @@ python evals/run_eval.py --targets range clean_app --all-modes --runs 3 \
   --baseline --provider openai-compatible --model gpt-6-luna --out evals/results/baseline
 ```
 
+A live run calls the selected model provider and needs your own API key (for
+`openai-compatible`, set `OPENAI_API_KEY` and, if needed, `OPENAI_BASE_URL`). The test
+suite never makes live model calls and uses loopback fakes only. No live
+`--all-modes --baseline` results are claimed here; run with your key to produce them.
+
 ## Output
 
 Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/` (or
@@ -148,9 +169,9 @@ Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/` (or
 `.gotiq` state, the scan artifacts (`report.md`, `findings.json`, `findings.sarif`) and
 `scan_stdout.log` / `scan_stderr.log`. A baseline run writes `findings.json` and
 `run.json` directly in its workspace and labels them `baseline-no-gotiq`. The harness writes `<out>/summary.json` (per-run
-scores, aggregates and metadata) and `<out>/summary.md` (a per-target table and per-run
-lines). Publish the summary together with the raw run directories so a result can be
-reproduced and checked. The SARIF artifact uses CWE-based rule ids when a finding records a
+scores, aggregates, metadata and per-mode budgets) and `<out>/summary.md` (a per-target
+table, a budget line and per-run lines that name the mode it ran). Publish the summary
+together with the raw run directories so a result can be reproduced and checked. The SARIF artifact uses CWE-based rule ids when a finding records a
 CWE and carries `physicalLocation` only when a real file and line are recorded. Web findings
 without one use `logicalLocations`; GitHub code scanning needs a physical location, so that
 SARIF is not for GitHub ingestion without one. A draft report lists every proven finding

@@ -217,6 +217,14 @@ the table. The harness can also rerun these targets with `--all-modes`, compare 
 the no-Gotiq `--baseline` runner on a clean app and vulnerable labs, and add cost per
 confirmed bug from token prices; see [EVALUATION.md](EVALUATION.md).
 
+The `--baseline` runner uses the same model and provider as Gotiq and, for each selected
+mode, the same `SCAN_MODES` budget: `quick` 40 turns/100 requests/15 min, `standard`
+120/300/60, `deep` 300/800/240. `--max-turns`, `--max-requests` and `--max-minutes`
+override those caps for every mode in both runners; the run summary records the
+effective caps so the rows are labelled honestly. This harness has been tested with
+loopback fakes only: no live `--all-modes --baseline` run is published yet, and running
+one requires your own model provider key. No numbers are claimed here for that run.
+
 Scoring used `gotiq.eval.score_findings`: a finding's own text (title, bug class,
 target, proof, impact, steps, fix, verification) is matched first, linked
 evidence only as a fallback, and matching is a maximum one-to-one assignment.
