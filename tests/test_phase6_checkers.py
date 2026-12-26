@@ -345,8 +345,9 @@ def test_checker_verdict_shape_and_rounds(tmp_path, vuln_server):
     assert result["checker"] == "sqli"
     assert result["rounds"] == 2
     assert result["proof_id"] == "EP-1"
-    assert len(server.records) == 12  # 6 requests per round, 2 rounds
-    assert result["evidence_ids"] == [f"E-{i}" for i in range(1, 13)]
+    # 6 requests per round, 2 rounds, then 4 attack and control pairs in random order.
+    assert len(server.records) == 20
+    assert result["evidence_ids"] == [f"E-{i}" for i in range(1, 21)]
     assert h.case()["evidence"][0]["decided_by_code"] is True
     assert h.case()["evidence"][0]["recorded"] is True
     assert h.case()["engine_proofs"][0]["verdict"] == "confirmed"
@@ -375,7 +376,7 @@ def test_sqli_confirmed_with_repeat_and_control(tmp_path, vuln_server):
     assert proof["checker"] == "sqli" and proof["verdict"] == "confirmed"
     roles = [item["role"] for item in h.case()["evidence"]]
     assert roles.count("attack") == 1 and roles.count("control") == 1
-    assert roles.count("normal") == 1 and roles.count("repeat") == 9
+    assert roles.count("normal") == 1 and roles.count("repeat") == 17
 
 
 def test_sqli_boolean_blind_confirmed(tmp_path, vuln_server):
@@ -532,7 +533,8 @@ def test_path_traversal_confirmed_with_raw_and_encoded_payloads(tmp_path, vuln_s
     result = _run(h, checker="path_traversal", url=f"{base}/file?file=report.txt", param="file")
     assert result["verdict"] == "confirmed"
     assert "path traversal" in result["reason"].lower()
-    assert len(server.records) == 8  # normal, raw, encoded, missing per round
+    # Normal, raw, encoded and missing per round, then 4 attack and control pairs.
+    assert len(server.records) == 16
     assert any("file=../../" in record for record in server.records)
     assert any("%2e%2e%2f" in record.lower() for record in server.records)
     roles = [item["role"] for item in h.case()["evidence"]]
@@ -592,7 +594,8 @@ def test_timing_confirmed_only_when_delay_repeats(tmp_path, vuln_server):
     result = _run(h, checker="timing", url=f"{base}/timing?id=1", param="id", delay=0.6)
     assert result["verdict"] == "confirmed"
     assert "timing" in result["reason"].lower() or "delay" in result["reason"].lower()
-    assert len(server.records) == 6  # normal, delayed attack, zero-delay control per round
+    # Normal, delayed attack and zero-delay control per round, then both delays once more.
+    assert len(server.records) == 10
     assert "SLEEP(0.6)" in unquote(server.records[1])
     assert "SLEEP(0)" in unquote(server.records[2])
     rounds = result["details"]["rounds"]
@@ -712,9 +715,13 @@ def test_path_shape_bypass_confirmed_with_control_staying_refused(tmp_path, vuln
     result = _run(h, checker="path_bypass", url=f"{base}/admin")
     assert result["verdict"] == "confirmed"
     assert "trailing slash" in result["reason"].lower()
-    # Normal, variant and control per round, then two random missing paths in the same shape.
-    assert len(server.records) == 8
-    assert all(re.fullmatch(r"(/admin)?/gq-missing-\w+/", item) for item in server.records[6:])
+    # Normal, variant and control per round, then two random missing paths in the same shape,
+    # then variant and missing path again, 9 times in random order.
+    assert len(server.records) == 26
+    missing = r"(/admin)?/gq-missing-\w+/"
+    assert all(re.fullmatch(missing, item) for item in server.records[6:8])
+    repeats = [re.sub(missing, "missing", item) for item in server.records[8:]]
+    assert repeats.count("/admin/") == repeats.count("missing") == 9
     assert server.records[0] == "/admin"
     assert server.records[1] == "/admin/"
     assert server.records[2].startswith("/admin?gqcontrol=")
@@ -769,7 +776,7 @@ def test_path_shape_bypass_with_approved_hypothesis_proves_high_finding(tmp_path
 def test_path_shape_bypass_planned_budget_is_checked(tmp_path, vuln_server):
     base, _server = vuln_server
     h = _active(tmp_path, base, budget=10)
-    with pytest.raises(HarnessError, match="needs 32 request"):
+    with pytest.raises(HarnessError, match="needs 50 request"):
         _run(h, checker="path_bypass", url=f"{base}/admin")
     assert h.case()["usage"]["http_requests"] == 0
 

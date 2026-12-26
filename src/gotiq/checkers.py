@@ -16,6 +16,7 @@ prove a finding.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import html
 import json
@@ -200,6 +201,16 @@ def _status_text(step: _Step) -> str:
 # ---- base checker -----------------------------------------------------------
 
 
+# purpose, label, URL, and what the answer must look like
+_Probe = tuple[str, str, str, Callable[[_Step], bool]]
+MAX_PROOF_STEPS = 80
+REPEAT_PAIRS = 4
+CHANGES_ON_ITS_OWN = (
+    "the answers did not hold when the same tests were sent again in random order, so the page "
+    "changes on its own"
+)
+
+
 class _Checker:
     name = ""
     default_identity = "operator"
@@ -326,6 +337,23 @@ class _Checker:
         self.steps.append(step)
         return step
 
+    def _repeat_problem(self, probes: Callable[[], list[_Probe]], times: int) -> str:
+        """Send fresh attacks and controls again in random order, or "" when all of them hold.
+
+        The rounds always use the same order, so an app that changes on its own can match them by
+        chance. It cannot keep matching here.
+        """
+        for _ in range(times):
+            batch = probes()
+            secrets.SystemRandom().shuffle(batch)
+            for purpose, label, url, holds in batch:
+                step = self._send(self.rounds, purpose, f"{label} repeat", url)
+                if not _answered(step):
+                    return "a repeat got no usable answer (network failure or rate limit)"
+                if not holds(step):
+                    return CHANGES_ON_ITS_OWN
+        return ""
+
     def _absolute(self, url: str) -> str:
         return absolute_url(self.harness.case(), url)
 
@@ -433,9 +461,6 @@ class _Checker:
 # ---- SQL injection ----------------------------------------------------------
 
 
-BOOLEAN_REPEATS = 4
-
-
 def _has_sql_error(step: _Step) -> bool:
     body = step.body or ""
     return bool(_SQL_ERROR_RE.search(body)) and not _SQL_BUSY_RE.search(body)
@@ -451,33 +476,72 @@ class SQLiChecker(_Checker):
     name = "sqli"
 
     def planned_requests(self) -> int:
-        return 6 * self.rounds + 2 * BOOLEAN_REPEATS
+        return 6 * self.rounds + 2 * REPEAT_PAIRS
 
     def _boolean_values(self, orig: str) -> tuple[str, str, list[str]]:
         """A true and a false condition of the same length, and their random parts."""
         marker, other = ("gq" + secrets.token_hex(6) for _ in range(2))
         true = f"{orig}' AND '{marker}'='{marker}'-- "
         false = f"{orig}' AND '{marker}'='{other}'-- "
-        return true, false, [true, false, marker, other]
+        # The value itself is masked too, because it is masked in the page it is compared with.
+        return true, false, [true, false, marker, other, orig]
 
-    def _boolean_repeats(self, orig: str, normal: _Step) -> tuple[bool, str]:
-        """More true and false pairs in random order, so changing pages cannot look like a bug."""
-        for _ in range(BOOLEAN_REPEATS):
+    @staticmethod
+    def _doubled_quotes(orig: str) -> tuple[str, str]:
+        """The harmless twin of the UNION payload, and the marker it must not produce."""
+        marker = "gq" + secrets.token_hex(6)
+        return f"{orig}'' UNION SELECT ''{marker[:7]}''||''{marker[7:]}''-- ", marker
+
+    @staticmethod
+    def _union_value(orig: str) -> tuple[str, str]:
+        marker = "gq" + secrets.token_hex(6)
+        return f"{orig}' UNION SELECT '{marker[:7]}'||'{marker[7:]}'-- ", marker
+
+    def _repeat_probes(self, technique: str, orig: str, normal: _Step) -> list[_Probe]:
+        if technique == "boolean":
             true, false, tokens = self._boolean_values(orig)
-            pair = [("attack", "boolean true", true), ("control", "boolean false", false)]
-            if secrets.randbelow(2):
-                pair.reverse()
-            for purpose, label, value in pair:
-                step = self._send(self.rounds, purpose, f"{label} repeat", self._url_with(value))
-                if not _answered(step):
-                    return False, "a request got no usable answer (network failure or rate limit)"
-                same = _fingerprint(step, tokens) == _fingerprint(normal, [orig])
-                if same != (purpose == "attack"):
-                    return False, (
-                        "boolean-based SQL injection difference did not hold when more pairs were "
-                        "sent in random order; the page changes on its own"
-                    )
-        return True, ""
+            wanted = _fingerprint(normal, [orig])
+            return [
+                (
+                    "attack",
+                    "boolean true",
+                    self._url_with(true),
+                    lambda step: _fingerprint(step, tokens) == wanted,
+                ),
+                (
+                    "control",
+                    "boolean false",
+                    self._url_with(false),
+                    lambda step: _fingerprint(step, tokens) != wanted,
+                ),
+            ]
+        plain, quoted = self._doubled_quotes(orig)
+        if technique == "error":
+            attack: _Probe = (
+                "attack",
+                "error quote",
+                self._url_with(orig + "'"),
+                _has_sql_error,
+            )
+        else:
+            union, marker = self._union_value(orig)
+            attack = (
+                "attack",
+                "union marker",
+                self._url_with(union),
+                lambda step: marker in (step.body or ""),
+            )
+        return [
+            attack,
+            (
+                "control",
+                "doubled quotes",
+                self._url_with(plain),
+                lambda step: (
+                    not _SQL_ERROR_RE.search(step.body or "") and quoted not in (step.body or "")
+                ),
+            ),
+        ]
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         orig = _original_value(self.url, self.param, self.value)
@@ -485,12 +549,10 @@ class SQLiChecker(_Checker):
         steps_by_round: list[dict[str, _Step]] = []
         unclear_baseline = ""
         for r in range(self.rounds):
-            marker = "gq" + secrets.token_hex(6)
-            quoted = "gq" + secrets.token_hex(6)
             error_payload = orig + "'"
-            plain_payload = f"{orig}'' UNION SELECT ''{quoted[:7]}''||''{quoted[7:]}''-- "
+            plain_payload, quoted = self._doubled_quotes(orig)
             bool_true, bool_false, bool_tokens = self._boolean_values(orig)
-            union_payload = f"{orig}' UNION SELECT '{marker[:7]}'||'{marker[7:]}'-- "
+            union_payload, marker = self._union_value(orig)
 
             normal = self._send(r, "normal", "baseline", self._url_with(orig))
             error = self._send(r, "attack", "error quote", self._url_with(error_payload))
@@ -524,6 +586,8 @@ class SQLiChecker(_Checker):
                 and f_true == f_normal
                 and f_false != f_normal
                 and f_true != f_false
+                # A database finds no row for the doubled quotes either.
+                and _fingerprint(plain, [plain_payload, quoted, orig]) != f_normal
             )
             union_ok = bool(
                 _answered(union)
@@ -563,11 +627,12 @@ class SQLiChecker(_Checker):
         ):
             flags = [bool(item[technique]) for item in rounds]
             if all(flags):
-                if technique == "boolean":
-                    held, problem = self._boolean_repeats(orig, steps_by_round[-1]["normal"])
-                    details["boolean_repeats_held"] = held
-                    if not held:
-                        return "unclear", problem, details, None
+                baseline = steps_by_round[-1]["normal"]
+                problem = self._repeat_problem(
+                    functools.partial(self._repeat_probes, technique, orig, baseline), REPEAT_PAIRS
+                )
+                if problem:
+                    return "unclear", f"{label} SQL injection: {problem}", details, None
                 decisive: list[_Step] = []
                 for steps in steps_by_round:
                     if technique == "error":
@@ -782,7 +847,30 @@ class PathTraversalChecker(_Checker):
         )
 
     def planned_requests(self) -> int:
-        return 4 * self.rounds
+        return 4 * self.rounds + 2 * REPEAT_PAIRS
+
+    def _missing_value(self) -> str:
+        return f"{self._payloads()[0]}.gq-missing-{secrets.token_hex(4)}"
+
+    def _repeat_probes(self, variant: str) -> list[_Probe]:
+        def shows_file(step: _Step) -> bool:
+            return bool(self.file_pattern.search(step.body or ""))
+
+        payload = self._payloads()[0 if variant == "raw" else 1]
+        return [
+            (
+                "attack",
+                f"{variant} traversal",
+                self._url_with(payload, encoded=True),
+                shows_file,
+            ),
+            (
+                "control",
+                "missing file",
+                self._url_with(self._missing_value(), encoded=True),
+                lambda step: not shows_file(step),
+            ),
+        ]
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         orig = _original_value(self.url, self.param, self.value)
@@ -792,7 +880,7 @@ class PathTraversalChecker(_Checker):
         trios: dict[str, list[tuple[_Step, _Step, _Step]]] = {"raw": [], "encoded": []}
         unclear = ""
         for r in range(self.rounds):
-            missing_value = f"{raw_existing}.gq-missing-{secrets.token_hex(4)}"
+            missing_value = self._missing_value()
             normal = self._send(r, "normal", "baseline file", self._url_with(orig))
             attack_raw = self._send(
                 r, "attack", "raw traversal", self._url_with(raw_existing, encoded=True)
@@ -844,6 +932,16 @@ class PathTraversalChecker(_Checker):
         for variant in ("raw", "encoded"):
             results = flags[variant]
             if all(results):
+                problem = self._repeat_problem(
+                    functools.partial(self._repeat_probes, variant), REPEAT_PAIRS
+                )
+                if problem:
+                    return (
+                        "unclear",
+                        f"path traversal ({variant} payload): {problem}",
+                        details,
+                        None,
+                    )
                 decisive = [step for trio in trios[variant] for step in trio]
                 return (
                     "confirmed",
@@ -935,8 +1033,51 @@ class TimingChecker(_Checker):
         self.second_delay = longer if longer <= MAX_TIMING_DELAY else delay_value / 2
         super().__init__(harness, options, **kwargs)
 
+    def planned_requests(self) -> int:
+        return 3 * self.rounds + 4
+
     def _render(self, orig: str, delay_text: str) -> str:
         return self.template.replace("{orig}", orig).replace("{delay}", delay_text)
+
+    def _timing_repeat_problem(self, orig: str, trios: list[tuple[_Step, _Step, _Step]]) -> str:
+        """Ask for both delays once more, each next to a zero delay, in random order.
+
+        Then every delayed answer must follow its delay against every answer without one.
+        """
+        fast = [step.elapsed for trio in trios for step in (trio[0], trio[2])]
+        slow: dict[float, list[float]] = {self.delay: [], self.second_delay: []}
+        for index, (_normal, attack, _control) in enumerate(trios):
+            slow[self.second_delay if index % 2 else self.delay].append(attack.elapsed)
+
+        def keep(times: list[float]) -> Callable[[_Step], bool]:
+            def store(step: _Step) -> bool:
+                times.append(step.elapsed)
+                return True
+
+            return store
+
+        def probes() -> list[_Probe]:
+            zero = self._url_with(self._render(orig, "0"))
+            batch: list[_Probe] = []
+            for delay, times in slow.items():
+                delayed = self._url_with(self._render(orig, f"{delay:g}"))
+                batch.append(("attack", "delayed payload", delayed, keep(times)))
+                batch.append(("control", "zero-delay control", zero, keep(fast)))
+            return batch
+
+        problem = self._repeat_problem(probes, 1)
+        if problem:
+            return problem
+        short, long = sorted(slow)
+        for delay, times in slow.items():
+            margin = self.margin * delay / self.delay
+            if min(times) - max(fast) < margin:
+                return CHANGES_ON_ITS_OWN
+            if max(times) - min(fast) > delay + max(0.75, delay * 0.6):
+                return CHANGES_ON_ITS_OWN
+        if min(slow[long]) - max(slow[short]) < (long - short) / 2:
+            return CHANGES_ON_ITS_OWN
+        return ""
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         orig = _original_value(self.url, self.param, self.value)
@@ -987,17 +1128,21 @@ class TimingChecker(_Checker):
         if unclear:
             return "unclear", unclear, details, None
         short, long = sorted(extra_seconds)
-        grew = min(extra_seconds[long]) - max(extra_seconds[short])
-        if all(passes) and grew < (long - short) / 2:
-            return (
-                "unclear",
-                (
-                    f"the answer was slower, but not longer for a {long:g}s delay than for a "
-                    f"{short:g}s delay; a fixed pause is not proof that the payload ran"
-                ),
-                details,
-                None,
-            )
+        if all(passes):
+            grew = min(extra_seconds[long]) - max(extra_seconds[short])
+            if grew < (long - short) / 2:
+                return (
+                    "unclear",
+                    (
+                        f"the answer was slower, but not longer for a {long:g}s delay than for a "
+                        f"{short:g}s delay; a fixed pause is not proof that the payload ran"
+                    ),
+                    details,
+                    None,
+                )
+            problem = self._timing_repeat_problem(orig, trios)
+            if problem:
+                return "unclear", problem, details, None
         if all(passes):
             decisive = [step for trio in trios for step in trio]
             return (
@@ -1298,7 +1443,8 @@ class PathBypassChecker(_Checker):
     """Normal path refused without login, then a shape variant shows protected content.
 
     A 200 answer alone proves nothing, because many apps answer every path. The variant must
-    also differ from random missing paths written in the same shape.
+    also differ from random missing paths written in the same shape, and both must get the same
+    answers when they are sent again in random order.
     """
 
     name = "path_bypass"
@@ -1324,48 +1470,91 @@ class PathBypassChecker(_Checker):
         shapes = self._shapes()
         if not shapes:
             raise HarnessError("path_bypass needs a path other than /")
-        return (3 * self.rounds + 2) * len(shapes)
+        first = (3 * self.rounds + 2) * len(shapes)
+        return first + 2 * self._repeat_times(first)
+
+    @staticmethod
+    def _repeat_times(first_requests: int) -> int:
+        # More than elsewhere, because the comparison here is a whole page and not a marker.
+        # An app that picks one of two pages by chance passes 9 pairs about once in 260,000 runs.
+        return min(9, (MAX_PROOF_STEPS - first_requests) // 2)
+
+    def _missing_url(self, shape: Callable[[str], str], place: str) -> str:
+        path = shape(f"{place}/gq-missing-{secrets.token_hex(6)}")
+        return _replace_path(self._absolute(self.url), path)
+
+    def _repeat_probes(
+        self,
+        label: str,
+        shape: Callable[[str], str],
+        attack: _Step,
+        missing: _Step,
+        missing_path: str,
+    ) -> list[_Probe]:
+        base = self._base_path()
+        page = shape(base)
+        variant_url = _replace_path(self._absolute(self.url), page)
+        missing_url = self._missing_url(shape, base.rpartition("/")[0])
+
+        def same_variant(step: _Step) -> bool:
+            answered = step.status is not None and 200 <= step.status < 300
+            return answered and _same_page(step.body, page, attack.body, page) is True
+
+        def still_missing(step: _Step) -> bool:
+            if not _usable_baseline(missing):
+                return not _usable_baseline(step)
+            path = urllib.parse.urlsplit(missing_url).path
+            return (
+                step.status == missing.status
+                and _same_page(step.body, path, missing.body, missing_path) is True
+            )
+
+        return [
+            ("attack", f"{label} variant", variant_url, same_variant),
+            ("control", f"{label} missing path", missing_url, still_missing),
+        ]
 
     def _generic_page(
-        self, label: str, shape: Callable[[str], str], attacks: list[_Step]
+        self, attacks: list[_Step], page: str, missing: list[tuple[_Step, str]]
     ) -> tuple[str, bool]:
         """Why the variant answers are no protected content, and whether that is certain."""
-        for attack in attacks:
-            problem, certain = _page_problem(attack.body or "")
-            if problem:
-                return problem, certain
-        base = self._base_path()
-        parent = base.rpartition("/")[0]
-        page = shape(base)
         if any(_same_page(attacks[0].body, page, item.body, page) is not True for item in attacks):
             return "a page that changes on its own", False
-        found: list[tuple[str, str]] = []
-        for place in (parent, base):
-            path = shape(f"{place}/gq-missing-{secrets.token_hex(6)}")
-            try:
-                missing = self._send(
-                    self.rounds - 1,
-                    "control",
-                    f"{label} missing path control",
-                    _replace_path(self._absolute(self.url), path),
-                )
-            except HarnessError as exc:
-                if not str(exc).startswith("refused:"):
-                    raise
-                return "a page, but scope refused the random missing path control", False
-            if not _answered(missing):
+        for control, path in missing:
+            if not _answered(control):
                 return "a page, but the random missing path control got no usable answer", False
             for attack in attacks:
-                same = _same_page(attack.body, page, missing.body, path)
+                same = _same_page(attack.body, page, control.body, path)
                 if same is None:
                     return "a page that looks almost like the one for a random missing path", False
                 if same:
                     return "the same page as a random missing path", True
-            if _usable_baseline(missing):
-                found.append((missing.body, path))
-        if len(found) == 2 and _same_page(*found[0], *found[1]) is not True:
+        first, second = missing
+        if all(_usable_baseline(control) for control, _path in missing) and (
+            _same_page(first[0].body, first[1], second[0].body, second[1]) is not True
+        ):
             return "a page, but random missing paths also got two different pages", False
         return "", True
+
+    def _variant_problem(
+        self, label: str, shape: Callable[[str], str], attacks: list[_Step]
+    ) -> tuple[str, bool, list[tuple[_Step, str]]]:
+        for attack in attacks:
+            problem, certain = _page_problem(attack.body or "")
+            if problem:
+                return problem, certain, []
+        base = self._base_path()
+        missing: list[tuple[_Step, str]] = []
+        for place in (base.rpartition("/")[0], base):
+            url = self._missing_url(shape, place)
+            try:
+                step = self._send(self.rounds - 1, "control", f"{label} missing path control", url)
+            except HarnessError as exc:
+                if not str(exc).startswith("refused:"):
+                    raise
+                return "a page, but scope refused the random missing path control", False, []
+            missing.append((step, urllib.parse.urlsplit(url).path))
+        return *self._generic_page(attacks, shape(base), missing), missing
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         normal_url = self._absolute(self.url)
@@ -1419,7 +1608,8 @@ class PathBypassChecker(_Checker):
                 first_unclear = first_unclear or variant_unclear
                 continue
             if flags and all(flags):
-                problem, certain = self._generic_page(label, shape, [trio[1] for trio in trios])
+                attacks = [trio[1] for trio in trios]
+                problem, certain, missing = self._variant_problem(label, shape, attacks)
                 if problem:
                     details["variants"][label]["answer"] = problem
                     text = f"the {label} variant was answered, but with {problem}"
@@ -1428,6 +1618,14 @@ class PathBypassChecker(_Checker):
                     else:
                         first_unclear = first_unclear or f"{text}; check the page by hand"
                     continue
+                changes = self._repeat_problem(
+                    functools.partial(self._repeat_probes, label, shape, attacks[0], *missing[0]),
+                    self._repeat_times((3 * self.rounds + 2) * len(shapes)),
+                )
+                if changes:
+                    # The app itself is unsteady, so another variant could not prove more.
+                    details["variants"][label]["answer"] = changes
+                    return "unclear", f"{label} variant: {changes}", details, None
                 decisive = [step for trio in trios for step in trio]
                 return (
                     "confirmed",

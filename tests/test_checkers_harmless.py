@@ -20,12 +20,20 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from gotiq.checkers import _holds_any_number, _page_problem, _same_page, run_checker
+from gotiq import checkers
+from gotiq.checkers import (
+    CHECKERS,
+    _holds_any_number,
+    _page_problem,
+    _same_page,
+    _Step,
+    run_checker,
+)
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence
 from gotiq.oob import OutOfBandListener
 from gotiq.service import Harness
-from gotiq.tools import ToolOptions
+from gotiq.tools import HttpOutcome, ToolOptions
 
 PASSWD = "root:x:0:0:root:/root:/bin/bash\n"
 # app(path, value) -> (status, body) or (status, body, headers)
@@ -171,7 +179,8 @@ def test_sqli_real_blind_database_still_confirms(lab):
             rows = _database(value)
         except sqlite3.Error:
             rows = []
-        return 200, "<li>In stock</li>" if rows else "<p>Nothing here</p>"
+        # The tested value 1 is also in the page, as in <h1>.
+        return 200, "<h1>Item</h1>" + ("<li>In stock</li>" if rows else "<p>Nothing here</p>")
 
     result = lab(app, "sqli")
     assert result["verdict"] == "confirmed" and "boolean" in result["reason"]
@@ -554,3 +563,125 @@ def test_callback_result_does_not_claim_command_execution(lab):
         )
     assert result["verdict"] == "confirmed"
     assert "does not prove that a command ran" in result["reason"]
+
+
+# ---- apps that change on their own ------------------------------------------
+
+SEEDS = 200
+TWO_PAGES = ["<h1>Spring sale</h1><p>Shoes for less</p>", "<h1>New coats</h1><ul><li>Red</li></ul>"]
+FIVE_PAGES = [
+    *TWO_PAGES,
+    "<h1>Our story</h1><p>Since long ago</p>",
+    "<h1>Help</h1><b>Ask us</b>",
+    "<h1>Jobs</h1><i>Join</i>",
+]
+
+
+def _random_story(rng: random.Random) -> str:
+    words = [f"{rng.getrandbits(40):x}".translate(DIGITS) for _ in range(rng.randint(5, 40))]
+    return f"<h1>{words[0]}</h1>" + "".join(f"<p>{word}</p>" for word in words)
+
+
+def _sometimes(rng: random.Random, share: float, odd: tuple[int, str], usual: tuple[int, str]):
+    return odd if rng.random() < share else usual
+
+
+# Each app ignores the request and picks an answer by chance: (status, body) or a pause.
+RANDOM_APPS: dict[str, Callable[[random.Random], tuple[int, str] | float]] = {
+    "random words": lambda rng: (200, _random_story(rng)),
+    "two pages": lambda rng: (200, rng.choice(TWO_PAGES)),
+    "five pages": lambda rng: (200, rng.choice(FIVE_PAGES)),
+    "refused half the time": lambda rng: _sometimes(rng, 0.5, (403, "no"), (200, TWO_PAGES[0])),
+    "database trouble": lambda rng: _sometimes(
+        rng, 0.33, (500, "You have an error in your SQL syntax"), (200, "ok")
+    ),
+    "file example": lambda rng: _sometimes(rng, 0.33, (200, PASSWD), (200, "text")),
+    "random speed": lambda rng: rng.uniform(0, 1.8),
+    "slow steps": lambda rng: rng.choice([0.0, 0.6, 1.2]),
+}
+
+
+class _SeededSecrets:
+    """Stands in for the secrets module, so every seed gives the same run each time."""
+
+    def __init__(self, seed: int) -> None:
+        self.rng = random.Random(seed)
+
+    def token_hex(self, size: int) -> str:
+        return f"{self.rng.getrandbits(8 * size):0{2 * size}x}"
+
+    def randbelow(self, limit: int) -> int:
+        return self.rng.randrange(limit)
+
+    def SystemRandom(self) -> random.Random:
+        return self.rng
+
+
+def _confirmed_seeds(lab, monkeypatch, name: str, answer, seeds: range = range(SEEDS)) -> list[int]:
+    """Seeds for which a checker calls the app confirmed. Answers come from memory, not HTTP."""
+    kwargs = {} if name == "path_bypass" else {"param": "q"}
+    if name == "timing":
+        kwargs["delay"] = 0.6
+    path = "/admin" if name == "path_bypass" else "/item?q=1"
+    checker = CHECKERS[name](lab.harness, ToolOptions(), url=lab.base + path, **kwargs)
+    found = []
+    for seed in seeds:
+        rng = random.Random(seed)
+        sent = itertools.count()
+
+        def send(round_index, purpose, label, url, rng=rng, sent=sent, **_kwargs) -> _Step:
+            next(sent)
+            result = answer(rng, url.removeprefix(lab.base))
+            status, body, elapsed = (
+                (200, "ok", result) if isinstance(result, float) else (*result, 0.01)
+            )
+            outcome = HttpOutcome(text="", status=status, body=body, elapsed=elapsed)
+            return _Step(round=round_index, purpose=purpose, label=label, outcome=outcome)
+
+        monkeypatch.setattr(checkers, "secrets", _SeededSecrets(seed))
+        monkeypatch.setattr(checker, "_send", send)
+        verdict = checker.evaluate()[0]
+        assert next(sent) <= checker.planned_requests()
+        if verdict == "confirmed":
+            found.append(seed)
+    return found
+
+
+@pytest.mark.parametrize("app", RANDOM_APPS)
+@pytest.mark.parametrize(
+    "name", ["sqli", "ssti", "path_traversal", "timing", "open_redirect", "path_bypass"]
+)
+def test_no_checker_confirms_an_app_that_answers_by_chance(lab, monkeypatch, name, app):
+    answer = RANDOM_APPS[app]
+    assert _confirmed_seeds(lab, monkeypatch, name, lambda rng, path: answer(rng)) == []
+
+
+@pytest.mark.parametrize("app", ["random words", "two pages", "five pages"])
+@pytest.mark.parametrize("guard_children", [True, False])
+def test_path_bypass_never_confirms_random_pages_behind_a_real_guard(
+    lab, monkeypatch, app, guard_children
+):
+    def answer(rng: random.Random, path: str):
+        path = path.split("?")[0]
+        guarded = path == "/admin" or (guard_children and path.startswith("/admin/gq"))
+        return (403, "forbidden") if guarded else RANDOM_APPS[app](rng)
+
+    assert _confirmed_seeds(lab, monkeypatch, "path_bypass", answer) == []
+
+
+@pytest.mark.parametrize("missing", ["404", "random words", "one page"])
+def test_path_bypass_real_admin_page_confirms_for_every_seed(lab, monkeypatch, missing):
+    def answer(rng: random.Random, path: str):
+        path = path.split("?")[0]
+        if path == "/admin":
+            return 403, "forbidden"
+        if path == "/admin/":
+            # Live numbers, like a real page. Some of them are 401, 403 or 404.
+            rows = "".join(f"<tr><td>{rng.randint(1, 9999)}</td></tr>" for _ in range(20))
+            return 200, f"<h1>Orders</h1><p>{rng.randint(1, 9999)} open</p>{rows}"
+        if missing == "one page":
+            return 200, TWO_PAGES[0]
+        return (404, "not found") if missing == "404" else (404, _random_story(rng))
+
+    seeds = range(SEEDS)
+    assert _confirmed_seeds(lab, monkeypatch, "path_bypass", answer, seeds) == list(seeds)
