@@ -76,7 +76,7 @@ own alpha track.
   check, and a mismatch is refused before anything is sent.
 - Checkers no longer confirm on generic pages, login pages, error pages, fixed
   pauses or pages that change on their own. `path_bypass` compares the answer with
-  random missing paths, and `ai_tool` always needs its per-run nonce.
+  random missing paths, and `ai_tool` always needs its per-round nonce.
 - Sandbox network access is limited to recorded scope. The container runs with
   no network of its own, and a relay in the Kaiken process checks scope before it
   opens each connection. DNS, other hosts, other ports, the host machine, the
@@ -198,11 +198,11 @@ own alpha track.
   message_agent), and the gate list grows to 33 checks with prove.verify and
   report.verify. The second-check tool measures 53 tools / 47,838 chars ->
   54 tools / 50,134 chars (+2,296, +4.8%).
-- MCP server exposes 41 tools (was 35). New tools `kaiken_http_body`,
-  `kaiken_http_batch`, `kaiken_websocket`, `kaiken_http_cookies`, `kaiken_crawl`
-  and `kaiken_traffic_checks`. `kaiken_http_request` and `kaiken_http_replay`
-  accept `body_base64` and `cookie_jar`; replay now defaults to reusing the
-  recorded identity and cookie jar. `kaiken_browser` takes `dialog` and reports
+- New MCP tools `kaiken_http_body`, `kaiken_http_batch`, `kaiken_websocket`,
+  `kaiken_http_cookies`, `kaiken_crawl` and `kaiken_traffic_checks`.
+  `kaiken_http_request` and `kaiken_http_replay` accept `body_base64` and
+  `cookie_jar`; replay now defaults to reusing the recorded identity and cookie
+  jar. `kaiken_browser` takes `dialog` and reports
   masked dialogs, console messages, page errors and page-load requests.
   `kaiken_oob` takes validated custom reply fields, and `kaiken_surface_import`
   accepts GraphQL introspection JSON or SDL. `kaiken mcp --tls-cert PATH` passes
@@ -377,7 +377,7 @@ own alpha track.
 ### Changed
 
 - The repository moved to `GotiqLab/kaiken`. Old links and install commands redirect.
-- MCP now has 35 tools and the own loop has 32 tools, 35 with the three subagent
+- MCP now has 54 tools. The own loop has 50 tools, or 55 with the five subagent
   tools.
 - MCP instructions are shorter, and the server closes its browser, sandbox
   container and callback listener at shutdown or case switch.
