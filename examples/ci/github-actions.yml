@@ -1,0 +1,55 @@
+# Copy this into .github/workflows/ in your own repository.
+#
+# It runs a read-only Kaiken scan against a staging/preview deployment and fails
+# the job on proven findings, then uploads a SARIF report to GitHub code scanning.
+#
+# Before it works:
+#   * Add your model provider key as a repository secret (Settings -> Secrets and
+#     variables -> Actions). Use the name that matches your provider, e.g.
+#     ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY. Never commit a key.
+#   * Point `target` at a system you are allowed to test (your own staging/preview).
+#   * For reproducible, auditable runs, pin third-party actions to a commit SHA.
+
+name: Kaiken security scan
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1" # weekly, Mondays 03:00 UTC
+
+permissions:
+  contents: read
+  security-events: write # needed to upload SARIF to code scanning
+
+jobs:
+  kaiken:
+    runs-on: ubuntu-latest
+    env:
+      # Job-level env propagates into the composite action's steps.
+      # Set the ONE key that matches your provider; keep it a secret.
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kaiken scan
+        uses: GotiqLab/kaiken/.github/actions/kaiken-scan@v0.8.0
+        with:
+          version: v0.8.0
+          authorized-by: "Platform Security"
+          target: https://staging.example.test
+          provider: anthropic
+          model: your-model-id # or set KAIKEN_MODEL in env above
+          fail-on: high # exit 2 when a proven finding reaches this severity
+          sarif: kaiken.sarif
+
+      # Runs even when the scan step failed on findings, so the SARIF still lands
+      # in the Security tab. Code scanning needs a repo on a plan that supports it.
+      # continue-on-error: code scanning may reject findings that carry only a
+      # logical location; keep that from failing the job until you confirm it is
+      # accepted for your repo. The scan step above is what gates the build.
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('kaiken.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: kaiken.sarif

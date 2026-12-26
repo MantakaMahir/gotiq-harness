@@ -11,6 +11,14 @@ own alpha track.
 - The browser-extra install hint now pins to the version you are running, not `main`.
 - Smaller message fixes: the missing-model hint names a current model, and
   `kaiken retest` points at `kaiken proof list`.
+- First-class CI: a composite GitHub Action at
+  `.github/actions/kaiken-scan/action.yml` installs a pinned Kaiken release, runs a
+  read-only, scope-gated `kaiken scan` against a caller-supplied scope, and fails the
+  job with the real scan exit code. The provider and model are inputs; the model key
+  stays a CI secret in the job environment and is never an action input.
+- Copy-paste pipelines for GitHub Actions and GitLab CI in `examples/ci/`, and a new
+  [docs/CI.md](docs/CI.md) that covers both, SARIF upload to code scanning (with its
+  caveat) and the exit codes. No gate or default threshold is changed.
 - When only the Chromium download is missing, the browser tool now says to run
   `playwright install chromium`. Before, it said to reinstall Kaiken. Thanks to
   [mobin14012](https://github.com/mobin14012) ([#10](https://github.com/GotiqLab/kaiken/pull/10)).
