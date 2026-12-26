@@ -4203,9 +4203,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "gotiq_add_evidence",
-            "Add evidence. Set redacted true only after secrets are removed. request_id (REQ-n) and "
-            "role (normal, attack, control, repeat) cite a recorded request; Gotiq attaches its redacted "
-            "exchange. Typed evidence is an agent statement.",
+            "Add evidence. Set redacted true only after secrets are removed. request_id (REQ-n), "
+            "role (normal, attack, control, repeat) and account (the test account that sent it) cite "
+            "a recorded request; Gotiq attaches its redacted exchange. Typed evidence is an agent "
+            "statement.",
             _object_schema(
                 {
                     "kind": {"type": "string"},
@@ -4218,6 +4219,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                         "type": "string",
                         "enum": ["normal", "attack", "control", "repeat"],
                     },
+                    "account": {"type": "string"},
                 },
                 ["kind", "summary"],
             ),
@@ -4245,9 +4247,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         Tool(
             "record_finding",
             "Record a finding in one call: optional lead fields (title, bug_class, target, why, impact, "
-            "test_plan, risk), evidence entries (same fields as gotiq_add_evidence), proof fields "
-            "(evidence_ids defaults to new evidence) and report fields. List fields accept plain text lines "
-            "or a JSON list. Gates, scope, approvals and redaction rules are unchanged.",
+            "test_plan, risk), evidence entries (same fields as gotiq_add_evidence, including account), "
+            "proof fields (evidence_ids defaults to new evidence) and report fields. List fields accept "
+            "plain text lines or a JSON list. Gates, scope, approvals and redaction rules are unchanged.",
             _object_schema(
                 {
                     "hypothesis_id": {"type": "string"},
@@ -4274,13 +4276,14 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "gotiq_resolve",
-            "Resolve a hypothesis without proof: not_reproduced, inconclusive or dropped.",
+            "Resolve a hypothesis without proof (not_reproduced, inconclusive, dropped), or move a "
+            "doubtful proven finding back to unconfirmed.",
             _object_schema(
                 {
                     "hypothesis_id": {"type": "string"},
                     "status": {
                         "type": "string",
-                        "enum": ["not_reproduced", "inconclusive", "dropped"],
+                        "enum": ["not_reproduced", "inconclusive", "dropped", "unconfirmed"],
                     },
                     "note": {"type": "string"},
                 },

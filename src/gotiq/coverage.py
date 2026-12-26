@@ -58,7 +58,7 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
     report_coverage = [item for item in _as_list(report.get("coverage")) if item is not None]
     closed = str(case.get("status", "")) == "closed"
     recorded = report_recorded(case)
-    open_hypotheses = counts.get("open", 0)
+    open_hypotheses = counts.get("open", 0) + counts.get("unconfirmed", 0)
     complete = closed or (
         surface["untested"] == 0 and open_hypotheses == 0 and recorded and not closed
     )

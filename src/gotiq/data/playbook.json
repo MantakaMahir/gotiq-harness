@@ -109,6 +109,7 @@
       "checklist": [
         "Capture a normal baseline first.",
         "Capture the probe that would only succeed if the issue is real.",
+        "For changed data, cite reads of the affected record before and after the write, and name the test account that sent each request.",
         "Link the evidence to the hypothesis and write the proof in one sentence.",
         "Redact secrets before you share anything.",
         "If you found nothing, record why and close the case."
@@ -125,11 +126,12 @@
         "habit": "Use the smallest test that proves the point. Stop when you have proof. Stop sooner if the test needs to change the target.",
         "mistakes": [
           "Reporting a theory as a finding.",
+          "Calling a write response proof that the record changed.",
           "Dumping raw traffic with secrets in it.",
           "Repeating the same probe after it fails. Change approach after three misses."
         ]
       },
-      "pro": "Baseline, minimal probe, evidence, one-sentence proof. No proof, no report."
+      "pro": "Baseline, minimal probe, evidence, one-sentence proof. Changed data needs before and after reads from named accounts. No proof, no report."
     },
     {
       "id": "report",
@@ -161,10 +163,11 @@
           "Inflated severity.",
           "Steps that skip the setup.",
           "No verification step.",
+          "Keeping a doubtful finding proven instead of moving it back to unconfirmed.",
           "Publishing before the owner has a fix window."
         ]
       },
-      "pro": "Title, severity, summary, steps, evidence, impact, fix, verification. Private."
+      "pro": "Title, severity, summary, steps, evidence, impact, fix, verification. Private. If you doubt a proven finding, move it back to unconfirmed."
     },
     {
       "id": "fix",

@@ -15,6 +15,7 @@ import shlex
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -26,10 +27,39 @@ from gotiq.trafficdiff import body_equal
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 RISKS = ("read_only", "active", "write")
-HYPOTHESIS_STATUSES = ("open", "proven", "not_reproduced", "inconclusive", "dropped")
+HYPOTHESIS_STATUSES = (
+    "open",
+    "proven",
+    "unconfirmed",
+    "not_reproduced",
+    "inconclusive",
+    "dropped",
+)
 TERMINAL_HYPOTHESIS_STATUSES = ("proven", "not_reproduced", "inconclusive", "dropped")
 RETEST_OUTCOMES = ("reproduced", "partially_reproduced", "not_reproduced", "inconclusive")
 MAX_LISTED_ENDPOINTS = 12
+WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_RECORD_CHANGE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
+_DATA_CHANGE_VERB = (
+    r"(?:change(?:s|d|ing)?|modif(?:y|ies|ied|ying)|updat(?:e|es|ed|ing)|"
+    r"overwrit(?:e|es|ing)|overwrote|overwritten|alter(?:s|ed|ing)?|tamper(?:s|ed|ing)?|"
+    r"delet(?:e|es|ed|ing)|edit(?:s|ed|ing)?|reset(?:s|ting)?|replace(?:s|d|ing)?|"
+    r"writ(?:e|es|ing)|wrote|written)"
+)
+_DATA_CHANGE_OBJECT = (
+    r"(?:data|record(?:s)?|account(?:s)?|profile(?:s)?|password(?:s)?|email(?:s)?|"
+    r"name(?:s)?|role(?:s)?|field(?:s)?|value(?:s)?|entry|entries|order(?:s)?|"
+    r"user(?:s)?|setting(?:s)?|document(?:s)?|item(?:s)?|row(?:s)?|object(?:s)?|"
+    r"another|other|victim)"
+)
+_DATA_CHANGE_CLAIM_RE = re.compile(
+    rf"\b{_DATA_CHANGE_VERB}\b[^.;\n]{{0,80}}\b{_DATA_CHANGE_OBJECT}\b", re.IGNORECASE
+)
+_DATA_CHANGE_REVERSE_RE = re.compile(
+    rf"\b{_DATA_CHANGE_OBJECT}\b[^.;\n]{{0,60}}\b(?:changed|modified|updated|deleted|"
+    r"overwritten|altered|tampered|edited|reset|replaced|written)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -347,6 +377,14 @@ def prove_proven(case: dict[str, Any]) -> CheckResult:
     proven = [h for h in hyps if _text(h.get("status")) == "proven"]
     if proven:
         return CheckResult("prove.proven", True, f"{len(proven)} hypothesis proven.")
+    unconfirmed = [str(h.get("id", "?")) for h in hyps if _text(h.get("status")) == "unconfirmed"]
+    if unconfirmed:
+        return CheckResult(
+            "prove.proven",
+            False,
+            f"No hypothesis is proven. {', '.join(unconfirmed)} is unconfirmed: add clean "
+            "recorded proof and prove it again, or resolve it as inconclusive or dropped.",
+        )
     if hyps and all(_text(h.get("status")) in TERMINAL_HYPOTHESIS_STATUSES for h in hyps):
         return CheckResult(
             "prove.proven",
@@ -485,11 +523,334 @@ def _answers_differ(first: Any, second: Any) -> bool:
     return _location(first) != _location(second)
 
 
+def _request_number(item: dict[str, Any]) -> int | None:
+    match = re.fullmatch(r"REQ-(\d+)", _text(item.get("request_id")).upper())
+    return int(match.group(1)) if match else None
+
+
+def _request_parts(item: dict[str, Any]) -> tuple[str, str]:
+    exchange = item.get("exchange")
+    request = exchange.get("request") if isinstance(exchange, dict) else None
+    if not isinstance(request, dict):
+        return "", ""
+    return _text(request.get("method")).upper(), _text(request.get("url"))
+
+
+def _evidence_account(item: dict[str, Any]) -> str:
+    return " ".join(_text(item.get("account")).split())
+
+
+def _record_url_key(url: str) -> tuple[tuple[str, str, tuple[str, ...]], str] | None:
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    path = unquote(parsed.path or "/")
+    path = re.sub(r"/{2,}", "/", path).rstrip("/") or "/"
+    parts = tuple(part for part in path.split("/") if part)
+    netloc = parsed.netloc.lower()
+    if not netloc:
+        return None
+    return (parsed.scheme.lower(), netloc, parts), parsed.query
+
+
+def _same_record_url(attack_url: str, read_url: str) -> bool:
+    first = _record_url_key(attack_url)
+    second = _record_url_key(read_url)
+    if first is None or second is None:
+        return False
+    first_key, first_query = first
+    second_key, second_query = second
+    if first_key[0] != second_key[0] or first_key[1] != second_key[1]:
+        return False
+    first_parts, second_parts = first_key[2], second_key[2]
+    if not first_parts or not second_parts:
+        return bool(first_parts or second_parts) and first_query == second_query
+    if first_parts == second_parts:
+        return first_query == second_query
+    shorter, longer = (
+        (first_parts, second_parts)
+        if len(first_parts) < len(second_parts)
+        else (second_parts, first_parts)
+    )
+    if longer[: len(shorter)] != shorter:
+        return False
+    return first_query == second_query or not first_query or not second_query
+
+
+def _exchange_timestamp(exchange: Any) -> float | None:
+    if not isinstance(exchange, dict):
+        return None
+    raw = _text(exchange.get("ts"))
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _record_orders(items: list[dict[str, Any]]) -> tuple[list[float], bool]:
+    """Order each recorded item. Returns (orders, numeric_request_ids)."""
+    numbers = [_request_number(item) for item in items]
+    if items and all(number is not None for number in numbers):
+        return [float(number or 0) for number in numbers], True
+    times = [_exchange_timestamp(item.get("exchange")) for item in items]
+    if items and all(value is not None for value in times):
+        return [float(value or 0) for value in times], False
+    return [float(index) for index in range(len(items))], False
+
+
+def _is_changed_data_finding(hyp: dict[str, Any], recorded: list[dict[str, Any]]) -> bool:
+    methods = {_request_parts(item)[0] for item in recorded if item.get("recorded") is True}
+    target = _text(hyp.get("target"))
+    target_method = target.split(None, 1)[0].upper() if target else ""
+    if methods & _RECORD_CHANGE_METHODS or target_method in _RECORD_CHANGE_METHODS:
+        return True
+    text_parts = [
+        _text(hyp.get(key))
+        for key in ("title", "bug_class", "target", "why", "impact", "test_plan", "proof")
+    ]
+    steps = hyp.get("steps")
+    if isinstance(steps, list):
+        text_parts += [str(step) for step in steps]
+    text = "\n".join(text_parts)
+    claim = bool(_DATA_CHANGE_CLAIM_RE.search(text) or _DATA_CHANGE_REVERSE_RE.search(text))
+    if not claim:
+        return False
+    return "POST" in methods or target_method == "POST"
+
+
+def _traffic_entries(
+    case: dict[str, Any], root: str | os.PathLike[str] | None = None
+) -> list[dict[str, Any]]:
+    root_text = str(root) if root else _command_root()
+    if not root_text:
+        return []
+    path = os.path.join(root_text, ".gotiq", "evidence", "http.jsonl")
+    if not os.path.isfile(path):
+        return []
+    entries: list[dict[str, Any]] = []
+    case_id = case.get("id")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                raw = line.strip()
+                if not raw:
+                    continue
+                try:
+                    entry = json.loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                entry_case = entry.get("case")
+                if entry_case and case_id and entry_case != case_id:
+                    continue
+                entries.append(entry)
+    except OSError:
+        return []
+    return entries
+
+
+def _changed_data_problem(
+    hid: str,
+    attack: dict[str, Any],
+    control: dict[str, Any] | None,
+    recorded: list[dict[str, Any]],
+    traffic: list[dict[str, Any]],
+) -> str:
+    attack_id = _text(attack.get("request_id")).upper()
+    _, attack_url = _request_parts(attack)
+    if not attack_id or not attack_url:
+        return f"{hid} changes data and needs a recorded attack request with its account name."
+    if not _got_answer(attack.get("exchange")):
+        return f"{hid} changes data but the attack request {attack_id} has no recorded answer."
+    if not _evidence_account(attack):
+        return (
+            f"{hid} changes data, so attack evidence {attack.get('id', '?')} ({attack_id}) must "
+            "name the test account that sent it (add account, for example alice)."
+        )
+    if control is not None and not _evidence_account(control):
+        control_id = _text(control.get("request_id")).upper() or "?"
+        return (
+            f"{hid} changes data, so control evidence {control.get('id', '?')} ({control_id}) must "
+            "name the test account that sent it (add account, for example none or bob)."
+        )
+
+    recorded_items = [item for item in recorded if item.get("recorded") is True]
+    orders, numeric_ids = _record_orders(recorded_items)
+    order_by_id: dict[int, float] = {}
+    for index, item in enumerate(recorded_items):
+        order_by_id[id(item)] = orders[index]
+    attack_order = order_by_id.get(id(attack))
+    if attack_order is None:
+        return (
+            f"{hid} changes data but the attack request {attack_id} cannot be ordered in the case."
+        )
+    before: tuple[float, dict[str, Any]] | None = None
+    after: tuple[float, dict[str, Any]] | None = None
+    for index, item in enumerate(recorded_items):
+        if id(item) == id(attack):
+            continue
+        item_id = _text(item.get("request_id")).upper()
+        if not item_id or item_id == attack_id:
+            continue
+        method, url = _request_parts(item)
+        if method not in ("GET", "HEAD") or not _same_record_url(attack_url, url):
+            continue
+        exchange = item.get("exchange")
+        if not _got_answer(exchange):
+            continue
+        response = exchange.get("response") if isinstance(exchange, dict) else None
+        status = response.get("status") if isinstance(response, dict) else None
+        if not isinstance(status, int) or isinstance(status, bool) or not 200 <= status < 300:
+            continue
+        order = orders[index]
+        if order < attack_order and (before is None or order > before[0]):
+            before = (order, item)
+        if order > attack_order and (after is None or order < after[0]):
+            after = (order, item)
+    if before is None:
+        return (
+            f"{hid} changes data and needs a recorded 2xx read of the affected record before "
+            f"the attack request {attack_id}, cited as evidence with its account. "
+            "Without clean before and after reads the finding stays unconfirmed and cannot be "
+            "high or critical."
+        )
+    if after is None:
+        return (
+            f"{hid} changes data and needs a recorded 2xx read of the affected record after "
+            f"the attack request {attack_id}, cited as evidence with its account. "
+            "Without clean before and after reads the finding stays unconfirmed and cannot be "
+            "high or critical."
+        )
+    before_item, after_item = before[1], after[1]
+    before_id = _text(before_item.get("request_id")).upper()
+    after_id = _text(after_item.get("request_id")).upper()
+    if not _evidence_account(before_item):
+        return (
+            f"{hid} changes data, so the before read {before_id} "
+            f"(evidence {before_item.get('id', '?')}) must name the test account that sent it "
+            "(add account)."
+        )
+    if not _evidence_account(after_item):
+        return (
+            f"{hid} changes data, so the after read {after_id} "
+            f"(evidence {after_item.get('id', '?')}) must name the test account that sent it "
+            "(add account)."
+        )
+    before_exchange = before_item.get("exchange")
+    after_exchange = after_item.get("exchange")
+    before_response = before_exchange.get("response") if isinstance(before_exchange, dict) else None
+    after_response = after_exchange.get("response") if isinstance(after_exchange, dict) else None
+    if not isinstance(before_response, dict) or not isinstance(after_response, dict):
+        return f"{hid} changes data but the before and after reads have no recorded answers."
+    before_status = before_response.get("status")
+    after_status = after_response.get("status")
+    if before_status == after_status and body_equal(
+        before_response.get("body"), after_response.get("body")
+    ):
+        return (
+            f"{hid} claims changed data, but the recorded reads of the affected record before "
+            f"({before_id}) and after ({after_id}) got the same answer; the record did not "
+            "change. The finding stays unconfirmed and cannot be high or critical."
+        )
+    before_order = before[0]
+    after_order = after[0]
+    for index, item in enumerate(recorded_items):
+        if id(item) in (id(attack), id(before_item), id(after_item)):
+            continue
+        method, url = _request_parts(item)
+        item_id = _text(item.get("request_id")).upper()
+        if method not in WRITE_METHODS or not _same_record_url(attack_url, url):
+            continue
+        order = orders[index]
+        if order <= before_order or order >= after_order:
+            continue
+        account = _evidence_account(item) or "an unnamed account"
+        return (
+            f"{hid} proof is not clean: request {item_id or '?'} sent by {account} also "
+            "changed that record between the before and after reads. Repeat on a record no "
+            "other account changes between the reads; the finding stays unconfirmed."
+        )
+    if numeric_ids:
+        for entry in traffic:
+            request = entry.get("request")
+            if not isinstance(request, dict) or entry.get("error"):
+                continue
+            entry_id = _text(entry.get("id")).upper()
+            match = re.fullmatch(r"REQ-(\d+)", entry_id)
+            if not match or entry_id == attack_id:
+                continue
+            order_number = float(int(match.group(1)))
+            if order_number <= before_order or order_number >= after_order:
+                continue
+            method = _text(request.get("method")).upper()
+            url = _text(request.get("url"))
+            if method not in WRITE_METHODS or not _same_record_url(attack_url, url):
+                continue
+            return (
+                f"{hid} proof is not clean: recorded request {entry_id} sent by another test "
+                "account changed that record between the before and after reads. Repeat with "
+                "reads that isolate one account's write; the finding stays unconfirmed."
+            )
+    return ""
+
+
+def changed_data_proof_problem(
+    case: dict[str, Any],
+    hyp: dict[str, Any],
+    *,
+    root: str | os.PathLike[str] | None = None,
+    traffic: list[dict[str, Any]] | None = None,
+) -> str:
+    """Return the reason a changed-data proof is not clean, or '' when it is clean."""
+    hid = str(hyp.get("id", "?"))
+    by_id = _evidence_by_id(case)
+    recorded: list[dict[str, Any]] = []
+    for eid in _list(hyp.get("evidence_ids")):
+        item = by_id.get(str(eid))
+        if isinstance(item, dict):
+            recorded.append(item)
+    if not _is_changed_data_finding(hyp, recorded):
+        return ""
+    attacks = [
+        item
+        for item in recorded
+        if item.get("recorded") is True and _text(item.get("role")) == "attack"
+    ]
+    controls = [
+        item
+        for item in recorded
+        if item.get("recorded") is True and _text(item.get("role")) == "control"
+    ]
+    if not attacks:
+        return (
+            f"{hid} changes data and needs the recorded write request as attack evidence with "
+            "its test account name. Without clean before and after reads the finding stays "
+            "unconfirmed and cannot be high or critical."
+        )
+    traffic_entries = traffic if traffic is not None else _traffic_entries(case, root)
+    control_choices: list[dict[str, Any] | None] = list(controls) or [None]
+    first_problem = ""
+    for attack in attacks:
+        for control in control_choices:
+            problem = _changed_data_problem(hid, attack, control, recorded, traffic_entries)
+            if not problem:
+                return ""
+            if not first_problem:
+                first_problem = problem
+    return first_problem
+
+
 def _proof_pair_problem(
     hid: str,
     target: Any,
     attacks: list[dict[str, Any]],
     controls: list[dict[str, Any]],
+    *,
+    allow_same_answer: bool = False,
 ) -> str:
     reasons: list[str] = []
     for attack in attacks:
@@ -535,7 +896,7 @@ def _proof_pair_problem(
                     "are the same request; they must be different requests"
                 )
                 continue
-            if not _answers_differ(attack_exchange, control_exchange):
+            if not _answers_differ(attack_exchange, control_exchange) and not allow_same_answer:
                 reasons.append(
                     f"{hid} attack request {attack_id} and control request {control_id} "
                     "got the same answer; the answers must differ. For an access bug where "
@@ -573,8 +934,11 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                 owned = False
             if not _has_text(item.get("summary")):
                 problems.append(f"evidence {eid} on {hid} has no summary")
+        recorded = [by_id.get(str(eid), {}) for eid in ids]
+        changed_problem = changed_data_proof_problem(case, hyp) if owned else ""
+        if changed_problem:
+            problems.append(changed_problem)
         if _effective_severity(case, hyp) in ("high", "critical") and owned:
-            recorded = [by_id.get(str(eid), {}) for eid in ids]
             attacks = [
                 item
                 for item in recorded
@@ -591,7 +955,15 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                     "recorded control request (evidence with request_id and role attack/control)"
                 )
             else:
-                problem = _proof_pair_problem(hid, hyp.get("target"), attacks, controls)
+                problem = _proof_pair_problem(
+                    hid,
+                    hyp.get("target"),
+                    attacks,
+                    controls,
+                    allow_same_answer=bool(
+                        changed_problem == "" and _is_changed_data_finding(hyp, recorded)
+                    ),
+                )
                 if problem:
                     problems.append(problem)
     if problems:
@@ -647,6 +1019,17 @@ def prove_open_leads(case: dict[str, Any]) -> CheckResult:
             "prove.open_leads",
             False,
             f"Open hypotheses remain: {', '.join(open_ids)}. Mark them proven, not_reproduced, inconclusive or dropped.",
+            level="warn",
+        )
+    unconfirmed_ids = [
+        str(h.get("id", "?")) for h in _hypotheses(case) if _text(h.get("status")) == "unconfirmed"
+    ]
+    if unconfirmed_ids:
+        return CheckResult(
+            "prove.open_leads",
+            False,
+            f"Unconfirmed hypotheses remain: {', '.join(unconfirmed_ids)}. Add clean recorded "
+            "evidence and prove again, or resolve them as inconclusive or dropped.",
             level="warn",
         )
     return CheckResult("prove.open_leads", True, "No hypotheses are left open.")

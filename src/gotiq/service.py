@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from gotiq.coach import render_explain, render_next, render_status
+from gotiq.coach import doubt_hints, render_explain, render_next, render_status
 from gotiq.errors import HarnessError
 from gotiq.gates import RISKS, SEVERITIES, GateResult, evaluate_stage, hypothesis_fingerprint
 from gotiq.playbook import (
@@ -103,6 +103,8 @@ def _exchange_snapshot(
             "body": request_body if isinstance(request_body, str) else "",
         }
     }
+    if isinstance(entry.get("ts"), str) and entry.get("ts"):
+        snapshot["ts"] = entry["ts"]
     raw_response = entry.get("response")
     if isinstance(raw_response, dict):
         headers = raw_response.get("headers")
@@ -172,6 +174,7 @@ EVIDENCE_ENTRY_FIELDS = {
     "reference",
     "request_id",
     "role",
+    "account",
     "hypothesis_id",
     "redacted",
 }
@@ -411,10 +414,14 @@ class Harness:
             raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
         return case
 
+    def _doubt_suffix(self, case: dict[str, Any]) -> str:
+        hints = doubt_hints(case, path=str(self.store.root))
+        return "\n" + "\n".join(hints) if hints else ""
+
     def _edit_result(self, case: dict[str, Any], message: str) -> str:
         self.store.save_case(case)
         gate = self.gate(case)
-        return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
+        return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
 
     @_locked
     def start_time_budget_clock(self) -> None:
@@ -651,6 +658,7 @@ class Harness:
         redacted: bool = False,
         request_id: str = "",
         role: str = "",
+        account: str = "",
     ) -> dict[str, Any]:
         if not isinstance(redacted, bool):
             raise HarnessError("redacted must be true or false.")
@@ -671,10 +679,13 @@ class Harness:
             )
         requested_id = request_id.strip().upper() if isinstance(request_id, str) else ""
         role_text = role.strip().lower() if isinstance(role, str) else ""
+        account_text = " ".join(account.split()) if isinstance(account, str) else ""
         if role_text and not requested_id:
             raise HarnessError("role requires a recorded request_id.")
         if role_text and role_text not in EVIDENCE_ROLES:
             raise HarnessError(f"role must be one of: {', '.join(EVIDENCE_ROLES)}")
+        if account_text and not requested_id:
+            raise HarnessError("account requires a recorded request_id.")
         # Any request id named in free text must still exist in this case's log.
         referenced_ids = sorted(
             {token.upper() for token in _REQUEST_ID_TOKEN.findall(reference_text)}
@@ -698,6 +709,8 @@ class Harness:
         if entry is not None:
             item["request_id"] = requested_id
             item["role"] = role_text or "normal"
+            if account_text:
+                item["account"] = account_text
             item["exchange"] = _exchange_snapshot(entry, self.store.redact_key())
         elif role_text:
             item["role"] = role_text
@@ -723,6 +736,7 @@ class Harness:
         redacted: bool = False,
         request_id: str = "",
         role: str = "",
+        account: str = "",
     ) -> str:
         case = self._editable_case()
         added = self._add_evidence_to(
@@ -734,6 +748,7 @@ class Harness:
             redacted=redacted,
             request_id=request_id,
             role=role,
+            account=account,
         )
         return self._edit_result(case, f"Added evidence {added['id']}.")
 
@@ -775,6 +790,7 @@ class Harness:
                     f"evidence {eid} is linked to {owner.strip()}, not {hypothesis_id}."
                 )
         hyp["status"] = "proven"
+        hyp.pop("unconfirmed_reason", None)
         hyp["proof"] = proof_text
         hyp["evidence_ids"] = list(dict.fromkeys(ids))
         # Optional triage fields, so an additional finding reads like the primary one.
@@ -795,6 +811,21 @@ class Harness:
             hyp["severity_reason"] = reason_text
         self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
         return hyp
+
+    def _apply_changed_data_status(self, case: dict[str, Any], hyp: dict[str, Any]) -> str:
+        """Keep a changed-data proof that lacks clean before/after reads unconfirmed."""
+        if hyp.get("status") != "proven":
+            return ""
+        from gotiq.gates import changed_data_proof_problem
+
+        problem = changed_data_proof_problem(case, hyp, root=self.store.root)
+        if not problem:
+            hyp.pop("unconfirmed_reason", None)
+            return ""
+        hyp["status"] = "unconfirmed"
+        hyp["unconfirmed_reason"] = problem
+        self.store.append_audit(case, "unconfirmed", f"{hyp.get('id')}: {problem[:160]}")
+        return problem
 
     @_locked
     def prove_hypothesis(
@@ -821,7 +852,12 @@ class Harness:
             severity=severity,
             severity_reason=severity_reason,
         )
+        changed_problem = self._apply_changed_data_status(case, hyp)
         self.store.save_case(case)
+        if changed_problem:
+            gate = self.gate(case)
+            message = f"Marked {hyp['id']} as unconfirmed, not proven. {changed_problem}"
+            return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
         gate = self.gate(case)
         proof_gate = evaluate_stage({**case, "stage": "prove"}, root=self.store.root)
         message = f"Marked {hyp['id']} as proven."
@@ -830,8 +866,11 @@ class Harness:
                 f"Marked {hyp['id']} as proven, but the proof is not accepted yet. "
                 "Fix the blocker shown below, then run prove again."
             )
-            return f"{message}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
-        return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
+            return (
+                f"{message}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
+                f"{self._doubt_suffix(case)}"
+            )
+        return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
 
     @_locked
     def record_finding(
@@ -959,12 +998,14 @@ class Harness:
                 redacted=entry.get("redacted", False),
                 request_id=entry.get("request_id", ""),
                 role=entry.get("role", ""),
+                account=entry.get("account", ""),
             )
             added_ids.append(str(item["id"]))
         if added_ids:
             messages.append("Added evidence " + ", ".join(added_ids) + ".")
 
         proof_index = -1
+        proof_unconfirmed = ""
         if proof_text:
             ids = explicit_ids or added_ids
             hyp = self._prove_hypothesis_in(
@@ -979,7 +1020,13 @@ class Harness:
                 severity_reason=severity_reason,
             )
             proof_index = len(messages)
-            messages.append(f"Marked {hyp['id']} as proven.")
+            proof_unconfirmed = self._apply_changed_data_status(case, hyp)
+            if proof_unconfirmed:
+                messages.append(
+                    f"Marked {hyp['id']} as unconfirmed, not proven. {proof_unconfirmed}"
+                )
+            else:
+                messages.append(f"Marked {hyp['id']} as proven.")
 
         if report_fields:
             for key, raw in report_fields.items():
@@ -988,7 +1035,7 @@ class Harness:
 
         self.store.save_case(case)
         gate = self.gate(case)
-        if proof_index >= 0:
+        if proof_index >= 0 and not proof_unconfirmed:
             proof_gate = evaluate_stage({**case, "stage": "prove"}, root=self.store.root)
             if _proof_refused_for(proof_gate, target_hid):
                 messages[proof_index] = (
@@ -996,20 +1043,30 @@ class Harness:
                     "Fix the blocker shown below, then run prove again."
                 )
                 body = "\n".join(messages)
-                return f"{body}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
+                return (
+                    f"{body}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
+                    f"{self._doubt_suffix(case)}"
+                )
         body = "\n".join(messages)
-        return f"{body}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
+        return f"{body}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
 
     @_locked
     def resolve_hypothesis(self, hypothesis_id: str, status: str, note: str = "") -> str:
         status = (status or "").strip()
-        if status not in ("not_reproduced", "inconclusive", "dropped"):
+        if status not in ("not_reproduced", "inconclusive", "dropped", "unconfirmed"):
             raise HarnessError(
-                "status must be not_reproduced, inconclusive or dropped. To mark proven use `prove`."
+                "status must be not_reproduced, inconclusive, dropped or unconfirmed. "
+                "To mark proven use `prove`."
             )
         case = self._editable_case()
         hyp = self._find_hypothesis(case, hypothesis_id)
         hyp["status"] = status
+        if status == "unconfirmed":
+            hyp["unconfirmed_reason"] = (
+                note.strip() if note.strip() else "Marked unconfirmed by the agent."
+            )
+        else:
+            hyp.pop("unconfirmed_reason", None)
         if note.strip():
             hyp["note"] = note.strip()
         self.store.append_audit(case, "resolved", f"{hypothesis_id}: {status}")

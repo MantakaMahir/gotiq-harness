@@ -1,0 +1,372 @@
+"""Phase 3d fixes found by real runs: changed-data proof, scopes, secrets and masks."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from gotiq.gates import prove_evidence
+from gotiq.service import Harness
+from gotiq.tools import _http_request
+
+
+class _RecordHandler(BaseHTTPRequestHandler):
+    server_version = "GotiqRecordTest/1.0"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send(self, status: int, payload: dict[str, Any]) -> None:
+        data = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        if self.path == "/records/2":
+            if self.headers.get("X-Control") == "deny":
+                self._send(403, {"error": "denied"})
+            else:
+                self._send(200, {"id": 2, "name": self.server.records_state["name"]})
+        else:
+            self._send(404, {"error": "not found"})
+
+    def do_PUT(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8") if length else ""
+        account = self.headers.get("X-Account", "")
+        if self.path != "/records/2":
+            self._send(404, {"error": "not found"})
+            return
+        if not account:
+            self._send(401, {"error": "account required"})
+            return
+        try:
+            body = json.loads(raw) if raw else {}
+        except ValueError:
+            body = {}
+        if self.server.records_change and account == "alice":
+            self.server.records_state["name"] = str(body.get("name", "changed"))
+        # A lying endpoint answers as if it changed the record but did not.
+        self._send(200, {"ok": True, "changed": account == "alice"})
+
+
+class _RecordServer:
+    def __init__(self, *, records_change: bool) -> None:
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _RecordHandler)
+        self.server.records_state = {"name": "old"}
+        self.server.records_change = records_change
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self) -> _RecordServer:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+
+def _write_case(tmp_path, url: str) -> Harness:
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned local test range")
+    h.set_field("scope.allow", [url])
+    h.set_field("scope.budget", {"max_requests": 30})
+    h.set_field("scope.rules", ["test accounts only"])
+    h.advance()
+    h.set_field("map.assets", [url])
+    h.set_field("map.entrypoints", ["GET /records/2", "PUT /records/2"])
+    h.set_field("map.trust_boundaries", ["user to record"])
+    h.advance()
+    h.add_hypothesis(
+        title="Another account can change the record",
+        bug_class="broken access control",
+        target="PUT /records/2",
+        why="The update may not check who owns the record.",
+        impact="One account can change another account's data.",
+        test_plan="Read the record, update it as alice, read it again.",
+        risk="write",
+        severity="high",
+    )
+    h.approve("http-write", "Write test approved on the lab.", approved_by="Owner")
+    h.approve("H-1", "Approved the record write test.", approved_by="Owner")
+    h.advance()
+    assert h.case()["stage"] == "prove"
+    return h
+
+
+def _cite(
+    h: Harness,
+    *,
+    request_id: str,
+    role: str,
+    account: str,
+    summary: str,
+    hypothesis_id: str = "H-1",
+) -> None:
+    h.add_evidence(
+        kind="request",
+        summary=summary,
+        request_id=request_id,
+        role=role,
+        account=account,
+        hypothesis_id=hypothesis_id,
+        redacted=True,
+    )
+
+
+def test_real_cross_account_change_with_clean_reads_proves(tmp_path):
+    with _RecordServer(records_change=True) as lab:
+        h = _write_case(tmp_path, lab.url)
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h,
+            url="/records/2",
+            method="PUT",
+            body='{"name": "hacked"}',
+            headers={"X-Account": "alice"},
+        ).startswith("HTTP 200")
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h, url="/records/2", method="PUT", body='{"name": "nope"}', identity="none"
+        ).startswith("HTTP 401")
+        _cite(h, request_id="REQ-1", role="normal", account="bob", summary="Before read")
+        _cite(h, request_id="REQ-2", role="attack", account="alice", summary="Attack write")
+        _cite(h, request_id="REQ-3", role="repeat", account="bob", summary="After read")
+        _cite(h, request_id="REQ-4", role="control", account="none", summary="Control write")
+        out = h.prove_hypothesis(
+            "H-1",
+            "The record changed from old to hacked after alice's write.",
+            ["E-1", "E-2", "E-3", "E-4"],
+            steps=["Read the record.", "Write as alice.", "Read it again."],
+            fix="Check ownership before updating.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="One account can change another account's data.",
+        )
+        assert "Marked H-1 as proven." in out
+        case = h.case()
+        assert case["hypotheses"][0]["status"] == "proven"
+        check = prove_evidence(case)
+        assert check.ok, check.message
+
+
+def test_false_changed_data_proof_is_unconfirmed_and_refused(tmp_path):
+    with _RecordServer(records_change=False) as lab:
+        h = _write_case(tmp_path, lab.url)
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h,
+            url="/records/2",
+            method="PUT",
+            body='{"name": "hacked"}',
+            headers={"X-Account": "alice"},
+        ).startswith("HTTP 200")
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h, url="/records/2", method="PUT", body='{"name": "nope"}', identity="none"
+        ).startswith("HTTP 401")
+        _cite(h, request_id="REQ-1", role="normal", account="bob", summary="Before read")
+        _cite(h, request_id="REQ-2", role="attack", account="alice", summary="Attack write")
+        _cite(h, request_id="REQ-3", role="repeat", account="bob", summary="After read")
+        _cite(h, request_id="REQ-4", role="control", account="none", summary="Control write")
+        out = h.prove_hypothesis(
+            "H-1",
+            "Another account can change the record.",
+            ["E-1", "E-2", "E-3", "E-4"],
+            steps=["Read the record.", "Write as alice.", "Read it again."],
+            fix="Check ownership before updating.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="One account can change another account's data.",
+        )
+        assert "unconfirmed" in out and "not proven" in out
+        assert "did not change" in out or "same" in out
+        case = h.case()
+        hyp = case["hypotheses"][0]
+        assert hyp["status"] == "unconfirmed"
+
+        # Even if a case says proven, the gate refuses it as unconfirmed.
+        forced = h.case()
+        forced["hypotheses"][0]["status"] = "proven"
+        check = prove_evidence(forced)
+        assert check.ok is False
+        assert "unconfirmed" in check.message
+
+
+def test_changed_data_with_another_account_write_between_reads_is_refused(tmp_path):
+    with _RecordServer(records_change=True) as lab:
+        h = _write_case(tmp_path, lab.url)
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        # Another account changes the record between the two reads.
+        assert _http_request(
+            h,
+            url="/records/2",
+            method="PUT",
+            body='{"name": "bob-was-here"}',
+            headers={"X-Account": "bob"},
+        ).startswith("HTTP 200")
+        assert _http_request(
+            h,
+            url="/records/2",
+            method="PUT",
+            body='{"name": "alice-was-here"}',
+            headers={"X-Account": "alice"},
+        ).startswith("HTTP 200")
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h, url="/records/2", method="PUT", body='{"name": "nope"}', identity="none"
+        ).startswith("HTTP 401")
+        _cite(h, request_id="REQ-1", role="normal", account="bob", summary="Before read")
+        _cite(h, request_id="REQ-3", role="attack", account="alice", summary="Attack write")
+        _cite(h, request_id="REQ-4", role="repeat", account="bob", summary="After read")
+        _cite(h, request_id="REQ-5", role="control", account="none", summary="Control write")
+        out = h.prove_hypothesis(
+            "H-1",
+            "Another account can change the record.",
+            ["E-1", "E-2", "E-3", "E-4"],
+            steps=["Read the record.", "Write as alice.", "Read it again."],
+            fix="Check ownership before updating.",
+            verification="Expect 403.",
+            severity="high",
+            severity_reason="One account can change another account's data.",
+        )
+        assert "unconfirmed" in out
+        assert "changed that record" in out or "not clean" in out or "another" in out
+        assert h.case()["hypotheses"][0]["status"] == "unconfirmed"
+
+
+def test_changed_data_needs_named_accounts_on_evidence(tmp_path):
+    with _RecordServer(records_change=True) as lab:
+        h = _write_case(tmp_path, lab.url)
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h,
+            url="/records/2",
+            method="PUT",
+            body='{"name": "hacked"}',
+            headers={"X-Account": "alice"},
+        ).startswith("HTTP 200")
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(
+            h, url="/records/2", method="PUT", body='{"name": "nope"}', identity="none"
+        ).startswith("HTTP 401")
+        _cite(h, request_id="REQ-1", role="normal", account="", summary="Before read")
+        _cite(h, request_id="REQ-2", role="attack", account="alice", summary="Attack write")
+        _cite(h, request_id="REQ-3", role="repeat", account="", summary="After read")
+        _cite(h, request_id="REQ-4", role="control", account="none", summary="Control write")
+        out = h.prove_hypothesis(
+            "H-1",
+            "The record changed after alice's write.",
+            ["E-1", "E-2", "E-3", "E-4"],
+            severity="high",
+            severity_reason="One account can change another account's data.",
+        )
+        assert "unconfirmed" in out
+        assert "account" in out
+        assert h.case()["hypotheses"][0]["status"] == "unconfirmed"
+
+
+def test_read_only_finding_still_proves_without_accounts_or_before_after(tmp_path):
+    with _RecordServer(records_change=False) as lab:
+        h = _write_case(tmp_path, lab.url)
+        h.add_hypothesis(
+            title="Record is readable without a login",
+            bug_class="broken access control",
+            target="GET /records/2",
+            why="No authentication check.",
+            impact="A caller reads the record.",
+            test_plan="Request the record without a login.",
+            risk="read_only",
+            severity="high",
+        )
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(h, url="/records/2", headers={"X-Control": "deny"}).startswith(
+            "HTTP 403"
+        )
+        h.add_evidence(
+            kind="request",
+            summary="Anonymous read returned the record.",
+            request_id="REQ-1",
+            role="attack",
+            hypothesis_id="H-2",
+            redacted=True,
+        )
+        h.add_evidence(
+            kind="request",
+            summary="Control request was denied.",
+            request_id="REQ-2",
+            role="control",
+            hypothesis_id="H-2",
+            redacted=True,
+        )
+        out = h.prove_hypothesis(
+            "H-2",
+            "Anonymous requests read the record.",
+            ["E-1", "E-2"],
+            severity="high",
+            severity_reason="Reads the record without a login.",
+        )
+        assert "Marked H-2 as proven." in out
+        assert h.case()["hypotheses"][1]["status"] == "proven"
+
+
+def test_doubt_about_proven_finding_offers_unconfirmed_step(tmp_path):
+    with _RecordServer(records_change=False) as lab:
+        h = _write_case(tmp_path, lab.url)
+        assert _http_request(h, url="/records/2").startswith("HTTP 200")
+        assert _http_request(h, url="/records/2", headers={"X-Control": "deny"}).startswith(
+            "HTTP 403"
+        )
+        h.add_hypothesis(
+            title="Record is readable without a login",
+            bug_class="broken access control",
+            target="GET /records/2",
+            why="No authentication check.",
+            impact="A caller reads the record.",
+            test_plan="Request the record without a login.",
+            risk="read_only",
+            severity="high",
+        )
+        h.add_evidence(
+            kind="request",
+            summary="Attack read",
+            request_id="REQ-1",
+            role="attack",
+            hypothesis_id="H-2",
+            redacted=True,
+        )
+        h.add_evidence(
+            kind="request",
+            summary="Control denied",
+            request_id="REQ-2",
+            role="control",
+            hypothesis_id="H-2",
+            redacted=True,
+        )
+        h.prove_hypothesis(
+            "H-2",
+            "Anonymous requests read the record.",
+            ["E-1", "E-2"],
+            severity="high",
+            severity_reason="Reads the record without a login.",
+        )
+        out = h.add_evidence(
+            kind="note",
+            summary="Doubt: another cause may explain the response.",
+            hypothesis_id="H-2",
+            redacted=True,
+        )
+        assert "resolve H-2 --status unconfirmed" in out
+        assert "resolve H-2 --status unconfirmed" in h.next_text()
+        moved = h.resolve_hypothesis("H-2", "unconfirmed", "Another cause explains it.")
+        assert "unconfirmed" in moved
+        assert h.case()["hypotheses"][1]["status"] == "unconfirmed"
+        assert "H-2" not in [h.get("id") for h in h.case()["hypotheses"] if h["status"] == "proven"]

@@ -166,9 +166,12 @@ another hypothesis and requires high or critical findings to cite a recorded
 both must have a recorded answer, fit the finding target (including `{param}`
 templates), differ as requests (comparing method, URL, body and headers,
 including the keyed hash stored for redacted identity headers), and have
-different answers (status, body or `Location`). Reports and exports label
-recorded evidence `recorded by Gotiq, conclusion by the agent` unless code
-decided the result.
+different answers (status, body or `Location`). Changed-data findings must also
+cite named-account 2xx reads of the affected record before and after the write
+with a visible change and no other write between them; without that clean proof
+the finding stays `unconfirmed` and cannot be high or critical. Reports and
+exports label recorded evidence `recorded by Gotiq, conclusion by the agent`
+unless code decided the result.
 Evidence added after the report stage (for example during a retest) is exempt
 from the report's evidence completeness check. `report.surface` requires every
 read-only endpoint in the API surface ledger to be tested or skipped with a

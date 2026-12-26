@@ -359,11 +359,12 @@ def build_server(
         redacted: bool = False,
         request_id: str = "",
         role: Literal["", "normal", "attack", "control", "repeat"] = "",
+        account: str = "",
     ) -> str:
         """Add evidence for a finding. Set redacted true only after secrets are removed.
-        Pass request_id (REQ-n) and role to cite a recorded request; Gotiq marks it
-        recorded and attaches the redacted exchange. Typed evidence without a recorded
-        request is labelled as an agent statement, not verified by Gotiq."""
+        Pass request_id (REQ-n), role and optional account to cite a recorded request; Gotiq
+        marks it recorded and attaches the redacted exchange. Typed evidence without a
+        recorded request is labelled as an agent statement, not verified by Gotiq."""
         return run(
             lambda: harness.add_evidence(
                 kind=kind,
@@ -373,6 +374,7 @@ def build_server(
                 redacted=redacted,
                 request_id=request_id,
                 role=role,
+                account=account,
             )
         )
 
@@ -457,10 +459,10 @@ def build_server(
     @mcp.tool(annotations=records)
     def gotiq_resolve(
         hypothesis_id: str,
-        status: Literal["not_reproduced", "inconclusive", "dropped"],
+        status: Literal["not_reproduced", "inconclusive", "dropped", "unconfirmed"],
         note: str = "",
     ) -> str:
-        """Resolve a lead without proof. Honest negative results are allowed and welcome."""
+        """Resolve a lead without proof, or move a doubtful proven finding back to unconfirmed."""
         return run(lambda: harness.resolve_hypothesis(hypothesis_id, status, note))
 
     @mcp.tool(annotations=reads)

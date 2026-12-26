@@ -10,7 +10,7 @@ through `Harness`; the gates decide when the case can move on.
 | 1 | `scope` | engineer, bounty | `scope.authorization` has text; `scope.allow` has at least one text item; `scope.budget` has a positive `max_requests`, `max_minutes` or `max_usd`; `scope.rules` has at least one text rule. |
 | 2 | `map` | engineer, bounty | `map.assets`, `map.entrypoints`, `map.trust_boundaries` each have at least one item. `map.summary` is recommended but not gated. |
 | 3 | `pick` | engineer, bounty | At least one hypothesis (`pick.hypotheses`). Every hypothesis has `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk` (`read_only`, `active` or `write`) and a valid status (`pick.complete`). Every non-dropped hypothesis with risk `active` or `write` has an approval whose `scope` is its id, e.g. `H-1`, with a fingerprint of the current hypothesis fields (`pick.approval`). |
-| 4 | `prove` | engineer, bounty | At least one hypothesis is `proven` (`prove.proven`). Every proven hypothesis has a proof sentence and `evidence_ids` that exist (`prove.evidence`), each linked evidence item has a summary (`prove.evidence_summary`), proven active or write tests have a current approval (`prove.approval`). High and critical findings also need recorded attack and control requests that got answers, fit the target, differ as requests and have different answers (`prove.evidence`). Open leads left when all leads are resolved give a warning (`prove.open_leads`). |
+| 4 | `prove` | engineer, bounty | At least one hypothesis is `proven` (`prove.proven`). Every proven hypothesis has a proof sentence and `evidence_ids` that exist (`prove.evidence`), each linked evidence item has a summary (`prove.evidence_summary`), proven active or write tests have a current approval (`prove.approval`). High and critical findings also need recorded attack and control requests that got answers, fit the target, differ as requests and have different answers (`prove.evidence`). Changed-data findings need recorded 2xx reads of the affected record before and after the write, each naming the test account that sent it, showing a changed record with no other write in between; without that clean proof the finding stays `unconfirmed` and cannot be high or critical (`prove.evidence`). Open or unconfirmed leads give a warning (`prove.open_leads`). |
 | 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`); every read-only endpoint in the API surface ledger is `tested` or `skipped` with a reason (`report.surface`). The text of every other proven finding and its redacted evidence is scanned for secrets too. A `high` or `critical` finding without a `severity_reason`, or a report severity that differs from its hypothesis, gives a warning (`report.severity`). |
 | 6 | `fix` | engineer (optional for bounty) | `fix.proposal` and `fix.owner` are text (`fix.proposal`). If `fix.applied` is true (strict boolean), an approval with `scope: "fix"` exists (`fix.approval`). |
 | 7 | `retest` | engineer (optional for bounty) | `retest.security_property`, `retest.revision`, valid `outcome`, boolean `poc_passed`, boolean `property_passed`, and `evidence_ids` that exist and include fresh retest evidence, not only the report evidence (`retest.fields`); the outcome matches the booleans (`retest.consistency`); a contradiction warns (`retest.weak_property`). |
@@ -61,7 +61,7 @@ assigns `id` (`H-1`, `H-2`, ...) and starts `status` as `open`.
 | `impact` | text | Realistic impact if true. |
 | `test_plan` | text | The smallest safe test and what would prove it. |
 | `risk` | `read_only`, `active`, `write` | Active and write tests need approval. |
-| `status` | `open`, `proven`, `not_reproduced`, `inconclusive`, `dropped` | Set by `prove` or `resolve`. |
+| `status` | `open`, `proven`, `unconfirmed`, `not_reproduced`, `inconclusive`, `dropped` | Set by `prove` or `resolve`. A changed-data proof without clean before and after reads stays `unconfirmed`; `resolve --status unconfirmed` moves a doubtful proven finding back. |
 | `proof` | text | Set by `prove`: one sentence that states what was shown. |
 | `evidence_ids` | list of ids | Set by `prove`; every id must exist. |
 
@@ -79,6 +79,7 @@ assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
 | `redacted` | boolean | Set true only after secrets are removed. Report gate requires it and scans summaries and references for secret patterns. Mark an existing item with `gotiq set evidence.E-1.redacted true`. No other evidence field can be edited in place. |
 | `request_id` | text | Optional recorded request (`REQ-1`, ...) this item cites. Unknown IDs are refused. Only the harness sets the resulting `recorded` flag and `exchange` snapshot; neither can be set with `gotiq set`. |
 | `role` | enum | Role of the cited request: `normal` (default when a request id is given), `attack`, `control` or `repeat`. A role without a request id is refused. |
+| `account` | text | Test account that sent the cited request, for example `alice`. Needs a request id. Changed-data proofs require it on the attack, control, before and after reads. |
 | `recorded` | boolean | Read-only. `true` only when a known recorded request was cited; typed evidence is `false`. |
 | `exchange` | object | Read-only redacted request and response snapshot attached to recorded evidence. |
 | `stage` | text | Stage the item was added in, used to decide retest freshness. |
@@ -96,6 +97,16 @@ unless code decided the result. A coding agent that uses its own HTTP client can
 still add typed evidence, but it stays labelled and cannot satisfy that
 high/critical requirement; send those requests through the Gotiq HTTP tools so
 they are logged and can be cited.
+
+A finding about changed data (a recorded write request, or a claim that data was
+changed) needs a recorded 2xx read of the affected record before the attack
+request and another after it, both cited as evidence with the `account` that
+sent them. The before and after answers must differ, the attack, control and
+read evidence must name their accounts, and no other recorded write to that
+record may fall between the two reads. Without this clean proof `prove` marks the
+finding `unconfirmed`, not `proven`, so it cannot be reported or rated high or
+critical. Add the missing reads and prove again, or move a doubtful proven
+finding back with `gotiq resolve H-1 --status unconfirmed --note "WHY"`.
 
 ### Report object
 

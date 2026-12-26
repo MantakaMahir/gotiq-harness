@@ -286,6 +286,7 @@ def _evidence_rendered(item: dict[str, Any]) -> dict[str, Any]:
         "recorded": recorded,
         "request_id": _text(item.get("request_id")) if recorded else "",
         "role": _text(item.get("role")) if recorded else "",
+        "account": _text(item.get("account")) if recorded else "",
         "statement": _recorded_statement(item) if recorded else AGENT_STATEMENT_LABEL,
         "snapshot_masked": snapshot_masked,
         "masked_by": MASKED_BY if snapshot_masked else "",
@@ -417,6 +418,8 @@ def _render_evidence_block(item: dict[str, Any], indent: str = "") -> list[str]:
         request_id = item.get("request_id") or "recorded"
         role = item.get("role") or "normal"
         lines.append(f"{indent}  - Recorded by Gotiq: {request_id}, role {role}")
+        if item.get("account"):
+            lines.append(f"{indent}  - Test account: {item['account']}")
         lines.append(f"{indent}  - {item.get('statement') or RECORDED_AGENT_LABEL}")
         exchange = item.get("exchange")
         snapshot_masked = (
@@ -729,7 +732,11 @@ def findings_csv(case: dict[str, Any]) -> str:
                 _csv_safe(";".join(item["evidence_ids"])),
                 _csv_safe(
                     "; ".join(
-                        f"{ev['id']} {ev['kind']} [{ev['statement']}] {ev['summary']}".strip()
+                        (
+                            f"{ev['id']} {ev['kind']} [{ev['statement']}]"
+                            + (f" (account: {ev['account']})" if ev.get("account") else "")
+                            + f" {ev['summary']}"
+                        ).strip()
                         for ev in item["evidence"]
                     )
                 ),

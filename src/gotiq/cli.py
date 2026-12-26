@@ -236,6 +236,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["", "normal", "attack", "control", "repeat"],
         help="role of the recorded request: normal, attack, control or repeat",
     )
+    p.add_argument(
+        "--account",
+        default="",
+        help="test account that sent the recorded request, for example alice (requires --request-id)",
+    )
 
     p = sub.add_parser("prove", help="mark a hypothesis proven with proof and evidence ids")
     _add_path(p)
@@ -257,7 +262,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("resolve", help="resolve a lead without proof")
     _add_path(p)
     p.add_argument("hypothesis_id")
-    p.add_argument("--status", choices=["not_reproduced", "inconclusive", "dropped"], required=True)
+    p.add_argument(
+        "--status",
+        choices=["not_reproduced", "inconclusive", "dropped", "unconfirmed"],
+        required=True,
+    )
     p.add_argument("--note", default="")
 
     p = sub.add_parser(
@@ -685,6 +694,7 @@ def _cmd_evidence_add(args: argparse.Namespace) -> int:
             redacted=args.redacted,
             request_id=getattr(args, "request_id", ""),
             role=getattr(args, "role", ""),
+            account=getattr(args, "account", ""),
         )
     )
     return EXIT_OK

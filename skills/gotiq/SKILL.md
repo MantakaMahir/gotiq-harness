@@ -108,13 +108,22 @@ incomplete instead of treating them as clean.
 3. **pick**: one to three hypotheses with target, bug class, why, impact, plan, risk.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
    Cite recorded requests with `request_id` and `role` (`normal`, `attack`,
-   `control` or `repeat`). Typed evidence without a request is labelled an agent
-   statement, not verified by Gotiq. High and critical findings need a recorded
-   attack request and a distinct recorded control request; both must have
-   answers, fit the finding target, differ as requests and have different
-   answers, or the proof gate refuses them. Recorded evidence says `recorded by
-   Gotiq, conclusion by the agent` unless code decided the result. Give every
-   proven finding its own `steps`, `fix` and `verification`.
+   `control` or `repeat`). Add `account` to each cited evidence item to name the
+   test account that sent the request. Typed evidence without a request is
+   labelled an agent statement, not verified by Gotiq. High and critical findings
+   need a recorded attack request and a distinct recorded control request; both
+   must have answers, fit the finding target, differ as requests and have
+   different answers, or the proof gate refuses them. A finding about changed
+   data (for example a write that changes another account's record) also needs a
+   recorded 2xx read of the affected record before and after the write, each
+   cited as evidence with its `account`. The record must actually differ between
+   the two reads, and no other account or request may have changed that record in
+   between, or the proof is not clean. Without that clean proof the finding stays
+   `unconfirmed` (not proven) and cannot be high or critical; add the reads and
+   prove again, or move a doubtful proven finding back to unconfirmed with
+   `gotiq resolve H-1 --status unconfirmed --note "WHY"`. Recorded evidence says
+   `recorded by Gotiq, conclusion by the agent` unless code decided the result.
+   Give every proven finding its own `steps`, `fix` and `verification`.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
    Rate what was proven. Give `high` and `critical` a `severity_reason` in
    `gotiq_prove`: what was proven, and why it is not one level lower. The report
@@ -146,18 +155,23 @@ incomplete instead of treating them as clean.
 - Map: `map.assets`, `map.entrypoints`, `map.trust_boundaries` (lists), `map.summary` (text).
 - Hypothesis item: `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk`.
   `risk` is `read_only`, `active` or `write`. Gotiq assigns the id (`H-1`, `H-2`, ...).
-  Keep a hypothesis `open` until you prove or resolve it.
+  Keep a hypothesis `open` until you prove or resolve it. A `proven` finding you
+  doubt can be moved back with `gotiq resolve H-1 --status unconfirmed --note "WHY"`.
 - Evidence item: `kind` (`request`, `response`, `code`, `log`, `other`), `summary`,
   optional `reference` (file:line, URL or path), `hypothesis_id`, `redacted`,
-  optional `request_id` (`REQ-n` that exists in this case's traffic log) and
-  `role` (`normal`, `attack`, `control` or `repeat`; role needs a request id).
+  optional `request_id` (`REQ-n` that exists in this case's traffic log), `role`
+  (`normal`, `attack`, `control` or `repeat`) and `account` (the test account
+  that sent the request; needs a request id).
   Gotiq assigns the id (`E-1`, ...) and sets `recorded` and a redacted `exchange`
   snapshot only when a known request is cited; typed evidence is labelled `agent
   statement, not verified by Gotiq` in every export, while recorded evidence
   says `recorded by Gotiq, conclusion by the agent` unless code decided the
   result. High and critical findings need recorded attack and control requests
   that have answers, fit the target, differ as requests and have different
-  answers. `redacted` starts false. Set
+  answers. Changed-data findings also need named-account before and after reads
+  of the affected record with the same record shown changed and no other write
+  in between; otherwise the finding stays `unconfirmed` and cannot be high or
+  critical. `redacted` starts false. Set
   it to true only after you actually removed secrets from the evidence, for
   example `gotiq_set("evidence.E-1.redacted", "true")`.
 - Report object: `title`, `severity` (`critical`, `high`, `medium`, `low`, `info`),
@@ -198,7 +212,8 @@ request id the evidence is a labelled agent statement:
 
 ```
 gotiq evidence add --kind request --summary "User A's session got user B's invoice 200" \
-  --reference "GET /invoices/2" --hypothesis H-1 --request-id REQ-1 --role attack
+  --reference "GET /invoices/2" --hypothesis H-1 --request-id REQ-1 --role attack \
+  --account user-a
 gotiq prove H-1 --proof "User A can read user B's invoice by changing the id" --evidence E-1 \
   --step "Sign in as user A." --step "Request /invoices/2." \
   --fix "Scope the query to the session user." --verification "Repeat and expect 404." \

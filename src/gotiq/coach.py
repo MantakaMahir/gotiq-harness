@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 from typing import Any
 
@@ -58,7 +59,8 @@ EXAMPLE_COMMANDS: dict[str, str] = {
     "prove.proven": 'gotiq prove H-1 --proof "WHAT YOU PROVED" --evidence E-1',
     "prove.evidence": (
         'gotiq evidence add --kind request --summary "WHAT THIS SHOWS" '
-        '--reference "REQUEST OR FILE" --hypothesis H-1 --request-id REQ-1 --role attack'
+        '--reference "REQUEST OR FILE" --hypothesis H-1 --request-id REQ-1 --role attack '
+        "--account alice"
     ),
     "prove.evidence_summary": (
         'gotiq evidence add --kind request --summary "WHAT THIS SHOWS" '
@@ -85,6 +87,70 @@ EXAMPLE_COMMANDS: dict[str, str] = {
     "retro.learned": 'gotiq set retro.learned "WHAT YOU LEARNED"',
     "retro.pattern": 'gotiq set retro.pattern "YOUR REUSABLE PATTERN"',
 }
+
+
+_DOUBT_RE = re.compile(
+    r"\b(?:doubt|doubts|doubtful|unsure|uncertain|unconfirmed|false positive|"
+    r"not sure|not certain|questionable|suspicious|cannot confirm|can't confirm|"
+    r"may be wrong|could be wrong|might be wrong|another cause|other cause)\b",
+    re.IGNORECASE,
+)
+
+
+def doubt_hints(case: dict[str, Any], *, command: str = "", path: str = "") -> list[str]:
+    """Offer one step back to unconfirmed when the agent wrote a doubt about a proven finding."""
+    proven = [
+        h
+        for h in case.get("hypotheses", [])
+        if isinstance(h, dict) and str(h.get("status", "")) == "proven"
+    ]
+    if not proven:
+        return []
+    evidence = {
+        str(item.get("id")): item
+        for item in case.get("evidence", [])
+        if isinstance(item, dict) and item.get("id")
+    }
+    raw_report = case.get("report")
+    report: dict[str, Any] = raw_report if isinstance(raw_report, dict) else {}
+    hints: list[str] = []
+    for hyp in proven:
+        hid = str(hyp.get("id", "?"))
+        texts: list[str] = []
+        for key in ("proof", "note", "why", "impact", "test_plan"):
+            value = hyp.get(key)
+            if isinstance(value, str):
+                texts.append(value)
+        steps = hyp.get("steps")
+        if isinstance(steps, list):
+            texts += [str(step) for step in steps]
+        for eid in hyp.get("evidence_ids", []) if isinstance(hyp.get("evidence_ids"), list) else []:
+            item = evidence.get(str(eid))
+            if isinstance(item, dict):
+                for key in ("summary", "reference", "account"):
+                    value = item.get(key)
+                    if isinstance(value, str):
+                        texts.append(value)
+        if str(report.get("hypothesis_id", "")) == hid:
+            for key in ("title", "summary", "impact", "root_cause", "verification"):
+                value = report.get(key)
+                if isinstance(value, str):
+                    texts.append(value)
+        if not any(_DOUBT_RE.search(text) for text in texts if text):
+            continue
+        if not command:
+            from gotiq.setup import gotiq_command
+
+            command = gotiq_command()
+        if not path:
+            path = os.getcwd()
+        path_arg = _quoted_path(path)
+        hints.append(
+            f"You wrote a doubt about proven {hid}. If it is not confirmed, move it back to "
+            f"unconfirmed in one step: `{command} resolve {hid} --status unconfirmed "
+            f'--path {path_arg} --note "YOUR REASON"`'
+        )
+    return hints
 
 
 def _quoted_path(path: str) -> str:
@@ -242,6 +308,7 @@ def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
             f"Next: run `{command} next --path {path}` for the checklist, fill the case, "
             f"then `{command} check --path {path}`."
         )
+    lines += doubt_hints(case, command=command, path=str(store.root))
     return "\n".join(lines)
 
 
@@ -328,6 +395,7 @@ def render_next(
             f"{command} report --path {path}  |  {command} status --path {path}"
         ),
     ]
+    lines += doubt_hints(case, command=command, path=root)
     return "\n".join(lines)
 
 

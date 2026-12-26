@@ -48,7 +48,11 @@ own alpha track.
   different answers; otherwise the proof gate refuses the report. Typed evidence
   stays labelled `agent statement, not verified by Gotiq`, and recorded evidence
   says `recorded by Gotiq, conclusion by the agent` unless code decided the
-  result.
+  result. Findings about changed data also need recorded 2xx reads of the
+  affected record before and after the write, each naming the test account that
+  sent it, showing a real change with no other write in between; without that
+  clean proof the finding stays `unconfirmed` and cannot be high or critical.
+  A doubtful proven finding can be moved back to `unconfirmed` in one step.
 - File reads and search results mask secret matches and skip secret-like files.
   Out-of-band callbacks are bounded and redact sensitive headers, redirects are
   not followed, and `install` and `setup` write a fresh MCP entry under `-I`
