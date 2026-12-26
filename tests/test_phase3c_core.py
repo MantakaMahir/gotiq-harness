@@ -57,6 +57,25 @@ def _prepare_high(h: Harness, target: str = "GET /api/orders/{id}") -> None:
     h.advance()
 
 
+def _mark_verified(h: Harness) -> None:
+    h.record_verification(
+        "H-1",
+        outcome="reproduced",
+        facts={
+            "who_controls_input": "caller controls the order id",
+            "what_they_could_already_do": "read their own order",
+            "what_bug_adds": "read another user's order",
+            "who_is_hurt": "other customers",
+            "what_must_be_true_first": "a normal account",
+        },
+        attack="Request for order 2 returned bob's order.",
+        control="Request for order 1 returned alice's order.",
+        model="test-verifier",
+        tool_calls=2,
+        turns=2,
+    )
+
+
 def _record_pair(h: Harness, attack_url: str, control_url: str) -> None:
     _http_request(h, url=attack_url, headers={"X-User": "1"})
     _http_request(h, url=control_url, headers={"X-User": "1"})
@@ -257,6 +276,7 @@ def test_prove_message_still_accepts_a_valid_high_proof(tmp_path):
         _record_pair(h, "/api/orders/2", "/api/orders/1")
         h.advance()
         assert h.case()["stage"] == "prove"
+        _mark_verified(h)
         out = h.prove_hypothesis(
             "H-1",
             "User 1 read order 2 owned by bob while their own order 1 belongs to alice.",
@@ -769,6 +789,7 @@ def test_high_admin_header_pair_with_truthy_values_proves(tmp_path):
         _record_custom_pair(h, "/admin", {"X-Admin": "true"}, "/admin", {"X-Admin": "truX"})
         h.advance()
         assert h.case()["stage"] == "prove"
+        _mark_verified(h)
         out = h.prove_hypothesis(
             "H-1",
             "The X-Admin header granted admin access without a session.",

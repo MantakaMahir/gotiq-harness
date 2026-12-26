@@ -23,13 +23,71 @@ from gotiq.report import findings
 from gotiq.service import Harness
 
 
+class _VerifyProvider(Provider):
+    def __init__(self, base: str) -> None:
+        super().__init__("scripted-verify")
+        self._turns = [
+            ModelTurn(
+                tool_calls=[
+                    ToolCall(
+                        id="v1",
+                        name="http_request",
+                        arguments={"url": f"{base}/api/orders/2", "headers": {"X-User": "1"}},
+                    )
+                ]
+            ),
+            ModelTurn(
+                tool_calls=[
+                    ToolCall(
+                        id="v2",
+                        name="http_request",
+                        arguments={"url": f"{base}/api/orders/1", "headers": {"X-User": "1"}},
+                    )
+                ]
+            ),
+            ModelTurn(
+                text=json.dumps(
+                    {
+                        "facts": {
+                            "who_controls_input": "caller controls the order id",
+                            "what_they_could_already_do": "read their own order",
+                            "what_bug_adds": "read another user's order",
+                            "who_is_hurt": "other customers",
+                            "what_must_be_true_first": "a normal account",
+                        },
+                        "attack": "GET /api/orders/2 as X-User 1 returned bob's order",
+                        "control": "GET /api/orders/1 as X-User 1 returned alice's order",
+                        "severity": "high",
+                        "severity_reason": "A normal user reads another user's order.",
+                        "verdict": "reproduced",
+                    }
+                )
+            ),
+        ]
+
+    def _next(self) -> ModelTurn:
+        return self._turns.pop(0) if self._turns else ModelTurn(text="Done.")
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict]) -> ModelTurn:
+        return self._next()
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict]) -> ModelTurn:
+        return self._next()
+
+
 class ScriptedProvider(Provider):
     """Replays scripted model turns; the loop runs the real tools against them."""
 
-    def __init__(self, turns: list[ModelTurn | Exception]) -> None:
+    def __init__(self, turns: list[ModelTurn | Exception], *, verify_base: str = "") -> None:
         super().__init__("scripted-e2e")
         self._turns = list(turns)
+        self.verify_base = verify_base
         self.results: list[list[ToolResult]] = []
+
+    def fork(self) -> Provider:
+        if not self.verify_base:
+            raise RuntimeError("scripted provider has no verify fork")
+        return _VerifyProvider(self.verify_base)
 
     def _next(self) -> ModelTurn:
         if not self._turns:
@@ -181,7 +239,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
             ),
             ModelTurn(text="Scan complete: one proven high-severity finding, reported."),
         ]
-        fake = ScriptedProvider(turns)
+        fake = ScriptedProvider(turns, verify_base=server.url)
         monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
 
         code = main(

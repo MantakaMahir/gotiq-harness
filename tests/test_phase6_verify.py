@@ -1,0 +1,506 @@
+"""Phase 6.10: a fresh blind second check for high and critical findings."""
+
+from __future__ import annotations
+
+import json
+
+from gotiq import agents
+from gotiq.agents import AgentPool
+from gotiq.cli import EXIT_OK, main
+from gotiq.gates import CHECKERS, evaluate_stage, report_recorded
+from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
+from gotiq.service import Harness
+from gotiq.tools import ToolOptions, _http_request, build_tools
+
+
+class ScriptedProvider(Provider):
+    def __init__(self, turns, model: str = "child-model") -> None:
+        super().__init__(model)
+        self._turns = list(turns)
+        self.systems: list[str] = []
+        self.users: list[str] = []
+        self.tool_schemas: list[dict] = []
+        self.results: list[list[ToolResult]] = []
+
+    def _next(self) -> ModelTurn:
+        if not self._turns:
+            return ModelTurn(text="Script finished.")
+        item = self._turns.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict]) -> ModelTurn:
+        self.systems.append(system)
+        self.users.append(user)
+        self.tool_schemas = tools
+        return self._next()
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict]) -> ModelTurn:
+        self.results.append(results)
+        self.tool_schemas = tools
+        return self._next()
+
+    def note(self, *, text: str, tools: list[dict]) -> ModelTurn:
+        self.tool_schemas = tools
+        return ModelTurn(text="")
+
+
+class ForkableProvider(ScriptedProvider):
+    def __init__(self, turns, children: list[ScriptedProvider], model: str = "main-model"):
+        super().__init__(turns, model=model)
+        self._children = list(children)
+        self.forked: list[ScriptedProvider] = []
+
+    def fork(self) -> Provider:
+        child = self._children.pop(0)
+        self.forked.append(child)
+        return child
+
+
+def _call(name: str, call_id: str, **arguments) -> ToolCall:
+    return ToolCall(id=call_id, name=name, arguments=arguments)
+
+
+def _answer(verdict: str = "reproduced", **overrides) -> str:
+    payload = {
+        "facts": {
+            "who_controls_input": "The requester controls the order id in the query string.",
+            "what_they_could_already_do": "Read their own order.",
+            "what_bug_adds": "Reading another user's order by changing the id.",
+            "who_is_hurt": "Every customer whose order id can be guessed.",
+            "what_must_be_true_first": "The requester has any normal account and the id is not checked.",
+        },
+        "attack": "GET /api/orders?id=2 returned order 2 owned by user-2 (200).",
+        "control": "GET /api/orders?id=1 returned order 1 owned by user-1 (200).",
+        "severity": "high",
+        "severity_reason": "A normal user reads another user's private order.",
+        "verdict": verdict,
+    }
+    payload.update(overrides)
+    return "Second check done.\n\n```json\n" + json.dumps(payload) + "\n```"
+
+
+def _harness(tmp_path, base: str) -> Harness:
+    h = Harness(tmp_path)
+    h.init()
+    h.set_field("scope.authorization", "Self-owned local lab")
+    h.set_field("scope.allow", json.dumps([base]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 20}))
+    h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+    return h
+
+
+def _proven_high(h: Harness, base: str, *, severity: str = "high") -> None:
+    h.add_hypothesis(
+        title="CONCLUSION TITLE secret-title",
+        bug_class="broken access control",
+        target="GET /api/orders",
+        why="REASONING WHY secret-why",
+        impact="IMPACT TEXT secret-impact",
+        test_plan="Request order 2.",
+        severity=severity,
+    )
+    _http_request(h, url=f"{base}/api/orders?id=2")
+    _http_request(h, url=f"{base}/api/orders?id=1")
+    h.add_evidence(
+        kind="request",
+        summary="Expected marker: owner user-2 for id 2",
+        request_id="REQ-1",
+        role="attack",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    h.add_evidence(
+        kind="request",
+        summary="Control marker: owner user-1 for id 1",
+        request_id="REQ-2",
+        role="control",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    h.prove_hypothesis(
+        "H-1",
+        "PROOF SENTENCE secret-proof",
+        ["E-1", "E-2"],
+        steps=["Request order 2."],
+        fix="Check ownership.",
+        verification="Expect 403.",
+        severity=severity,
+        severity_reason="SEVERITY REASON secret-reason",
+    )
+
+
+def _verify_turns(base: str) -> list[ModelTurn]:
+    return [
+        ModelTurn(tool_calls=[_call("http_request", "v1", url=f"{base}/api/orders?id=2")]),
+        ModelTurn(tool_calls=[_call("http_request", "v2", url=f"{base}/api/orders?id=1")]),
+        ModelTurn(text=_answer("reproduced")),
+    ]
+
+
+def test_verify_checkers_are_registered():
+    assert "prove.verify" in CHECKERS
+    assert "report.verify" in CHECKERS
+
+
+def test_blind_helper_sees_facts_not_conclusion_and_records_transcript(tmp_path, http_server):
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    child = ScriptedProvider(_verify_turns(http_server.url))
+    result = agents.verify_and_record(
+        h,
+        child,
+        "H-1",
+        base_options=ToolOptions(),
+        main_model="main-model",
+        model_source="same",
+    )
+    assert result["outcome"] == "reproduced"
+    assert result["model_source"] == "same"
+    assert result["model"] == "child-model"
+    # The blind prompt carries facts and expected markers, never our conclusion or severity.
+    user = child.users[0]
+    assert "GET /api/orders" in user
+    assert f"{http_server.url}/api/orders?id=2" in user
+    assert "Expected marker: owner user-2" in user
+    assert "Control marker: owner user-1" in user
+    for hidden in (
+        "CONCLUSION TITLE secret-title",
+        "REASONING WHY secret-why",
+        "IMPACT TEXT secret-impact",
+        "PROOF SENTENCE secret-proof",
+        "SEVERITY REASON secret-reason",
+    ):
+        assert hidden not in user
+        assert hidden not in child.systems[0]
+    assert "high" not in user.lower()
+    # Its own small read-only tool belt, with no case editing or case summary tools.
+    names = {tool["name"] for tool in child.tool_schemas}
+    assert names == set(agents.VERIFY_TOOL_NAMES)
+    for forbidden in (
+        "gotiq_case",
+        "gotiq_status",
+        "gotiq_check",
+        "gotiq_set",
+        "gotiq_prove",
+        "spawn_agent",
+        "terminal",
+        "browser",
+    ):
+        assert forbidden not in names
+    # Structured record on the hypothesis and a saved transcript.
+    case = h.case()
+    verify = case["hypotheses"][0]["verify"]
+    assert verify["outcome"] == "reproduced"
+    assert set(verify["facts"]) == set(agents.VERIFY_FACTS)
+    assert all(verify["facts"].values())
+    assert verify["attack"] and verify["control"]
+    transcript = h.store.root / verify["transcript_path"]
+    assert transcript.is_file()
+    assert verify["transcript_sha256"]
+    saved = json.loads(transcript.read_text(encoding="utf-8"))
+    assert saved["hypothesis_id"] == "H-1"
+    assert saved["turns"] >= 1
+    assert any(event.get("event") == "agent_tool_result" for event in saved["events"])
+    # Both gates pass now.
+    prove_gate = evaluate_stage({**case, "stage": "prove"}, root=h.store.root)
+    assert "prove.verify" not in [item.id for item in prove_gate.blockers]
+    report_gate = evaluate_stage({**case, "stage": "report"}, root=h.store.root)
+    assert "report.verify" not in [item.id for item in report_gate.blockers]
+
+
+def test_reproduced_requires_attack_control_and_tool_calls_otherwise_unclear(tmp_path, http_server):
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    # Claimed reproduced with no tool call at all: unclear, never reproduced.
+    no_tools = ScriptedProvider([ModelTurn(text=_answer("reproduced"))])
+    first = agents.verify_and_record(h, no_tools, "H-1", base_options=ToolOptions())
+    assert first["outcome"] == "unclear"
+    assert h.gate({"stage": "prove", **h.case()}) is not None
+    stage_case = {**h.case(), "stage": "prove"}
+    blockers = [item.id for item in evaluate_stage(stage_case, root=h.store.root).blockers]
+    assert "prove.verify" in blockers
+
+    # A failed tool call does not count as checking the target.
+    failed = ScriptedProvider(
+        [
+            ModelTurn(tool_calls=[_call("read_file", "v1", path="missing.txt")]),
+            ModelTurn(text=_answer("reproduced")),
+        ]
+    )
+    failed_result = agents.verify_and_record(h, failed, "H-1", base_options=ToolOptions())
+    assert failed_result["outcome"] == "unclear"
+
+    # One tool call, but no control in the answer: still unclear.
+    no_control = ScriptedProvider(
+        [
+            ModelTurn(
+                tool_calls=[_call("http_request", "v1", url=f"{http_server.url}/api/orders?id=2")]
+            ),
+            ModelTurn(text=_answer("reproduced", control="")),
+        ]
+    )
+    second = agents.verify_and_record(h, no_control, "H-1", base_options=ToolOptions())
+    assert second["outcome"] == "unclear"
+
+    # Unknown verdict text never becomes reproduced or a pass.
+    unknown = ScriptedProvider(
+        [
+            ModelTurn(
+                tool_calls=[_call("http_request", "v1", url=f"{http_server.url}/api/orders?id=2")]
+            ),
+            ModelTurn(
+                tool_calls=[_call("http_request", "v2", url=f"{http_server.url}/api/orders?id=1")]
+            ),
+            ModelTurn(text=_answer("probably")),
+        ]
+    )
+    third = agents.verify_and_record(h, unknown, "H-1", base_options=ToolOptions())
+    assert third["outcome"] == "unclear"
+    assert h.case()["hypotheses"][0]["verify"]["outcome"] != "reproduced"
+
+    # A negative second check is recorded honestly and still blocks the gate.
+    negative = ScriptedProvider(
+        [
+            ModelTurn(
+                tool_calls=[_call("http_request", "v1", url=f"{http_server.url}/api/orders?id=2")]
+            ),
+            ModelTurn(
+                tool_calls=[_call("http_request", "v2", url=f"{http_server.url}/api/orders/9")]
+            ),
+            ModelTurn(text=_answer("not_reproduced")),
+        ]
+    )
+    fourth = agents.verify_and_record(h, negative, "H-1", base_options=ToolOptions())
+    assert fourth["outcome"] == "not_reproduced"
+    blockers = [
+        item.id
+        for item in evaluate_stage({**h.case(), "stage": "report"}, root=h.store.root).blockers
+    ]
+    assert "report.verify" in blockers
+
+
+def test_different_model_is_used_for_verification_and_labelled(tmp_path, http_server, monkeypatch):
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    child = ScriptedProvider(_verify_turns(http_server.url), model="verify-model-x")
+    calls: list[tuple[str | None, str | None]] = []
+
+    def fake_resolve(provider=None, model=None, api_key=None):
+        calls.append((provider, model))
+        return child
+
+    monkeypatch.setattr(agents, "resolve_provider", fake_resolve)
+    monkeypatch.setenv("GOTIQ_VERIFY_MODEL", "verify-model-x")
+    main_provider = ScriptedProvider([], model="main-model")
+    pool = AgentPool(
+        h,
+        lambda: (_ for _ in ()).throw(AssertionError("main provider factory must not run")),
+        run_id="run-verify-model",
+        base_options=ToolOptions(),
+        main_model="main-model",
+    )
+    record = pool.verify_hypothesis("H-1")
+    assert calls == [(None, "verify-model-x")]
+    assert record["model"] == "verify-model-x"
+    assert record["main_model"] == "main-model"
+    assert record["model_source"] == "separate"
+    assert child.model == "verify-model-x"
+    assert main_provider.model == "main-model"
+
+
+def test_same_model_when_no_verification_model_is_configured(tmp_path, http_server, monkeypatch):
+    monkeypatch.delenv("GOTIQ_VERIFY_MODEL", raising=False)
+    monkeypatch.delenv("GOTIQ_VERIFY_PROVIDER", raising=False)
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    child = ScriptedProvider(_verify_turns(http_server.url), model="same-model")
+    pool = AgentPool(
+        h,
+        lambda: child,
+        run_id="run-verify-same",
+        base_options=ToolOptions(),
+        main_model="same-model",
+    )
+    record = pool.verify_hypothesis("H-1")
+    assert record["model"] == "same-model"
+    assert record["model_source"] == "same"
+
+
+def test_gate_blocks_unverified_high_until_reproduced_and_allows_engine_proof(tmp_path):
+    h = Harness(tmp_path)
+    h.init()
+    h.set_field("scope.authorization", "Self-owned local lab")
+    h.set_field("scope.allow", json.dumps(["http://127.0.0.1:9"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+    h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+    h.add_hypothesis(
+        title="Bug",
+        bug_class="idor",
+        target="GET /orders",
+        why="w",
+        impact="i",
+        test_plan="p",
+        severity="high",
+    )
+    h.add_evidence(kind="note", summary="typed evidence", hypothesis_id="H-1", redacted=True)
+    h.prove_hypothesis("H-1", "Proof.", ["E-1"], severity="high")
+    case = h.case()
+    prove_ids = [
+        item.id for item in evaluate_stage({**case, "stage": "prove"}, root=h.store.root).blockers
+    ]
+    report_ids = [
+        item.id for item in evaluate_stage({**case, "stage": "report"}, root=h.store.root).blockers
+    ]
+    assert "prove.verify" in prove_ids
+    assert "report.verify" in report_ids
+    assert not report_recorded(case)
+
+    facts = {
+        "who_controls_input": "caller controls id",
+        "what_they_could_already_do": "read own order",
+        "what_bug_adds": "read other order",
+        "who_is_hurt": "other customers",
+        "what_must_be_true_first": "normal account",
+    }
+    h.record_verification(
+        "H-1",
+        outcome="reproduced",
+        facts=facts,
+        attack="GET /orders/2 returned bob order",
+        control="GET /orders/1 returned alice order",
+        model="main-model",
+        provider="scripted",
+        model_source="same",
+        tool_calls=2,
+        transcript={"hypothesis_id": "H-1", "events": []},
+    )
+    case = h.case()
+    assert not [
+        item.id
+        for item in evaluate_stage({**case, "stage": "prove"}, root=h.store.root).blockers
+        if item.id == "prove.verify"
+    ]
+    assert not [
+        item.id
+        for item in evaluate_stage({**case, "stage": "report"}, root=h.store.root).blockers
+        if item.id == "report.verify"
+    ]
+
+    # Medium findings do not need a second check.
+    h.add_hypothesis(
+        title="Medium bug",
+        bug_class="info",
+        target="GET /debug",
+        why="w",
+        impact="i",
+        test_plan="p",
+        severity="medium",
+    )
+    h.add_evidence(kind="note", summary="note", hypothesis_id="H-2", redacted=True)
+    h.prove_hypothesis("H-2", "Proof.", ["E-2"], severity="medium")
+    # Engine proof (code decided) still passes for high without a helper record.
+    h.add_hypothesis(
+        title="Engine bug",
+        bug_class="sqli",
+        target="GET /search",
+        why="w",
+        impact="i",
+        test_plan="p",
+        severity="high",
+    )
+    h.add_evidence(kind="check", summary="engine proof", hypothesis_id="H-3", redacted=True)
+    h.prove_hypothesis("H-3", "Proof.", ["E-3"], severity="high")
+    case = h.case()
+    for item in case["evidence"]:
+        if item["id"] == "E-3":
+            item["decided_by_code"] = True
+            item["recorded"] = True
+    h.store.save_case(case)
+    case = h.case()
+    verify_messages = [
+        item.message
+        for item in evaluate_stage({**case, "stage": "prove"}, root=h.store.root).blockers
+        if item.id == "prove.verify"
+    ]
+    assert verify_messages == []
+    # The medium and engine findings do not create verify blockers on the report gate either.
+    report_verify = [
+        item.id
+        for item in evaluate_stage({**case, "stage": "report"}, root=h.store.root).blockers
+        if item.id in ("report.verify", "prove.verify")
+    ]
+    assert report_verify == []
+
+
+def test_own_loop_prove_runs_the_second_check_automatically(tmp_path, http_server):
+    h = _harness(tmp_path, http_server.url)
+    h.add_hypothesis(
+        title="Order leak",
+        bug_class="idor",
+        target="GET /api/orders",
+        why="No check.",
+        impact="Read another order.",
+        test_plan="Request order 2.",
+    )
+    _http_request(h, url=f"{http_server.url}/api/orders?id=2")
+    _http_request(h, url=f"{http_server.url}/api/orders?id=1")
+    h.add_evidence(
+        kind="request",
+        summary="id 2 returned owner user-2",
+        request_id="REQ-1",
+        role="attack",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    h.add_evidence(
+        kind="request",
+        summary="id 1 returned owner user-1",
+        request_id="REQ-2",
+        role="control",
+        hypothesis_id="H-1",
+        redacted=True,
+    )
+    child = ScriptedProvider(_verify_turns(http_server.url), model="main-model")
+    main = ScriptedProvider([], model="main-model")
+    pool = AgentPool(
+        h,
+        lambda: main,
+        run_id="run-auto-verify",
+        base_options=ToolOptions(),
+        main_model="main-model",
+    )
+    pool.provider_factory = lambda: child
+    tools = {tool.name: tool for tool in build_tools(h, ToolOptions(agents=pool))}
+    out = tools["gotiq_prove"].handler(
+        hypothesis_id="H-1",
+        proof="Changing id reads another order.",
+        evidence_ids="E-1,E-2",
+        steps="Request order 2.",
+        fix="Check ownership.",
+        verification="Expect 403.",
+        severity="high",
+        severity_reason="Normal user reads another order.",
+    )
+    assert "Second check for H-1: reproduced" in out
+    hyp = h.case()["hypotheses"][0]
+    assert hyp["verify"]["outcome"] == "reproduced"
+    prove_gate = evaluate_stage({**h.case(), "stage": "prove"}, root=h.store.root)
+    assert "prove.verify" not in [item.id for item in prove_gate.blockers]
+
+
+def test_cli_verify_runs_helper_and_reports_outcome(tmp_path, http_server, monkeypatch):
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    child = ScriptedProvider(_verify_turns(http_server.url), model="verify-cli-model")
+    monkeypatch.setenv("GOTIQ_VERIFY_MODEL", "verify-cli-model")
+    monkeypatch.setattr(
+        "gotiq.cli.resolve_provider",
+        lambda provider=None, model=None: child,
+    )
+    code = main(["verify", "--path", str(tmp_path), "H-1"])
+    assert code == EXIT_OK
+    hyp = h.case()["hypotheses"][0]
+    assert hyp["verify"]["outcome"] == "reproduced"
+    assert hyp["verify"]["model"] == "verify-cli-model"

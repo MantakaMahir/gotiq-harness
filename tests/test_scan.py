@@ -22,14 +22,72 @@ from gotiq.scan import (
 from gotiq.service import Harness
 
 
+class _VerifyProvider(Provider):
+    def __init__(self, base: str) -> None:
+        super().__init__("scripted-verify")
+        self._turns = [
+            ModelTurn(
+                tool_calls=[
+                    ToolCall(
+                        id="v1",
+                        name="http_request",
+                        arguments={"url": f"{base}/api/orders?id=2"},
+                    )
+                ]
+            ),
+            ModelTurn(
+                tool_calls=[
+                    ToolCall(
+                        id="v2",
+                        name="http_request",
+                        arguments={"url": f"{base}/api/orders?id=1"},
+                    )
+                ]
+            ),
+            ModelTurn(
+                text=json.dumps(
+                    {
+                        "facts": {
+                            "who_controls_input": "caller controls id",
+                            "what_they_could_already_do": "read own order",
+                            "what_bug_adds": "read another order",
+                            "who_is_hurt": "other customers",
+                            "what_must_be_true_first": "a normal account",
+                        },
+                        "attack": "id 2 returned user-2 order",
+                        "control": "id 1 returned user-1 order",
+                        "severity": "high",
+                        "severity_reason": "A normal user reads another user's order.",
+                        "verdict": "reproduced",
+                    }
+                )
+            ),
+        ]
+
+    def _next(self) -> ModelTurn:
+        return self._turns.pop(0) if self._turns else ModelTurn(text="Done.")
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict]) -> ModelTurn:
+        return self._next()
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict]) -> ModelTurn:
+        return self._next()
+
+
 class ScriptedProvider(Provider):
-    def __init__(self, turns: list[ModelTurn | Exception]) -> None:
+    def __init__(self, turns: list[ModelTurn | Exception], *, verify_base: str = "") -> None:
         super().__init__("scripted-scan")
         self._turns = list(turns)
+        self.verify_base = verify_base
         self.systems: list[str] = []
         self.users: list[str] = []
         self.tool_schemas: list[dict] = []
         self.results: list[list[ToolResult]] = []
+
+    def fork(self) -> Provider:
+        if not self.verify_base:
+            raise HarnessError("scripted provider has no verify fork")
+        return _VerifyProvider(self.verify_base)
 
     def _next(self) -> ModelTurn:
         if not self._turns:
@@ -694,7 +752,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(
     tmp_path, capsys, monkeypatch, http_server
 ):
     def run_scan(*extra: str) -> tuple[int, ScriptedProvider]:
-        fake = ScriptedProvider(_finding_turns(http_server.url))
+        fake = ScriptedProvider(_finding_turns(http_server.url), verify_base=http_server.url)
         monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
         code = main(
             [

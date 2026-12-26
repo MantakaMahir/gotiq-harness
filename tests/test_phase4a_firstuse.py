@@ -540,7 +540,9 @@ async def _mcp_call(client, name: str, arguments: dict | None = None) -> str:
     return text
 
 
-async def _run_full_mcp_case(client, base_url: str) -> tuple[str, dict]:
+async def _run_full_mcp_case(
+    client, base_url: str, project: Path | None = None
+) -> tuple[str, dict]:
     names = {tool.name for tool in (await client.list_tools()).tools}
     assert "gotiq_init" in names
     await _mcp_call(client, "gotiq_init", {"name": "Host config case"})
@@ -628,6 +630,24 @@ async def _run_full_mcp_case(client, base_url: str) -> tuple[str, dict]:
             "severity_reason": "Reads another customer's private order data with one header change.",
         },
     )
+    if project is not None:
+        # A person runs `gotiq verify H-1` in their terminal before the gate passes.
+        Harness(project).record_verification(
+            "H-1",
+            outcome="reproduced",
+            facts={
+                "who_controls_input": "caller controls the order id",
+                "what_they_could_already_do": "read their own order",
+                "what_bug_adds": "read another user's order",
+                "who_is_hurt": "other customers",
+                "what_must_be_true_first": "a normal account",
+            },
+            attack="GET /api/orders/2 as user 1 returned bob's order.",
+            control="GET /api/orders/1 as user 1 returned alice's order.",
+            model="test-verifier",
+            tool_calls=2,
+            turns=2,
+        )
     await _mcp_call(client, "gotiq_advance")
     await _mcp_call(
         client,
@@ -681,7 +701,7 @@ def test_host_config_starts_mcp_and_runs_full_case(tmp_path, host, monkeypatch):
         async def scenario() -> tuple[str, dict]:
             params = StdioServerParameters(command=command, args=args, cwd=str(project))
             async with Client(params) as client:
-                return await _run_full_mcp_case(client, server.url)
+                return await _run_full_mcp_case(client, server.url, project)
 
         report, check = asyncio.run(scenario())
 

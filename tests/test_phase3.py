@@ -99,7 +99,7 @@ def test_run_recorder_finish_keeps_concurrent_evidence_and_only_sets_turns(tmp_p
     recorder = RunRecorder(h, "work", "scripted")
     # A concurrent writer adds an evidence item while the run ends.
     h.add_evidence(
-        kind="code",
+        kind="log",
         summary="written before finish",
         reference="src/app.py:1",
         hypothesis_id="",
@@ -128,7 +128,7 @@ def test_run_recorder_finish_keeps_concurrent_evidence_and_only_sets_turns(tmp_p
         try:
             for i in range(30):
                 h.add_evidence(
-                    kind="code",
+                    kind="log",
                     summary=f"item {i}",
                     reference=f"src/app.py:{i}",
                     hypothesis_id="",

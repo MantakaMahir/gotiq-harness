@@ -251,6 +251,22 @@ def test_high_finding_passes_with_recorded_attack_and_control(tmp_path):
             severity="high",
             severity_reason="Reads any customer order.",
         )
+        h.record_verification(
+            "H-1",
+            outcome="reproduced",
+            facts={
+                "who_controls_input": "caller controls the order id",
+                "what_they_could_already_do": "read their own order",
+                "what_bug_adds": "read another user's order",
+                "who_is_hurt": "other customers",
+                "what_must_be_true_first": "a normal account",
+            },
+            attack="Request for order 2 returned bob's order.",
+            control="Request for order 1 returned alice's order.",
+            model="test-verifier",
+            tool_calls=2,
+            turns=2,
+        )
         assert h.gate().passed
         h.advance()
         h.set_field(
