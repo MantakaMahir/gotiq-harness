@@ -387,8 +387,10 @@ stop at 90 percent so the root keeps room to finish the report. The run stops
 with status `budget` and stop reason `cost_budget` before the next call. Model
 per role and fallbacks come from an optional `.gotiq/models.json` (or
 `~/.config/gotiq/models.json`, `GOTIQ_MODELS_FILE`):
-`{"root_model": "...", "helper_model": "...", "fallbacks": ["..."], "rest_minutes": 5}`,
-overridden by `--helper-model` and `--fallback-model`. When the active model
+`{"helper_model": "...", "fallbacks": ["..."], "rest_minutes": 5}`,
+overridden by `--helper-model` and `--fallback-model`. The root model comes from
+`--model` or `GOTIQ_MODEL`; a `root_model` key in the file is read by the loader
+but does not override an explicitly chosen root model. When the active model
 fails with a provider error it is rested for the configured minutes and the
 next model in the chain is tried, keeping the conversation history for another
 model of the same provider type.
