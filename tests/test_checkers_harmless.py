@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import itertools
 import json
+import random
 import re
 import sqlite3
 import threading
@@ -20,6 +21,7 @@ import pytest
 
 from gotiq.checkers import run_checker
 from gotiq.errors import HarnessError
+from gotiq.gates import prove_evidence
 from gotiq.service import Harness
 from gotiq.tools import ToolOptions
 
@@ -321,3 +323,147 @@ def test_open_redirect_is_not_confirmed_when_no_browser_would_leave(lab, app):
 )
 def test_open_redirect_real_bug_still_confirms(lab, app):
     assert lab(app, "open_redirect")["verdict"] == "confirmed"
+
+
+# ---- path-shape bypass ------------------------------------------------------
+
+
+def _guarded(answer: App) -> App:
+    """/admin and everything below it is refused. Every other path gets the given answer."""
+
+    def app(path: str, value: str) -> tuple:
+        if path == "/admin" or (path.startswith("/admin/") and path != "/admin/"):
+            return 403, "forbidden"
+        return answer(path, value)
+
+    return app
+
+
+def _varied_missing_page(path: str, value: str) -> tuple:
+    ideas = " ".join(random.choices(["alpha", "beta", "gamma", "delta", "kappa"], k=30))
+    return 200, (
+        f"<html><title>Shop</title><body><h1>We looked everywhere</h1><p>{html.escape(path)}</p>"
+        f"<p>Try: {ideas}</p><small>ref {random.getrandbits(64):x}</small></body></html>"
+    )
+
+
+DIGITS = str.maketrans("0123456789", "ghijklmnop")
+HARMLESS_PATH_APPS: dict[str, App] = {
+    "catch-all": lambda path, value: (200, "<h1>Welcome to the shop</h1><p>Browse items</p>"),
+    "catch-all with path": lambda path, value: (200, f"<h1>Hello</h1><p>You asked for {path}</p>"),
+    "varied missing page": _varied_missing_page,
+    "empty": lambda path, value: (200, "" if path == "/admin/" else "x"),
+    "not found text": lambda path, value: (
+        (200, "<h1>Page not found</h1>") if path.lower().startswith("/admin") else (404, "none")
+    ),
+    "access denied text": lambda path, value: (
+        (200, '{"error": "Unauthorized"}') if path.lower().startswith("/admin") else (404, "none")
+    ),
+    "login page": lambda path, value: (
+        (200, '<h1>Staff</h1><form><input name="u"><input type="password" name="p"></form>')
+        if path.lower().startswith("/admin")
+        else (404, "none")
+    ),
+    "app shell": lambda path, value: (
+        (200, '<div id="root"></div><script src="/app.js"></script>')
+        if path.lower().startswith("/admin")
+        else (404, "none")
+    ),
+}
+
+
+@pytest.mark.parametrize("name", HARMLESS_PATH_APPS)
+@pytest.mark.parametrize("guard_children", [True, False])
+def test_path_bypass_is_not_confirmed_by_a_generic_page(lab, name, guard_children):
+    answer = HARMLESS_PATH_APPS[name]
+    app = (
+        _guarded(answer)
+        if guard_children
+        else lambda path, value: (403, "forbidden") if path == "/admin" else answer(path, value)
+    )
+    result = lab(app, "path_bypass", "/admin")
+    assert result["verdict"] != "confirmed", result["reason"]
+    if name.startswith("catch-all"):
+        assert result["verdict"] == "not_confirmed"
+        assert "random missing path" in result["reason"]
+
+
+@pytest.mark.parametrize("guard_children", [True, False])
+def test_path_bypass_is_not_confirmed_by_pages_that_change_on_their_own(lab, guard_children):
+    def story(path: str, value: str) -> tuple:
+        words = [
+            f"{random.getrandbits(40):x}".translate(DIGITS) for _ in range(random.randint(5, 40))
+        ]
+        return 200, f"<h1>{words[0]}</h1>" + "".join(f"<p>{word}</p>" for word in words)
+
+    app = (
+        _guarded(story)
+        if guard_children
+        else lambda path, value: (403, "forbidden") if path == "/admin" else story(path, value)
+    )
+    assert lab(app, "path_bypass", "/admin")["verdict"] == "unclear"
+
+
+def test_generic_page_never_becomes_proof_of_a_high_finding(lab):
+    h = lab.harness
+    h.add_hypothesis(
+        title="Admin console reachable with a path variant",
+        bug_class="broken access control",
+        target="GET /admin",
+        why="A path-shape variant may skip the auth filter.",
+        impact="Read the admin console without login.",
+        test_plan="Compare the normal path and shape variants without login.",
+    )
+    h.approve("H-1", "Lab approved", approved_by="Owner")
+    app = _guarded(HARMLESS_PATH_APPS["catch-all"])
+    result = lab(app, "path_bypass", "/admin", hypothesis_id="H-1")
+    assert result["verdict"] == "not_confirmed"
+    assert h.case()["engine_proofs"][-1]["verdict"] == "not_confirmed"
+    assert {item["role"] for item in h.case()["evidence"]} <= {"normal", "repeat"}
+    h.record_finding(
+        hypothesis_id="H-1",
+        proof="The variant returned a page.",
+        evidence_ids=result["evidence_ids"],
+        severity="high",
+        severity_reason="Reads the admin console.",
+    )
+    assert prove_evidence(h.case()).ok is False
+
+
+ADMIN_PAGE = (
+    "<html><title>Shop</title><h1>Orders</h1><table><tr><td>Alice</td><td>4111</td></tr>"
+    "<tr><td>Bob</td><td>5500</td></tr></table><a href='/admin/export'>Export</a></html>"
+)
+
+
+@pytest.mark.parametrize("shape", ["/admin/", "/admin;x=1", "/admin%2f", "/ADMIN"])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        lambda path, value: (404, "not found"),
+        lambda path, value: (200, "<html><title>Shop</title><h1>Welcome</h1></html>"),
+        _varied_missing_page,
+    ],
+    ids=["404", "catch-all", "varied"],
+)
+def test_path_bypass_real_admin_page_still_confirms(lab, shape, missing):
+    def app(path: str, value: str) -> tuple:
+        if path == "/admin":
+            return 403, "forbidden"
+        return (200, ADMIN_PAGE) if path == shape else missing(path, value)
+
+    result = lab(app, "path_bypass", "/admin")
+    assert result["verdict"] == "confirmed", result["reason"]
+    roles = [item["role"] for item in lab.harness.case()["evidence"]]
+    assert roles.count("attack") == 1 and roles.count("control") == 1
+
+
+def test_path_bypass_is_unclear_when_scope_blocks_the_missing_page_check(lab):
+    lab.harness.set_field("scope.allow", [lab.base + "/shop/admin"])
+
+    def app(path: str, value: str) -> tuple:
+        return (403, "forbidden") if path == "/shop/admin" else (200, ADMIN_PAGE)
+
+    result = lab(app, "path_bypass", "/shop/admin")
+    assert result["verdict"] == "unclear"
+    assert "missing" in result["reason"] and "scope" in result["reason"]

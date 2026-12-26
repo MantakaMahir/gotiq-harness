@@ -23,11 +23,14 @@ import re
 import secrets
 import time
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from gotiq.errors import HarnessError
 from gotiq.gates import is_approved
+from gotiq.jsroutes import is_app_shell
 from gotiq.scope import READ_ONLY_METHODS
 from gotiq.tools import (
     HTTP_METHODS,
@@ -1210,40 +1213,161 @@ def _is_refused(step: _Step) -> bool:
     return False
 
 
+_DENIED_RE = re.compile(
+    r"\bnot found\b|\b40[134]\b|access denied|permission denied|forbidden|unauthori[sz]ed|"
+    r"not (?:authori[sz]ed|allowed|permitted)|does(?:n't| not) exist|something went wrong|"
+    r"internal server error|bad request|"
+    r"(?:please|must|need to|have to) (?:sign|log) ?in|(?:sign|log) ?in (?:to|with)\b|"
+    r"^\s*(?:sign|log) ?in\s*$",
+    re.IGNORECASE,
+)
+_PASSWORD_INPUT_RE = re.compile(r"<input\b[^>]*type\s*=\s*[\"']?password", re.IGNORECASE)
+_PAGE_HEAD_RE = re.compile(r"<(title|h1|h2)\b[^>]*>(.*?)</\1", re.IGNORECASE | re.DOTALL)
+SAME_PAGE_RATIO = 0.9
+MAX_COMPARED_WORDS = 2_000
+MAX_SHORT_TEXT = 400
+
+
+def _page_head(body: str) -> str:
+    """The title and main headings of a page."""
+    return " ".join(re.sub(r"<[^>]+>", " ", text) for _tag, text in _PAGE_HEAD_RE.findall(body))
+
+
+def _page_problem(body: str) -> tuple[str, bool]:
+    """Why a 200 answer shows no protected content, and whether that is certain."""
+    if not body.strip():
+        return "an empty page", True
+    text = " ".join(re.sub(r"<[^>]+>", " ", _INERT_HTML_RE.sub(" ", body)).split())
+    if _DENIED_RE.search(_page_head(body)) or (
+        len(text) < MAX_SHORT_TEXT and _DENIED_RE.search(text)
+    ):
+        return "an error or sign-in message", True
+    if _PASSWORD_INPUT_RE.search(body):
+        return "a page with a password field, which may be the login page", False
+    if is_app_shell(body):
+        return "an app shell that loads its data later", False
+    return "", True
+
+
+def _without_path(body: str, path: str) -> str:
+    """Page text without its own path, numbers and random ids."""
+    value = html.unescape(body[:MAX_BODY_FOR_HASH])
+    names = {
+        path,
+        urllib.parse.unquote(path),
+        path.strip("/"),
+        urllib.parse.unquote(path).strip("/"),
+    }
+    for name in sorted(names - {""}, key=len, reverse=True):
+        value = value.replace(name, PLACEHOLDER)
+    return re.sub(r"\b[0-9a-f]{8,}\b|\d+", "0", value, flags=re.IGNORECASE)
+
+
+def _alike(first: list[str], second: list[str]) -> bool:
+    matcher = SequenceMatcher(
+        None, first[:MAX_COMPARED_WORDS], second[:MAX_COMPARED_WORDS], autojunk=False
+    )
+    return matcher.quick_ratio() >= SAME_PAGE_RATIO and matcher.ratio() >= SAME_PAGE_RATIO
+
+
+def _same_page(body: str, path: str, missing_body: str, missing_path: str) -> bool | None:
+    """True for the same generic page, False for another page, None when it is too close to say."""
+    first, second = _without_path(body, path), _without_path(missing_body, missing_path)
+    same_words = _alike(re.findall(r"\w+", first), re.findall(r"\w+", second))
+    first_tags, second_tags = (
+        re.findall(r"<([a-z][a-z0-9]*)", item.lower()) for item in (first, second)
+    )
+    same_layout = bool(first_tags and second_tags) and _alike(first_tags, second_tags)
+    if not same_words and not same_layout:
+        return False
+    if _page_head(first).split() == _page_head(second).split():
+        return True
+    return None if same_words else False
+
+
 class PathBypassChecker(_Checker):
-    """Normal path refused without login, then a shape variant allowed with a different body."""
+    """Normal path refused without login, then a shape variant shows protected content.
+
+    A 200 answer alone proves nothing, because many apps answer every path. The variant must
+    also differ from random missing paths written in the same shape.
+    """
 
     name = "path_bypass"
     default_identity = "none"
     require_param = False
 
-    def _shape_variants(self) -> list[tuple[str, str]]:
-        base = urllib.parse.urlsplit(self._absolute(self.url)).path.rstrip("/") or "/"
+    def _base_path(self) -> str:
+        return urllib.parse.urlsplit(self._absolute(self.url)).path.rstrip("/") or "/"
+
+    def _shapes(self) -> list[tuple[str, Callable[[str], str]]]:
+        base = self._base_path()
         if base == "/":
             return []
-        variants = [
-            ("trailing slash", base + "/"),
-            ("semicolon", base + ";x=1"),
-            ("encoded slash", base + "%2f"),
-            ("case", base.upper() if base != base.upper() else base.lower()),
+        shapes: list[tuple[str, Callable[[str], str]]] = [
+            ("trailing slash", lambda path: path + "/"),
+            ("semicolon", lambda path: path + ";x=1"),
+            ("encoded slash", lambda path: path + "%2f"),
+            ("case", str.upper if base != base.upper() else str.lower),
         ]
-        return [(label, value) for label, value in variants if value != base]
+        return [(label, shape) for label, shape in shapes if shape(base) != base]
 
     def planned_requests(self) -> int:
-        variants = self._shape_variants()
-        if not variants:
+        shapes = self._shapes()
+        if not shapes:
             raise HarnessError("path_bypass needs a path other than /")
-        return 3 * self.rounds * len(variants)
+        return (3 * self.rounds + 2) * len(shapes)
+
+    def _generic_page(
+        self, label: str, shape: Callable[[str], str], attacks: list[_Step]
+    ) -> tuple[str, bool]:
+        """Why the variant answers are no protected content, and whether that is certain."""
+        for attack in attacks:
+            problem, certain = _page_problem(attack.body or "")
+            if problem:
+                return problem, certain
+        base = self._base_path()
+        parent = base.rpartition("/")[0]
+        page = shape(base)
+        if any(_same_page(attacks[0].body, page, item.body, page) is not True for item in attacks):
+            return "a page that changes on its own", False
+        found: list[tuple[str, str]] = []
+        for place in (parent, base):
+            path = shape(f"{place}/gq-missing-{secrets.token_hex(6)}")
+            try:
+                missing = self._send(
+                    self.rounds - 1,
+                    "control",
+                    f"{label} missing path control",
+                    _replace_path(self._absolute(self.url), path),
+                )
+            except HarnessError as exc:
+                if not str(exc).startswith("refused:"):
+                    raise
+                return "a page, but scope refused the random missing path control", False
+            if not _answered(missing):
+                return "a page, but the random missing path control got no usable answer", False
+            for attack in attacks:
+                same = _same_page(attack.body, page, missing.body, path)
+                if same is None:
+                    return "a page that looks almost like the one for a random missing path", False
+                if same:
+                    return "the same page as a random missing path", True
+            if _usable_baseline(missing):
+                found.append((missing.body, path))
+        if len(found) == 2 and _same_page(*found[0], *found[1]) is not True:
+            return "a page, but random missing paths also got two different pages", False
+        return "", True
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         normal_url = self._absolute(self.url)
-        variants = self._shape_variants()
+        shapes = self._shapes()
         details: dict[str, Any] = {"variants": {}}
         first_unclear = ""
+        first_generic = ""
         blocked_count = 0
         premise_refused = False
-        for label, variant_path in variants:
-            variant_url = _replace_path(normal_url, variant_path)
+        for label, shape in shapes:
+            variant_url = _replace_path(normal_url, shape(self._base_path()))
             flags: list[bool] = []
             trios: list[tuple[_Step, _Step, _Step]] = []
             blocked = ""
@@ -1286,13 +1410,22 @@ class PathBypassChecker(_Checker):
                 first_unclear = first_unclear or variant_unclear
                 continue
             if flags and all(flags):
+                problem, certain = self._generic_page(label, shape, [trio[1] for trio in trios])
+                if problem:
+                    details["variants"][label]["answer"] = problem
+                    text = f"the {label} variant was answered, but with {problem}"
+                    if certain:
+                        first_generic = first_generic or text
+                    else:
+                        first_unclear = first_unclear or f"{text}; check the page by hand"
+                    continue
                 decisive = [step for trio in trios for step in trio]
                 return (
                     "confirmed",
                     (
                         f"path-shape bypass confirmed: the normal path and control stayed "
-                        f"refused without login while the {label} variant was allowed with a "
-                        f"different body across {self.rounds} rounds"
+                        f"refused without login while the {label} variant showed a different page "
+                        f"across {self.rounds} rounds, unlike random missing paths"
                     ),
                     details,
                     decisive,
@@ -1301,7 +1434,7 @@ class PathBypassChecker(_Checker):
                 first_unclear = (
                     f"{label} variant was allowed in some rounds but not all; repeats did not agree"
                 )
-        if blocked_count == len(variants):
+        if blocked_count == len(shapes):
             return (
                 "unclear",
                 "every path-shape variant was refused by scope or hypothesis rules; cannot decide",
@@ -1317,6 +1450,13 @@ class PathBypassChecker(_Checker):
                     "the normal path was not refused without login, so no path-shape bypass "
                     f"was shown across {self.rounds} rounds"
                 ),
+                details,
+                None,
+            )
+        if first_generic:
+            return (
+                "not_confirmed",
+                f"{first_generic}, so it shows no protected content",
                 details,
                 None,
             )

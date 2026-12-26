@@ -710,7 +710,9 @@ def test_path_shape_bypass_confirmed_with_control_staying_refused(tmp_path, vuln
     result = _run(h, checker="path_bypass", url=f"{base}/admin")
     assert result["verdict"] == "confirmed"
     assert "trailing slash" in result["reason"].lower()
-    assert len(server.records) == 6  # normal, variant, control per round
+    # Normal, variant and control per round, then two random missing paths in the same shape.
+    assert len(server.records) == 8
+    assert all(re.fullmatch(r"(/admin)?/gq-missing-\w+/", item) for item in server.records[6:])
     assert server.records[0] == "/admin"
     assert server.records[1] == "/admin/"
     assert server.records[2].startswith("/admin?gqcontrol=")
@@ -765,7 +767,7 @@ def test_path_shape_bypass_with_approved_hypothesis_proves_high_finding(tmp_path
 def test_path_shape_bypass_planned_budget_is_checked(tmp_path, vuln_server):
     base, _server = vuln_server
     h = _active(tmp_path, base, budget=10)
-    with pytest.raises(HarnessError, match="needs 24 request"):
+    with pytest.raises(HarnessError, match="needs 32 request"):
         _run(h, checker="path_bypass", url=f"{base}/admin")
     assert h.case()["usage"]["http_requests"] == 0
 
