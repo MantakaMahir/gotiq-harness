@@ -502,3 +502,32 @@ def test_matrix_tool_is_registered_with_caps_and_lead_label(matrix_env):
     assert PRIVATE_MARKER not in out
     with pytest.raises(HarnessError):
         tools["access_matrix"].handler(request_ids=[])
+
+
+def test_matrix_result_counts_as_an_access_test_in_coverage(matrix_env):
+    h, _server, base = matrix_env
+    h.record_surface(
+        discovered=[
+            {
+                "method": "GET",
+                "path": path,
+                "url": base + path,
+                "template": False,
+                "params": params,
+            }
+            for path, params in (("/private", ["id"]), ("/admin", []))
+        ],
+        source="openapi:/openapi.json",
+    )
+
+    def users(route: str, bug_class: str) -> list[str]:
+        pairs = h.surface_summary()["route_coverage"]["pairs"]
+        found = [p for p in pairs if p["route"] == route and p["bug_class"] == bug_class]
+        return found[0]["harness"]["users"] if found else []
+
+    ids = [_req(h, url=url, identity="alice") for url in ("/private?id=7", "/admin")]
+    assert users("GET /private", "idor") == []
+    authmatrix.run_access_matrix(h, request_ids=ids, marker=PRIVATE_MARKER)
+    assert users("GET /private", "idor") == ["alice", "bob"]
+    # Refused without a login while the owner got in: a finished test with a clean result.
+    assert users("GET /admin", "auth-bypass") == ["none"]

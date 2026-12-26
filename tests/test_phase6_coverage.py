@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
 
 from gotiq import coverage
-from gotiq.coverage import applicable_classes, coverage_report, route_coverage, route_facts
+from gotiq.canaries import add_canary
+from gotiq.coverage import (
+    applicable_classes,
+    coverage_report,
+    probe_signals,
+    route_coverage,
+    route_facts,
+)
 from gotiq.service import Harness
+from gotiq.surface import keep_tests
 from gotiq.tools import _http_request
 
 
@@ -23,6 +36,14 @@ def _endpoint(ep_id: str, method: str, path: str, **extra) -> dict:
         "source": "openapi:/openapi.json",
         **extra,
     }
+
+
+def _pair(case: dict, route: str, bug_class: str) -> dict:
+    return next(
+        pair
+        for pair in route_coverage(case)["pairs"]
+        if pair["route"] == route and pair["bug_class"] == bug_class
+    )
 
 
 def _case(**overrides) -> dict:
@@ -314,7 +335,7 @@ def test_auth_bypass_counts_only_with_a_valid_alternate_identity_answer():
     assert pair2["harness"]["tested"] is False
 
 
-def test_post_route_from_loopback_traffic_joins_ledger_and_counts_state_change(
+def test_post_route_from_loopback_traffic_joins_ledger_and_counts_cross_site_writes(
     tmp_path, http_server
 ):
     h = Harness(tmp_path)
@@ -330,15 +351,22 @@ def test_post_route_from_loopback_traffic_joins_ledger_and_counts_state_change(
     post = [ep for ep in endpoints if ep["method"] == "POST" and ep["path"] == "/api/orders"]
     assert len(post) == 1
     assert post[0]["status"] == "tested"
+    # A normal write is what every client sends. It says nothing about CSRF.
+    assert _pair(h.case(), "POST /api/orders", "csrf")["harness"]["tested"] is False
+    own = {"Origin": http_server.url, "Referer": f"{http_server.url}/cart"}
+    _http_request(h, method="POST", url="/api/orders", body='{"item": 1}', headers=own)
+    assert _pair(h.case(), "POST /api/orders", "csrf")["harness"]["tested"] is False
+    foreign = {"Origin": "https://other.test"}
+    _http_request(h, method="POST", url="/api/orders", body='{"item": 1}', headers=foreign)
     matrix = route_coverage(h.case())
     pair = next(
         p for p in matrix["pairs"] if p["route"] == "POST /api/orders" and p["bug_class"] == "csrf"
     )
     assert pair["harness"]["tested"] is True
     assert pair["harness"]["users"] == ["operator"]
-    assert pair["harness"]["request_ids"]
+    assert pair["harness"]["request_ids"] == ["REQ-3"]
     # A 404 write route is tracked as reached, not tested.
-    _http_request(h, method="POST", url="/api/missing", body="x")
+    _http_request(h, method="POST", url="/api/missing", body="x", headers=foreign)
     missing = [
         ep
         for ep in h.surface_summary()["endpoints"]
@@ -415,3 +443,400 @@ def test_public_class_ids_are_fixed():
         "auth-bypass",
     } <= set(coverage.CLASS_IDS)
     assert isinstance(applicable_classes(route_facts({"method": "GET", "path": "/health"})), list)
+
+
+# ---- ordinary use is not a test, real tests are ------------------------------
+
+
+BASE = "http://127.0.0.1:3000"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "headers"),
+    [
+        ("GET", "/users/1", "", {}),
+        ("GET", "/users/6f9619ff-8b86-4011-b42d-00c04fc964ff?expand=orders", "", {}),
+        ("GET", "/search?q=hello", "", {}),
+        ("GET", "/search?q=O%27Brien+and+sons", "", {}),
+        ("GET", "/search?q=%22exact+phrase%22&sort=name--asc", "", {}),
+        ("GET", "/search?q=27%22+screen+or+27%22", "", {}),
+        ("GET", "/search?q=John+%3Cjohn@example.test%3E", "", {}),
+        ("GET", "/search?q=select+a+gift+from+our+union+store", "", {}),
+        ("GET", "/docs/a--b/1.2..3?path=guides/start.html", "", {}),
+        ("GET", "/go?next=/home&url=https://example.com/a.png", "", {}),
+        ("GET", "/go?next=http://127.0.0.1:3000/home&return=http://localhost:3000/", "", {}),
+        ("GET", "/files/report.pdf?file=report.pdf", "", {}),
+        ("POST", "/login", '{"user":"alice","note":"don\'t, it\'s (ok) and fine"}', {}),
+        ("POST", "/orders", '{"a":{"b":{"c":1}},"items":[{"id":2}]}', {}),
+        ("PUT", "/orders/7", '{"text":"Hi {{name}}, costs ${price}; select one"}', {}),
+        ("POST", "/posts", '{"html":"<p>Hi <b>all</b> <a href=\\"/x\\">x</a></p>"}', {}),
+        ("POST", "/orders", "item=1", {"Origin": BASE, "Referer": f"{BASE}/cart"}),
+        ("POST", "/graphql", '{"query":"query { me { id __typename } }"}', {}),
+        (
+            "POST",
+            "/upload",
+            (
+                '--b\r\nContent-Disposition: form-data; name="file"; filename="cat.png"\r\n'
+                "Content-Type: image/png\r\n\r\nPNG 'data'\r\n--b--\r\n"
+            ),
+            {"Content-Type": "multipart/form-data; boundary=b"},
+        ),
+    ],
+)
+def test_ordinary_requests_have_no_attack_signal(method, path, body, headers):
+    probe = probe_signals(method, BASE + path, body, "", "hello 1", headers=headers)
+    assert probe["signals"] == []
+
+
+@pytest.mark.parametrize(
+    ("bug_class", "method", "path", "body", "headers"),
+    [
+        ("xss", "GET", "/search?q=%3Cscript%3Ealert(1)%3C/script%3E", "", {}),
+        ("xss", "GET", "/search?q=%22%3E%3Cb%3Egq", "", {}),
+        ("xss", "GET", "/search?q=%253Csvg/onload%253Dalert(1)%253E", "", {}),
+        ("xss", "GET", "/go?next=javascript:alert(1)", "", {}),
+        ("xss", "POST", "/posts", '{"a":{"text":"<img src=x onerror=alert(1)>"}}', {}),
+        ("xss", "POST", "/posts", "text=%3Ciframe+src%3Dx%3E", {}),
+        ("sqli", "GET", "/users/1%27", "", {}),
+        ("sqli", "GET", "/users?id=1+AND+1=1", "", {}),
+        ("sqli", "GET", "/search?q=x%27+OR+%271%27=%271", "", {}),
+        ("sqli", "GET", "/search?q=x%27/**/UNION/**/SELECT/**/1,2--+-", "", {}),
+        ("sqli", "GET", "/search?q=1;SELECT+pg_sleep(5)--", "", {}),
+        ("sqli", "GET", "/search?q[$ne]=1", "", {}),
+        ("sqli", "POST", "/login", '{"user":{"$gt":""},"password":{"$gt":""}}', {}),
+        ("sqli", "POST", "/login", '{"user":"admin\' -- "}', {}),
+        ("ssti", "GET", "/hi?name={{7*7}}", "", {}),
+        ("ssti", "GET", "/hi?name=%24%7B7*7%7D", "", {}),
+        ("ssti", "POST", "/hi", '{"name":"<%= 7*7 %>"}', {}),
+        ("ssti", "POST", "/hi", '{"name":"{{config}}"}', {}),
+        ("ssrf", "GET", "/fetch?url=http://169.254.169.254/latest/meta-data/", "", {}),
+        ("ssrf", "GET", "/fetch?url=http%3A%2F%2F127.0.0.1%3A22%2F", "", {}),
+        ("ssrf", "GET", "/fetch?url=http://2130706433/", "", {}),
+        ("ssrf", "POST", "/hook", '{"url":"http://127.0.0.1:3000/oob/AbCdEfGh12345678"}', {}),
+        ("ssrf", "POST", "/hook", '{"url":"https://abc.oast.fun/x"}', {}),
+        ("file-path", "GET", "/files?name=../../etc/passwd", "", {}),
+        ("file-path", "GET", "/files/..%252f..%252fetc%252fpasswd", "", {}),
+        (
+            "file-path",
+            "POST",
+            "/upload",
+            (
+                '--b\r\nContent-Disposition: form-data; name="file"; filename="a.php"\r\n'
+                "Content-Type: image/png\r\n\r\nx\r\n--b--\r\n"
+            ),
+            {"content-type": "multipart/form-data; boundary=b"},
+        ),
+        ("csrf", "POST", "/orders", "item=1", {"Origin": "https://other.test"}),
+        ("csrf", "DELETE", "/orders/7", "", {"Origin": "null"}),
+        ("graphql", "POST", "/graphql", '{"query":"{ __schema { types { name } } }"}', {}),
+        ("graphql", "POST", "/graphql", '[{"query":"{a}"},{"query":"{a}"}]', {}),
+    ],
+)
+def test_real_payloads_have_their_class_signal(bug_class, method, path, body, headers):
+    probe = probe_signals(method, BASE + path, body, "", "ok", headers=headers)
+    assert probe["signals"] == [bug_class]
+
+
+def test_only_a_request_without_login_signals_auth_bypass():
+    def signals(identity: str, path: str = "/admin", **extra) -> list[str]:
+        return probe_signals("GET", BASE + path, identity=identity, **extra)["signals"]
+
+    assert signals("none") == ["auth-bypass"]
+    assert signals("custom") == ["auth-bypass"]
+    assert signals("operator") == []
+    assert signals("alice") == []
+    # Custom headers with a login are normal use as that user, and so is signing in.
+    assert signals("custom", headers={"Authorization": "Bearer x"}) == []
+    assert signals("none", "/api/login") == []
+
+
+class _App(BaseHTTPRequestHandler):
+    canary = ""
+
+    def log_message(self, format, *args):
+        pass
+
+    def _reply(self) -> None:
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        parts = urlsplit(self.path)
+        query = {name: values[0] for name, values in parse_qs(parts.query).items()}
+        status, text = 200, '{"ok": true}'
+        if parts.path == "/search":
+            text = f"results for {query.get('q', '')}"
+        elif parts.path.startswith("/files"):
+            status, text = 400, "bad name"
+        elif parts.path.startswith("/notes/"):
+            text = f"note {type(self).canary}"
+        elif parts.path.startswith("/orders/") and self.headers.get("Authorization") != "a":
+            status, text = 403, "not yours"
+        data = text.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = _reply
+
+
+@pytest.fixture
+def app():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _App)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _identity(name: str) -> dict:
+    return {
+        "name": name,
+        "login_url": "/login",
+        "fields": [{"name": "username", "value": name}],
+        "success": {"status": 200},
+    }
+
+
+def _lab(tmp_path, base: str, *, users: tuple[str, ...] = ()) -> Harness:
+    h = Harness(tmp_path)
+    h.init(name="Local", track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned local test range")
+    h.set_field("scope.allow", json.dumps([base]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 80}))
+    h.set_field("scope.rules", json.dumps(["Local lab only"]))
+    if users:
+        h.set_field("scope.identities", json.dumps([_identity(name) for name in users]))
+    h.approve("active-tests", "Local lab", approved_by="Lab owner")
+    routes = {
+        "/users/{id}": ["id"],
+        "/orders/{id}": ["id"],
+        "/notes/{id}": ["id"],
+        "/search": ["q"],
+        "/files": ["name"],
+    }
+    h.record_surface(
+        discovered=[
+            {
+                "method": "GET",
+                "path": path,
+                "url": base + path,
+                "template": "{" in path,
+                "params": params,
+            }
+            for path, params in routes.items()
+        ],
+        source="openapi:/openapi.json",
+    )
+    return h
+
+
+def _lead(h: Harness, bug_class: str, target: str) -> None:
+    h.add_hypothesis(
+        title=f"{bug_class} lead",
+        bug_class=bug_class,
+        target=target,
+        why="w",
+        impact="i",
+        test_plan="p",
+        risk="read_only",
+    )
+
+
+def test_ordinary_browsing_tests_nothing(tmp_path, app):
+    h = _lab(tmp_path, app)
+    for url in ("/users/1", "/users/2", "/users/1", "/search?q=hello", "/search?q=O'Brien+son"):
+        _http_request(h, method="GET", url=url.replace("'", "%27"))
+    matrix = route_coverage(h.case())
+    assert matrix["tested"] == 0
+    assert matrix["by_user"] == {"operator": 0, "none": 0}
+    listed = {(item["route"], item["bug_class"]) for item in matrix["least_tested"]}
+    assert {("GET /users/{id}", "idor"), ("GET /search", "xss")} <= listed
+    # The echo is still a route fact, so XSS stays on the list of things to test.
+    search = next(route for route in matrix["routes"] if route["route"] == "GET /search")
+    assert search["facts"]["reflects_input"] is True
+    # A real payload on the same route counts, for its own class only.
+    _http_request(h, method="GET", url="/search?q=%3Cscript%3Ealert(1)%3C/script%3E")
+    assert _pair(h.case(), "GET /search", "xss")["harness"]["request_ids"] == ["REQ-6"]
+    assert _pair(h.case(), "GET /search", "sqli")["harness"]["tested"] is False
+
+
+def test_same_object_as_two_users_tests_access_control(tmp_path, app):
+    h = _lab(tmp_path, app)
+    login = {"Authorization": "a"}
+    _http_request(h, method="GET", url="/orders/7", identity="custom", headers=login)
+    _http_request(h, method="GET", url="/orders/8", identity="operator")
+    assert _pair(h.case(), "GET /orders/{id}", "idor")["harness"]["tested"] is False
+    # The other user asks for the same object. A clean refusal is a finished test too.
+    _http_request(h, method="GET", url="/orders/7", identity="operator")
+    pair = _pair(h.case(), "GET /orders/{id}", "idor")
+    assert pair["harness"]["tested"] is True
+    assert pair["harness"]["request_ids"] == ["REQ-1", "REQ-3"]
+    assert pair["harness"]["users"] == ["operator", "custom"]
+    # The 403 shows the route needs a login. A request without one tests that.
+    assert _pair(h.case(), "GET /orders/{id}", "auth-bypass")["harness"]["tested"] is False
+    _http_request(h, method="GET", url="/orders/7", identity="none")
+    pair = _pair(h.case(), "GET /orders/{id}", "auth-bypass")
+    assert pair["harness"]["tested"] is True and pair["harness"]["users"] == ["none"]
+
+
+def test_agent_cannot_credit_a_user_that_did_not_send_the_request(tmp_path, app):
+    h = _lab(tmp_path, app, users=("alice", "bob"))
+    _http_request(h, method="GET", url="/search?q=x%27+OR+1=1")
+    before = route_coverage(h.case())
+    # A named user may be cited for an operator request, but the log decides the credit.
+    h.add_evidence(kind="note", summary="cited", request_id="REQ-1", account="bob", redacted=True)
+    after = route_coverage(h.case())
+    assert after["by_user"] == before["by_user"] == {"alice": 0, "bob": 0, "operator": 1}
+    pair = _pair(h.case(), "GET /search", "sqli")
+    assert pair["harness"]["users"] == ["operator"]
+    assert pair["harness"]["missing_users"] == ["alice", "bob"]
+    assert after["tested"] == before["tested"] == 1
+
+
+def test_account_stays_free_text_without_named_users_and_never_reaches_coverage(tmp_path, app):
+    h = _lab(tmp_path, app)
+    _http_request(h, method="GET", url="/search?q=x%27+OR+1=1")
+    h.add_evidence(
+        kind="note", summary="cited", request_id="REQ-1", account="mallory", redacted=True
+    )
+    assert h.case()["evidence"][-1]["account"] == "mallory"
+    matrix = route_coverage(h.case())
+    assert matrix["by_user"] == {"operator": 1, "none": 0}
+    assert "mallory" not in json.dumps(matrix)
+    # Old evidence without the logged user gets no credit for an unknown name either.
+    case = h.case()
+    del case["evidence"][-1]["request_identity"], case["evidence"][-1]["request_via"]
+    assert "mallory" not in json.dumps(route_coverage(case))
+
+
+def test_checker_results_count_whatever_status_the_app_answered(tmp_path, app):
+    h = _lab(tmp_path, app)
+    for name in ("a.txt", "x"):
+        _http_request(h, method="GET", url=f"/files?name={name}")
+    steps = [
+        {"request_id": "REQ-1", "role": "attack", "summary": "attack"},
+        {"request_id": "REQ-2", "role": "control", "summary": "control"},
+    ]
+    target = f"GET {app}/files?name=a.txt"
+
+    def result(checker: str, verdict: str, **extra) -> None:
+        h.record_engine_proof(
+            checker=checker, verdict=verdict, reason="r", target=target, steps=steps, **extra
+        )
+
+    result("path_traversal", "unclear")
+    result("callback", "not_confirmed")
+    assert route_coverage(h.case())["tested"] == 0
+    result("path_traversal", "not_confirmed")
+    # The route facts do not suggest file paths for "name", but the harness tested it.
+    pair = _pair(h.case(), "GET /files", "file-path")
+    assert pair["harness"]["tested"] is True
+    assert pair["harness"]["request_ids"] == ["REQ-1", "REQ-2"]
+    assert pair["harness"]["users"] == ["operator"]
+    # A linked finding names the class of a checker that fits several.
+    _lead(h, "ssrf", "GET /files")
+    result("callback", "not_confirmed", hypothesis_id="H-1")
+    assert _pair(h.case(), "GET /files", "ssrf")["harness"]["tested"] is True
+    # A lead cannot turn one checker's result into a test of another class.
+    result("path_bypass", "not_confirmed", hypothesis_id="H-1")
+    pair = _pair(h.case(), "GET /files", "auth-bypass")
+    assert pair["harness"]["tested"] is True
+    assert "sqli" not in {
+        item["bug_class"] for item in route_coverage(h.case())["pairs"] if item["harness"]["tested"]
+    }
+
+
+def test_canary_that_comes_back_counts_as_an_access_test(tmp_path, app, monkeypatch):
+    h = _lab(tmp_path, app)
+    value = add_canary(h, name="Victim note")["value"]
+    _http_request(h, method="GET", url="/notes/5")
+    assert _pair(h.case(), "GET /notes/{id}", "idor")["harness"]["tested"] is False
+    monkeypatch.setattr(_App, "canary", value)
+    _http_request(h, method="GET", url="/notes/5")
+    pair = _pair(h.case(), "GET /notes/{id}", "idor")
+    assert pair["harness"]["tested"] is True
+    assert pair["harness"]["request_ids"] == ["REQ-2"]
+
+
+def test_recorded_attack_and_control_count_for_the_class_of_their_finding(tmp_path, app):
+    h = _lab(tmp_path, app)
+    _lead(h, "xss", "GET /search")
+    for word in ("probe-one", "probe-two"):
+        _http_request(h, method="GET", url=f"/search?q={word}")
+
+    def cite(request_id: str, role: str) -> None:
+        h.add_evidence(
+            kind="request",
+            summary=f"{role} request",
+            request_id=request_id,
+            role=role,
+            hypothesis_id="H-1",
+            redacted=True,
+        )
+
+    cite("REQ-1", "attack")
+    # An attack alone, or compared with itself, shows nothing.
+    assert _pair(h.case(), "GET /search", "xss")["harness"]["tested"] is False
+    cite("REQ-1", "control")
+    assert _pair(h.case(), "GET /search", "xss")["harness"]["tested"] is False
+    cite("REQ-2", "control")
+    pair = _pair(h.case(), "GET /search", "xss")
+    assert pair["harness"]["tested"] is True
+    assert pair["harness"]["request_ids"] == ["REQ-1"]
+    assert _pair(h.case(), "GET /search", "sqli")["harness"]["tested"] is False
+
+
+def test_imported_har_traffic_is_not_a_harness_test(tmp_path, app):
+    h = _lab(tmp_path, app)
+    request = {"method": "GET", "url": f"{app}/search?q=<script>1</script>", "headers": []}
+    response = {"status": 200, "headers": [], "content": {"text": "ok"}}
+    log = {"log": {"entries": [{"request": request, "response": response}]}}
+    (tmp_path / "old.har").write_text(json.dumps(log), encoding="utf-8")
+    from gotiq.traffic import import_har
+
+    import_har(h, "old.har")
+    h.add_evidence(kind="request", summary="from HAR", request_id="REQ-1", redacted=True)
+    assert h.case()["evidence"][-1]["request_via"] == "har"
+    assert route_coverage(h.case())["tested"] == 0
+
+
+def test_real_tests_are_not_pushed_out_by_later_traffic(tmp_path, app):
+    h = _lab(tmp_path, app)
+    _http_request(h, method="GET", url="/search?q=%3Cscript%3E1%3C/script%3E")
+    for index in range(30):
+        _http_request(h, method="GET", url=f"/search?q=word{index}")
+    pair = _pair(h.case(), "GET /search", "xss")
+    assert pair["harness"]["tested"] is True and pair["harness"]["request_ids"] == ["REQ-1"]
+
+    def test(number: int, user: str, key: str, **extra) -> dict:
+        return {"n": number, "identity": user, "object": key, "status_class": "2xx", **extra}
+
+    tests = [
+        test(1, "alice", "a"),
+        test(2, "bob", "a"),
+        test(3, "alice", "b"),
+        test(4, "alice", "c", signals=["sqli"], status_class="5xx"),
+        test(5, "alice", "d", signals=["sqli"]),
+        test(6, "alice", "e", signals=["sqli"]),
+    ]
+    assert [item["n"] for item in keep_tests(tests, 3)] == [1, 2, 6]
+    assert [item["n"] for item in keep_tests(tests, 2)] == [2, 6]
+    assert keep_tests(tests, 0) == []
+
+
+def test_next_hint_names_users_that_have_not_run_a_test():
+    scope = {"allow": [BASE], "identities": [{"name": "alice"}, {"name": "bob"}]}
+    tests = [
+        _test("REQ-1", f"{BASE}/x", 200, identity="alice", signals=["graphql"]),
+        _test("REQ-2", f"{BASE}/x", 200, identity="alice", signals=["csrf"], method="POST"),
+    ]
+    endpoint = _endpoint("EP-1", "POST", "/graphql", tests=tests, status="tested")
+    matrix = route_coverage(_case(scope=scope, surface={"endpoints": [endpoint]}))
+    assert matrix["untested"] == 0
+    assert "2 pair(s) are not tested as every named user" in matrix["next_hint"]
+    assert "as bob" in matrix["next_hint"]
+    assert matrix["by_user"] == {"alice": 2, "bob": 0}

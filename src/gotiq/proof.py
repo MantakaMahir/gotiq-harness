@@ -452,6 +452,7 @@ def _add_engine_evidence(
         "stage": stage,
         "role": role,
         "engine_proof": metadata,
+        "request_via": str((entry or {}).get("via") or "shell"),
     }
     if request_id:
         item["request_id"] = request_id

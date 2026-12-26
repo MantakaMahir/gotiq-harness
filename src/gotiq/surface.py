@@ -19,6 +19,7 @@ WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 ACTION_READ = "read"
 ACTION_NEEDS_APPROVAL = "needs_approval"
 MAX_ENDPOINTS = 300
+MAX_ENDPOINT_TESTS = 25
 MAX_PATH_CHARS = 200
 MAX_REASON_CHARS = 300
 
@@ -1433,6 +1434,37 @@ def ledger(case: dict[str, Any]) -> list[dict[str, Any]]:
     surface = case.get("surface")
     items = surface.get("endpoints") if isinstance(surface, dict) else None
     return [ep for ep in items if isinstance(ep, dict)] if isinstance(items, list) else []
+
+
+def keep_tests(tests: list[Any], limit: int) -> list[Any]:
+    """Trim recorded tests, dropping plain traffic before the requests that show a real test."""
+    kept = [item for item in tests if isinstance(item, dict)]
+
+    def useful(index: int) -> bool:
+        item, later = kept[index], kept[index + 1 :]
+        same_user = [other for other in later if other.get("identity") == item.get("identity")]
+        if (
+            item.get("status_class") == "2xx"
+            and item.get("signals")
+            and not any(
+                other.get("status_class") == "2xx" and other.get("signals") == item["signals"]
+                for other in same_user
+            )
+        ):
+            return True
+        # The same request sent as another user is half of an access comparison.
+        wanted = item.get("object")
+        return bool(wanted) and (
+            any(
+                other.get("object") == wanted and other.get("identity") != item.get("identity")
+                for other in kept
+            )
+            and not any(other.get("object") == wanted for other in same_user)
+        )
+
+    while len(kept) > max(0, limit):
+        kept.pop(next((i for i in range(len(kept)) if not useful(i)), 0))
+    return kept
 
 
 def leads(case: dict[str, Any]) -> list[dict[str, Any]]:

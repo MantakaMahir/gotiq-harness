@@ -289,14 +289,34 @@ routes that share a path segment.
 
 The route coverage matrix maps fixed route facts (id parameters, URL or file
 parameters, state-changing methods, GraphQL, reflected input and auth-required
-hints from specs or 401/403 answers) to fixed bug classes. A route and class
-pair counts as harness-tested only when a recorded probe names the class or
-proves it with a valid 2xx response; 401, 403, 500 and network errors do not
-count. Agent claims stay in `agent_says`, separate from `harness`. The user
-dimension lists scope identities when present, otherwise `operator` and `none`,
-and POST, PUT, PATCH and DELETE traffic joins the surface ledger so write
-routes are covered too. Least-tested pairs flow into `gotiq surface`,
-`gotiq next`, `gotiq export --format coverage` and the MCP coverage tool.
+hints from specs or 401/403 answers) to fixed bug classes. Ordinary use never
+counts as a test: an id in the path, an echoed word, a normal write, a file name
+or a plain GraphQL query credits no class. A route and class pair is
+harness-tested only when the recorded traffic shows one of these:
+
+- a request with a real payload for that class (for CSRF, a write that says it
+  came from another site) and a valid 2xx answer. 401, 403, 500 and network
+  errors do not count for a payload;
+- for IDOR, the same request sent as two users, where one got a 2xx answer. A
+  clean refusal of the other user counts. For auth bypass, a request without a
+  login that got in on a route that needs one, or that was compared with a
+  working one. The access matrix sends exactly these requests;
+- a checker, callback or timing result with the verdict `confirmed` or
+  `not_confirmed`, whatever the status, or a planted canary that came back.
+  `unclear` does not count;
+- a recorded attack request and a different recorded control request, both
+  cited for a finding of that class, or a confirmed proof script.
+
+Agent claims stay in `agent_says`, separate from `harness`. Imported HAR traffic
+is not a harness test. The user dimension lists scope identities when present,
+otherwise `operator` and `none`. Credit goes to the identity in the traffic log,
+never to the `account` label on evidence; shell and browser requests have no
+recorded user and show as `unnamed`. `missing_users` lists named users that have
+not run a test yet. The ledger keeps up to 25 requests per endpoint and drops plain
+traffic first, so a real test is not pushed out. POST, PUT, PATCH and DELETE
+traffic joins the surface ledger so write routes are covered too. Least-tested
+pairs flow into `gotiq surface`, `gotiq next`, `gotiq export --format coverage`
+and the MCP coverage tool.
 
 Known issues live in `.gotiq/known_issues.json` with entries holding the
 fingerprint, normalized parts, gaps, proof hash, title, bug class, target,

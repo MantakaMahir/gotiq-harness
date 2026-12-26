@@ -7,6 +7,8 @@ Used by `coverage.json` artifacts, `gotiq export --format coverage`, the CLI
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import json
 import re
 from typing import Any
@@ -15,6 +17,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from gotiq import __version__
 from gotiq.fingerprint import finding_fingerprint, match_known, proof_hash
 from gotiq.gates import report_recorded
+from gotiq.redact import SECRET_HEADER_NAMES
 from gotiq.store import now_iso
 from gotiq.surface import (
     WRITE_METHODS,
@@ -101,23 +104,74 @@ _ID_TOKENS = {"id", "uuid", "guid", "uid", "pk", "key"}
 _FILE_PATH_SEGMENTS = {"upload", "uploads", "files", "file", "attachments", "import"}
 _GRAPHQL_SEGMENTS = {"graphql", "gql", "graphiql"}
 
+# Attack signals. Each one matches input a normal visitor does not send, so an ordinary
+# word, name, id or link in a request never counts as a test.
 _XSS_PATTERN = re.compile(
-    r"(?i)(<\s*script|<\s*img|<\s*svg|onerror\s*=|onload\s*=|javascript:|<\s*iframe|<\s*body)"
+    r"(?i)<\s*(?:script|svg|iframe|object|embed|math)\b|"
+    r"\bon(?:error|load|click|focus|blur|toggle|begin|mouse\w+|pointer\w+|animation\w+)\s*=|"
+    r"javascript:[^\s]*[(`=]"
 )
+# Any tag, or a quote that closes an attribute, is a probe in a URL. Request bodies may
+# hold ordinary rich text, so they need the active markup above.
+_MARKUP_PATTERN = re.compile(r"(?i)<[a-z!/][^<>@]*>|[\"']\s*/?>")
+MAX_SIGNAL_CHARS = 50_000
+_SQL_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _SQLI_PATTERN = re.compile(
-    r"(?i)('|--|/\*|\bunion\b|\bselect\b|\bsleep\s*\(|\bwaitfor\b|\bpg_sleep\b|"
-    r"\bor\s+1\s*=\s*1|\band\s+1\s*=\s*2|;drop\b)"
+    r"(?i)\b(?:or|and)\b[\s(]+(?:\d+|'[^']*'?|\"[^\"]*\"?)\s*(?:=|<>|!=|<|>|\blike\b)|"
+    r"\bunion\b[\s(]+(?:(?:all|distinct)\b[\s(]*)?select\b|\bselect\s*(?:\*|@@)|"
+    r"\b(?:pg_)?sleep\s*\(\s*[\d.]+\s*\)|\bbenchmark\s*\(|\bwaitfor\s+delay\b|"
+    r"['\")\d]\s*(?:order|group)\s+by\s+\d|['\"]\s*\|\||"
+    r";\s*(?:drop\s+table|select\s.{0,80}\bfrom\b|insert\s+into|delete\s+from|"
+    r"update\s+\w+\s+set|exec\s+\w|declare\s+@)|"
+    r"['\")][ \t]*#$|['\")\d][ \t]*(?:--[ \t-]*|/\*.*)$"
 )
-_SSTI_PATTERN = re.compile(r"(\{\{|\}\}|\$\{|<%|%>|#\{|%\{|\*\{)")
+_OPEN_QUOTE = re.compile(r"^\S*'$|^(?:\S*\D)?\"$")
+_NOSQL_PATTERN = re.compile(r"(?:^|[\[{\"'])\$(?:ne|gte?|lte?|regex|where|nin|in|exists|or)\b")
+_SSTI_PATTERN = re.compile(
+    r"(?i)(?:\{\{|\$\{|#\{|%\{|\*\{|<%=?|\{%)"
+    r"[^{}%]*(?:\d'?\s*[*+/-]\s*'?\d|[()\[\]]|\b(?:config|self|constructor|__\w+__)\b)|"
+    r"\$\{\{<%"
+)
+_TRAVERSAL_PATTERN = re.compile(
+    r"(?i)(?<!\.)\.\.(?:;?/|\\)|\.{4,}[/\\]+|/etc/(?:passwd|hosts|shadow)\b|/proc/self\b|"
+    r"\b(?:win|boot)\.ini\b|\b(?:php|file)://|/web-inf/|\x00"
+)
+_UNSAFE_UPLOAD_NAME = re.compile(
+    r"(?i)\.\.|[/\\\x00;]|\.(?:php\d?|phtml|phar|jspx?|aspx?|ashx|cgi|shtml|htaccess)(?:\.|$)"
+)
+_ACTIVE_CONTENT = re.compile(r"(?i)<\?php|<%@\s*page|<jsp:|<\s*script|<!entity")
+_GRAPHQL_PROBE = re.compile(r"__schema\b|__type\s*\(")
+_CALLBACK_HOST = re.compile(
+    r"(?i)(?:^|\.)(?:oast\.\w+|interact\.sh|oastify\.com|burpcollaborator\.net|dnslog\.cn|"
+    r"webhook\.site|requestbin\.\w+|canarytokens\.com)$"
+)
+_CALLBACK_PATH = re.compile(r"/oob/[A-Za-z0-9_-]{16}(?![A-Za-z0-9_-])")
+_LOCAL_HOST = re.compile(
+    r"(?i)(?:^|\.)(?:localhost|internal|nip\.io|sslip\.io)$|^0x[0-9a-f]+$|^\d+$"
+)
+_LOCAL_SCHEMES = {"file", "gopher", "dict", "ldap", "ftp", "tftp", "jar"}
+_SIGN_IN_SEGMENTS = {
+    "login",
+    "log-in",
+    "signin",
+    "sign-in",
+    "signup",
+    "sign-up",
+    "register",
+    "token",
+    "session",
+    "sessions",
+    "auth",
+}
 _GRAPHQL_PATTERN = re.compile(r"(?i)(^\s*(query|mutation|subscription)\b|\{\s*[A-Za-z_]\w*\s*[({])")
 _GRAPHQL_PATH = re.compile(r"(?i)(^|/)(graphql|gql|graphiql)(/|$)")
 _UUID_SEGMENT = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 _HEX_ID_SEGMENT = re.compile(r"^[0-9a-f]{8,64}$", re.I)
-_URLISH_VALUE = re.compile(
-    r"(?i)^(https?://|//|localhost|127\.0\.0\.1|169\.254\.|\[::1\]|[\w.-]+\.[a-z]{2,}(:\d+)?(/|$))"
+_MULTIPART_PART = re.compile(
+    r'name="([^"\r\n]*)"(?:[^\r\n]*?filename="([^"\r\n]*)")?[^\r\n]*'
+    r"(?:\r?\n[^\r\n]+)*\r?\n\r?\n(.*?)(?=\r?\n--|\Z)",
+    re.DOTALL,
 )
-_MULTIPART_NAME = re.compile(r'name="([^"]+)"')
-_MULTIPART_FILE = re.compile(r'filename="([^"]*)"')
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -223,6 +277,95 @@ def classify_bug_class(raw: Any) -> str:
     return ""
 
 
+def _json_leaves(value: Any) -> list[str]:
+    """Every key and text value in a JSON body, so nesting never looks like a payload."""
+    found: list[str] = []
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            found.extend(str(key) for key in item)
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, str) and item:
+            found.append(item)
+    return found
+
+
+def _decoded(value: str) -> str:
+    """The value after repeated percent encoding is undone."""
+    for _ in range(3):
+        plain = unquote(value)
+        if plain == value:
+            break
+        value = plain
+    return value
+
+
+def _site(url: str) -> tuple[str, int]:
+    """Host and port of a URL. All names of this machine count as one host."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".").lower()
+    port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    return ("localhost" if host in ("127.0.0.1", "::1") else host), port
+
+
+def _points_inside(value: str, request_url: str) -> bool:
+    """True when a value sends the server to an internal address or a callback listener."""
+    text = value.strip()
+    if _CALLBACK_PATH.search(text):
+        return True
+    if text.startswith("//"):
+        text = "http:" + text
+    elif "://" not in text:
+        # A bare address or localhost is a target only when it is the whole value.
+        if not re.match(r"^(?:localhost|\[[0-9a-fA-F:.]+\]|\d+(?:\.\d+){3})(?:[:/]\S*)?$", text):
+            return False
+        text = "http://" + text
+    try:
+        scheme = urlsplit(text).scheme.lower()
+        host = (urlsplit(text).hostname or "").rstrip(".")
+        same = _site(text) == _site(request_url)
+    except ValueError:
+        return False
+    if scheme in _LOCAL_SCHEMES:
+        return True
+    if scheme not in ("http", "https") or not host or same:
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return bool(_LOCAL_HOST.search(host) or _CALLBACK_HOST.search(host))
+
+
+def _foreign_origin(headers: dict[str, Any], request_url: str) -> bool:
+    """True when the request says it was started by another site."""
+    lowered = {str(name).lower(): _text(value) for name, value in headers.items()}
+    if lowered.get("sec-fetch-site", "").lower() == "cross-site":
+        return True
+    try:
+        return any(
+            value.lower() == "null" or _site(value) != _site(request_url)
+            for value in (lowered.get("origin", ""), lowered.get("referer", ""))
+            if value
+        )
+    except ValueError:
+        return True
+
+
+def object_key(method: str, url: str, body: str) -> str:
+    """Same key only for the same method, address, parameters and body."""
+    try:
+        parts = urlsplit(url)
+        query = sorted(parse_qsl(parts.query, keep_blank_values=True))
+        where = [parts.netloc.lower(), parts.path or "/", query]
+    except ValueError:
+        where = [url]
+    raw = json.dumps([method, where, body], ensure_ascii=True)
+    return hashlib.sha256(raw.encode("ascii")).hexdigest()[:16]
+
+
 def _extract_request(
     method: str, url: str, body: Any = "", content_type: str = ""
 ) -> dict[str, Any]:
@@ -243,6 +386,8 @@ def _extract_request(
     body_text = body if isinstance(body, str) else ""
     media = (content_type or "").split(";", 1)[0].strip().lower()
     files: list[str] = []
+    file_contents: list[str] = []
+    leaves: list[str] = []
     if body_text:
         stripped = body_text.lstrip()
         parsed_body: Any = None
@@ -251,6 +396,8 @@ def _extract_request(
                 parsed_body = json.loads(body_text)
             except (ValueError, RecursionError):
                 parsed_body = None
+        if isinstance(parsed_body, (dict, list)):
+            leaves = _json_leaves(parsed_body)
         if isinstance(parsed_body, dict):
             for key, value in parsed_body.items():
                 if isinstance(value, (str, int, float, bool)) or value is None:
@@ -263,16 +410,31 @@ def _extract_request(
             for name, value in parse_qsl(body_text, keep_blank_values=True):
                 params[name] = value
         elif media.startswith("multipart/form-data") or "filename=" in body_text:
-            for name in _MULTIPART_NAME.findall(body_text):
-                params[name] = params.get(name, "")
-            files = [item for item in _MULTIPART_FILE.findall(body_text)]
+            for match in _MULTIPART_PART.finditer(body_text):
+                name, filename, content = match.groups()
+                params[name] = "" if filename is not None else content
+                if filename is not None:
+                    files.append(filename)
+                    file_contents.append(content)
         elif media == "application/graphql" or _GRAPHQL_PATTERN.search(body_text):
             params["query"] = body_text
     return {
         "method": method_text,
         "path": _normalize_route_path(path),
+        "raw_path": parts.path if parts is not None else "",
         "params": params,
+        "query": [
+            item
+            for pair in (
+                parse_qsl(parts.query, keep_blank_values=True) if parts is not None else []
+            )
+            for item in pair
+        ],
+        "body_values": leaves
+        or [value for value in params.values() if value and body_text]
+        or ([body_text] if media.startswith("text/") or not media else []),
         "files": files,
+        "file_contents": file_contents,
         "content_type": media,
         "raw_body": body_text,
         "raw_url": url_text,
@@ -300,65 +462,75 @@ def probe_signals(
     content_type: str = "",
     response_body: str = "",
     identity: str = "operator",
+    *,
+    headers: dict[str, Any] | None = None,
+    credentialed: bool | None = None,
 ) -> dict[str, Any]:
-    """Work out which bug classes one recorded request actually probes."""
+    """Work out which bug classes one recorded request actually attacks.
+
+    ``signals`` holds only classes with a real payload or attack condition. Route shape, an
+    id in the path, an echoed word or a normal write is not one. Access control needs two
+    users on the same object, so it is decided over all requests in route_coverage().
+    """
+    sent = headers if isinstance(headers, dict) else {}
+    if not content_type:
+        content_type = next(
+            (_text(value) for name, value in sent.items() if str(name).lower() == "content-type"),
+            "",
+        )
     info = _extract_request(method, url, body, content_type)
     params: dict[str, str] = info["params"]
-    names = list(params)
-    values = [value for value in params.values() if value]
-    all_text = "\n".join([info["raw_url"], info["raw_body"], *values])
+    path_text = _decoded(info["raw_path"])
+    url_values = [_decoded(value) for value in [*info["query"], path_text]]
+    body_values = [_decoded(value) for value in info["body_values"]]
+    values = [value[:MAX_SIGNAL_CHARS] for value in (*url_values, *body_values)]
     signals: set[str] = set()
-    if any(_XSS_PATTERN.search(value) for value in values) or _XSS_PATTERN.search(info["raw_url"]):
+    if any(_XSS_PATTERN.search(value) for value in values) or any(
+        _MARKUP_PATTERN.search(value) for value in url_values
+    ):
         signals.add("xss")
-    reflected = _looks_reflected(values, response_body)
-    if reflected:
-        signals.add("xss")
-    if any(_SQLI_PATTERN.search(value) for value in values) or _SQLI_PATTERN.search(
-        info["raw_url"]
+    if any(
+        _SQLI_PATTERN.search(_SQL_COMMENT.sub(" ", value))
+        or _NOSQL_PATTERN.search(value)
+        or (_OPEN_QUOTE.search(value) and value.count(value[-1]) % 2 == 1)
+        for value in values
     ):
         signals.add("sqli")
-    if any(_SSTI_PATTERN.search(value) for value in values) or _SSTI_PATTERN.search(
-        info["raw_url"]
-    ):
+    if any(_SSTI_PATTERN.search(value) for value in values):
         signals.add("ssti")
-    if any(
-        _is_url_param(name) and value and _URLISH_VALUE.search(value)
-        for name, value in params.items()
-    ) or re.search(r"(?i)(https?://|127\.0\.0\.1|169\.254\.|localhost)", all_text):
+    if any(_points_inside(value, info["raw_url"]) for value in values):
         signals.add("ssrf")
-    path_lower = info["path"].lower()
     if (
-        any(_is_file_param(name) and value for name, value in params.items())
-        or info["files"]
-        or info["content_type"].startswith("multipart/form-data")
-        or any(part in _FILE_PATH_SEGMENTS for part in path_lower.strip("/").split("/"))
-        or re.search(r"(?i)(\.\./|\.\.%2f|%2e%2e|/etc/passwd|\.\.\\)", all_text)
-        or any(_is_file_param(name) for name in names)
+        any(_TRAVERSAL_PATTERN.search(value) for value in values)
+        or any(_UNSAFE_UPLOAD_NAME.search(name) for name in info["files"])
+        or any(_ACTIVE_CONTENT.search(content) for content in info["file_contents"])
     ):
         signals.add("file-path")
-    if (
+    graphql = bool(
         _GRAPHQL_PATTERN.search(info["raw_body"])
         or _GRAPHQL_PATH.search(info["path"])
         or info["method"].startswith(("QUERY ", "MUTATION ", "SUBSCRIPTION "))
         or (isinstance(body, str) and '"query"' in body)
-    ):
+    )
+    batched = info["raw_body"].lstrip().startswith("[") and info["raw_body"].count('"query"') > 1
+    if graphql and (batched or any(_GRAPHQL_PROBE.search(value) for value in values)):
         signals.add("graphql")
-    segments = [unquote(segment) for segment in info["path"].split("/") if segment]
-    if any(_is_id_segment(segment) for segment in segments) or any(
-        _is_id_param(name) and value for name, value in params.items()
-    ):
-        signals.add("idor")
-    if info["method"] in WRITE_METHODS or info["method"] in ("POST", "PUT", "PATCH", "DELETE"):
+    if info["method"] in WRITE_METHODS and _foreign_origin(sent, info["raw_url"]):
         signals.add("csrf")
-    if _text(identity).lower() in ("none", "custom"):
+    if credentialed is None:
+        credentialed = any(str(name).lower() in SECRET_HEADER_NAMES for name in sent)
+    who = _text(identity).lower()
+    signs_in = path_text.rstrip("/").rsplit("/", 1)[-1].lower() in _SIGN_IN_SEGMENTS
+    if (who == "none" or (who == "custom" and not credentialed)) and not signs_in:
         signals.add("auth-bypass")
-    ordered = sorted(signals, key=lambda cid: _CLASS_ORDER.get(cid, 99))
+    names = {*params, *(["file"] if info["files"] else [])}
     return {
-        "params": sorted(set(names)),
-        "signals": ordered,
-        "reflected": reflected,
-        "graphql": "graphql" in signals,
+        "params": sorted(names),
+        "signals": sorted(signals, key=lambda cid: _CLASS_ORDER.get(cid, 99)),
+        "reflected": _looks_reflected([value for value in params.values() if value], response_body),
+        "graphql": graphql,
         "content_type": info["content_type"],
+        "object": object_key(info["method"], info["raw_url"], info["raw_body"]),
     }
 
 
@@ -461,7 +633,8 @@ def applicable_classes(facts: dict[str, Any]) -> list[str]:
     return sorted(classes, key=lambda cid: _CLASS_ORDER.get(cid, 99))
 
 
-def _scope_users(case: dict[str, Any]) -> list[str]:
+def _configured_users(case: dict[str, Any]) -> list[str]:
+    """Named users from the scope, or an empty list."""
     scope = _as_dict(case.get("scope"))
     for key in ("identities", "users", "accounts"):
         raw = scope.get(key)
@@ -484,7 +657,7 @@ def _scope_users(case: dict[str, Any]) -> list[str]:
                 names.append(name)
         if names:
             return names
-    return ["operator", "none"]
+    return []
 
 
 def _ordered_users(users: set[str], known: list[str]) -> list[str]:
@@ -540,7 +713,9 @@ def _route_matches(route_path: str, wanted_path: str) -> bool:
     return True
 
 
-def _probe_from_entry(entry: dict[str, Any], request_id: str, source: str) -> dict[str, Any] | None:
+def _probe_from_entry(
+    entry: dict[str, Any], request_id: str, source: str, identity: str = "operator"
+) -> dict[str, Any] | None:
     request = _as_dict(entry.get("request"))
     response = _as_dict(entry.get("response"))
     method = _text(request.get("method")).upper()
@@ -548,131 +723,147 @@ def _probe_from_entry(entry: dict[str, Any], request_id: str, source: str) -> di
     if not method or not url:
         return None
     status = response.get("status")
-    failed = bool(entry.get("error")) and not response
-    headers = _as_dict(request.get("headers"))
-    raw_content_type = (
-        headers.get("Content-Type") or headers.get("content-type") or response.get("content_type")
-    )
-    content_type = raw_content_type if isinstance(raw_content_type, str) else ""
     body = request.get("body")
     raw_response_body = response.get("body")
-    response_body = raw_response_body if isinstance(raw_response_body, str) else ""
-    identity = _text(request.get("identity")) or "operator"
     signals = probe_signals(
-        method, url, body if isinstance(body, str) else "", content_type, response_body, identity
+        method,
+        url,
+        body if isinstance(body, str) else "",
+        "",
+        raw_response_body if isinstance(raw_response_body, str) else "",
+        identity,
+        headers=_as_dict(request.get("headers")),
     )
     return {
         "request_id": request_id,
         "source": source,
         "method": method,
         "url": url,
-        "path": url,
         "status": status if isinstance(status, int) and not isinstance(status, bool) else None,
-        "failed": failed,
+        "failed": bool(entry.get("error")) and not response,
         "identity": identity,
-        "params": signals["params"],
-        "signals": signals["signals"],
-        "reflected": signals["reflected"],
-        "graphql": signals["graphql"],
-        "content_type": signals["content_type"],
         "classes": [],
+        **signals,
     }
 
 
-def _evidence_probes(case: dict[str, Any]) -> list[dict[str, Any]]:
+# What a harness checker tests. The others fit several classes, so a linked finding decides.
+_CHECKER_CLASSES = {
+    "sqli": "sqli",
+    "ssti": "ssti",
+    "path_traversal": "file-path",
+    "path_bypass": "auth-bypass",
+}
+
+
+def _sent_as(item: dict[str, Any], users: list[str]) -> str:
+    """The user a request was sent as. The traffic log decides, not the agent's label."""
+    logged = _text(item.get("request_identity"))
+    if logged:
+        return logged
+    if item.get("request_via"):
+        return "unnamed"  # shell and browser requests have no recorded user
+    # Evidence from before the log facts were kept: only a configured user name counts.
+    account = _text(item.get("account"))
+    return account if account in users else "operator"
+
+
+def _answered(item: dict[str, Any], *, control: bool = False) -> bool:
+    exchange = _as_dict(item.get("exchange"))
+    status = _as_dict(exchange.get("response")).get("status")
+    if not isinstance(status, int) or isinstance(status, bool):
+        # The browser log has no status. A request it could not send is marked as an error.
+        return item.get("request_via") == "browser" and not exchange.get("error")
+    return status != 429 and not (control and status >= 500)
+
+
+def _compared(attack: dict[str, Any], controls: list[dict[str, Any]]) -> bool:
+    """True when a recorded attack has a recorded control that was a different request."""
+    if _text(attack.get("kind")) == "engine_proof":
+        return bool(controls)  # the harness ran both and compared them already
+
+    def sent(item: dict[str, Any]) -> tuple[Any, str]:
+        request = _as_dict(_as_dict(item.get("exchange")).get("request"))
+        return request, _text(item.get("request_identity")) or _text(item.get("account"))
+
+    return _answered(attack) and any(
+        _answered(control, control=True) and sent(control) != sent(attack) for control in controls
+    )
+
+
+def _evidence_probes(case: dict[str, Any], users: list[str]) -> list[dict[str, Any]]:
+    """Recorded requests cited as evidence, with the classes the harness itself decided."""
+    proofs = {
+        _text(proof.get("id")): proof
+        for proof in _as_list(case.get("engine_proofs"))
+        if isinstance(proof, dict)
+    }
+    evidence = [
+        item
+        for item in _as_list(case.get("evidence"))
+        if isinstance(item, dict)
+        and item.get("recorded") is True
+        and isinstance(item.get("exchange"), dict)
+        # An imported HAR file is not traffic the harness sent.
+        and item.get("request_via") != "har"
+    ]
+    linked: dict[str, set[str]] = {}
+    tested: dict[str, set[str]] = {}
+    for hyp in _as_list(case.get("hypotheses")):
+        if not isinstance(hyp, dict):
+            continue
+        cid = classify_bug_class(hyp.get("bug_class"))
+        if not cid:
+            continue
+        cited = {_text(value) for value in _as_list(hyp.get("evidence_ids"))}
+        items = [
+            item
+            for item in evidence
+            if _text(item.get("id")) in cited
+            or (_text(hyp.get("id")) and item.get("hypothesis_id") == hyp.get("id"))
+        ]
+        for item in items:
+            linked.setdefault(_text(item.get("id")), set()).add(cid)
+        controls = [item for item in items if item.get("role") == "control"]
+        for item in items:
+            if (
+                item.get("role") == "attack"
+                and item.get("decided_by_code") is not True
+                and _compared(item, controls)
+            ):
+                tested.setdefault(_text(item.get("id")), set()).add(cid)
     probes: list[dict[str, Any]] = []
-    for item in _as_list(case.get("evidence")):
-        if not isinstance(item, dict):
-            continue
-        request_id = _text(item.get("request_id")) or _text(item.get("id"))
-        if item.get("decided_by_code") is True or _text(item.get("kind")) in (
-            "checker",
-            "checker_run",
-            "check",
-        ):
-            exchange = _as_dict(item.get("exchange"))
-            probe = _probe_from_entry(exchange, request_id, "checker") if exchange else None
-            classes: list[str] = []
-            bug_class = classify_bug_class(item.get("bug_class"))
-            if bug_class:
-                classes.append(bug_class)
-            if isinstance(item.get("classes"), list):
-                for raw in item["classes"]:
-                    mapped = classify_bug_class(raw)
-                    if mapped and mapped not in classes:
-                        classes.append(mapped)
-            explicit = item.get("harness_tested") is not False
-            if probe is None:
-                # Checker runs can still name a route and class without a stored exchange.
-                method = _text(item.get("method")).upper()
-                url = _text(item.get("url"))
-                if method and url:
-                    probe = _probe_from_entry(
-                        {"request": {"method": method, "url": url, "body": item.get("body", "")}},
-                        request_id,
-                        "checker",
-                    )
-            if probe is not None:
-                probe["classes"] = classes
-                if explicit:
-                    probe["checker_ok"] = True
-                probes.append(probe)
-            continue
-        recorded_exchange = item.get("exchange")
-        if not isinstance(recorded_exchange, dict) or item.get("recorded") is not True:
-            continue
-        probe = _probe_from_entry(recorded_exchange, request_id, "evidence")
+    for item in evidence:
+        evidence_id = _text(item.get("id"))
+        probe = _probe_from_entry(
+            item["exchange"],
+            _text(item.get("request_id")) or evidence_id,
+            "evidence",
+            _sent_as(item, users),
+        )
         if probe is None:
             continue
-        account = _text(item.get("account"))
-        if account:
-            probe["identity"] = account
+        classes = set(tested.get(evidence_id, set()))
+        proof = proofs.get(_text(item.get("engine_proof_id")))
+        if item.get("decided_by_code") is True and proof is not None:
+            probe["source"] = "checker"
+            # The checker sends variants of one route, so the result belongs to its target.
+            method, _, target = _text(proof.get("target")).partition(" ")
+            if target and method.isalpha():
+                probe["route"] = (method.upper(), target)
+            if proof.get("verdict") in ("confirmed", "not_confirmed"):
+                checker = _text(proof.get("checker"))
+                if checker in _CHECKER_CLASSES:
+                    classes = {_CHECKER_CLASSES[checker]}
+                elif evidence_id in linked:
+                    classes = linked[evidence_id]
+                elif checker == "canary":
+                    # Planted data came back to a reader. That is an access control result.
+                    classes = {"idor"}
+                elif checker in ("timing", "callback"):
+                    classes = set(probe["signals"]) - {"auth-bypass", "csrf"}
+        probe["classes"] = sorted(classes)
         probes.append(probe)
-    for run in _as_list(case.get("checker_runs")):
-        if not isinstance(run, dict):
-            continue
-        method = _text(run.get("method") or "GET").upper()
-        url = _text(run.get("url"))
-        path = _text(run.get("path"))
-        if not url and path:
-            url = path
-        if not url:
-            continue
-        bug_class = classify_bug_class(run.get("bug_class"))
-        if not bug_class:
-            continue
-        status = run.get("status")
-        request_ids = run.get("request_ids")
-        request_id = (
-            _text(run.get("request_id"))
-            or (str(request_ids[0]) if isinstance(request_ids, list) and request_ids else "")
-            or _text(run.get("id"))
-        )
-        signals = probe_signals(
-            method, url, run.get("body", ""), "", "", _text(run.get("identity")) or "operator"
-        )
-        probes.append(
-            {
-                "request_id": request_id,
-                "source": "checker",
-                "method": method,
-                "url": url,
-                "status": status
-                if isinstance(status, int) and not isinstance(status, bool)
-                else 200,
-                "failed": False,
-                "identity": _text(run.get("identity")) or "operator",
-                "params": signals["params"],
-                "signals": sorted(
-                    {*signals["signals"], bug_class}, key=lambda cid: _CLASS_ORDER.get(cid, 99)
-                ),
-                "reflected": signals["reflected"],
-                "graphql": signals["graphql"],
-                "content_type": signals["content_type"],
-                "classes": [bug_class],
-                "checker_ok": True,
-            }
-        )
     return probes
 
 
@@ -685,36 +876,53 @@ def _probe_valid(probe: dict[str, Any]) -> bool:
     return 200 <= status < 300
 
 
-def _probe_counts_class(probe: dict[str, Any], bug_class: str, facts: dict[str, Any]) -> bool:
-    if not _probe_valid(probe):
-        return False
-    signals = {str(item) for item in _as_list(probe.get("signals"))}
-    classes = {str(item) for item in _as_list(probe.get("classes"))}
-    if bug_class in signals or bug_class in classes:
+def _probe_counts_class(probe: dict[str, Any], bug_class: str) -> bool:
+    if bug_class in _as_list(probe.get("classes")):
         return True
-    method = _text(probe.get("method")).upper()
-    if bug_class == "csrf" and (method in WRITE_METHODS or method.startswith("MUTATION ")):
-        return True
-    if bug_class == "xss" and probe.get("reflected") is True:
-        return True
-    # A valid request to a GraphQL route or with a GraphQL body tests it.
-    if bug_class == "graphql" and (probe.get("graphql") is True or facts.get("graphql")):
-        return True
-    return bool(
-        bug_class == "auth-bypass"
-        and facts.get("auth_required")
-        and _text(probe.get("identity")).lower() in ("none", "custom")
+    # Access control is a comparison between users. See _access_comparisons().
+    return (
+        bug_class != "idor" and bug_class in _as_list(probe.get("signals")) and _probe_valid(probe)
     )
 
 
-def _user_label(probe: dict[str, Any]) -> str:
-    identity = _text(probe.get("identity")) or "operator"
-    return identity
+def _access_comparisons(probes: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Requests that show who can reach one object: same request, different users.
+
+    One of them must have worked. The others count when the app answered, also with a
+    refusal, because a refusal is the result of a real access test.
+    """
+    groups: dict[str, list[dict[str, Any]]] = {}
+    seen: set[str] = set()
+    for probe in probes:
+        status = probe.get("status")
+        answered = isinstance(status, int) and status < 500 and status != 429
+        request_id = _text(probe.get("request_id"))
+        # Evidence repeats a request the ledger already holds.
+        if request_id in seen or probe.get("identity") == "unnamed":
+            continue
+        if probe.get("object") and answered and not probe.get("failed"):
+            seen.add(request_id)
+            groups.setdefault(str(probe["object"]), []).append(probe)
+    found: dict[str, list[dict[str, Any]]] = {"idor": [], "auth-bypass": []}
+    for group in groups.values():
+        guests = [
+            probe
+            for probe in group
+            if probe.get("identity") == "none" or "auth-bypass" in _as_list(probe.get("signals"))
+        ]
+        members = [probe for probe in group if probe not in guests]
+        if not any(_probe_valid(probe) for probe in members):
+            continue
+        if len({_text(probe.get("identity")) for probe in members}) > 1:
+            found["idor"] += members
+        found["auth-bypass"] += guests
+    return found
 
 
 def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
     """Coverage by route, applicable bug class and user from recorded harness tests."""
-    users = _scope_users(case)
+    configured = _configured_users(case)
+    users = configured or ["operator", "none"]
     endpoints = ledger(case)
     route_map: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -748,18 +956,11 @@ def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(test, dict):
                 continue
             test_method = _text(test.get("method")).upper() or method.upper()
-            test_url = _text(test.get("url"))
-            test_path = ""
-            if test_url:
-                try:
-                    test_path = urlsplit(test_url).path or "/"
-                except ValueError:
-                    test_path = "/"
             probe = {
                 "request_id": _text(test.get("request_id")) or _text(test.get("source")),
                 "source": "ledger",
                 "method": test_method,
-                "url": test_url,
+                "url": _text(test.get("url")),
                 "status": test.get("status"),
                 "failed": bool(test.get("failed")),
                 "identity": _text(test.get("identity")) or "operator",
@@ -772,20 +973,16 @@ def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
                 "reflected": test.get("reflected") is True,
                 "graphql": test.get("graphql") is True,
                 "content_type": _text(test.get("content_type")),
-                "classes": [
-                    str(name) for name in _as_list(test.get("classes")) if isinstance(name, str)
-                ],
-                "account": _text(test.get("account")),
-                "target_path": test_path,
+                "object": _text(test.get("object")),
+                "classes": [],
             }
             item["probes"].append(probe)
         reference = _text(endpoint.get("test_reference"))
         if reference:
             item["references"].append(reference)
 
-    for probe in _evidence_probes(case):
-        method = _text(probe.get("method")).upper()
-        url = _text(probe.get("url"))
+    for probe in _evidence_probes(case, configured):
+        method, url = probe.get("route") or (probe["method"], probe["url"])
         try:
             path = urlsplit(url).path or "/"
         except ValueError:
@@ -799,7 +996,6 @@ def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
             item = route_map.get(route_key) or ensure_route(method, path, endpoint)
         else:
             item = ensure_route(method, path)
-        probe.setdefault("target_path", path)
         item["probes"].append(probe)
 
     # Attach agent claims by hypothesis to the route they name.
@@ -845,7 +1041,18 @@ def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
             "tests": [*_as_list(endpoint.get("tests")), *probe_summary_tests],
         }
         facts = route_facts(facts_endpoint)
-        classes = applicable_classes(facts)
+        compared = _access_comparisons(item["probes"])
+        # A class the harness really tested is always listed, also when the route facts
+        # alone would not suggest it.
+        attacked = {
+            cid
+            for probe in item["probes"]
+            for cid in CLASS_IDS
+            if cid != "auth-bypass" and _probe_counts_class(probe, cid)
+        } | {cid for probe in item["probes"] for cid in _as_list(probe.get("classes"))}
+        classes = sorted(
+            {*applicable_classes(facts), *attacked}, key=lambda cid: _CLASS_ORDER.get(cid, 99)
+        )
         route_entry = {
             "route": item["route"],
             "method": item["method"],
@@ -860,14 +1067,12 @@ def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
             request_ids: list[str] = []
             pair_users: set[str] = set()
             for probe in item["probes"]:
-                if not _probe_counts_class(probe, cid, facts):
+                if not _probe_counts_class(probe, cid) and probe not in compared.get(cid, []):
                     continue
                 rid = _text(probe.get("request_id"))
                 if rid and rid not in request_ids:
                     request_ids.append(rid)
-                pair_users.add(_user_label(probe))
-                if probe.get("account"):
-                    pair_users.add(_text(probe.get("account")))
+                pair_users.add(_text(probe.get("identity")) or "operator")
             claim_ids = sorted(route_claims.get((item["method"], item["path"]), {}).get(cid, set()))
             pair = {
                 "route": item["route"],
@@ -881,6 +1086,10 @@ def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
                     "tested": bool(request_ids),
                     "request_ids": request_ids,
                     "users": _ordered_users(pair_users, users),
+                    # Named users that have not run this test yet.
+                    "missing_users": [
+                        user for user in configured if request_ids and user not in pair_users
+                    ],
                 },
                 "agent_says": {
                     "claimed": bool(claim_ids),
@@ -929,6 +1138,14 @@ def route_coverage(case: dict[str, Any]) -> dict[str, Any]:
                 f"Coverage next: every applicable route and class pair ({len(pairs)}) has a "
                 "recorded test."
             )
+            gaps = [pair for pair in pairs if pair["harness"]["missing_users"]]
+            if gaps:
+                first = gaps[0]
+                next_hint += (
+                    f" {len(gaps)} pair(s) are not tested as every named user, for example "
+                    f"{first['route']} [{first['label']}] as "
+                    f"{', '.join(first['harness']['missing_users'][:3])}."
+                )
     return {
         "classes": dict(CLASS_LABELS),
         "users": users,

@@ -50,7 +50,7 @@ from gotiq import (
     toolbox,
     traffic,
 )
-from gotiq.coverage import probe_signals
+from gotiq.coverage import object_key, probe_signals
 from gotiq.errors import HarnessError
 from gotiq.filesafety import SECRET_MESSAGE, SKIP_DIRS, is_sensitive
 from gotiq.gates import (
@@ -2140,10 +2140,16 @@ def _send_http_plan(
     probe = probe_signals(
         plan.verb,
         plan.target_url,
-        plan.request_log.get("body", "") if isinstance(plan.request_log, dict) else "",
-        content_type,
+        (plan.data or b"").decode("utf-8", errors="ignore"),
+        "",
         resp_text,
         plan.identity,
+        headers=plan.wire_headers,
+        credentialed=plan.credentialed,
+    )
+    # The key is stored in the case, so it is made from the masked request.
+    probe["object"] = object_key(
+        plan.verb, str(plan.request_log["url"]), str(plan.request_log["body"] or "")
     )
     canary_note = canaries.settle(
         harness,

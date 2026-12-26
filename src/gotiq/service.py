@@ -66,12 +66,14 @@ from gotiq.store import (
     read_jsonl,
 )
 from gotiq.surface import (
+    MAX_ENDPOINT_TESTS,
     MAX_ENDPOINTS,
     MAX_REASON_CHARS,
     WRITE_METHODS,
     auto_skip_reason,
     classify_http_result,
     is_template,
+    keep_tests,
     ledger,
     match_endpoints,
     normalize_path,
@@ -1180,6 +1182,10 @@ class Harness:
             if entry is None:
                 raise HarnessError(f"no recorded HTTP request {requested_id} in this case.")
         imported = entry is not None and entry.get("via") == "har"
+        logged_request = entry.get("request") if entry is not None else None
+        sent_as = (
+            _text_value(logged_request.get("identity")) if isinstance(logged_request, dict) else ""
+        )
         item: dict[str, Any] = {
             "kind": kind_text,
             "summary": summary_text,
@@ -1199,6 +1205,10 @@ class Harness:
             item["role"] = role_text or "normal"
             if account_text:
                 item["account"] = account_text
+            # Harness facts from the traffic log. Coverage uses them, not the account label.
+            if sent_as:
+                item["request_identity"] = sent_as
+            item["request_via"] = str(entry.get("via") or "http")
             item["exchange"] = _exchange_snapshot(entry, self.store.redact_key())
         elif role_text:
             item["role"] = role_text
@@ -2357,7 +2367,7 @@ class Harness:
             ):
                 probe_data = probe if isinstance(probe, dict) else {}
                 tests = [
-                    *tests[-24:],
+                    *keep_tests(tests, MAX_ENDPOINT_TESTS - 1),
                     {
                         "request_id": request_id,
                         "method": method.upper() if method else "",
@@ -2379,6 +2389,7 @@ class Harness:
                         "reflected": probe_data.get("reflected") is True,
                         "graphql": probe_data.get("graphql") is True,
                         "content_type": str(probe_data.get("content_type") or content_type or ""),
+                        "object": str(probe_data.get("object") or ""),
                     },
                 ]
                 endpoint["tests"] = tests
