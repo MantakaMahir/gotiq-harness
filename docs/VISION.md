@@ -29,8 +29,8 @@ One case is the shared memory for every role.
 
 ## Shipped (today)
 
-These are the main features on `main`, and they are tested. The latest release is
-v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
+These are the main features of v0.8.0, and they are tested.
+[CHANGELOG.md](../CHANGELOG.md) shows what changed in each version.
 
 - Own agent loop (`kaiken run`) with gated stages. A stage gate must pass before
   the next stage.

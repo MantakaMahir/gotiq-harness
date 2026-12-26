@@ -46,10 +46,10 @@ kaiken install all
 To install the current `main` without a checkout:
 
 ```bash
-uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken"
+uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken@v0.8.0"
 ```
 
-Kaiken is not on PyPI and 0.8.0 is not released yet, so install it from a checkout or from `main`. The newest [release](https://github.com/GotiqLab/kaiken/releases) is v0.7.0, which still uses the old name. [docs/RELEASING.md](RELEASING.md) shows how to verify a downloaded release.
+Kaiken is not on PyPI, so install it from a checkout or from a [release](https://github.com/GotiqLab/kaiken/releases). Leave out `@v0.8.0` to get the newest code on `main`. [docs/RELEASING.md](RELEASING.md) shows how to verify a downloaded release.
 
 The generated MCP config runs `python -I -m kaiken` with the interpreter that ran `install`, so it always starts the same install. `-I` isolates Python: it keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`, so the repo cannot shadow `kaiken` or the standard library. Installing writes a fresh server entry without keeping unknown keys from an existing project config. To use a specific command instead, set `KAIKEN_BIN` to its full path before running `install`.
 
@@ -218,7 +218,7 @@ Each run writes a private record:
 
 List past runs with `kaiken runs`. Each line shows the run id, status, stage, model and turns, plus `dur=<n>s` when the run recorded a duration. Every finished run records `provider` in `run.json`. A resumed run also records `resumed_from`.
 
-Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`. Set `KAIKEN_MODEL` and optionally `KAIKEN_PROVIDER`, or pass `--model` and `--provider`. A model id with a provider prefix such as `openrouter/<model>` or `ollama/<model>` picks the provider too. Environment variables: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `KAIKEN_API_KEY` (shared fallback), `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `KAIKEN_API_BASE`, `OPENROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `OLLAMA_API_KEY` (optional for local Ollama).
+Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`. Set `KAIKEN_MODEL` and optionally `KAIKEN_PROVIDER`, or pass `--model` and `--provider`. A model id with a provider prefix such as `openrouter/<model>` or `ollama/<model>` picks the provider too. Environment variables: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `KAIKEN_API_KEY` (shared fallback), `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `KAIKEN_API_BASE`, `OPENROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `OLLAMA_API_KEY` (optional for local Ollama). For OpenAI-style providers, `KAIKEN_REASONING_EFFORT` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`) asks the model to think that hard. When it is unset, your server decides, and some proxies then use no reasoning at all.
 
 ## Safety
 

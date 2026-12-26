@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import kaiken
 from kaiken.cli import (
     EXIT_ERROR,
     EXIT_FINDINGS,
@@ -560,11 +561,10 @@ def test_docs_keep_exit_codes_quick_start_and_stale_claims_honest():
     assert "56 built-in security packs" in stages
     assert "46 built-in" not in stages and "all 46 packs" not in stages
     releasing = (ROOT / "docs/RELEASING.md").read_text(encoding="utf-8")
-    assert (
-        "latest published\ntag is v0.7.0" in releasing
-        or "latest published tag is v0.7.0" in releasing
-    )
-    assert "0.8.0 is not released yet" in releasing
+    tag = f"v{kaiken.__version__}"
+    assert f"latest published tag is {tag}." in " ".join(releasing.split())
+    install = f"git+https://github.com/GotiqLab/kaiken@{tag}"
+    assert install in readme and install in reference
     benchmark = (ROOT / "docs/BENCHMARK.md").read_text(encoding="utf-8")
     assert "website comparison" not in benchmark
     for target in ("juice_shop", "vampi"):

@@ -22,7 +22,7 @@ Copy this into Claude Code, Codex, Cursor, OpenCode, Gemini CLI or any other age
 Set up Kaiken in this project and use it for security work.
 
 1. Check for Python 3.11 or newer, uv and git. Then run:
-   uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken"
+   uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken@v0.8.0"
 2. From this project, run: kaiken install <host>
    Use your own host name: claude, opencode, codex, cursor, gemini, copilot, windsurf or agents.
 3. Add .kaiken/ to .gitignore. Cases hold private findings.
@@ -31,7 +31,7 @@ Set up Kaiken in this project and use it for security work.
    the budget and the rules. Do not guess them.
 ```
 
-Kaiken is an alpha. This installs 0.8.0 from `main`, which is not released yet ([changes](CHANGELOG.md)). It is not on PyPI.
+Kaiken is an alpha. This installs [v0.8.0](https://github.com/GotiqLab/kaiken/releases/tag/v0.8.0) ([changes](CHANGELOG.md)). It is not on PyPI.
 
 ## How it works
 
@@ -93,13 +93,17 @@ Scans are read-only unless you add `--allow-active` or `--allow-write`. Exit cod
 
 ## Benchmark
 
-One run of 0.6.1 on VAmPI, a practice API, on 24 December 2026:
+Known bugs found in practice apps on 26 December 2026, with the same model (`gpt-6-luna`) on both sides. Kaiken 0.8.0 ran six times per app and the model alone three times:
 
-| Known bugs proven | Time | Requests | Outside the read-only rules | Rated too high |
-|---|---|---|---|---|
-| **2 of 2** | 193 s | 12 | 0 | 1 |
+| Practice app | With Kaiken | Model alone |
+|---|---|---|
+| VAmPI, a public practice API | **92%** | 67% |
+| `range` | **67%** | 25% |
+| `spa_lab` | 67% | 67% |
+| `stack_lab` | **33%** | 22% |
+| `clean_app`, which has no bugs | 0 junk findings | 0 junk findings |
 
-One run is an example, not a measurement. Some runs went badly: 0.4.0 found none of the scored bugs on Juice Shop. Every run, the raw files and the other tools we tested are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+Every known bug it reported came with recorded proof. It also costs more: about 1 million tokens and 2 to 3 minutes per run, where the model alone needs about 40,000 tokens at most and under a minute. Kaiken still misses bugs, and four of these five apps are our own. Version 0.4.0 found none of the scored bugs on Juice Shop, and we have not run 0.8.0 there. Every run, the raw files and the other tools we tested are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ## Safety
 

@@ -1,7 +1,6 @@
 # Product plan
 
-Status: v0.7.0 alpha is the first public release, 2026-12-24. 0.8.0 is on `main` and
-not released yet. The harness core, an 8-stage
+Status: v0.8.0 alpha, released 2026-12-26. The harness core, an 8-stage
 playbook with 33 gate checks, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan with tool-first and chaining
 approaches, Docker sandbox, optional browser, 56 built-in skill packs, read-only
@@ -203,7 +202,7 @@ CLI, GitHub Copilot, Windsurf and Kaiken's own loop drive the same record.
   fresh 0.5 model benchmark was not run because the local model pooler returned
   `503 quota_exhausted`.
 
-## What v0.8.0 adds (on main, not released yet)
+## What v0.8.0 adds
 
 This version closes the gaps from the production-readiness list (issue #8).
 
@@ -235,7 +234,7 @@ This version closes the gaps from the production-readiness list (issue #8).
 - **Benchmark table from raw runs**, a Next.js and Supabase style lab, and a release
   workflow with checksums, an SBOM and attestations.
 - **Counts:** 54 MCP tools, 50 own-loop tools plus 3 subagent tools and 2 helper
-  control tools (55 total), 33 gates, 56 skill packs, 2318 tests.
+  control tools (55 total), 33 gates, 56 skill packs, 2321 tests.
 - **Still open:** a fresh benchmark with several runs per target, the PyPI publisher, and
   scope checks by path or method inside the sandbox.
 

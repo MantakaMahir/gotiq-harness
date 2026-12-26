@@ -3,7 +3,7 @@
 All notable changes to Kaiken are recorded here. Versions follow the project's
 own alpha track.
 
-## 0.8.0 (not released yet)
+## 0.8.0 (alpha) - 2026-12-26
 
 ### New name
 
@@ -27,6 +27,25 @@ own alpha track.
 - A bad scan value, such as `--max-turns 0`, now returns exit code 64, as the help says.
   It returned 1 before.
 
+### Finding more
+
+- `js_routes` says when the page's scripts send a client key, and in which header, so
+  the agent can call the API the way the page does. It never prints the key.
+- `js_routes` tells the agent to read each source map it lists.
+- The brief for a second check, and each gate message about a missing or wrong control,
+  names the exact control request to send when the page itself is the leak.
+- Kaiken's own control requests are no longer listed as refused requests to retry.
+
+### Measured
+
+- New benchmark: 75 Kaiken runs and 15 runs of the model alone on five practice apps,
+  with every raw file. See [docs/BENCHMARK.md](docs/BENCHMARK.md).
+
+### Model settings
+
+- New setting `KAIKEN_REASONING_EFFORT` for OpenAI-style providers. Without it the
+  server decides, and some proxies then use no reasoning at all. `run.json` records it.
+
 ### Masking
 
 - A password inside an XML block with a user-like name, such as
@@ -39,6 +58,8 @@ own alpha track.
 - A second check counts only when Kaiken's traffic log shows that it repeated the
   finding with its own attack and control requests. The report shows the result
   and who ran the check.
+- When a second check stays unclear, Kaiken now says to keep a finding that a recorded
+  request shows and to rate it medium or lower. Before, agents sometimes dropped it.
 - Reports say "fixed" only for a retest that Kaiken ran for the reported finding.
   Rate limits, server errors, an expired login or a changed proof script give
   `unclear`, not "fixed".

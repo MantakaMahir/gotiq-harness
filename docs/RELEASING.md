@@ -5,9 +5,8 @@ How to check a download, and how a release is made.
 ## Verify a download
 
 Releases from 0.8.0 on include `SHA256SUMS`, an SBOM (`kaiken-<version>.cdx.json`,
-CycloneDX) and GitHub attestations. 0.7.0 has none of these. The latest published
-tag is v0.7.0; 0.8.0 is not released yet, so the commands below show the form to
-use with `v0.8.0` as the example once that release exists.
+CycloneDX) and GitHub attestations. 0.7.0 had none of these. The latest published
+tag is v0.8.0.
 
 Download the files of one release into an empty folder and run, for example for 0.8.0:
 
@@ -49,7 +48,8 @@ page says so.
 ## Make a release
 
 1. Set the version in `pyproject.toml` and `src/kaiken/__init__.py`, run `uv lock`, and
-   put the date in `CHANGELOG.md`.
+   put the date in `CHANGELOG.md`. Change the version on this page and in the install
+   commands of `README.md` and `docs/REFERENCE.md`. A test compares them.
 2. Wait for green CI on `main`. Run the `Soak` workflow when `store.py` changed.
 3. Run the `Release` workflow by hand with `dry-run`. It does everything except the
    release.
