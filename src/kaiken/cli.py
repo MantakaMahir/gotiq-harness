@@ -10,7 +10,7 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from kaiken import __version__, doctor, setup
 from kaiken.coach import render_case_list
@@ -24,6 +24,7 @@ from kaiken.report import export_content, findings
 from kaiken.resume import (
     build_resume_brief,
     ensure_resumable,
+    load_run_json,
     remaining_minutes,
     resolve_run_id,
 )
@@ -1561,17 +1562,13 @@ def _print_run_footer(label: str, result) -> None:
         )
 
 
-def _prior_run_model_provider(harness: Harness, run_id: str) -> tuple[str, str]:
+def _prior_run_model_provider(data: dict[str, Any]) -> tuple[str, str]:
     """The model and provider alias recorded in a prior run's run.json, if any.
 
-    A class-name label from an older run is dropped: only a known provider alias
-    is a usable --provider value; otherwise the model name infers the provider.
+    `data` is the already-loaded run.json summary. A class-name label from an
+    older run is dropped: only a known provider alias is a usable --provider
+    value; otherwise the model name infers the provider.
     """
-    path = harness.store.run_path(run_id) / "run.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return "", ""
     model = str(data.get("model") or "").strip()
     provider = str(data.get("provider") or "").strip()
     if provider not in PROVIDER_CHOICES:
@@ -1579,17 +1576,13 @@ def _prior_run_model_provider(harness: Harness, run_id: str) -> tuple[str, str]:
     return model, provider
 
 
-def _prior_run_resume_settings(harness: Harness, run_id: str) -> tuple[int, list[str]]:
+def _prior_run_resume_settings(data: dict[str, Any]) -> tuple[int, list[str]]:
     """Rate limit and auth header names recorded in a prior run's run.json.
 
-    Header names only: values are never stored. Older runs without these fields
-    resume with interval 0 and no required headers.
+    `data` is the already-loaded run.json summary. Header names only: values are
+    never stored. Older runs without these fields resume with interval 0 and no
+    required headers.
     """
-    path = harness.store.run_path(run_id) / "run.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return 0, []
     raw_interval = data.get("min_interval_ms", 0)
     interval = (
         raw_interval
@@ -1638,7 +1631,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "the case time budget is spent; start a new authorized scan or close the case"
             )
         max_minutes = rem  # float remaining (sub-minute kept) or None when no budget
-        prior_interval, required_headers = _prior_run_resume_settings(harness, run_id)
+        # Read run.json once with the resume loader (ensure_resumable already
+        # validated it above) and reuse it for both the resume settings and the
+        # prior model/provider, instead of re-opening the same file twice.
+        run_summary = load_run_json(harness.store, run_id)
+        prior_interval, required_headers = _prior_run_resume_settings(run_summary)
         supplied = {name.lower(): name for name in default_headers}
         missing = [name for name in required_headers if name.lower() not in supplied]
         if missing:
@@ -1656,7 +1653,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "--open-egress needs the shell-network approval. Ask the user to run "
                 "`kaiken approve shell-network` in their own terminal first."
             )
-        prior_model, prior_provider = _prior_run_model_provider(harness, run_id)
+        prior_model, prior_provider = _prior_run_model_provider(run_summary)
         provider = _resolve_run_provider(args, prior_model, prior_provider)
         task = build_resume_brief(harness, run_id)
         if args.task:

@@ -72,7 +72,7 @@ def resolve_run_id(store: Store, selector: str) -> str:
             raise HarnessError("no recorded runs in this project yet. Run `kaiken run` first.")
         # Return the newest run even when its summary is missing or corrupt, so an
         # interrupted run is never passed over for an older readable one; the
-        # reader (_load_run_json) reports the unreadable summary clearly.
+        # reader (load_run_json) reports the unreadable summary clearly.
         return newest
 
     # An exact id. run_path validates the id shape and raises on a bad one.
@@ -87,7 +87,7 @@ def resolve_run_id(store: Store, selector: str) -> str:
 # ---- reading the recorded run ----------------------------------------------
 
 
-def _load_run_json(store: Store, run_id: str) -> dict[str, Any]:
+def load_run_json(store: Store, run_id: str) -> dict[str, Any]:
     """Read .kaiken/runs/<id>/run.json. Raises HarnessError if missing or broken."""
     path = store.run_path(run_id) / "run.json"
     if not path.is_file():
@@ -116,7 +116,7 @@ def _read_events(store: Store, run_id: str) -> list[dict[str, Any]]:
 
 def run_case_id(store: Store, run_id: str) -> str:
     """The case id recorded in the run's run.json. Raises if absent."""
-    data = _load_run_json(store, run_id)
+    data = load_run_json(store, run_id)
     case_id = str(data.get("case_id") or "").strip()
     if not case_id:
         raise HarnessError(f"run {run_id!r} does not record which case it belongs to.")
@@ -279,7 +279,7 @@ def build_resume_brief(harness: Harness, run_id: str) -> str:
     does not crash: the brief falls back to run.json and the live case.
     """
     store = harness.store
-    data = _load_run_json(store, run_id)
+    data = load_run_json(store, run_id)
     events = _read_events(store, run_id)
 
     case_id = str(data.get("case_id") or "").strip()
