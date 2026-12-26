@@ -38,9 +38,7 @@ from gotiq.errors import HarnessError
 from gotiq.store import clean_text, is_link
 
 HOSTS = ("claude", "opencode", "codex", "cursor", "gemini", "copilot", "windsurf", "agents")
-GITHUB_INSTALL_COMMAND = (
-    'uv tool install "gotiq[all] @ git+https://github.com/GotiqLab/kaiken.git"'
-)
+GITHUB_INSTALL_COMMAND = 'uv tool install "gotiq[all] @ git+https://github.com/GotiqLab/kaiken.git"'
 
 
 def mcp_extra_warning() -> str:
