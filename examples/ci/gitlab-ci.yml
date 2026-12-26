@@ -1,0 +1,48 @@
+# Copy this job into your .gitlab-ci.yml.
+#
+# It runs a read-only Kaiken scan against a staging/preview deployment and fails
+# the pipeline on proven findings. The scan writes a SARIF file and a Markdown
+# report as job artifacts.
+#
+# Before it works:
+#   * Add your model provider key as a masked, protected CI/CD variable
+#     (Settings -> CI/CD -> Variables), e.g. ANTHROPIC_API_KEY. Never commit a key.
+#   * Commit a scope file (ci/kaiken-scope.txt) that lists ONLY systems you are
+#     allowed to test, one target per line.
+#
+# GitLab's own security dashboard ingests GitLab SAST reports, not SARIF, so the
+# SARIF here is stored as a downloadable artifact rather than parsed by GitLab.
+
+kaiken-scan:
+  image: python:3.12-slim
+  variables:
+    KAIKEN_VERSION: "v0.8.0"
+    KAIKEN_PROVIDER: "anthropic"
+    KAIKEN_MODEL: "your-model-id"
+  before_script:
+    - apt-get update -qq && apt-get install -y --no-install-recommends git
+    - pip install --quiet uv
+    - export PATH="$HOME/.local/bin:$PATH"
+    # Kaiken is not on PyPI; install the pinned tag from GitHub.
+    - uv tool install "kaiken @ git+https://github.com/GotiqLab/kaiken@${KAIKEN_VERSION}"
+  script:
+    # Scope file lists only systems you are allowed to test, one per line.
+    # Exit codes: 0 clean, 2 proven finding >= --fail-on, 3 unfinished, 1 error, 64 usage.
+    - |
+      kaiken scan \
+        --target-list ci/kaiken-scope.txt \
+        --authorized-by "Platform Security" \
+        --fail-on high \
+        --no-sandbox \
+        --quiet
+  after_script:
+    # Runs even when the scan failed on findings, so reports are always produced.
+    - export PATH="$HOME/.local/bin:$PATH"
+    - kaiken export --out kaiken.sarif --format sarif || true
+    - kaiken export --out kaiken-report.md || true
+  artifacts:
+    when: always
+    paths:
+      - kaiken.sarif
+      - kaiken-report.md
+    expire_in: 30 days

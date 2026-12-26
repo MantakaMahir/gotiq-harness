@@ -120,6 +120,7 @@ Kaiken is a workflow harness. The host package does not ship scanner engines. Th
 - [docs/STAGES.md](docs/STAGES.md): every field, the retest table and a worked example.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the harness, MCP server, loop and sandbox fit together.
 - [docs/LIVE_SCAN_RUNBOOK.md](docs/LIVE_SCAN_RUNBOOK.md): checklist before you scan a live target.
+- [docs/CI.md](docs/CI.md): run Kaiken in a CI pipeline (GitHub Actions, GitLab CI).
 - [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/BENCHMARK.md](docs/BENCHMARK.md): how we measure, and the results.
 - [docs/RELEASING.md](docs/RELEASING.md): how to verify a downloaded release.
 - [docs/VISION.md](docs/VISION.md) and [docs/PLAN.md](docs/PLAN.md): where Kaiken is going.

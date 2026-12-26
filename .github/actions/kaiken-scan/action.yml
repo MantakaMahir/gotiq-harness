@@ -1,0 +1,132 @@
+name: "Kaiken scan"
+description: >-
+  Run a read-only, scope-gated Kaiken security scan in CI and fail the job on
+  proven findings. Installs a pinned Kaiken release, scans a caller-supplied
+  scope, and optionally writes a SARIF file for code scanning. The model
+  provider and model are inputs; the provider key stays a CI secret in the job
+  environment and is never read as an input.
+author: "Gotiq Labs"
+
+inputs:
+  version:
+    description: "Kaiken release tag to install, e.g. v0.8.0. Pin this."
+    required: false
+    default: "v0.8.0"
+  authorized-by:
+    description: >-
+      Name of the person or team that authorised this scan and its scope.
+      Recorded in the case. Required.
+    required: true
+  target:
+    description: >-
+      A single in-scope target URL, host or path. Use this or target-list.
+      List only systems you are allowed to test.
+    required: false
+    default: ""
+  target-list:
+    description: >-
+      Path to a scope file with one in-scope target per line. List only
+      systems you are allowed to test.
+    required: false
+    default: ""
+  provider:
+    description: >-
+      Model provider: anthropic, openai, openai-compatible, openrouter or
+      ollama. Optional; Kaiken infers it from the model or KAIKEN_PROVIDER
+      when unset. Never hardcode a provider here for every repo.
+    required: false
+    default: ""
+  model:
+    description: "Model id to drive the scan. Optional if KAIKEN_MODEL is set in the job env."
+    required: false
+    default: ""
+  fail-on:
+    description: >-
+      Severity at or above which a proven finding fails the job (exit 2):
+      none, info, low, medium, high or critical. Defaults to info, the same
+      threshold as kaiken scan, so no gate is weakened.
+    required: false
+    default: "info"
+  mode:
+    description: "Budget profile: quick, standard or deep."
+    required: false
+    default: "standard"
+  sandbox:
+    description: >-
+      Use the Docker sandbox. 'false' passes --no-sandbox for a read-only HTTP
+      scan with no shell tools, which is the usual CI choice.
+    required: false
+    default: "false"
+  sarif:
+    description: "Path to write a SARIF file after the scan. Empty to skip."
+    required: false
+    default: "kaiken.sarif"
+  extra-args:
+    description: "Extra arguments appended to 'kaiken scan' verbatim (word-split)."
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "The real 'kaiken scan' exit code: 0 clean, 2 finding, 3 unfinished, 1 error, 64 usage, 130 stopped."
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif:
+    description: "Path to the SARIF file written after the scan, if any."
+    value: ${{ steps.scan.outputs.sarif }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+    - name: Install Kaiken (pinned)
+      shell: bash
+      env:
+        KAIKEN_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        # Kaiken is not on PyPI; install the pinned tag from GitHub.
+        # Base install has no runtime deps and is enough for 'scan' and 'export';
+        # the [mcp] extra is only for the MCP server used by coding agents.
+        export UV_TOOL_BIN_DIR="$HOME/.kaiken-bin"
+        mkdir -p "$UV_TOOL_BIN_DIR"
+        echo "$UV_TOOL_BIN_DIR" >> "$GITHUB_PATH"
+        uv tool install "kaiken @ git+https://github.com/GotiqLab/kaiken@${KAIKEN_VERSION}"
+
+    - name: Run Kaiken scan
+      id: scan
+      shell: bash
+      env:
+        IN_AUTHORIZED_BY: ${{ inputs.authorized-by }}
+        IN_TARGET: ${{ inputs.target }}
+        IN_TARGET_LIST: ${{ inputs.target-list }}
+        IN_PROVIDER: ${{ inputs.provider }}
+        IN_MODEL: ${{ inputs.model }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+        IN_MODE: ${{ inputs.mode }}
+        IN_SANDBOX: ${{ inputs.sandbox }}
+        IN_SARIF: ${{ inputs.sarif }}
+        IN_EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        set -uo pipefail
+        args=(scan --authorized-by "$IN_AUTHORIZED_BY" --fail-on "$IN_FAIL_ON" --mode "$IN_MODE" --quiet)
+        [ -n "$IN_TARGET" ] && args+=(--target "$IN_TARGET")
+        [ -n "$IN_TARGET_LIST" ] && args+=(--target-list "$IN_TARGET_LIST")
+        [ -n "$IN_PROVIDER" ] && args+=(--provider "$IN_PROVIDER")
+        [ -n "$IN_MODEL" ] && args+=(--model "$IN_MODEL")
+        [ "$IN_SANDBOX" = "false" ] && args+=(--no-sandbox)
+        # shellcheck disable=SC2206
+        [ -n "$IN_EXTRA_ARGS" ] && args+=($IN_EXTRA_ARGS)
+
+        # Run the scan, keep its real exit code, and still write SARIF afterwards
+        # so code scanning gets the findings even when the job fails on them.
+        kaiken "${args[@]}"
+        rc=$?
+
+        if [ -n "$IN_SARIF" ]; then
+          kaiken export --out "$IN_SARIF" --format sarif || true
+          echo "sarif=$IN_SARIF" >> "$GITHUB_OUTPUT"
+        fi
+        echo "exit-code=$rc" >> "$GITHUB_OUTPUT"
+        exit "$rc"
