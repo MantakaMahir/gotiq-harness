@@ -450,9 +450,10 @@ image name; a missing custom image is not built automatically.
 `--cpus 2`, `--pids-limit 512`, `--security-opt no-new-privileges`, bind mount
 `<project>:/workspace:ro` (or `:rw` with `--workspace-write`), workdir
 `/workspace`, image command `sleep infinity`. No host environment variables are
-passed. The image runs as the non-root `pentester` user and includes curl, git,
-jq, ripgrep, python3, nmap, sqlmap, ffuf, nuclei, subfinder, naabu, whatweb and
-wafw00f.
+passed. The image runs as the non-root `pentester` user and includes ten toolbox
+commands (`nmap`, `sqlmap`, `ffuf`, `nuclei`, `httpx`, `katana`, `gitleaks`,
+`osv-scanner`, `opengrep` and `jq`) plus `subfinder`, `naabu`, `whatweb`,
+`wafw00f`, `curl`, `git`, `ripgrep` and Python 3.
 
 Commands run with `docker exec -i <container> timeout -s KILL <seconds> sh -c
 <script>`. The script keeps a per-session working directory file
@@ -1128,9 +1129,12 @@ There is no rotation: the traffic log grows for the life of a project. Put
   browser routes; other unparseable entries are refused when set.
 - Sandbox command output and browser page text can contain instructions. The
   prompt labels them untrusted data, but prompt injection remains a model risk.
-- `gotiq doctor` skips the Docker probe when `DOCKER_HOST`, `DOCKER_CONTEXT` or
-  a non-default Docker CLI context (for example Docker Desktop's `desktop-linux`)
-  is selected, so it stays offline. The skip is reported as a warning, which
+- `gotiq doctor` skips the Docker probe when `DOCKER_HOST` or `DOCKER_CONTEXT`
+  is set, or when the selected Docker CLI context is not a local socket (for
+  example a remote TCP or SSH context), so it stays offline. It probes Docker
+  when the selected context is the default, Docker Desktop's local
+  `desktop-linux` or `desktop-windows`, or another context whose metadata names
+  a local unix, npipe or fd socket. The skip is reported as a warning, which
   never blocks a `--no-sandbox` scan.
 - The `gotiq doctor` git-hygiene check recognizes `.gotiq` ignore and negation
   forms, including the `/*` wildcard spellings (`.gotiq`, `.gotiq/`, `/.gotiq`,

@@ -355,6 +355,22 @@ def _install_codex_config(root: Path, cmd: list[str]) -> list[str]:
     return [note]
 
 
+def _preflight_json_shape(host: str, path: Path, data: Any) -> None:
+    """Reject config shapes the host editor would refuse, before any case is created."""
+    if not isinstance(data, dict):
+        raise HarnessError(f"cannot edit {path}: expected a JSON object. File left unchanged.")
+    if host == "opencode":
+        if "mcp" in data and not isinstance(data["mcp"], dict):
+            raise HarnessError(f"cannot edit {path}: mcp is not an object. File left unchanged.")
+        mcp = data.get("mcp")
+        if isinstance(mcp, dict) and "servers" in mcp and not isinstance(mcp["servers"], dict):
+            raise HarnessError(
+                f"cannot edit {path}: mcp.servers is not an object. File left unchanged."
+            )
+    elif "mcpServers" in data and not isinstance(data["mcpServers"], dict):
+        raise HarnessError(f"cannot edit {path}: mcpServers is not an object. File left unchanged.")
+
+
 def preflight_host_configs(root: str | Path, hosts: list[str]) -> None:
     """Fail before any write when a host config or skill path cannot be used.
 
@@ -371,17 +387,21 @@ def preflight_host_configs(root: str | Path, hosts: list[str]) -> None:
             continue
         rel, fmt = spec
         path = root / rel
-        if path.exists():
-            _check_no_symlink(root, path)
+        if not path.exists():
+            continue  # no config yet; install_host will create it
+        _check_no_symlink(root, path)
         try:
             text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue  # no config yet; install_host will create it
+        except OSError as exc:
+            raise HarnessError(
+                f"cannot edit {path}: cannot read file ({exc}). File left unchanged."
+            ) from None
         try:
             if fmt == "toml":
                 tomllib.loads(text)
             else:
-                json.loads(text)
+                data = json.loads(text)
+                _preflight_json_shape(host, path, data)
         except (json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
             raise HarnessError(
                 f"cannot edit {path}: it is not valid {fmt.upper()} ({exc}). File left unchanged."

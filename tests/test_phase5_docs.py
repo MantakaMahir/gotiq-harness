@@ -138,6 +138,44 @@ def test_install_checks_config_before_creating_a_case(tmp_path, capsys):
     assert "not valid JSON" in capsys.readouterr().err
 
 
+def test_install_preflight_rejects_bad_config_shape_before_creating_case(tmp_path, capsys):
+    shapes = [
+        ("claude", ".mcp.json", "[]", "JSON object"),
+        ("claude", ".mcp.json", '{"mcpServers": []}', "mcpServers is not an object"),
+        ("opencode", "opencode.json", '{"mcp": "oops"}', "mcp is not an object"),
+        ("opencode", "opencode.json", '{"mcp": {"servers": []}}', "mcp.servers is not an object"),
+    ]
+    for index, (host, rel, text, expected) in enumerate(shapes):
+        project = tmp_path / f"case-{index}"
+        project.mkdir()
+        config = project / rel
+        config.write_text(text, encoding="utf-8")
+        assert main(["install", host, "--path", str(project)]) == EXIT_ERROR
+        assert not (project / ".gotiq").exists()
+        assert config.read_text(encoding="utf-8") == text
+        assert expected in capsys.readouterr().err
+
+
+def test_install_preflight_rejects_unreadable_config_path(tmp_path, capsys):
+    project = tmp_path / "dir-config"
+    project.mkdir()
+    (project / ".mcp.json").mkdir()
+    assert main(["install", "claude", "--path", str(project)]) == EXIT_ERROR
+    assert not (project / ".gotiq").exists()
+    assert "cannot edit" in capsys.readouterr().err
+
+
+def test_setup_preflight_rejects_bad_config_shape_before_creating_case(tmp_path, capsys):
+    project = tmp_path / "setup-bad-shape"
+    project.mkdir()
+    (project / ".claude").mkdir()
+    config = project / ".mcp.json"
+    config.write_text("[]", encoding="utf-8")
+    assert main(["setup", "--path", str(project)]) == EXIT_ERROR
+    assert not (project / ".gotiq").exists()
+    assert config.read_text(encoding="utf-8") == "[]"
+
+
 def test_setup_refuses_missing_project_folder(tmp_path, capsys):
     missing = tmp_path / "missing"
     assert main(["setup", "--path", str(missing)]) == EXIT_ERROR
