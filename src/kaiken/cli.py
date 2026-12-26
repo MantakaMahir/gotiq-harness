@@ -1754,37 +1754,42 @@ def _scan_any_http_answer(harness: Harness) -> bool:
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     harness = _harness(args)
-    # Resolve auth headers from the environment before any case or run is created, so a
-    # bad pair or a missing env var fails first and no secret value is ever constructed later.
-    default_headers, secret_header_names = resolve_header_env(args.header_env)
-    if args.open_egress and not args.allow_shell_network:
-        raise HarnessError(
-            "--open-egress needs the shell-network approval. Add --allow-shell-network to "
-            "authorise shell traffic explicitly, or leave egress scoped."
+    try:
+        # Resolve auth headers from the environment before any case or run is created, so a
+        # bad pair or a missing env var fails first and no secret value is ever constructed later.
+        default_headers, secret_header_names = resolve_header_env(args.header_env)
+        if args.open_egress and not args.allow_shell_network:
+            raise HarnessError(
+                "--open-egress needs the shell-network approval. Add --allow-shell-network to "
+                "authorise shell traffic explicitly, or leave egress scoped."
+            )
+        plan = build_scan_plan(
+            targets=args.target,
+            target_lists=args.target_list,
+            extra_allow=args.allow,
+            deny=args.deny,
+            rules=args.rules,
+            name=args.name,
+            authorized_by=args.authorized_by,
+            authorization=args.authorization,
+            allow_active=args.allow_active,
+            allow_write=args.allow_write,
+            allow_shell_network=args.allow_shell_network,
+            scan_mode=args.mode,
+            approach=args.approach,
+            max_turns=args.max_turns,
+            max_requests=args.max_requests,
+            max_minutes=args.max_minutes,
+            min_interval_ms=args.min_interval_ms,
+            instruction=args.instruction,
+            workspace_write=args.workspace_write,
+            sandbox_enabled=not args.no_sandbox,
+            auth_header_names=list(default_headers),
         )
-    plan = build_scan_plan(
-        targets=args.target,
-        target_lists=args.target_list,
-        extra_allow=args.allow,
-        deny=args.deny,
-        rules=args.rules,
-        name=args.name,
-        authorized_by=args.authorized_by,
-        authorization=args.authorization,
-        allow_active=args.allow_active,
-        allow_write=args.allow_write,
-        allow_shell_network=args.allow_shell_network,
-        scan_mode=args.mode,
-        approach=args.approach,
-        max_turns=args.max_turns,
-        max_requests=args.max_requests,
-        max_minutes=args.max_minutes,
-        min_interval_ms=args.min_interval_ms,
-        instruction=args.instruction,
-        workspace_write=args.workspace_write,
-        sandbox_enabled=not args.no_sandbox,
-        auth_header_names=list(default_headers),
-    )
+    except HarnessError as exc:
+        # Everything above only reads the command line, so this is a usage error.
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
     # Check the model and provider key before Docker or any target work.
     provider = resolve_provider(provider=args.provider, model=args.model)
     # Check that the target answers before Docker builds or the model is paid for.

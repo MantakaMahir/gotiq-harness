@@ -852,8 +852,19 @@ def test_cli_scan_requires_authorized_by_and_target(capsys):
         main(["scan", "--target", "http://127.0.0.1:9"])
     assert exc.value.code == EXIT_USAGE
     capsys.readouterr()
-    assert main(["scan", "--authorized-by", "Mantaka"]) == EXIT_ERROR
+    assert main(["scan", "--authorized-by", "Mantaka"]) == EXIT_USAGE
     assert "at least one --target or --target-list entry is required" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [["--max-turns", "0"], ["--max-minutes", "5000"], ["--header-env", "BAD"], ["--open-egress"]],
+)
+def test_cli_scan_bad_values_are_usage_errors(tmp_path, capsys, bad):
+    argv = ["scan", "--path", str(tmp_path), "--target", "http://127.0.0.1:9"]
+    assert main([*argv, "--authorized-by", "Mantaka", *bad]) == EXIT_USAGE
+    assert "error: " in capsys.readouterr().err
+    assert not (tmp_path / ".kaiken").exists()
 
 
 def test_cli_sandbox_status_and_build(tmp_path, capsys, monkeypatch):

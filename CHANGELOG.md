@@ -18,6 +18,11 @@ own alpha track.
   again before a retest.
 - Entries for 0.7.0 and older keep the old name, because those versions use it.
 
+### Command line
+
+- A bad scan value, such as `--max-turns 0`, now returns exit code 64, as the help says.
+  It returned 1 before.
+
 ### Proof, retest and second check
 
 - New MCP tool `kaiken_verify`: a coding agent can pass the second check of a high
