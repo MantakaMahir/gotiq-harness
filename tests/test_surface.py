@@ -35,6 +35,7 @@ from kaiken.tools import (
     MAX_SURFACE_DOC_BYTES,
     MAX_SWEEP_ENDPOINTS,
     ToolOptions,
+    _body_signals,
     _crawl_site,
     _http_request,
     _surface_sweep,
@@ -741,6 +742,32 @@ def test_a_ledger_failure_still_returns_the_response(tmp_path, api, monkeypatch)
     out = _http_request(h, url="/users/v1")
     assert out.startswith("HTTP 200") and "name1" in out
     assert "API surface ledger was not updated: timed out" in out
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html><head><title>Index of /ftp</title></head><body><h1>Index of /ftp</h1></body>",
+        "<h1>listing directory /ftp</h1><ul><li><a href='acquisitions.md'>acquisitions.md</a></li></ul>",
+        "<title>Index of /</title>",
+    ],
+)
+def test_body_signals_flags_a_directory_listing(body):
+    signals, _records = _body_signals(body)
+    assert "directory-listing" in signals
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html><body><h1>Welcome</h1><p>Our index of products is below.</p></body></html>",
+        '{"items": ["a", "b"]}',
+        "<title>Search results for listing a directory</title>",
+    ],
+)
+def test_body_signals_does_not_flag_ordinary_pages_as_listings(body):
+    signals, _records = _body_signals(body)
+    assert "directory-listing" not in signals
 
 
 def test_surface_sweep_probes_in_one_batch_and_reports_signals(tmp_path, api):

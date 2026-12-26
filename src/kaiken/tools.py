@@ -165,6 +165,13 @@ MAX_SOURCE_MAPS = 5
 SWEEP_PLACEHOLDER = "1"
 _SENSITIVE_FIELD_WORDS = SENSITIVE_FIELD_WORDS
 _SENSITIVE_TEXT_RE = SENSITIVE_TEXT_RE
+# A server directory listing (Apache, nginx or Express serve-index autoindex). The
+# title or a heading reads "Index of /..." or "listing directory /...". Exposing one
+# discloses server files and gives more paths to read, so the sweep should flag it.
+_DIR_LISTING_RE = re.compile(
+    r"<(?:title|h1)[^>]*>\s*(?:index of\s*/|listing directory\s*/)",
+    re.IGNORECASE,
+)
 MAX_BODY_FIELD_PROBES = 60
 BODY_PROBE_LIKELY_FIELDS: tuple[tuple[str, Any], ...] = (
     ("role", "admin"),
@@ -4237,6 +4244,8 @@ def _body_signals(body: str) -> tuple[list[str], int | None]:
             walk(data, 0)
             return sorted(sensitive)[:10], records
     found = {match.lower() for match in _SENSITIVE_TEXT_RE.findall(body[:50_000])}
+    if _DIR_LISTING_RE.search(body[:4000]):
+        found.add("directory-listing")
     return sorted(found)[:10], None
 
 
