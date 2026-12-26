@@ -67,6 +67,7 @@ from gotiq.redact import (
     SENSITIVE_FIELD_WORDS,
     SENSITIVE_TEXT_RE,
     LoginSecrets,
+    is_identity_header,
     is_sensitive_field_name,
     login_secrets,
     mask_header_value,
@@ -3985,7 +3986,12 @@ def _http_replay(
     resolved_identity = (
         identity.strip() if isinstance(identity, str) and identity.strip() else ""
     ) or str(original.get("identity") or "operator")
-    switched = resolved_identity != str(original.get("identity") or "operator")
+    recorded_as = str(original.get("identity") or "operator")
+    switched = resolved_identity != recorded_as
+    dropped: list[str] = []
+    if switched:
+        dropped = sorted(name for name in orig_headers if is_identity_header(str(name)))
+        orig_headers = {k: v for k, v in orig_headers.items() if k not in dropped}
     if switched and resolved_identity not in ("operator", "custom"):
         # The recorded login belongs to the first identity. Never carry it to another one.
         secret_names = SECRET_HEADER_NAMES | set(secret_header_names)
@@ -4026,7 +4032,13 @@ def _http_replay(
         replay_body = orig_body
     if isinstance(replay_body, str):
         _reject_redacted_value(replay_body, "body", str(request_id), "body")
-    return _http_request(
+    note = (
+        f"\nNot sent as {resolved_identity}: {', '.join(dropped)} recorded for {recorded_as}. "
+        "Pass headers to send your own values."
+        if dropped
+        else ""
+    )
+    text = _http_request(
         harness,
         method=method.strip().upper()
         if isinstance(method, str) and method.strip()
@@ -4044,6 +4056,7 @@ def _http_replay(
         cookie_jar=effective_jar,
         tls_cert=tls_cert,
     )
+    return text + note
 
 
 _REDACTED_HEADER_RE = re.compile(

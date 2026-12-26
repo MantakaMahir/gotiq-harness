@@ -17,7 +17,7 @@ from typing import Any
 from gotiq import auth
 from gotiq.errors import HarnessError
 from gotiq.gates import is_approved, scope_authorization, scope_rules
-from gotiq.redact import SECRET_HEADER_NAMES, mask_sensitive_url
+from gotiq.redact import SECRET_HEADER_NAMES, is_identity_header, mask_sensitive_url
 from gotiq.scope import (
     METHOD_OVERRIDE_HEADERS,
     READ_ONLY_METHODS,
@@ -290,17 +290,6 @@ def _is_logout_route(case: dict[str, Any], route: dict[str, Any]) -> bool:
     return False
 
 
-def _login_paths(case: dict[str, Any]) -> set[str]:
-    paths: set[str] = set()
-    for ident in auth.case_identities(case):
-        raw = auth.resolve_identity_url(case, ident, "login_url") or auth.resolve_identity_url(
-            case, ident, "login_page"
-        )
-        if raw:
-            paths.add(urllib.parse.urlsplit(raw).path or "/")
-    return paths
-
-
 def _header(outcome: Any, name: str) -> str:
     headers = getattr(outcome, "headers", None)
     if not isinstance(headers, dict):
@@ -312,21 +301,16 @@ def _header(outcome: Any, name: str) -> str:
     return ""
 
 
-def _login_redirect(case: dict[str, Any], outcome: Any) -> bool:
-    status = getattr(outcome, "status", None)
-    if not isinstance(status, int) or not 300 <= status < 400:
-        return False
-    location = _header(outcome, "location")
-    if not location:
-        return False
-    path = urllib.parse.urlsplit(location).path or "/"
-    if path in _login_paths(case):
-        return True
-    return bool(re.search(r"(?:^|/)(?:login|signin|sign-in)(?:/|$)", path, re.I))
+def _login_page(case: dict[str, Any], outcome: Any) -> bool:
+    """True when an answer sends the caller to log in, by redirect or by showing the form."""
+    return any(
+        auth.is_login_page(case, ident, outcome, url=outcome.url)
+        for ident in auth.case_identities(case)
+    )
 
 
 def _refused(case: dict[str, Any], outcome: Any) -> bool:
-    return getattr(outcome, "status", None) in (401, 403) or _login_redirect(case, outcome)
+    return outcome.status in (401, 403, 440) or _login_page(case, outcome)
 
 
 def _same_answer(first: Any, second: Any) -> bool:
@@ -351,12 +335,24 @@ def _classify(
         return "refused"
     if _same_answer(other_outcome, anon_outcome):
         return "public"
-    body = getattr(other_outcome, "body", "")
+    body = other_outcome.raw_body or other_outcome.body
     if (marker and isinstance(body, str) and marker in body) or _same_answer(
         other_outcome, owner_outcome
     ):
         return "got_owner_data"
     return "unclear"
+
+
+def _owner_header(case: dict[str, Any], owner: str, name: str, value: str) -> bool:
+    """True when a recorded header says the caller is the owner, by its name or its value."""
+    if is_identity_header(name):
+        return True
+    ident = auth.find_identity(case, owner) or {}
+    known = {owner.lower()}
+    for item in ident.get("fields", []):
+        if isinstance(item, dict) and isinstance(item.get("value"), str):
+            known.add(item["value"].strip().lower())
+    return len(value.strip()) > 2 and value.strip().lower() in known
 
 
 def _prepare_route(
@@ -371,6 +367,11 @@ def _prepare_route(
     url = str(request.get("url") or "").strip()
     if not url:
         raise HarnessError(f"refused: recorded request {request_id} has no URL to repeat.")
+    if _REDACTED_RE.search(url):
+        raise HarnessError(
+            f"refused: URL of recorded request {request_id} is masked in the traffic log, "
+            "so the matrix cannot repeat it safely. No requests were sent."
+        )
     if request.get("body_base64"):
         raise HarnessError(
             f"refused: recorded request {request_id} has a binary body that was not stored, "
@@ -404,44 +405,158 @@ def _prepare_route(
     override = any(name.lower() in METHOD_OVERRIDE_HEADERS for name in headers) or (
         "_method" in {key.lower() for key in query}
     )
+    owner = str(request.get("identity") or "")
+    owner_only = sorted(
+        name for name, value in headers.items() if _owner_header(case, owner, name, value)
+    )
+    response = entry.get("response")
     write_like = method not in READ_ONLY_METHODS or body is not None or override
     return {
         "request_id": request_id,
         "method": method,
         "url": url,
         "headers": headers,
+        "owner_only": owner_only,
+        "recorded_status": response.get("status") if isinstance(response, dict) else None,
         "body": body,
         "write": write_like,
     }
 
 
-def _send(
-    harness: Any,
-    route: dict[str, Any],
-    identity: str,
-    *,
-    pacer: Any,
-    default_headers: dict[str, str] | None,
-    secret_header_names: frozenset[str],
-    proxy: str,
-    tls_cert: str,
-) -> Any:
-    from gotiq.tools import _http_exchange
+class _Sender:
+    """Sends the planned requests, counts every one and renews expired sessions.
 
-    return _http_exchange(
-        harness,
-        method=route["method"],
-        url=route["url"],
-        headers=route["headers"],
-        body=route["body"],
-        identity=identity,
-        pacer=pacer,
-        default_headers=default_headers,
-        secret_header_names=secret_header_names,
-        proxy=proxy,
-        tls_cert=tls_cert,
-        _session_retry=True,
-    )
+    Each user is logged in at most once per run. A renewal is sent only when the
+    request cap and the budget still cover it and the rest of the plan.
+    """
+
+    def __init__(
+        self,
+        harness: Any,
+        owner: str,
+        *,
+        default_headers: dict[str, str] | None,
+        secret_header_names: frozenset[str],
+        pacer: Any,
+        proxy: str,
+        tls_cert: str,
+    ) -> None:
+        self.harness = harness
+        self.owner = owner
+        self.net = {"pacer": pacer, "proxy": proxy, "tls_cert": tls_cert}
+        self.default_headers = {
+            name: value
+            for name, value in (default_headers or {}).items()
+            if not is_identity_header(name)
+        }
+        self.secret_header_names = secret_header_names
+        self.sent = 0
+        self.left = 0
+        self.logged_in: set[str] = set()
+        self.failed: dict[str, str] = {}
+        self.unsure: set[str] = set()
+        self.notes: list[str] = []
+
+    def login(self, user: str, *, seen: str = "") -> bool:
+        """Log one user in, at most once per run."""
+        self.logged_in.add(user)
+        result = auth.auto_login(self.harness, user, seen=seen, **self.net)
+        self.sent += len(result.request_ids)
+        if not result.ok:
+            self.failed[user] = f"login failed for {user!r} at step {result.step}: {result.detail}"
+        return result.ok
+
+    def _renew(self, user: str, seen: str, reason: str) -> bool:
+        """Renew an expired session once. False when that is not possible."""
+        from gotiq.tools import _budget_limit
+
+        case = self.harness.case()
+        usage = case.get("usage")
+        used = int(usage.get("http_requests", 0) or 0) if isinstance(usage, dict) else 0
+        needed = self.left + auth.RENEWAL_COST
+        if self.sent + needed > MAX_MATRIX_REQUESTS or used + needed > _budget_limit(case):
+            self.notes.append(
+                f"{reason}, but the request cap or budget left does not cover a new login. "
+                f"Call http_login(user={user!r}) and run the matrix again."
+            )
+            return False
+        if not self.login(user, seen=seen):
+            self.notes.append(f"{reason}, and {self.failed[user]}. No more tries in this run.")
+            return False
+        self.notes.append(f"{reason}. Logged in again once and sent that request again.")
+        return True
+
+    def _exchange(self, route: dict[str, Any], identity: str) -> Any:
+        from gotiq.tools import _http_exchange
+
+        headers = route["headers"]
+        if identity != self.owner:
+            headers = {k: v for k, v in headers.items() if k not in route["owner_only"]}
+        outcome = _http_exchange(
+            self.harness,
+            method=route["method"],
+            url=route["url"],
+            headers=headers,
+            body=route["body"],
+            identity=identity,
+            default_headers=self.default_headers,
+            secret_header_names=self.secret_header_names,
+            _session_retry=True,
+            **self.net,
+        )
+        self.sent += 1
+        return outcome
+
+    def _expired(self, route: dict[str, Any], user: str, outcome: Any, anon: Any) -> str:
+        """Return clear, maybe or an empty string for one named user's answer."""
+        case = self.harness.case()
+        ident = auth.find_identity(case, user) or {}
+        if auth.session_died(case, ident, outcome, method=route["method"], url=route["url"]):
+            return "clear"
+        if route["write"] and _login_page(case, outcome):
+            return "clear"
+        status = outcome.status or 0
+        if user == self.owner:
+            worked = isinstance(route["recorded_status"], int) and (
+                200 <= route["recorded_status"] < 300
+            )
+            return "clear" if worked and (status == 403 or 300 <= status < 400) else ""
+        # A dead session can get the same page as a visitor, and so can a real denial.
+        return "maybe" if anon is not None and _same_answer(outcome, anon) else ""
+
+    def send(
+        self, route: dict[str, Any], identity: str, *, owner_answer: Any = None, anon: Any = None
+    ) -> Any:
+        """Send one planned request. An expired named session is renewed once per run."""
+        self.left -= 1
+        self.unsure.discard(identity)
+        if identity == "none":
+            return self._exchange(route, identity)
+        if identity in self.failed:
+            raise HarnessError(self.failed[identity])
+        if not auth.session_ready(self.harness, self.harness.case(), identity) and (
+            identity in self.logged_in
+            or not self._renew(identity, "", f"{identity} had no saved session left")
+        ):
+            raise HarnessError(self.failed.get(identity, f"no live session for {identity!r}"))
+        stamp = auth.session_stamp(self.harness, self.harness.case(), identity)
+        outcome = self._exchange(route, identity)
+        if identity in self.logged_in:
+            return outcome  # this login is fresh, so the answer is a real one
+        sign = self._expired(route, identity, outcome, anon)
+        if sign == "maybe" and owner_answer is not None and _same_answer(anon, owner_answer):
+            return outcome  # everybody gets this answer, so a new login tells nothing
+        if not sign:
+            return outcome
+        reason = (
+            f"The session for {identity} looked expired "
+            f"({outcome.request_id} got HTTP {outcome.status})"
+        )
+        if self._renew(identity, stamp, reason):
+            return self._exchange(route, identity)
+        if sign == "clear":
+            self.unsure.add(identity)
+        return outcome
 
 
 def _save_leads(harness: Any, owner: str, rows: list[dict[str, Any]]) -> list[str]:
@@ -576,11 +691,6 @@ def run_access_matrix(
             continue
         routes.append(route)
     planned = len(routes) * (2 + len(other_users))
-    if planned > MAX_MATRIX_REQUESTS:
-        raise HarnessError(
-            f"refused: access matrix plan needs {planned} requests, above the request cap of "
-            f"{MAX_MATRIX_REQUESTS}. Fewer routes or users are needed. No requests were sent."
-        )
     if not routes:
         lines = [
             "Access matrix: no routes were sent because every recorded request was a logout route.",
@@ -647,6 +757,12 @@ def run_access_matrix(
     usage = case.get("usage")
     used = int(usage.get("http_requests", 0) or 0) if isinstance(usage, dict) else 0
     required = planned + 2 * len(missing)
+    if required > MAX_MATRIX_REQUESTS:
+        raise HarnessError(
+            f"refused: access matrix plan needs {required} requests ({planned} for the routes, "
+            f"{2 * len(missing)} to log in {len(missing)} user(s)), above the request cap of "
+            f"{MAX_MATRIX_REQUESTS}. Fewer routes or users are needed. No requests were sent."
+        )
     if used + required > limit:
         raise HarnessError(
             f"refused: access matrix needs {required} requests but only {max(0, limit - used)} "
@@ -654,45 +770,51 @@ def run_access_matrix(
         )
 
     # Log in anyone without a saved session only after the whole plan passed preflight.
+    sender = _Sender(
+        harness,
+        owner_name,
+        default_headers=default_headers,
+        secret_header_names=secret_header_names,
+        pacer=pacer,
+        proxy=proxy,
+        tls_cert=tls_cert,
+    )
     for name in missing:
-        login = auth.login_user(harness, name, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
-        if not login.ok:
+        if not sender.login(name):
             raise HarnessError(
-                f"refused: login failed for {name!r} at step {login.step}: {login.detail}. "
+                f"refused: {sender.failed[name]}. "
                 "The matrix stopped before any route request was sent."
             )
 
     rows: list[dict[str, Any]] = []
     table_lines: list[str] = []
     saved_lead_rows: list[dict[str, Any]] = []
-    for route in routes:
+    for index, route in enumerate(routes):
+        sender.left = (len(routes) - index) * (2 + len(other_users))
         path = urllib.parse.urlsplit(route["url"]).path or "/"
         label = f"{route['method']} {path} [{route['request_id']}]"
         if route["write"]:
             sent: list[tuple[str, Any]] = []
+            first: Any = None
+            visitor: Any = None
             accepted_by = ""
             stopped_reason = ""
             identities_order = [owner_name, "none", *other_users]
             for identity in identities_order:
                 try:
-                    outcome = _send(
-                        harness,
-                        route,
-                        identity,
-                        pacer=pacer,
-                        default_headers=default_headers,
-                        secret_header_names=secret_header_names,
-                        proxy=proxy,
-                        tls_cert=tls_cert,
-                    )
+                    outcome = sender.send(route, identity, owner_answer=first, anon=visitor)
                 except HarnessError as exc:
                     stopped_reason = f"stopped: {exc}"
                     break
                 sent.append((identity, outcome))
+                if identity == owner_name:
+                    first = outcome
+                elif identity == "none":
+                    visitor = outcome
                 accepted = (
                     outcome.status is not None
                     and 200 <= outcome.status < 400
-                    and not _login_redirect(case, outcome)
+                    and not _login_page(case, outcome)
                 )
                 if accepted:
                     accepted_by = identity
@@ -731,16 +853,7 @@ def run_access_matrix(
             table_lines.append(line)
             continue
         try:
-            owner_outcome = _send(
-                harness,
-                route,
-                owner_name,
-                pacer=pacer,
-                default_headers=default_headers,
-                secret_header_names=secret_header_names,
-                proxy=proxy,
-                tls_cert=tls_cert,
-            )
+            owner_outcome = sender.send(route, owner_name)
         except HarnessError as exc:
             table_lines.append(f"{label}: error: {exc}")
             continue
@@ -763,16 +876,7 @@ def run_access_matrix(
             )
             continue
         try:
-            anon_outcome = _send(
-                harness,
-                route,
-                "none",
-                pacer=pacer,
-                default_headers=default_headers,
-                secret_header_names=secret_header_names,
-                proxy=proxy,
-                tls_cert=tls_cert,
-            )
+            anon_outcome = sender.send(route, "none")
         except HarnessError as exc:
             table_lines.append(f"{label}: error after owner repeat: {exc}")
             continue
@@ -784,15 +888,8 @@ def run_access_matrix(
         )
         for user_name in other_users:
             try:
-                other_outcome = _send(
-                    harness,
-                    route,
-                    user_name,
-                    pacer=pacer,
-                    default_headers=default_headers,
-                    secret_header_names=secret_header_names,
-                    proxy=proxy,
-                    tls_cert=tls_cert,
+                other_outcome = sender.send(
+                    route, user_name, owner_answer=owner_outcome, anon=anon_outcome
                 )
             except HarnessError as exc:
                 columns.append(f"{user_name}=error({exc})")
@@ -804,6 +901,8 @@ def run_access_matrix(
                 other_outcome=other_outcome,
                 marker=marker_text,
             )
+            if user_name in sender.unsure and verdict in ("refused", "public"):
+                verdict = "unclear"  # an expired session is not a denial
             row = {
                 "kind": "read",
                 "method": route["method"],
@@ -865,6 +964,10 @@ def run_access_matrix(
         ),
         *table_lines,
     ]
+    owner_only = sorted({name for route in routes for name in route["owner_only"]})
+    if owner_only:
+        lines.append(f"Sent only as {owner_name}: {', '.join(owner_only)} (they name the owner).")
+    lines.extend(f"Note: {note}" for note in sender.notes)
     for route in skipped:
         path = urllib.parse.urlsplit(route["url"]).path or "/"
         lines.append(

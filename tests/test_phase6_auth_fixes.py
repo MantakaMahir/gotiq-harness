@@ -1,4 +1,4 @@
-"""Phase 6.2 fixes: secret field names, password masking and session expiry."""
+"""Phase 6.2 and 6.4 fixes: secrets, masking, expired sessions and matrix identities."""
 
 from __future__ import annotations
 
@@ -12,11 +12,12 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 
-from gotiq import auth
+from gotiq import auth, authmatrix
+from gotiq.authmatrix import run_access_matrix
 from gotiq.errors import HarnessError
 from gotiq.loop import run_loop
 from gotiq.providers import ModelTurn, Provider, ToolCall
-from gotiq.redact import login_secrets, scrub_secret_values
+from gotiq.redact import is_identity_header, login_secrets, scrub_secret_values
 from gotiq.service import Harness
 from gotiq.tools import _http_request, build_tools
 from gotiq.untrusted import wrap_untrusted
@@ -647,3 +648,249 @@ def test_saved_session_is_never_sent_for_another_identity(alice, lab):
     text = tools["http_replay"].handler(request_id="REQ-3", identity="none")
     assert "HTTP 302" in text
     assert _paths(lab, "/home")[-1] == ""
+
+
+# ---- access matrix: expired sessions, request counts and owner headers ------
+
+ALICE_RECORD = '{"owner": "alice", "note": "private-to-alice"}'
+
+
+@pytest.fixture
+def pair(tmp_path, lab, monkeypatch):
+    """Alice and Bob, both logged in, on an app where any member can read /secret."""
+    monkeypatch.setenv("LAB_ALICE_PW", "alice-pass-1")
+    monkeypatch.setenv("LAB_BOB_PW", "bob-pass-22")
+    lab.passwords.update(alice="alice-pass-1", bob="bob-pass-22")
+    lab.pages["/secret"] = lambda user: (200, ALICE_RECORD) if user else (401, "log in")
+    h = _lab(tmp_path, lab.base, [_user(), _user("bob", "LAB_BOB_PW")], budget=200)
+    assert auth.login_user(h, "alice").ok and auth.login_user(h, "bob").ok
+    return h
+
+
+def _record(h, url: str, **kwargs) -> str:
+    text = _http_request(h, url=url, identity="alice", **kwargs)
+    return text.split("Request ID: ", 1)[1].split("\n", 1)[0].strip()
+
+
+def _expire(lab, user: str) -> None:
+    for token in [key for key, name in lab.sessions.items() if name == user]:
+        del lab.sessions[token]
+
+
+def _used(h) -> int:
+    return h.case()["usage"]["http_requests"]
+
+
+def _line(out: str, path: str) -> str:
+    return next(line for line in out.splitlines() if f" {path} [" in line)
+
+
+def test_matrix_renews_an_expired_user_and_sees_the_owner_data(pair, lab):
+    rid = _record(pair, "/secret")
+    _expire(lab, "bob")
+    used = _used(pair)
+    out = run_access_matrix(pair, request_ids=[rid])
+    assert "bob=got_owner_data" in _line(out, "/secret")
+    assert "none=refused" in _line(out, "/secret")
+    assert lab.logins == {"alice": 1, "bob": 2}
+    assert [lead["user"] for lead in pair.case()["leads"]] == ["bob"]
+    # Three planned requests, then two for the login and one for the repeat. All are counted.
+    assert _used(pair) - used == 6
+    assert _paths(lab, "/secret")[-4:] == ["alice", "", "", "bob"]
+
+
+@pytest.mark.parametrize(
+    "visitor",
+    [
+        (401, "log in"),
+        (403, "forbidden"),
+        (302, "", {"Location": "/login"}),
+        (302, "", {"Location": "/welcome"}),
+        (200, "please become a member"),
+    ],
+)
+def test_matrix_finds_an_expired_session_behind_any_visitor_answer(pair, lab, visitor):
+    lab.pages["/secret"] = lambda user: (200, ALICE_RECORD) if user else visitor
+    rid = _record(pair, "/secret")
+    _expire(lab, "bob")
+    out = run_access_matrix(pair, request_ids=[rid])
+    assert "bob=got_owner_data" in _line(out, "/secret")
+    assert lab.logins["bob"] == 2
+
+
+@pytest.mark.parametrize("denial", [(401, "no"), (403, "no"), (302, "", {"Location": "/login"})])
+def test_matrix_records_a_real_denial_as_refused_without_login_loops(pair, lab, denial):
+    for path in ("/a", "/b", "/c", "/d"):
+        lab.pages[path] = lambda user: (200, "alice only") if user == "alice" else denial
+    ids = [_record(pair, path) for path in ("/a", "/b", "/c", "/d")]
+    out = run_access_matrix(pair, request_ids=ids)
+    for path in ("/a", "/b", "/c", "/d"):
+        assert "bob=refused" in _line(out, path)
+    assert lab.logins["bob"] <= 2 and lab.logins["alice"] == 1
+    assert not pair.case().get("leads")
+
+
+def test_matrix_keeps_a_plain_403_for_a_live_user_without_a_new_login(pair, lab):
+    lab.pages["/own"] = lambda user: (
+        (200, "alice only") if user == "alice" else (403, f"no access for {user}")
+    )
+    out = run_access_matrix(pair, request_ids=[_record(pair, "/own")])
+    assert "bob=refused" in _line(out, "/own")
+    assert lab.logins == {"alice": 1, "bob": 1}
+
+
+def test_matrix_renews_an_expired_owner(pair, lab):
+    lab.pages["/secret"] = lambda user: (200, ALICE_RECORD) if user else (403, "forbidden")
+    rid = _record(pair, "/secret")
+    _expire(lab, "alice")
+    out = run_access_matrix(pair, request_ids=[rid])
+    assert "owner=200" in _line(out, "/secret") and "bob=got_owner_data" in _line(out, "/secret")
+    assert lab.logins == {"alice": 2, "bob": 1}
+
+
+def test_matrix_renewal_uses_one_login_for_all_routes(pair, lab):
+    for path in ("/a", "/b", "/c"):
+        lab.pages[path] = lambda user: (200, ALICE_RECORD) if user else (401, "log in")
+    ids = [_record(pair, path) for path in ("/a", "/b", "/c")]
+    _expire(lab, "bob")
+    out = run_access_matrix(pair, request_ids=ids)
+    assert out.count("bob=got_owner_data") == 3
+    assert lab.logins["bob"] == 2
+
+
+def test_matrix_calls_an_expired_user_unclear_when_nothing_is_left_to_renew(pair, lab):
+    rid = _record(pair, "/secret")
+    _expire(lab, "bob")
+    pair.set_field("scope.budget", {"max_requests": _used(pair) + 4})
+    out = run_access_matrix(pair, request_ids=[rid])
+    assert "bob=unclear" in _line(out, "/secret") and "bob=refused" not in out
+    assert "budget" in out and "http_login(user='bob')" in out
+    assert lab.logins["bob"] == 1
+
+
+def test_matrix_keeps_a_lead_when_a_page_only_lacks_the_login_marker(pair, lab):
+    marked = {"status": 302, "location_contains": "/home", "body_contains": "Sign out"}
+    page = f"<html>{ALICE_RECORD}</html>"
+    lab.pages["/secret"] = lambda user: (200, page) if user else (401, "log in")
+    rid = _record(pair, "/secret")
+    users = [_user(success=marked), _user("bob", "LAB_BOB_PW", success=marked)]
+    pair.set_field("scope.identities", json.dumps(users))
+    pair.set_field("scope.budget", {"max_requests": _used(pair) + 3})
+    out = run_access_matrix(pair, request_ids=[rid])
+    assert "bob=got_owner_data" in _line(out, "/secret")
+
+
+def test_matrix_never_passes_its_request_cap_with_renewals(pair, lab, monkeypatch):
+    rid = _record(pair, "/secret")
+    _expire(lab, "bob")
+    monkeypatch.setattr(authmatrix, "MAX_MATRIX_REQUESTS", 5)
+    used = _used(pair)
+    out = run_access_matrix(pair, request_ids=[rid])
+    assert _used(pair) - used <= 5
+    assert "bob=unclear" in _line(out, "/secret")
+
+
+def test_matrix_counts_first_logins_in_its_cap(tmp_path, lab, monkeypatch):
+    monkeypatch.setenv("LAB_ALICE_PW", "alice-pass-1")
+    lab.passwords.update(alice="alice-pass-1", bob="alice-pass-1")
+    lab.pages["/secret"] = lambda user: (200, ALICE_RECORD)
+    h = _lab(tmp_path, lab.base, [_user(), _user("bob")], budget=200)
+    rid = _record(h, "/secret")
+    monkeypatch.setattr(authmatrix, "MAX_MATRIX_REQUESTS", 4)
+    before = len(lab.records)
+    with pytest.raises(HarnessError, match="to log in 1 user"):
+        run_access_matrix(h, request_ids=[rid])
+    assert len(lab.records) == before
+
+
+def test_matrix_stops_asking_after_a_refused_renewal(pair, lab, monkeypatch):
+    for path in ("/a", "/b", "/c"):
+        lab.pages[path] = lambda user: (200, ALICE_RECORD) if user else (401, "log in")
+    ids = [_record(pair, path) for path in ("/a", "/b", "/c")]
+    _expire(lab, "bob")
+    monkeypatch.setenv("LAB_BOB_PW", "no-longer-right")
+    out = run_access_matrix(pair, request_ids=ids)
+    posts = [
+        body for method, path, _u, _h, body in lab.records if (method, path) == ("POST", "/login")
+    ]
+    assert sum("username=bob" in body for body in posts) == 2  # the first login and one renewal
+    assert "bob=refused" not in out and "login failed for 'bob'" in out
+    assert "no-longer-right" not in out
+
+
+def test_matrix_write_is_repeated_once_after_an_expired_session(pair, lab):
+    pair.approve("write-tests", "Local lab", approved_by="Owner")
+    lab.pages["/items"] = lambda user: (
+        (201, "made") if user == "bob" else (401, "log in") if not user else (403, "read only")
+    )
+    rid = _record(pair, "/items", method="POST", body="n=1")
+    _expire(lab, "bob")
+    before = len(_paths(lab, "/items"))
+    out = run_access_matrix(pair, request_ids=[rid])
+    assert _paths(lab, "/items")[before:] == ["alice", "", "", "bob"]
+    assert "first accepted write by bob" in out
+
+
+def test_matrix_sends_owner_headers_only_as_the_owner(pair, lab):
+    lab.pages["/me"] = lambda user: (200, "page")
+    headers = {
+        "X-User": "alice",
+        "X-Role": "admin",
+        "X-Admin": "1",
+        "X-Acting-Person": "alice",
+        "X-Tenant-Id": "t-1",
+        "Accept": "application/json",
+    }
+    rid = _record(pair, "/me", headers=headers)
+    before = len(lab.records)
+    out = run_access_matrix(
+        pair, request_ids=[rid], default_headers={"X-Remote-User": "root", "X-Program": "lab"}
+    )
+    sent = [{k.lower(): v for k, v in record[3].items()} for record in lab.records[before:]]
+    assert [record[2] for record in lab.records[before:]] == ["alice", "", "bob"]
+    owner, *others = sent
+    assert owner["x-user"] == "alice" and owner["x-role"] == "admin" and owner["x-admin"] == "1"
+    for seen in others:
+        assert not {"x-user", "x-role", "x-admin", "x-acting-person", "x-remote-user"} & set(seen)
+        assert seen["x-tenant-id"] == "t-1" and seen["accept"] == "application/json"
+    assert "cookie" not in sent[1]
+    assert "Sent only as alice" in out and "X-Role" in out
+    # The recording keeps the header, because the owner really sent it.
+    assert '"X-Role": "admin"' in pair.store.evidence_path().read_text(encoding="utf-8")
+
+
+def test_replay_as_someone_else_drops_the_first_users_headers(pair, lab):
+    lab.pages["/me"] = lambda user: (200, "page")
+    rid = _record(pair, "/me", headers={"X-User": "alice", "Accept": "text/plain"})
+    replay = {tool.name: tool for tool in build_tools(pair)}["http_replay"].handler
+    text = replay(request_id=rid, identity="bob")
+    sent = {k.lower(): v for k, v in lab.records[-1][3].items()}
+    assert lab.records[-1][2] == "bob" and "x-user" not in sent and sent["accept"] == "text/plain"
+    assert "X-User" in text and "Not sent as bob" in text
+    replay(request_id=rid)
+    assert lab.records[-1][2] == "alice"
+    assert {k.lower(): v for k, v in lab.records[-1][3].items()}["x-user"] == "alice"
+    replay(request_id=rid, identity="bob", headers={"X-User": "alice"})
+    assert {k.lower(): v for k, v in lab.records[-1][3].items()}["x-user"] == "alice"
+
+
+@pytest.mark.parametrize(
+    "name", ["X-User", "X-User-Id", "X-Role", "X-Admin", "X-Forwarded-Email", "Remote-User", "From"]
+)
+def test_identity_headers_are_recognised(name):
+    assert is_identity_header(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "User-Agent",
+        "Sec-Fetch-User",
+        "X-Tenant-Id",
+        "X-Requested-With",
+        "Accept-Language",
+        "Origin",
+    ],
+)
+def test_other_headers_are_not_identity_headers(name):
+    assert not is_identity_header(name)

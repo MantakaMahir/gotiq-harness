@@ -172,6 +172,61 @@ def is_login_secret_name(name: str) -> bool:
     return _LOGIN_NAME_PREFIX_RE.sub("", joined) in _LOGIN_SECRET_WORDS
 
 
+_IDENTITY_HEADER_WORDS = frozenset(
+    [
+        "user",
+        "username",
+        "userid",
+        "uid",
+        "role",
+        "roles",
+        "admin",
+        "isadmin",
+        "superuser",
+        "account",
+        "accountid",
+        "member",
+        "memberid",
+        "customer",
+        "customerid",
+        "principal",
+        "subject",
+        "actor",
+        "owner",
+        "identity",
+        "impersonate",
+        "impersonated",
+        "impersonation",
+        "behalf",
+        "group",
+        "groups",
+        "permission",
+        "permissions",
+        "claims",
+        "email",
+        "login",
+        "auth",
+        "authenticated",
+        "session",
+        "sessionid",
+        "token",
+        "jwt",
+        "from",
+    ]
+)
+_BROWSER_HEADER_WORDS = frozenset({"agent", "timezone", "locale", "language", "sec"})
+
+
+def is_identity_header(name: str) -> bool:
+    """True when a header name says who the caller is, such as X-User, X-Role or From.
+
+    Tenant and organization headers name the data a request asks for, so they stay.
+    """
+    split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", name)
+    words = set(re.findall(r"[a-z]+", split.lower()))
+    return bool(words & _IDENTITY_HEADER_WORDS) and not words & _BROWSER_HEADER_WORDS
+
+
 def secret_digest(value: str, key: str | bytes) -> str:
     """Short keyed digest of a secret, safe to store next to its mask."""
     raw_key = key.encode("utf-8") if isinstance(key, str) else bytes(key)
