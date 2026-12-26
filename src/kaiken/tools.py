@@ -100,7 +100,9 @@ from kaiken.surface import (
     auto_skip_reason,
     classify_http_result,
     doc_source,
+    is_missing_crawl_path,
     is_template,
+    ledger,
     normalize_path,
     parse_openapi_full,
     parse_robots_full,
@@ -4317,6 +4319,67 @@ def _same_control_answer(hit: HttpOutcome, control: HttpOutcome | None) -> bool:
     return body_equal(hit.body, control.body)
 
 
+_LINK_HREF = re.compile(r"""(?<![\w-])href\s*=\s*(?:"[^"?]*"|'[^'?]*'|[^\s"'?>]+(?=[\s>]))""", re.I)
+
+
+def _same_missing_page(hit: HttpOutcome, control: HttpOutcome | None) -> bool:
+    """True when a 404 is the app's answer for any missing path, even if it names the path."""
+    if control is None or hit.status != 404:
+        return False
+    own = [path for path in (urlsplit(control.url).path, urlsplit(hit.url).path) if len(path) > 1]
+
+    def plain(outcome: HttpOutcome) -> HttpOutcome:
+        body = outcome.body
+        for path in own:
+            body = body.replace(path, "{path}")
+        return replace(outcome, body=body)
+
+    return _same_control_answer(plain(hit), plain(control))
+
+
+def _known_paths(harness: Harness, paths: set[str]) -> set[str]:
+    """The paths that recorded traffic shows to be more than a crawler's guess.
+
+    Either the path once gave another answer than 404, or a fetched script, API document or
+    form names it. A plain link is only a hint. The last segment is enough, because a document
+    can leave its base path out.
+    """
+    known: set[str] = set()
+    named = {
+        path: re.compile(re.escape("/" + path.rpartition("/")[2]) + r"(?![\w/%-]|\.\w)")
+        for path in paths
+    }
+    for entry in _http_log_entries(harness):
+        raw_request, raw_response = entry.get("request"), entry.get("response")
+        request = raw_request if isinstance(raw_request, dict) else {}
+        response = raw_response if isinstance(raw_response, dict) else {}
+        status = response.get("status")
+        if not isinstance(status, int):
+            continue
+        if status != 404:
+            known |= paths & {normalize_path(urlsplit(str(request.get("url") or "")).path)}
+        if not 200 <= status < 300 or known >= paths:
+            continue
+        text = _stored_body(harness, response)
+        if "html" in _content_type_of(response.get("headers")).lower():
+            text = _LINK_HREF.sub("", text)
+        text = text.replace("\\u002F", "/").replace("\\/", "/")
+        known |= {path for path in paths - known if named[path].search(text)}
+    return known
+
+
+def _stored_body(harness: Harness, response: dict[str, Any]) -> str:
+    """The recorded body of one answer, for checks inside Kaiken only."""
+    name = response.get("body_file")
+    if isinstance(name, str) and re.fullmatch(r"bodies/[\w.-]+", name):
+        path = harness.store.evidence_path().parent / name
+        if path.is_file():
+            harness.store.assert_state_path(path)
+            with contextlib.suppress(OSError):
+                return path.read_text(encoding="utf-8", errors="replace")
+    return str(response.get("body") or "")
+
+
 def _surface_sweep(
     harness: Harness,
     *,
@@ -4345,6 +4408,8 @@ def _surface_sweep(
     swept = 0
     sensitive_hint = False
     stopped = ""
+    missing: list[tuple[int, str, str, str]] = []  # line, endpoint id, path, reason
+    controls: dict[str, HttpOutcome | None] = {}
     for endpoint in batch:
         method = str(endpoint.get("method") or "GET").upper()
         path = str(endpoint.get("path") or "")
@@ -4425,11 +4490,52 @@ def _surface_sweep(
                 summary += "  [random-path control not run]"
         sensitive_hint = sensitive_hint or has_sensitive
         lines.append(f"{outcome.request_id or '?'}  {method} {path} -> {summary}")
+        if outcome.status != 404 or not str(endpoint.get("source") or "").startswith("crawl:"):
+            continue
+        current = next(
+            (ep for ep in ledger(harness.case()) if ep.get("id") == endpoint.get("id")), {}
+        )
+        if not is_missing_crawl_path(current):
+            continue
+        folder = urllib.parse.urljoin(url, ".")
+        if folder not in controls:
+            controls[folder] = _path_control(
+                harness,
+                method=method,
+                url=folder,
+                pacer=pacer,
+                default_headers=default_headers,
+                secret_header_names=secret_header_names,
+                proxy=proxy,
+                identity=identity,
+                tls_cert=tls_cert,
+            )
+        control = controls[folder]
+        if control is not None and _same_missing_page(outcome, control):
+            reason = (
+                "Only the crawler suggested this path. It answered 404 like a random missing path "
+                f"({outcome.request_id}, control {control.request_id}, identity {identity})."
+            )
+            missing.append((len(lines) - 1, str(endpoint.get("id")), path, reason))
+    closed = 0
+    known = _known_paths(harness, {item[2] for item in missing}) if missing else set()
+    for index, endpoint_id, path, reason in missing:
+        if path in known:
+            continue
+        with contextlib.suppress(HarnessError):
+            harness.skip_surface_endpoint(endpoint_id, reason)
+            closed += 1
+            lines[index] += "  [closed: only a crawler guess, same 404 as a random path]"
     remaining = len(untested(harness.case()))
     header = (
         f"Swept {swept} of {len(pending)} untested endpoint(s); {remaining} still untested. "
         "Every request used the normal scope, budget and logging rules."
     )
+    if closed:
+        header += (
+            f"\nClosed {closed} path(s) that only the crawler suggested, each with its reason in "
+            "the ledger. They need no skip."
+        )
     if stopped:
         header += f"\nStopped early: {stopped}"
     note = (

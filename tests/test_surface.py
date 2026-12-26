@@ -35,6 +35,7 @@ from kaiken.tools import (
     MAX_SURFACE_DOC_BYTES,
     MAX_SWEEP_ENDPOINTS,
     ToolOptions,
+    _crawl_site,
     _http_request,
     _surface_sweep,
     build_tools,
@@ -781,6 +782,103 @@ def test_surface_sweep_probes_in_one_batch_and_reports_signals(tmp_path, api):
         _surface_sweep(h)
         == "No untested read-only API endpoints. Use kaiken_surface for the ledger."
     )
+
+
+# ---- paths that only the crawler suggested ------------------------------------
+
+CRAWLED_PAGES = {
+    "/": (
+        "text/html",
+        (
+            '<a href="/about">About</a> <a href="/old">Old</a> <a href="/item?id=5">Item</a>'
+            '<a href="/orders/57">Order</a><form action="/search"><input name="q"></form>'
+        ),
+    ),
+    "/about": ("text/html", "<p>About</p>"),
+    "/item?id=5": ("text/html", "<p>Item 5</p>"),
+    "/app.js": ("text/javascript", 'load("/profile")'),
+}
+
+
+class _CrawledSite(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        return
+
+    def do_GET(self) -> None:
+        self.server.requests.append(self.path)  # type: ignore[attr-defined]
+        kind, text = CRAWLED_PAGES.get(self.path, ("text/html", f"Cannot GET {self.path}"))
+        if self.path.startswith("/api"):
+            kind, text = "application/json", '{"error": "no such route"}'
+        self.send_response(200 if self.path in CRAWLED_PAGES else 404)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+
+@pytest.fixture
+def crawled(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _CrawledSite)
+    server.requests = []  # type: ignore[attr-defined]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    h = _harness(tmp_path, f"http://127.0.0.1:{server.server_address[1]}", budget=60)
+    yield h, server
+    server.shutdown()
+    server.server_close()
+
+
+def test_sweep_closes_paths_only_the_crawler_suggested(crawled):
+    h, server = crawled
+    _http_request(h, url="/app.js")
+    _crawl_site(h)
+    server.requests.clear()
+    out = _surface_sweep(h, limit=MAX_SWEEP_ENDPOINTS)
+    endpoints = _endpoints(h)
+    closed = {path for path, ep in endpoints.items() if ep["status"] == "skipped"}
+    # Guesses and a dead link. The 404 page names the path, which does not matter.
+    assert closed == {"/admin", "/login", "/uploads", "/old"}
+    assert "Closed 4 path(s) that only the crawler suggested" in out
+    reason = endpoints["/admin"]["skip_reason"]
+    request_id = endpoints["/admin"]["request_ids"][-1]
+    assert "404 like a random missing path" in reason and request_id in reason
+    # Still open: another 404 page, a script, a form, a link that worked with a query, a template.
+    kept = {path for path, ep in endpoints.items() if ep["status"] == "reached"}
+    assert kept == {"/api", "/profile", "/search", "/item", "/orders/{id}"}
+    assert not report_surface(h.case()).ok
+    # One control for the whole folder, and the next sweep leaves closed paths alone.
+    assert sum(".kaiken-control-" in path for path in server.requests) == 1
+    server.requests.clear()
+    assert "Closed" not in _surface_sweep(h)
+    assert not {"/admin", "/login", "/uploads", "/old"} & set(server.requests)
+    # A later request opens the path again.
+    _http_request(h, url="/admin")
+    assert _endpoints(h)["/admin"]["status"] == "reached"
+
+
+def test_sweep_keeps_a_missing_path_from_documents_and_scripts(crawled):
+    h, _server = crawled
+    url = h.case()["scope"]["allow"][0]
+    for source in ("openapi:/openapi.json", "javascript:/", "robots:/robots.txt", "browser:/"):
+        path = f"/gone-{source.split(':')[0]}"
+        h.record_surface(
+            discovered=[{"method": "GET", "path": path, "url": url + path, "template": False}],
+            source=source,
+        )
+    out = _surface_sweep(h)
+    assert "4 still untested" in out and "Closed" not in out
+    assert {ep["status"] for ep in _endpoints(h).values()} == {"reached"}
+
+
+def test_sweep_keeps_a_crawled_path_without_a_control(crawled):
+    h, _server = crawled
+    url = h.case()["scope"]["allow"][0]
+    h.record_surface(
+        discovered=[{"method": "GET", "path": "/admin", "url": url + "/admin", "template": False}],
+        source="crawl:/",
+    )
+    h.set_field("scope.budget", {"max_requests": 1})  # none left for the control
+    assert "1 still untested" in _surface_sweep(h)
+    assert _endpoints(h)["/admin"]["status"] == "reached"
 
 
 def test_surface_sweep_respects_budget_limit_and_validation(tmp_path, api):
