@@ -550,3 +550,100 @@ def test_matrix_user_cap_holds_when_users_is_omitted(matrix_env, tmp_path):
         authmatrix.run_access_matrix(
             h, request_ids=[public_id], users=[f"user{i}" for i in range(1, 9)]
         )
+
+
+# ---- logout is never sent, wherever the request says it ----------------------
+
+
+def _route(url: str, method: str = "GET", body: str | None = None, headers=None) -> dict:
+    return {"url": url, "method": method, "body": body, "headers": headers or {}}
+
+
+LAB = "http://127.0.0.1:9"
+LOGOUT_ROUTES = (
+    _route(f"{LAB}/logoff"),
+    _route(f"{LAB}/account/logout.php"),
+    _route(f"{LAB}/Account/LogOff"),
+    _route(f"{LAB}/api/v1/auth/signOut"),
+    _route(f"{LAB}/log%6Fut"),
+    _route(f"{LAB}/oidc/endsession"),
+    _route(f"{LAB}/index.php?action=logout"),
+    _route(f"{LAB}/bye?action=logout"),
+    _route(f"{LAB}/wp-login.php?action=logout&_wpnonce=ab12"),
+    _route(f"{LAB}/?logout"),
+    _route(f"{LAB}/?logout=1"),
+    _route(f"{LAB}/?do=sign-out"),
+    _route(f"{LAB}/?r=site/logout"),
+    _route(f"{LAB}/?action=log%256Fut"),
+    _route(f"{LAB}/account", "POST", "action=logout&csrf=1"),
+    _route(f"{LAB}/account", "POST", "btnLogout=Sign+out"),
+    _route(f"{LAB}/account", "POST", '{"action": "logout"}'),
+    _route(f"{LAB}/account", "POST", '{"event": {"type": "LOG_OUT"}}'),
+    _route(f"{LAB}/account", "POST", '{"logout": true}'),
+    _route(f"{LAB}/graphql", "POST", '{"query": "mutation { logout { ok } }"}'),
+    _route(f"{LAB}/graphql", "POST", '{"operationName": "SignOut", "query": "mutation A { a }"}'),
+    _route(f"{LAB}/soap", "POST", "<s:Envelope><s:Body><m:Logout/></s:Body></s:Envelope>"),
+    _route(f"{LAB}/soap", "POST", "<r><action>logout</action></r>"),
+    _route(
+        f"{LAB}/x",
+        "POST",
+        '--b\r\nContent-Disposition: form-data; name="op"\r\n\r\nlogout\r\n--b--',
+    ),
+    _route(f"{LAB}/soap", "POST", "<a/>", {"SOAPAction": '"urn:Logout"'}),
+)
+ORDINARY_ROUTES = (
+    _route(f"{LAB}/catalogoutput"),
+    _route(f"{LAB}/blog/outlet"),
+    _route(f"{LAB}/logs/output"),
+    _route(f"{LAB}/log?out=1"),
+    _route(f"{LAB}/index.php?action=view"),
+    _route(f"{LAB}/search?q=logout"),
+    _route(f"{LAB}/orders?next=/logout"),
+    _route(f"{LAB}/profile?returnUrl=%2Flogout"),
+    _route(f"{LAB}/settings", "PUT", '{"logout_url": "/bye", "logoutTimeout": 30}'),
+    _route(f"{LAB}/tickets", "POST", "title=logout+fails&message=The+logout+button+is+broken"),
+    _route(
+        f"{LAB}/tickets", "POST", '{"title": "logout", "body": "the page to log out of is broken"}'
+    ),
+    _route(f"{LAB}/graphql", "POST", '{"query": "query { orders { id } }"}'),
+)
+
+
+@pytest.mark.parametrize("route", LOGOUT_ROUTES, ids=lambda r: (r["body"] or r["url"])[:60])
+def test_logout_requests_are_recognised(route):
+    assert authmatrix._is_logout_route({"scope": {}}, route) is True
+
+
+@pytest.mark.parametrize("route", ORDINARY_ROUTES, ids=lambda r: (r["body"] or r["url"])[:60])
+def test_ordinary_requests_are_not_taken_for_logout(route):
+    assert authmatrix._is_logout_route({"scope": {}}, route) is False
+
+
+def test_configured_logout_url_with_a_query_blocks_only_that_action():
+    ident = {**_extra_user(1), "logout_url": f"{LAB}/index.php?do=leave&t=1"}
+    case = {"scope": {"allow": [LAB], "identities": [ident]}}
+    assert authmatrix._is_logout_route(case, _route(f"{LAB}/index.php?t=1&do=leave&x=2"))
+    assert not authmatrix._is_logout_route(case, _route(f"{LAB}/index.php?do=orders"))
+    ident["logout_url"] = f"{LAB}/leave"
+    assert authmatrix._is_logout_route(case, _route(f"{LAB}/leave/now"))
+    ident["logout_url"] = f"{LAB}/?go=leave"
+    assert not authmatrix._is_logout_route(case, _route(f"{LAB}/orders/1"))
+
+
+def test_matrix_never_sends_a_logout_named_in_query_or_body(matrix_env):
+    h, server, _base = matrix_env
+    h.approve("active-tests", "Local matrix writes", approved_by="Owner")
+    ids = [
+        _req(h, url="/public?action=logout", identity="alice"),
+        _req(h, url="/bye?action=logout", identity="alice"),
+        _req(h, url="/logoff", identity="alice"),
+    ]
+    for body in ("action=logout", '{"action": "logout"}'):
+        sent = _http_request(h, method="POST", url="/bye", body=body, identity="alice")
+        ids.append(sent.split("\n")[1].split(": ", 1)[1].strip())
+    public_id = _req(h, url="/public?action=view", identity="alice")
+    before = len(server.records)
+    out = authmatrix.run_access_matrix(h, request_ids=[*ids, public_id])
+    new = [record["path"] for record in server.records[before:]]
+    assert new == ["/public?action=view"] * 3
+    assert out.count("logout route never sent") == len(ids)

@@ -8,6 +8,7 @@ through the normal HTTP engine and is logged with its identity.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import urllib.parse
@@ -36,6 +37,64 @@ LOGOUT_PATH_RE = re.compile(
     r"(?:^|/)(?:logout|log-out|log_out|signout|sign-out|sign_out|session|sessions)(?:/|$)",
     re.IGNORECASE,
 )
+_LOGOUT_STEMS = ("logout", "logoff", "signout", "signoff", "endsession")
+_SESSION_END_WORDS = frozenset(
+    {"end", "destroy", "close", "kill", "revoke", "terminate", "invalidate", "clear", "delete"}
+)
+_LOGOUT_SETTING_WORDS = frozenset(
+    {
+        "url",
+        "uri",
+        "link",
+        "path",
+        "redirect",
+        "timeout",
+        "minutes",
+        "seconds",
+        "after",
+        "auto",
+        "enabled",
+    }
+)
+# Fields that carry text or an address. The word logout in them is only data.
+_CONTENT_FIELD_WORDS = frozenset(
+    {
+        "q",
+        "query",
+        "search",
+        "keyword",
+        "term",
+        "filter",
+        "text",
+        "comment",
+        "message",
+        "title",
+        "name",
+        "description",
+        "note",
+        "notes",
+        "subject",
+        "content",
+        "tag",
+        "label",
+        "url",
+        "uri",
+        "link",
+        "next",
+        "redirect",
+        "return",
+        "continue",
+        "callback",
+        "from",
+        "ref",
+        "referer",
+        "referrer",
+    }
+)
+# These win over the words above, as in operationName or action_name.
+_ACTION_FIELD_WORDS = frozenset({"action", "operation", "command", "event", "method", "button"})
+MAX_COMMAND_WORDS = 5
+MAX_BODY_FIELDS = 500
 _REDACTED_RE = re.compile(r"\[(?:redacted|masked)[^\]]*\]")
 _DROPPED_HEADERS = frozenset(
     {
@@ -130,16 +189,103 @@ def _normalize_users(raw: Any, owner: str, case: dict[str, Any]) -> list[str]:
     return result
 
 
-def _is_logout_route(case: dict[str, Any], url: str) -> bool:
-    path = urllib.parse.urlsplit(url).path or "/"
-    if LOGOUT_PATH_RE.search(path):
+def _words(text: str) -> list[str]:
+    """Lower-case words of a path, name or value, after URL decoding and camelCase splits."""
+    decoded = urllib.parse.unquote_plus(urllib.parse.unquote_plus(text))
+    split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", decoded)
+    return re.findall(r"[a-z]+", split.lower())
+
+
+def _names_logout(text: str) -> bool:
+    """True when a short name says log out: logout, wp-logout, LogOff, sign_out, endSession."""
+    words = _words(text)
+    if not words or len(words) > MAX_COMMAND_WORDS:
+        return False
+    for word in words:
+        if word.startswith("logoutput"):
+            continue
+        if word.startswith(_LOGOUT_STEMS) or word.endswith(_LOGOUT_STEMS):
+            return True
+    for first, second in itertools.pairwise(words):
+        if first in ("log", "sign") and second in ("out", "off"):
+            return True
+        if {first, second} & {"session", "sessions"} and {first, second} & _SESSION_END_WORDS:
+            return True
+    return False
+
+
+def _is_logout_field(name: str, value: str) -> bool:
+    """True when one query or body field asks for a logout, by its name or by its value."""
+    words = set(_words(name))
+    # A setting such as logout_url or a search text such as q=logout is not a logout.
+    if _names_logout(name) and not words & _LOGOUT_SETTING_WORDS:
+        return True
+    is_content = words & _CONTENT_FIELD_WORDS and not words & _ACTION_FIELD_WORDS
+    return not is_content and _names_logout(value)
+
+
+def _body_fields(body: str) -> list[tuple[str, str]]:
+    """Name and value pairs of a form, multipart, JSON, XML or GraphQL body."""
+    text = body.strip()
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        data = None
+    pairs: list[tuple[str, str]] = []
+    if data is not None:
+        stack: list[tuple[str, Any]] = [("", data)]
+        while stack and len(pairs) < MAX_BODY_FIELDS:
+            name, value = stack.pop()
+            if isinstance(value, dict):
+                stack.extend((str(key), item) for key, item in value.items())
+            elif isinstance(value, list):
+                stack.extend((name, item) for item in value)
+            elif isinstance(value, str) and re.search(r"\bmutation\b", value):
+                pairs.extend(("mutation", item) for item in re.findall(r"[A-Za-z_]\w*", value))
+            else:
+                pairs.append((name, value if isinstance(value, str) else ""))
+            if isinstance(value, (dict, list)) and name:
+                pairs.append((name, ""))
+        return pairs
+    if text.startswith("<"):
+        return [
+            (match.group(1), match.group(2))
+            for match in re.finditer(r"<(?:[\w.-]+:)?([A-Za-z_][\w.-]*)[^<>]*>([^<]*)", text)
+        ]
+    pairs = re.findall(r'\bname="([^"\r\n]*)"[^\r\n]*(?:\r?\n[^\r\n]+)*\r?\n\r?\n([^\r\n]*)', text)
+    if pairs:
+        return pairs
+    if "=" in text:
+        return urllib.parse.parse_qsl(text, keep_blank_values=True)
+    return [("", text)]
+
+
+def _is_logout_route(case: dict[str, Any], route: dict[str, Any]) -> bool:
+    """True when a recorded request would end a session. Looks at path, query, body and headers."""
+    parts = urllib.parse.urlsplit(route["url"])
+    path = urllib.parse.unquote(parts.path) or "/"
+    if LOGOUT_PATH_RE.search(path) or any(_names_logout(part) for part in path.split("/")):
+        return True
+    fields = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    if route["body"]:
+        fields += _body_fields(route["body"])
+    fields += [
+        (name, value) for name, value in route["headers"].items() if "action" in name.lower()
+    ]
+    if any(_is_logout_field(name, value) for name, value in fields):
         return True
     for ident in auth.case_identities(case):
         logout_url = auth.resolve_identity_url(case, ident, "logout_url")
         if not logout_url:
             continue
-        logout_path = urllib.parse.urlsplit(logout_url).path or "/"
-        if path == logout_path or path.startswith(logout_path.rstrip("/") + "/"):
+        logout = urllib.parse.urlsplit(logout_url)
+        base = (urllib.parse.unquote(logout.path) or "/").rstrip("/")
+        if (path.rstrip("/") != base) and not (base and path.startswith(base + "/")):
+            continue
+        # With a query, only its own action is the logout, not every page of that script.
+        wanted = urllib.parse.parse_qsl(logout.query, keep_blank_values=True)
+        named = [pair for pair in wanted if _is_logout_field(*pair)]
+        if all(pair in fields for pair in named or wanted):
             return True
     return False
 
@@ -425,7 +571,7 @@ def run_access_matrix(
     skipped: list[dict[str, Any]] = []
     for request_id, entry in entries:
         route = _prepare_route(case, request_id, entry, secret_header_names)
-        if _is_logout_route(case, route["url"]):
+        if _is_logout_route(case, route):
             skipped.append(route)
             continue
         routes.append(route)
