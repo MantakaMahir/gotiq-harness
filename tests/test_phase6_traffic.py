@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from gotiq import egress, traffic
+from gotiq import egress, gates, traffic
 from gotiq.browser import BrowserSession
 from gotiq.cli import main as cli_main
 from gotiq.errors import HarnessError
@@ -464,3 +464,39 @@ def test_cli_import_har_command(tmp_path, http_server, capsys):
     out = capsys.readouterr().out
     assert "Imported 1 HAR entries" in out
     assert _log(h)[0]["via"] == "har"
+
+
+def test_imported_traffic_is_a_lead_and_not_recorded_proof(tmp_path):
+    h = Harness(tmp_path)
+    h.init()
+    h.set_field("scope.authorization", "Own lab")
+    h.set_field("scope.allow", json.dumps(["http://127.0.0.1:9"]))
+    h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+    h.set_field("scope.rules", json.dumps(["read-only"]))
+
+    def entry(order: int) -> dict:
+        return {
+            "request": {"method": "GET", "url": f"http://127.0.0.1:9/api/orders?id={order}"},
+            "response": {"status": 200, "content": {"text": f'{{"owner":"user-{order}"}}'}},
+        }
+
+    (tmp_path / "c.har").write_text(
+        json.dumps({"log": {"entries": [entry(2), entry(1)]}}), encoding="utf-8"
+    )
+    h.import_har("c.har")
+    h.add_hypothesis(
+        title="t",
+        bug_class="IDOR",
+        target="GET /api/orders on http://127.0.0.1:9",
+        why="w",
+        impact="i",
+        test_plan="p",
+        severity="high",
+    )
+    for rid, role in (("REQ-1", "attack"), ("REQ-2", "control")):
+        h.add_evidence(kind="http", summary=role, hypothesis_id="H-1", request_id=rid, role=role)
+    h.prove_hypothesis("H-1", "Proof.", ["E-1", "E-2"], severity="high")
+    check = gates.prove_evidence(h.case())
+    assert check.ok is False
+    assert "REQ-1" in check.message and "http_replay" in check.message
+    assert all(item["recorded"] is False for item in h.case()["evidence"])

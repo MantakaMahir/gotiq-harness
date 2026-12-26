@@ -1388,9 +1388,18 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
             ]
             if not (attacks and controls):
                 problems.append(
+                imported = [
+                    _text(item.get("request_id")) for item in recorded if item.get("imported")
+                ]
                     f"{hid} is high or critical and needs a recorded attack request and a "
                     "recorded control request (evidence with request_id and role attack/control)"
                 )
+                    + (
+                        f". {', '.join(imported)} came from an imported file; send it again with "
+                        "http_replay and cite the new request"
+                        if imported
+                        else ""
+                    )
             else:
                 engine_used = any(
                     item.get("kind") == "engine_proof"

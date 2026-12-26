@@ -1225,14 +1225,18 @@ class Harness:
             entry = _log_entry_for(case, self.store, requested_id)
             if entry is None:
                 raise HarnessError(f"no recorded HTTP request {requested_id} in this case.")
+        imported = entry is not None and entry.get("via") == "har"
         item: dict[str, Any] = {
             "kind": kind_text,
             "summary": summary_text,
             "reference": reference_text,
             "redacted": redacted,
-            "recorded": entry is not None,
+            # Gotiq did not send imported traffic, so it can point to a bug but not prove one.
+            "recorded": entry is not None and not imported,
             "stage": str(case.get("stage", "")),
         }
+        if imported:
+            item["imported"] = True
         if code_fields:
             for key in ("file", "start_line", "end_line", "quote"):
                 item[key] = code_fields[key]
