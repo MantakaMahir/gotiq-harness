@@ -33,7 +33,7 @@ Bounty cases can skip `fix` and `retest` only:
 | Field | Type | Notes |
 |---|---|---|
 | `scope.authorization` | text | Written permission, or "self-owned lab". |
-| `scope.allow` | list of text | Hosts, URLs, paths or repos in scope. `http_request` only accepts URLs that match an `http(s)` entry on scheme, host, port and path prefix. |
+| `scope.allow` | list of text | Full `http(s)` URLs in scope, or existing local repo paths for source-only work. An entry that cannot match an HTTP request (a bare host such as `example.com`, `host:port`, or `/api/*`) is refused when set with the form to write instead. A trailing `/*` is read as the path prefix before it (`http://host:port/*` is the whole origin, `http://host:port/api/*` stays inside `/api`); any other wildcard is refused and nothing is widened by guessing. `http_request` matches scheme, host, port and path prefix. |
 | `scope.deny` | list of text | Out of scope. Enforced by `http_request` and the browser: full URLs (origin and path prefix), path prefixes such as `/api/admin`, `host/path`, `host:port/path`, `[::1]/path`, single-label hosts, a trailing `/*`, `host`, and wildcard hosts such as `*.example.test/internal`. Deny matching ignores letter case and matrix path parameters (`;...`). Entries that look like a URL, path or host but cannot be parsed are refused; free text with spaces (for example a repo folder) is note only and shown as such. |
 | `scope.budget` | object | `max_requests` (enforced by `http_request`), `max_minutes` (enforced from the first request), `max_usd` (recorded for model spend; not enforced). |
 | `scope.rules` | list of text | Rules of engagement. |

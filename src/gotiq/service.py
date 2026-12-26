@@ -526,14 +526,20 @@ class Harness:
             raise HarnessError("title must be text.")
         if canonical == "report" and isinstance(parsed, dict):
             parsed = _normalize_report_lists(parsed)
+        if canonical == "scope.allow":
+            from gotiq.scope import validate_allow_entries
+
+            validate_allow_entries(parsed)
         if canonical == "scope.deny":
             from gotiq.scope import parse_deny_rules
 
             parse_deny_rules(parsed)
         if canonical == "scope" and isinstance(parsed, dict):
-            from gotiq.scope import parse_deny_rules
+            from gotiq.scope import parse_deny_rules, validate_allow_entries
 
             parse_deny_rules(parsed.get("deny"))
+            if "allow" in parsed:
+                validate_allow_entries(parsed.get("allow"))
         self.store.set_path(case, canonical, parsed)
         self.store.append_audit(case, "set", canonical)
         return canonical
@@ -561,6 +567,12 @@ class Harness:
         canonical = ".".join(parts)
         if canonical not in ADDABLE_LISTS:
             raise HarnessError("list_field must be one of: " + ", ".join(sorted(ADDABLE_LISTS)))
+        if canonical == "scope.allow":
+            from gotiq.scope import validate_allow_entries
+
+            current = case.get("scope", {}).get("allow", [])
+            incoming = parsed if isinstance(parsed, list) else [parsed]
+            validate_allow_entries([*(current if isinstance(current, list) else []), *incoming])
         if canonical == "scope.deny":
             from gotiq.scope import parse_deny_rules
 

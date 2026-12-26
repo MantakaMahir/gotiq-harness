@@ -363,7 +363,7 @@ def test_scope_endpoints_follow_allow_deny_and_case_status(tmp_path):
             "http://localhost:3000",
             "https://closed.test",
             "https://half.test",
-            "src/app",
+            str(tmp_path),
         ],
         ["closed.test", "https://half.test/admin"],
     )

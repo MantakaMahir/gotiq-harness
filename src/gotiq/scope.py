@@ -172,6 +172,19 @@ def path_kind(raw_path: str) -> tuple[str, str]:
     return ("ok", normalized)
 
 
+def _allow_url_path(path: str) -> str | None:
+    """Return the allow URL path prefix, reading a trailing /* as the path before it."""
+    text = path or "/"
+    if text.endswith("/*"):
+        text = text[:-2] or "/"
+    if "*" in text:
+        return None
+    prefix = normalize_path(text)
+    if prefix is None:
+        return None
+    return prefix.rstrip("/") or "/"
+
+
 def parse_targets(items: Any) -> list[ScopeTarget]:
     targets: list[ScopeTarget] = []
     if not isinstance(items, list):
@@ -182,11 +195,9 @@ def parse_targets(items: Any) -> list[ScopeTarget]:
         parsed = parse_http_url(item.strip())
         if parsed is None:
             continue
-        prefix = normalize_path(parsed.parsed.path)
+        prefix = _allow_url_path(parsed.parsed.path)
         if prefix is None:
             continue
-        if prefix != "/":
-            prefix = prefix.rstrip("/")
         origin = f"{parsed.parsed.scheme.lower()}://{parsed.parsed.netloc}"
         targets.append(
             ScopeTarget(
@@ -198,6 +209,59 @@ def parse_targets(items: Any) -> list[ScopeTarget]:
             )
         )
     return targets
+
+
+_ALLOW_HINT = (
+    "Write a full http(s) URL such as http://host:port or https://host/path. "
+    "A trailing /* keeps only the path before it: http://host:port/api/* stays inside /api."
+)
+
+
+def allow_entry_problem(text: Any) -> str:
+    """Return why a scope.allow entry cannot match a request, or '' when it is usable.
+
+    Local repository paths that exist are allowed for source-only work, but they
+    are never guessed into an HTTP target.
+    """
+    if not isinstance(text, str):
+        return f"scope.allow entries must be text. {_ALLOW_HINT}"
+    value = text.strip()
+    if not value:
+        return f"scope.allow entries cannot be empty. {_ALLOW_HINT}"
+    parsed = parse_http_url(value)
+    if parsed is not None:
+        if _allow_url_path(parsed.parsed.path) is None:
+            return (
+                f"scope.allow entry {value!r} has an invalid path. Use a trailing /* only, "
+                "without dot segments or encoded slashes. "
+                f"{_ALLOW_HINT}"
+            )
+        return ""
+    try:
+        from pathlib import Path
+
+        if not any(ch in value for ch in "*?") and Path(value).expanduser().exists():
+            return ""
+    except OSError:
+        pass
+    if "://" in value:
+        hint = url_parse_hint(value)
+        return f"scope.allow entry {value!r} cannot match a request: {hint} {_ALLOW_HINT}"
+    example = "http://host:port/api/*" if value.startswith("/") else "http://host:port"
+    return (
+        f"scope.allow entry {value!r} cannot match an HTTP request because it has no scheme "
+        f"and host. Write {example!r} instead. {_ALLOW_HINT}"
+    )
+
+
+def validate_allow_entries(items: Any) -> None:
+    """Refuse scope.allow entries that cannot match a request or a local target path."""
+    if not isinstance(items, list):
+        raise HarnessError(f"scope.allow must be a list. {_ALLOW_HINT}")
+    for item in items:
+        problem = allow_entry_problem(item)
+        if problem:
+            raise HarnessError(problem)
 
 
 @dataclass(frozen=True)

@@ -237,12 +237,21 @@ def scope_authorization(case: dict[str, Any]) -> CheckResult:
 def scope_allow(case: dict[str, Any]) -> CheckResult:
     allow = _dict(case.get("scope")).get("allow")
     ok = isinstance(allow, list) and any(_has_text(item) for item in allow)
+    if ok:
+        from gotiq.errors import HarnessError
+        from gotiq.scope import validate_allow_entries
+
+        try:
+            validate_allow_entries(allow)
+        except HarnessError as exc:
+            return CheckResult("scope.allow", False, str(exc))
     return CheckResult(
         "scope.allow",
         ok,
         "In-scope targets are listed."
         if ok
-        else "List at least one in-scope host, URL, path or repository in scope.allow.",
+        else "List at least one full http(s) URL in scope.allow, such as http://host:port. "
+        "A trailing /* keeps the path before it.",
     )
 
 

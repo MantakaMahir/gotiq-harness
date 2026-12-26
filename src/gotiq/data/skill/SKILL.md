@@ -149,9 +149,12 @@ incomplete instead of treating them as clean.
 
 ## Fields and items
 
-- Scope: `scope.authorization` (text), `scope.allow` (list), `scope.deny` (list;
-  URL, path, host and wildcard-host entries block `http_request`), `scope.budget`
-  (`{"max_requests": 40, "max_minutes": 30}`), `scope.rules` (list).
+- Scope: `scope.authorization` (text), `scope.allow` (list of full `http(s)`
+  URLs or existing repo paths; a trailing `/*` keeps the path before it, and a
+  bare host, `host:port` or `/api/*` is refused with the URL form to write),
+  `scope.deny` (list; URL, path, host and wildcard-host entries block
+  `http_request`), `scope.budget` (`{"max_requests": 40, "max_minutes": 30}`),
+  `scope.rules` (list).
 - Map: `map.assets`, `map.entrypoints`, `map.trust_boundaries` (lists), `map.summary` (text).
 - Hypothesis item: `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk`.
   `risk` is `read_only`, `active` or `write`. Gotiq assigns the id (`H-1`, `H-2`, ...).

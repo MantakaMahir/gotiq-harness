@@ -7,7 +7,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from gotiq.gates import prove_evidence
+import pytest
+
+from gotiq.errors import HarnessError
+from gotiq.gates import prove_evidence, scope_allow
+from gotiq.scope import in_scope, scope_targets
 from gotiq.service import Harness
 from gotiq.tools import _http_request
 
@@ -370,3 +374,70 @@ def test_doubt_about_proven_finding_offers_unconfirmed_step(tmp_path):
         assert "unconfirmed" in moved
         assert h.case()["hypotheses"][1]["status"] == "unconfirmed"
         assert "H-2" not in [h.get("id") for h in h.case()["hypotheses"] if h["status"] == "proven"]
+
+
+def _empty_scope_case(tmp_path) -> Harness:
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned local test range")
+    h.set_field("scope.budget", {"max_requests": 10})
+    h.set_field("scope.rules", ["read only"])
+    return h
+
+
+def test_allow_trailing_wildcard_is_the_path_before_it(tmp_path):
+    h = _empty_scope_case(tmp_path)
+    h.set_field("scope.allow", ["http://app.test:8080/*", "https://app.test/api/*"])
+    targets = scope_targets(h.case())
+    assert [(t.origin, t.prefix) for t in targets] == [
+        ("http://app.test:8080", "/"),
+        ("https://app.test", "/api"),
+    ]
+    assert in_scope("http://app.test:8080/anything", targets)
+    assert in_scope("http://app.test:8080", targets)
+    assert in_scope("https://app.test/api/orders", targets)
+    assert in_scope("https://app.test/api", targets)
+    assert not in_scope("https://app.test/api2/orders", targets)
+    assert not in_scope("https://app.test/other", targets)
+    assert not in_scope("https://app.test/api/../admin", targets)
+    assert h.advance().startswith("Stage:") or h.case()["stage"] != "scope"
+
+    added = _empty_scope_case(tmp_path / "second")
+    added.set_field("scope.allow", ["http://app.test"])
+    added.add_item("scope.allow", "http://app.test:8080/orders/*")
+    assert in_scope("http://app.test:8080/orders/2", scope_targets(added.case()))
+    assert not in_scope("http://app.test:8080/other", scope_targets(added.case()))
+
+
+def test_allow_entry_that_matches_no_request_is_refused_with_guidance(tmp_path):
+    h = _empty_scope_case(tmp_path)
+    for bad in (
+        "example.com",
+        "app.test:8080",
+        "/api/*",
+        "http://app.test:bad",
+        "http://app.test/a*b",
+    ):
+        with pytest.raises(HarnessError) as exc:
+            h.set_field("scope.allow", [bad])
+        message = str(exc.value)
+        assert "http://" in message or "https://" in message
+        assert "scope.allow" in message
+        assert h.case()["scope"].get("allow") in (None, [])
+        assert h.case()["stage"] == "scope"
+
+    h.set_field("scope.allow", ["http://app.test/api/*"])
+    with pytest.raises(HarnessError, match="http"):
+        h.add_item("scope.allow", "example.com")
+    assert h.case()["scope"]["allow"] == ["http://app.test/api/*"]
+
+
+def test_scope_allow_gate_refuses_entries_that_cannot_match_a_request(tmp_path):
+    h = _empty_scope_case(tmp_path)
+    case = h.case()
+    case["scope"]["allow"] = ["example.com"]
+    result = scope_allow(case)
+    assert result.ok is False
+    assert "http://" in result.message or "https://" in result.message
+    case["scope"]["allow"] = ["http://app.test/api/*"]
+    assert scope_allow(case).ok is True
