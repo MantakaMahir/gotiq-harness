@@ -31,7 +31,11 @@ kaiken run ──> loop.py ──tools──┐               │          ├�
 | `created.py` | Objects the test created: reads the new object's own URL from a created reply and decides whether a write goes to that exact object (same origin, path and query). Pure helpers. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
-| `cli.py` | The `kaiken` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
+| `redact.py` | Shared masking of secret headers, echoed secrets in bodies and saved tool arguments. Also covers encoded forms and the passwords of named users. |
+| `filesafety.py` | Shared file rules: refuses secret files, skipped folders and symlinks for the file tools, source scans and code evidence. |
+| `untrusted.py` | Wraps text from the target in markers with a random id, so it cannot pose as Kaiken instructions. |
+| `errors.py` | `HarnessError`, the error type that people and agents can act on. |
+| `cli.py` | The `kaiken` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `verify`, `source`, `import-har`, `known`, `mcp`. |
 | `mcp_server.py` | MCP server with 54 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
@@ -42,6 +46,12 @@ kaiken run ──> loop.py ──tools──┐               │          ├�
 | `checkers.py` | Code-decided vulnerability checkers for SQL injection, template injection, path traversal, timing, open redirect, path-shape bypass and callbacks. Each sends normal, harness-random attack and near-identical control requests for repeated rounds through the HTTP safety path and records engine proof. |
 | `canaries.py` | Hash-only planted secret canary store (`.kaiken/canaries.json`), bounded scanning, constant-time hash compare, redaction of every tool result and state write, cleanup of older files, and engine proof tied to the request id when the target returned a value the tester had not sent. |
 | `ai_check.py` | Real AI feature and MCP probes: planted canary return, OOB callback, tool-side nonce callback and JSON-RPC `tools/list` against an unknown-method control, with normal, attack and control rounds and engine proof. |
+| `auth.py` | Named users: checks `scope.identities`, runs the login recipe through the normal HTTP path, makes TOTP codes and keeps sessions private. |
+| `authmatrix.py` | Sends one recorded request as every named user and shows a short table of leads. It checks the whole plan against scope, approvals and budget first. |
+| `checks.py` | Passive checks over the recorded traffic. They send nothing and spend no budget, and every result is a lead, not proof. |
+| `crawler.py` | Small same-site crawler for HTML pages. The caller sends the requests, so scope, budget and logging stay in one place. |
+| `sourcecode.py` | Reads project files without running them. Finds FastAPI, Express and Next.js routes for the surface ledger, and risky calls as leads. |
+| `toolbox.py` | List of the ten security tools in the sandbox: what each one is for, how to call it, and a short summary of its output. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
 | `trafficdiff.py` | Compares two recorded exchanges and reports credential class, request match, body/status change and changed JSON fields. |
@@ -64,6 +74,7 @@ kaiken run ──> loop.py ──tools──┐               │          ├�
 | `scan.py` | Autonomous scan planning, target normalization, fresh case setup, task text and finding thresholds. |
 | `range.py` | Intentionally vulnerable local HTTP range (loopback only) with five known holes in vulnerable, fixed and weak modes. Offline target for end-to-end tests. |
 | `bounding.py` | Head-and-tail bounding for oversized tool output. |
+| `eval.py` | Scoring for the evaluation harness: loads the expected findings of a target, matches a scan against them and adds up many runs. |
 
 The core package uses only the Python standard library. The `mcp` extra adds the
 MCP server dependency and the `browser` extra adds Playwright. Both are optional;
