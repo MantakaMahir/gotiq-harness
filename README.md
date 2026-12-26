@@ -6,7 +6,9 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-e9b93c.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-e9b93c.svg)](pyproject.toml)
 
-**Make any AI agent a careful security engineer.** Your agent finds the bugs. Kaiken makes it prove them, and prove the fix.
+**Kaiken is an open-source, autonomous security-testing agent for authorized pentesting and bug bounty.** Give it to any AI coding agent and it works like a careful security engineer. Your agent finds the bugs. Kaiken makes it prove them, and prove the fix. Safety gates written in plain code hold the line, so unproven findings cannot pass.
+
+For pentesters, bug bounty hunters and AppSec engineers who drive an AI agent and want findings they can trust. It covers web apps, APIs, and LLM, AI agent and MCP-server targets.
 
 [Website](https://gotiq.co/kaiken/) · [Docs](https://gotiq.co/kaiken/docs/) · [Reference](docs/REFERENCE.md) · [Benchmark](docs/BENCHMARK.md) · [Discussions](https://github.com/GotiqLab/kaiken/discussions)
 
