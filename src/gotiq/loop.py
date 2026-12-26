@@ -886,7 +886,9 @@ def run_loop(
                 turn = None
             else:
                 turn = provider.first_turn(
-                    system=system_prompt_for(approach), user=user_text, tools=schemas
+                    system=system_prompt_for(approach),
+                    user=pinned.store.scrub(user_text),
+                    tools=schemas,
                 )
                 drain_compaction()
             while turn is not None:
@@ -1024,8 +1026,11 @@ def run_loop(
                                             f"\n\nNOTE: three calls on {route} made no change to "
                                             "the case; switch to a different route or lead."
                                         )
+                    output = pinned.store.scrub(output)
                     model_output, saved_path = _bound_for_model(output, recorder)
-                    recorded_args = safe_arguments(clean_tool_arguments(call.arguments))
+                    recorded_args = safe_arguments(
+                        pinned.store.scrub(clean_tool_arguments(call.arguments))
+                    )
                     recorder.event(
                         "tool_call",
                         turn=turns,

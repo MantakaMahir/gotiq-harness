@@ -3,18 +3,25 @@
 One list of secret header names is used by the HTTP log, the traffic
 comparison tool, the callback listener and the run transcript. Values from
 configured headers are scrubbed in every form a target might echo: raw, after
-the auth scheme, URL-encoded, JSON-escaped or base64-encoded.
+the auth scheme, URL-encoded, HTML-escaped, JSON-escaped or base64-encoded.
+Passwords of named users go through `login_secrets`, which also covers short
+values.
 """
 
 from __future__ import annotations
 
 import base64
 import copy
+import functools
 import hashlib
 import hmac
+import html
 import json
+import os
 import re
 import urllib.parse
+from dataclasses import dataclass, field
+from html.entities import codepoint2name
 from typing import Any
 
 from gotiq.secretscan import mask_secret_matches
@@ -232,6 +239,8 @@ def _variants(value: str) -> set[str]:
         variants.add(encoded)
         variants.add(urllib.parse.quote_plus(base))
         variants.add(json.dumps(base)[1:-1])
+        escaped = html.escape(base)
+        variants |= {escaped, escaped.replace("&#x27;", "&#39;"), html.escape(base, quote=False)}
         raw = base.encode("utf-8")
         variants.add(base64.b64encode(raw).decode("ascii"))
         variants.add(base64.urlsafe_b64encode(raw).decode("ascii").rstrip("="))
@@ -257,6 +266,266 @@ def scrub_secret_values(text: str, secrets: list[str] | tuple[str, ...]) -> str:
         if variant in text:
             text = text.replace(variant, "[redacted]")
     return text
+
+
+# ---- passwords and TOTP secrets of the named users ---------------------------
+
+# A shorter password is masked only where it stands alone as a whole value. A
+# plain substring match would cut ordinary words apart.
+_WHOLE_VALUE_CHARS = 8
+_PUBLIC_LOGIN_WORDS = frozenset(
+    [
+        "user",
+        "username",
+        "userid",
+        "uid",
+        "login",
+        "email",
+        "mail",
+        "name",
+        "account",
+        "tenant",
+        "org",
+        "organization",
+        "company",
+        "domain",
+        "realm",
+    ]
+)
+_COMMON_WORDS = frozenset({*SECRET_FIELD_WORDS, *IDENTITY_FIELD_WORDS, *_LOGIN_SECRET_WORDS})
+# Keys whose value steers Gotiq itself. A short password that equals such a word
+# must not change a status, a role or a method.
+_STRUCTURAL_KEYS = frozenset(
+    [
+        "id",
+        "case",
+        "case_id",
+        "run_id",
+        "request_id",
+        "hypothesis_id",
+        "evidence_ids",
+        "request_ids",
+        "ts",
+        "event",
+        "via",
+        "source",
+        "masked_by",
+        "identity",
+        "owner",
+        "user",
+        "method",
+        "cookie_jar",
+        "body_file",
+        "body_digest",
+        "content_type",
+        "kind",
+        "role",
+        "risk",
+        "status",
+        "stage",
+        "severity",
+        "scope",
+        "decision",
+        "track",
+        "mode",
+        "type",
+        "verdict",
+        "outcome",
+        "checker",
+        "state",
+        "env",
+        "name",
+        "bug_class",
+        "fingerprint",
+        "model",
+        "provider",
+        "approach",
+        "stop_reason",
+        "skipped",
+        "grants",
+        "needs",
+    ]
+)
+_NEVER_SCRUBBED_KEYS = frozenset({"identities", "allow", "deny"})
+_AMP = r"(?:&(?:amp;)*|\\+u0026(?:amp;)*|%26(?:amp%3[bB])*)"
+_NAMED_SECRET = (
+    r"(?:password|passwd|passcode|passphrase|pwd|secret|credentials?|token|"
+    r"(?<![A-Za-z])(?:pass|pin|pw|psw|otp|totp)%s)\d?"
+)
+
+
+@functools.lru_cache(maxsize=256)
+def _any_encoding(value: str) -> str:
+    """Regex source for a value whose special characters may be escaped in any common way."""
+    parts: list[str] = []
+    for char in value:
+        if char.isascii() and char.isalnum():
+            parts.append(char)
+            continue
+        code = ord(char)
+        names = [name for name in (codepoint2name.get(code), "apos" if char == "'" else "") if name]
+        entity = "|".join([rf"(?:#|%23)(?:0*{code}|[xX]0*(?i:{code:x}))(?!\w)", *names])
+        percent = "".join(rf"%(?:25)*(?i:{byte:02x})" for byte in char.encode("utf-8", "replace"))
+        units = char.encode("utf-16-be", "surrogatepass")
+        json_units = "".join(rf"\\+u(?i:{units[i : i + 2].hex()})" for i in range(0, len(units), 2))
+        forms = [rf"{_AMP}(?:{entity})(?:;|%3[bB])?", percent, json_units]
+        if char in "\"'\\/":
+            forms.append(r"\\+" + re.escape(char))
+        if char == " ":
+            forms.append(r"\+")
+        parts.append(f"(?:{'|'.join([*forms, re.escape(char)])})")
+    return "".join(parts)
+
+
+@functools.lru_cache(maxsize=512)
+def _whole_value_re(value: str, login_step: bool) -> re.Pattern[str]:
+    """Match a secret that stands alone, not one inside a word, path, host name or id."""
+    before = after = ""
+    if value[0].isalnum():
+        inside = r"(?<![^\W_])" if login_step else r"(?<![\w\-./@\\])"
+        escape_end = r"(?<=\\[nrtbf])|(?<=%[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})"
+        before = f"(?:{inside}|{escape_end})"
+    if value[-1].isalnum():
+        after = r"(?![^\W_])" if login_step else r"(?![\w@])(?![\-./]\w)"
+    return re.compile(f"{before}{_any_encoding(value)}{after}")
+
+
+@functools.lru_cache(maxsize=512)
+def _quoted_word_re(value: str) -> re.Pattern[str]:
+    """Match an ordinary word only where it is written as a value, not in a sentence."""
+    return re.compile(
+        rf"""(?<=["'`=>(]){value}(?=["'`<),;&}}\]\\]|\Z)|(?<=[:=] ){value}(?=\s*\Z)"""
+    )
+
+
+@functools.lru_cache(maxsize=512)
+def _named_value_re(value: str, names: tuple[str, ...]) -> re.Pattern[str]:
+    """Match a secret only as the value of a password-like field."""
+    extra = "".join(f"|{re.escape(name)}" for name in names)
+    named = f"(?i:{_NAMED_SECRET % extra})"
+    quote = r"""(?:\\*["']|&quot;|&#0*3[49];)?"""
+    pair = rf"{named}{quote}\]?\s*(?:=>|=|:|\bis\b)\s*{quote}"
+    tag = (
+        rf"""<input\b(?=[^>]*(?:type\s*=\s*["']?password|name\s*=\s*["']?{named}))"""
+        rf"""[^>]*?\bvalue\s*=\s*["']?"""
+    )
+    return re.compile(rf"(?P<lead>{pair}|{tag}){_any_encoding(value)}(?!\w)")
+
+
+def _replace_whole_value(match: re.Match[str]) -> str:
+    text, start, end = match.string, match.start(), match.end()
+    if not match.group(0).isdigit():
+        return "[redacted]"
+    lead = text[max(0, start - 260) : start]
+    if re.search(r"://[^\s/\"'<>]*:\Z", lead):
+        return match.group(0)  # a port number
+    # Keep JSON readable when a PIN stands where a number was.
+    bare = re.search(r"[:\[,]\s*\Z", lead) and re.match(r"\s*[,\]}]", text[end : end + 40])
+    return '"[redacted]"' if bare else "[redacted]"
+
+
+@dataclass(frozen=True)
+class LoginSecrets:
+    """Passwords and TOTP secrets of a case's named users, read from the environment.
+
+    A long value is masked everywhere. A short one is masked where it stands alone.
+    A value that is also public text, such as a username, or that is only one or two
+    characters long is masked only as the value of a password-like field. The
+    answer to the login request itself (`login_step`) is stricter, because any
+    echo there is the secret that was just sent. Gotiq's own notes (`prose`) keep an
+    ordinary short word such as `test` unless it is written as a value.
+    """
+
+    values: tuple[str, ...] = field(default=(), repr=False)
+    public: frozenset[str] = frozenset()
+    names: tuple[str, ...] = ()
+
+    def scrub(
+        self,
+        text: str,
+        *,
+        login_step: bool = False,
+        long_only: bool = False,
+        prose: bool = False,
+    ) -> str:
+        for value in self.values:
+            public = self._is_public(value)
+            whole_only = public or len(value) < _WHOLE_VALUE_CHARS
+            if whole_only and long_only:
+                continue
+            if value.isalnum() and value.isascii() and value not in text:
+                pass  # letters and digits are never escaped, so there is nothing to find
+            elif not whole_only:
+                text = re.sub(_any_encoding(value), "[redacted]", text)
+            elif not login_step and (public or len(value) < 3):
+                text = _named_value_re(value, self.names).sub(r"\g<lead>[redacted]", text)
+            elif prose and value.isascii() and value.isalpha() and value.islower():
+                text = _named_value_re(value, self.names).sub(r"\g<lead>[redacted]", text)
+                text = _quoted_word_re(value).sub("[redacted]", text)
+            else:
+                text = _whole_value_re(value, login_step).sub(_replace_whole_value, text)
+            if len(value) >= 4 and not public:
+                raw = value.encode("utf-8", "replace")
+                for encoded in (base64.b64encode(raw), base64.urlsafe_b64encode(raw).rstrip(b"=")):
+                    text = text.replace(encoded.decode("ascii"), "[redacted]")
+        return text
+
+    def _is_public(self, value: str) -> bool:
+        return value.lower() in self.public or value.lower() in _COMMON_WORDS
+
+    def scrub_tree(self, value: Any, key: str = "", *, prose: bool = False) -> Any:
+        """Scrub every string in nested data. Returns the same object when nothing changed."""
+        if not self.values:
+            return value
+        if isinstance(value, str):
+            return self.scrub(value, long_only=key in _STRUCTURAL_KEYS, prose=prose)
+        if isinstance(value, dict):
+            cleaned = {
+                name: item
+                if name in _NEVER_SCRUBBED_KEYS
+                else self.scrub_tree(item, name if isinstance(name, str) else "", prose=prose)
+                for name, item in value.items()
+            }
+            return cleaned if any(cleaned[name] is not value[name] for name in value) else value
+        if isinstance(value, (list, tuple)):
+            items = [self.scrub_tree(item, key, prose=prose) for item in value]
+            same = all(new is old for new, old in zip(items, value, strict=True))
+            return value if same else items
+        return value
+
+
+def login_secrets(case: Any) -> LoginSecrets:
+    """Collect the login secrets of the named users in one case. Reads the environment."""
+    scope = case.get("scope") if isinstance(case, dict) else None
+    identities = scope.get("identities") if isinstance(scope, dict) else None
+    values: set[str] = set()
+    public: set[str] = set()
+    names: set[str] = set()
+    for ident in identities if isinstance(identities, list) else []:
+        if not isinstance(ident, dict):
+            continue
+        public.update(str(ident.get(key) or "").lower() for key in ("name", "role"))
+        fields = ident.get("fields")
+        for item in fields if isinstance(fields, list) else []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "")
+            secret = is_login_secret_name(name)
+            if isinstance(item.get("value"), str) and not secret:
+                public.add(item["value"].lower())
+                continue
+            words = set(re.findall(r"[a-z]+", _normalize_field_name(name)))
+            if not secret and words & _PUBLIC_LOGIN_WORDS:
+                continue
+            names.add(name)
+            values.add(str(item.get("value") or os.environ.get(str(item.get("env") or ""), "")))
+        totp = os.environ.get(str(ident.get("totp_secret_env") or ""), "")
+        values.update({totp, re.sub(r"\s+", "", totp)})
+    values.discard("")
+    public.discard("")
+    # Longest first, so a password that contains another one is masked as a whole.
+    ordered = tuple(sorted(values, key=lambda item: (-len(item), item)))
+    return LoginSecrets(ordered, frozenset(public), tuple(sorted(names - {""})))
 
 
 def redact_tool_arguments(
@@ -1067,6 +1336,8 @@ def _mask_loose_value(
             token = text[after:j]
             if token:
                 return scheme.group(0) + maybe_mask(token), j
+    if text.startswith("[redacted]", i):
+        return "[redacted]", i + len("[redacted]")
     if ch in "{[":
         end = _matching_loose_container(text, i)
         block = _mask_malformed_json(text[i:end], hash_key=hash_key, inside=True)

@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 import secrets
 
+UNTRUSTED_START = "[[begin untrusted"
+
 _FAKE_MARKER = re.compile(r"\[\[\s*(?:begin|end)\s+untrusted\b[^\r\n]{0,160}?\]\]", re.IGNORECASE)
 _FAKE_PREFIX = re.compile(r"\[\[\s*(?:begin|end)\s+untrusted\b", re.IGNORECASE)
 
@@ -27,7 +29,7 @@ def wrap_untrusted(text: str, label: str = "target text") -> str:
     cleaned = break_fake_markers(text)
     nonce = secrets.token_hex(8)
     return (
-        f"[[begin untrusted {label} id={nonce}]]\n{cleaned}\n[[end untrusted {label} id={nonce}]]"
+        f"{UNTRUSTED_START} {label} id={nonce}]]\n{cleaned}\n[[end untrusted {label} id={nonce}]]"
     )
 
 
@@ -37,4 +39,4 @@ def quote_untrusted(text: str, label: str = "old output") -> str:
     nonce = secrets.token_hex(8)
     lines = cleaned.splitlines() or [""]
     quoted = "\n".join("> " + line for line in lines)
-    return f"[[begin untrusted {label} id={nonce}]]\n{quoted}\n[[end untrusted {label} id={nonce}]]"
+    return f"{UNTRUSTED_START} {label} id={nonce}]]\n{quoted}\n[[end untrusted {label} id={nonce}]]"

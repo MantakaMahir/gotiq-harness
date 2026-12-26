@@ -18,7 +18,8 @@ from typing import Any, TypeVar
 
 from gotiq.errors import HarnessError
 from gotiq.playbook import validate_mode, validate_track
-from gotiq.redact import mask_exchange_snapshot, mask_sensitive_text
+from gotiq.redact import login_secrets, mask_exchange_snapshot, mask_sensitive_text
+from gotiq.untrusted import UNTRUSTED_START
 
 _PROCESS_LOCK = threading.RLock()
 _LOCK_STATE = threading.local()
@@ -398,6 +399,7 @@ class Store:
         self.cases_dir = self.state_dir / CASES_DIR
         self.evidence_dir = self.state_dir / EVIDENCE_DIR
         self.runs_dir = self.state_dir / RUNS_DIR
+        self._named_users: dict[str, Any] = {}
 
     # ---- lifecycle -----------------------------------------------------
 
@@ -641,7 +643,7 @@ class Store:
         if not isinstance(case, dict):
             raise HarnessError(f"case file {path} is not a JSON object")
         key = self.redact_key()
-        masked = _mask_evidence_snapshots(case, key)
+        masked = self._mask_case(case, key)
         if masked is not case:
             try:
                 repaired = self._repair_case_file(cid, key)
@@ -668,7 +670,7 @@ class Store:
                 return None
             if not isinstance(fresh, dict):
                 return None
-            masked = _mask_evidence_snapshots(fresh, key)
+            masked = self._mask_case(fresh, key)
             if masked is fresh:
                 return fresh
             if _is_read_only(path):
@@ -677,12 +679,36 @@ class Store:
                 self._atomic_write(path, json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
             return masked
 
+    def _mask_case(self, case: dict[str, Any], key: str) -> dict[str, Any]:
+        """Mask secrets in a case and remember its named users for `scrub`."""
+        scope = case.get("scope")
+        identities = scope.get("identities") if isinstance(scope, dict) else None
+        self._named_users[str(case.get("id", ""))] = {"scope": {"identities": identities}}
+        # Known passwords first: the general mask keeps two characters and the length.
+        return _mask_evidence_snapshots(self.scrub(case), key)
+
+    def scrub(self, value: _T, *, target: bool = False) -> _T:
+        """Mask named-user passwords and TOTP secrets in text or nested data.
+
+        Every place that shows or saves target text goes through here. Text from
+        the target (`target`, or text inside Gotiq's untrusted markers) uses the
+        stricter rule for short passwords. The secrets are read from the
+        environment on each call and never written.
+        """
+        prose = not target and not (isinstance(value, str) and UNTRUSTED_START in value)
+        if not self._named_users:
+            with contextlib.suppress(HarnessError, OSError):
+                self.load_case()
+        for case in list(self._named_users.values()):
+            value = login_secrets(case).scrub_tree(value, prose=prose)
+        return value
+
     def save_case(self, case: dict[str, Any]) -> None:
         case["updated_at"] = now_iso()
         path = self.case_path(case["id"])
         self._check_state_symlinks(path)
         self.cases_dir.mkdir(parents=True, exist_ok=True)
-        saved = _mask_evidence_snapshots(case, self.redact_key())
+        saved = self._mask_case(case, self.redact_key())
         self._atomic_write(path, json.dumps(saved, indent=2, ensure_ascii=False) + "\n")
 
     def new_case(
@@ -760,7 +786,9 @@ class Store:
     def save_known_payload(self, payload: dict[str, Any]) -> None:
         path = self.known_issues_path()
         _private_dir(path.parent)
-        self._atomic_write(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+        self._atomic_write(
+            path, json.dumps(self.scrub(payload), indent=2, ensure_ascii=False) + "\n"
+        )
 
     def redact_key(self) -> str:
         """Random per-project key for comparing redacted credential headers."""
@@ -795,13 +823,14 @@ class Store:
     def append_run_event(self, run_id: str, event: dict[str, Any]) -> None:
         path = self.run_path(run_id) / "events.jsonl"
         self._check_state_symlinks(path)
-        append_jsonl(path, event)
+        append_jsonl(path, self.scrub(event))
 
     def save_run_summary(self, run_id: str, summary: dict[str, Any]) -> None:
         path = self.run_path(run_id) / "run.json"
         self._check_state_symlinks(path)
         self._atomic_write(
-            path, json.dumps(summary, indent=2, ensure_ascii=False, default=str) + "\n"
+            path,
+            json.dumps(self.scrub(summary), indent=2, ensure_ascii=False, default=str) + "\n",
         )
 
     def save_run_output(self, run_id: str, name: str, text: str) -> str:
@@ -809,7 +838,7 @@ class Store:
             raise HarnessError(f"invalid run output name {name!r}")
         path = self.run_path(run_id) / "tool-output" / name
         self._check_state_symlinks(path)
-        self._atomic_write(path, text)
+        self._atomic_write(path, self.scrub(text))
         return f"{STATE_DIR}/{RUNS_DIR}/{run_id}/tool-output/{name}"
 
     def append_child_event(self, run_id: str, child_id: str, event: dict[str, Any]) -> None:
@@ -817,14 +846,14 @@ class Store:
             raise HarnessError(f"invalid subagent id {child_id!r}")
         path = self.run_path(run_id) / "agents" / f"{child_id}.jsonl"
         self._check_state_symlinks(path)
-        append_jsonl(path, event)
+        append_jsonl(path, self.scrub(event))
 
     def save_run_artifact(self, run_id: str, name: str, text: str) -> str:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
             raise HarnessError(f"invalid artifact name {name!r}")
         path = self.run_path(run_id) / "artifacts" / name
         self._check_state_symlinks(path)
-        self._atomic_write(path, text)
+        self._atomic_write(path, self.scrub(text))
         return f"{STATE_DIR}/{RUNS_DIR}/{run_id}/artifacts/{name}"
 
     def save_verification_transcript(
@@ -839,7 +868,7 @@ class Store:
             raise HarnessError(f"invalid verification id {verify_id!r}")
         path = self.state_dir / "verify" / case_id / f"{verify_id}.json"
         self._check_state_symlinks(path)
-        text = json.dumps(payload, indent=2, ensure_ascii=False, default=str) + "\n"
+        text = json.dumps(self.scrub(payload), indent=2, ensure_ascii=False, default=str) + "\n"
         self._atomic_write(path, mask_sensitive_text(text))
         return f"{STATE_DIR}/verify/{case_id}/{verify_id}.json"
 

@@ -528,8 +528,15 @@ class BrowserSession:
             with contextlib.suppress(Exception):
                 add(event, handler)
 
+    def _scrub(self, value: Any) -> str:
+        """Mask named-user passwords before the general mask, which keeps two characters."""
+        text = str(value if value is not None else "")
+        store = getattr(getattr(self._scope, "_harness", None), "store", None)
+        scrub = getattr(store, "scrub", None)
+        return str(scrub(text, target=True)) if callable(scrub) else text
+
     def _mask_event_text(self, value: Any) -> str:
-        masked = mask_sensitive_text(self._redact(value), None)
+        masked = mask_sensitive_text(self._scrub(self._redact(value)), None)
         masked = re.sub(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}", r"\1 [masked]", masked)
         if len(masked) > MAX_EVENT_CHARS:
             masked = masked[:MAX_EVENT_CHARS] + "... [truncated]"
@@ -554,7 +561,7 @@ class BrowserSession:
                 dialog.accept()
             else:
                 dialog.dismiss()
-        self._add_event(f"Dialog ({kind}, {action}): {self._mask_event_text(message)}")
+        self._add_event(f"Dialog ({kind}, {action}): {self._mask_event_text(self._scrub(message))}")
 
     def _on_console(self, message: Any) -> None:
         kind = "log"
@@ -562,10 +569,10 @@ class BrowserSession:
         with contextlib.suppress(Exception):
             kind = str(getattr(message, "type", "") or "log")[:20]
             text = getattr(message, "text", "")
-        self._add_event(f"Console {kind}: {self._mask_event_text(text)}")
+        self._add_event(f"Console {kind}: {self._mask_event_text(self._scrub(text))}")
 
     def _on_page_error(self, error: Any) -> None:
-        self._add_event(f"Page error: {self._mask_event_text(error)}")
+        self._add_event(f"Page error: {self._mask_event_text(self._scrub(error))}")
 
     def _take_events_report(self) -> str:
         with self._events_lock:
@@ -854,7 +861,8 @@ class BrowserSession:
             if len(json.dumps(candidate, ensure_ascii=False)) > MAX_ELEMENT_CHARS:
                 break
             shown = candidate
-        controls = mask_sensitive_text(self._redact(json.dumps(shown, ensure_ascii=False)), None)
+        safe = self._scrub(self._redact(json.dumps(shown, ensure_ascii=False)))
+        controls = mask_sensitive_text(safe, None)
         omitted = max(0, total - len(shown))
         if omitted <= 0:
             return controls + (

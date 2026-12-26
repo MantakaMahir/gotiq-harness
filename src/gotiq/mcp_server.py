@@ -219,11 +219,12 @@ def build_server(
         try:
             # Results and errors can both quote target text.
             with canaries_module.guarded_errors(harness):
-                return canaries_module.guard_output(harness, action())
+                result = canaries_module.guard_output(harness, action())
         except HarnessError as exc:
-            raise ToolError(str(exc)) from None
+            raise ToolError(harness.store.scrub(str(exc))) from None
         except (OSError, ValueError) as exc:
-            raise ToolError(f"{type(exc).__name__}: {exc}") from None
+            raise ToolError(harness.store.scrub(f"{type(exc).__name__}: {exc}")) from None
+        return harness.store.scrub(result)
 
     def pin(case_id: str) -> None:
         nonlocal harness, pinned_id, locked

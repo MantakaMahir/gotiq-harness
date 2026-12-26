@@ -511,7 +511,7 @@ def verify_and_record(
                         if not isinstance(output, str):
                             output = json.dumps(output, ensure_ascii=False, indent=2)
                 bounded = bound_output(
-                    output,
+                    harness.store.scrub(output),
                     max_lines=CHILD_OUTPUT_MAX_LINES,
                     max_bytes=CHILD_OUTPUT_MAX_BYTES,
                 ).text
@@ -1064,7 +1064,9 @@ class AgentPool:
                 f"Current case summary:\n{self.harness.status_text()}\n\n"
                 f"{case_brief(case)}\n\n{skills_text}"
             )
-            turn = provider.first_turn(system=CHILD_SYSTEM_PROMPT, user=user_text, tools=schemas)
+            turn = provider.first_turn(
+                system=CHILD_SYSTEM_PROMPT, user=self.harness.store.scrub(user_text), tools=schemas
+            )
             while True:
                 stop_cause = self._stop_cause(record)
                 if stop_cause:
@@ -1161,7 +1163,7 @@ class AgentPool:
                         )
                         tool_calls += 1
                     bounded = bound_output(
-                        output,
+                        self.harness.store.scrub(output),
                         max_lines=CHILD_OUTPUT_MAX_LINES,
                         max_bytes=CHILD_OUTPUT_MAX_BYTES,
                     ).text

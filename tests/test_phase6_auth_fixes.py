@@ -2,13 +2,104 @@
 
 from __future__ import annotations
 
+import html
 import json
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 
 from gotiq import auth
 from gotiq.errors import HarnessError
+from gotiq.loop import run_loop
+from gotiq.providers import ModelTurn, Provider, ToolCall
+from gotiq.redact import login_secrets, scrub_secret_values
 from gotiq.service import Harness
+from gotiq.tools import _http_request, build_tools
+from gotiq.untrusted import wrap_untrusted
+
+
+class _LabHandler(BaseHTTPRequestHandler):
+    """Small app: form login, a session cookie, and pages set by each test."""
+
+    def log_message(self, format, *args):
+        return
+
+    def _send(self, status, text="", headers=None, cookies=()):
+        data = text.encode("utf-8")
+        self.send_response(status)
+        for key, value in {"Content-Type": "text/html", **(headers or {})}.items():
+            self.send_header(key, value)
+        for cookie in cookies:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _handle(self):
+        lab = self.server
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8") if length else ""
+        path = urlsplit(self.path).path
+        user = ""
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "session":
+                user = lab.sessions.get(value, "")
+        lab.records.append((self.command, self.path, user, dict(self.headers.items()), raw))
+        if path == "/login" and self.command == "GET":
+            if user and lab.login_page_redirects:
+                self._send(302, headers={"Location": "/home"})
+                return
+            self._send(200, lab.login_page)
+            return
+        if path == "/login":
+            form = {key: values[0] for key, values in parse_qs(raw).items()}
+            name = form.get("username", "")
+            if form.get("password") != lab.passwords.get(name):
+                self._send(401, lab.login_error(form.get("password", "")))
+                return
+            token = "sess" + os.urandom(12).hex()
+            lab.sessions[token] = name
+            lab.logins[name] = lab.logins.get(name, 0) + 1
+            cookies = [f"session={token}; Path=/"] if lab.sets_cookie else []
+            self._send(302, headers={"Location": "/home"}, cookies=cookies)
+            return
+        page = lab.pages.get(path)
+        if page is None:
+            self._send(404, "not found")
+            return
+        self._send(*page(user))
+
+    do_GET = _handle
+    do_POST = _handle
+    do_HEAD = _handle
+
+
+@pytest.fixture
+def lab():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _LabHandler)
+    server.records = []
+    server.sessions = {}
+    server.logins = {}
+    server.passwords = {}
+    server.sets_cookie = True
+    server.login_page_redirects = False
+    server.login_page = "<form><input name=username><input name=password type=password></form>"
+    server.login_error = lambda sent: "bad login"
+    server.pages = {}
+    server.base = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def _lab(tmp_path, base: str, identities: list[dict], *, budget: int = 60) -> Harness:
@@ -136,3 +227,216 @@ def test_old_case_with_a_literal_secret_is_not_used_for_login(tmp_path):
     assert result.ok is False and result.step == "password"
     assert "env" in result.detail and "old-literal" not in result.text()
     assert not h.store.evidence_path().is_file()
+
+
+# ---- passwords are masked wherever they can land ----------------------------
+
+LONG_PW = "long<pass&word>\"1'/x"
+
+
+def _disk(tmp_path) -> str:
+    """Everything Gotiq wrote, without the random keys and encrypted cookies."""
+    skipped = {"redact.key", "cookie-jars.json"}
+    return "\n".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in sorted((tmp_path / ".gotiq").rglob("*"))
+        if path.is_file() and path.name not in skipped
+    )
+
+
+def _forms(secret: str) -> dict[str, str]:
+    return {
+        "raw": secret,
+        "html": html.escape(secret),
+        "html_no_quotes": html.escape(secret, quote=False),
+        "html_decimal": "".join(c if c.isalnum() else f"&#{ord(c)};" for c in secret),
+        "html_hex": "".join(c if c.isalnum() else f"&#x{ord(c):02X};" for c in secret),
+        "html_php": html.escape(secret).replace("&#x27;", "&#039;"),
+        "url": quote(secret, safe=""),
+        "url_lower": "".join(c if c.isalnum() else f"%{ord(c):02x}" for c in secret),
+        "json": json.dumps(secret)[1:-1],
+        "json_slash": json.dumps(secret)[1:-1].replace("/", "\\/"),
+        "json_unicode": "".join(c if c.isalnum() else f"\\u{ord(c):04x}" for c in secret),
+        "html_in_json": json.dumps(html.escape(secret)).replace("&", "\\u0026")[1:-1],
+        "twice_html": html.escape(html.escape(secret)),
+    }
+
+
+@pytest.mark.parametrize("secret", [LONG_PW, "zq<7", "q&9"])
+@pytest.mark.parametrize("form", sorted(_forms("x<y")))
+def test_password_is_masked_in_every_encoding(monkeypatch, secret, form):
+    monkeypatch.setenv("LAB_ALICE_PW", secret)
+    secrets = login_secrets({"scope": {"identities": [_user()]}})
+    shown = _forms(secret)[form]
+    cleaned = secrets.scrub(f"wrong password: {shown} for alice")
+    assert cleaned == "wrong password: [redacted] for alice"
+
+
+def test_header_and_cookie_secrets_are_masked_when_html_escaped():
+    shown = f"token {html.escape('tok<en&1')} end"
+    assert scrub_secret_values(shown, ["tok<en&1"]) == "token [redacted] end"
+
+
+@pytest.mark.parametrize("password", ["zq7", "zq7x9", "zq<7", LONG_PW])
+@pytest.mark.parametrize("escape", [str, html.escape])
+def test_echoed_password_stays_out_of_output_log_and_bodies(
+    tmp_path, lab, monkeypatch, password, escape
+):
+    monkeypatch.setenv("LAB_ALICE_PW", password)
+    lab.login_error = lambda sent: f"<p>invalid password: {escape(sent)}</p>"
+    lab.passwords["alice"] = password + "-other"
+    h = _lab(tmp_path, lab.base, [_user()])
+    result = auth.login_user(h, "alice")
+    assert result.ok is False
+    tools = {tool.name: tool for tool in build_tools(h)}
+    shown = tools["http_body"].handler(request_id="REQ-2")
+    found = tools["http_body"].handler(request_id="REQ-2", pattern="invalid")
+    history = tools["http_history"].handler()
+    blob = "\n".join((result.text(), shown, found, history, _disk(tmp_path)))
+    assert "invalid password: [redacted]" in shown
+    assert password not in blob and html.escape(password) not in blob
+
+
+def test_password_on_a_later_page_is_masked_for_every_identity(tmp_path, lab, monkeypatch):
+    monkeypatch.setenv("LAB_ALICE_PW", LONG_PW)
+    monkeypatch.setenv("LAB_BOB_PW", "zq7")
+    lab.passwords.update(alice=LONG_PW, bob="zq7")
+    leak = json.dumps({"alice": LONG_PW, "bob": "zq7", "sku": "zq7000", "note": "ok"})
+    lab.pages["/debug"] = lambda user: (
+        200,
+        leak,
+        {"Content-Type": "application/json", "X-Debug": "bob:zq7", "Location": "/x?pw=zq7&n=1"},
+    )
+    h = _lab(tmp_path, lab.base, [_user(), _user("bob", "LAB_BOB_PW")])
+    tools = {tool.name: tool for tool in build_tools(h)}
+    outs = [_http_request(h, url="/debug", identity=who) for who in ("alice", "bob", "none")]
+    outs.append(tools["http_body"].handler(request_id="REQ-3"))
+    outs.append(tools["http_history"].handler(query="debug"))
+    h.approve("active-tests", "Local lab", approved_by="Owner")
+    outs.append(tools["http_batch"].handler(requests=[{"url": "/debug", "identity": "bob"}]))
+    blob = "\n".join([*outs, _disk(tmp_path)])
+    assert LONG_PW not in blob and json.dumps(LONG_PW)[1:-1] not in blob
+    assert '"zq7"' not in blob and "bob:zq7" not in blob and "pw=zq7" not in blob
+    # A longer word that only contains the short password is left alone.
+    assert "zq7000" in outs[0] and '"note": "ok"' in outs[0]
+
+
+@pytest.mark.parametrize("password", ["web", "test", "admin1", "1234"])
+def test_short_password_leaves_unrelated_text_alone(monkeypatch, password):
+    monkeypatch.setenv("LAB_ALICE_PW", password)
+    secrets = login_secrets({"scope": {"identities": [_user()]}})
+    text = (
+        f"x{password}y {password}s /{password}/page /api/{password} {password}.example.test "
+        f"id-{password} {password}_id C:\\work\\{password} http://127.0.0.1:{password}0/ http://127.0.0.1:{password}"
+    )
+    if not password.isdigit():
+        text = text.rsplit(" ", 1)[0]
+    assert secrets.scrub(text) == text
+    assert secrets.scrub(f"Your password is {password}.") == "Your password is [redacted]."
+    assert secrets.scrub(f'{{"p":"{password}"}}') == '{"p":"[redacted]"}'
+    assert json.loads(secrets.scrub(f'{{"p": {password}, "q": 2}}') if password == "1234" else "1")
+
+
+def test_password_equal_to_a_public_name_is_masked_only_as_a_password(monkeypatch):
+    monkeypatch.setenv("LAB_ALICE_PW", "alice")
+    secrets = login_secrets({"scope": {"identities": [_user()]}})
+    page = 'Welcome alice, <a href="/users/alice">alice</a> {"username": "alice"}'
+    assert secrets.scrub(page) == page
+    assert secrets.scrub('{"password": "alice"}') == '{"password": "[redacted]"}'
+    assert secrets.scrub("password=alice&user=alice") == "password=[redacted]&user=alice"
+    field = '<input type="password" name="p" value="alice">'
+    assert secrets.scrub(field) == '<input type="password" name="p" value="[redacted]">'
+
+
+@pytest.mark.parametrize("password", ["a", "1", "ok"])
+def test_one_or_two_character_password_does_not_shred_pages(monkeypatch, password):
+    monkeypatch.setenv("LAB_ALICE_PW", password)
+    secrets = login_secrets({"scope": {"identities": [_user()]}})
+    page = f'{password} is a word, page {password} of 3, {{"id": "{password}"}}'
+    assert secrets.scrub(page) == page
+    assert secrets.scrub(f"password: {password}") == "password: [redacted]"
+    # Right after sending it, the login answer is the one place where any echo is the secret.
+    assert secrets.scrub(f"you sent {password}", login_step=True) == "you sent [redacted]"
+
+
+def test_username_from_the_environment_is_not_treated_as_a_password(monkeypatch):
+    monkeypatch.setenv("LAB_ALICE_USER", "alice-login")
+    monkeypatch.setenv("LAB_ALICE_PW", "s3cret-value")
+    ident = _user(
+        fields=[
+            {"name": "username", "env": "LAB_ALICE_USER"},
+            {"name": "password", "env": "LAB_ALICE_PW"},
+        ]
+    )
+    secrets = login_secrets({"scope": {"identities": [ident]}})
+    assert secrets.scrub("alice-login s3cret-value") == "alice-login [redacted]"
+    assert "s3cret-value" not in repr(secrets)
+
+
+def test_password_stays_out_of_case_report_and_runs(tmp_path, lab, monkeypatch):
+    monkeypatch.setenv("LAB_ALICE_PW", LONG_PW)
+    monkeypatch.setenv("LAB_BOB_PW", "zq7")
+    h = _lab(tmp_path, lab.base, [_user(), _user("bob", "LAB_BOB_PW")])
+    escaped = html.escape(LONG_PW)
+    h.add_hypothesis(
+        title=f"Reset page shows {LONG_PW}",
+        bug_class="information disclosure",
+        target="GET /reset",
+        why=f"The page prints {escaped} and zq7.",
+        impact="Takes over bob: password zq7",
+        test_plan="Open the page.",
+    )
+    h.set_field("report.summary", f"The page prints {escaped} and zq7.")
+
+    class _Provider(Provider):
+        def __init__(self):
+            super().__init__("scripted-test")
+            self.seen: list[str] = []
+
+        def first_turn(self, *, system, user, tools):
+            self.seen.append(user)
+            (tmp_path / "notes.txt").write_text(f"bob zq7\nalice {LONG_PW}", encoding="utf-8")
+            call = ToolCall(id="c1", name="read_file", arguments={"path": "notes.txt"})
+            return ModelTurn(text=f"I saw {escaped}", tool_calls=[call])
+
+        def next_turn(self, *, results, tools):
+            self.seen.extend(item.output for item in results)
+            return ModelTurn(text="Done, bob uses zq7")
+
+        def note(self, *, text, tools):
+            return ModelTurn(text="")
+
+    provider = _Provider()
+    run_loop(h, provider, f"Look at bob zq7 and {LONG_PW}", sandbox_enabled=False, max_turns=3)
+    exported = [h.export(f"out.{fmt}", fmt).read_text("utf-8") for fmt in ("md", "json", "html")]
+    blob = "\n".join([h.report_markdown(), *exported, *provider.seen, _disk(tmp_path)])
+    for form in _forms(LONG_PW).values():
+        assert form not in blob
+    assert "zq7" not in blob
+    case = h.case()
+    assert case["scope"]["identities"] == [_user(), _user("bob", "LAB_BOB_PW")]
+    assert case["scope"]["allow"] == [lab.base]
+
+
+def test_ordinary_word_as_password_does_not_rewrite_the_case(tmp_path, monkeypatch):
+    monkeypatch.setenv("LAB_ALICE_PW", "active")
+    h = _lab(tmp_path, "http://127.0.0.1:9", [_user()])
+    h.add_hypothesis(
+        title="Title with active inside",
+        bug_class="access control",
+        target="GET /active",
+        why='The page prints {"p":"active"} and password=active.',
+        impact="Reads data. The password is active.",
+        test_plan="Use an active session.",
+        risk="active",
+    )
+    hyp = h.case()["hypotheses"][0]
+    assert hyp["risk"] == "active" and hyp["target"] == "GET /active"
+    assert hyp["title"] == "Title with active inside"
+    assert hyp["test_plan"] == "Use an active session."
+    assert hyp["why"].startswith('The page prints {"p":"[redacted]"} and ')
+    assert "active" not in hyp["why"] and "ac[masked" not in hyp["why"]
+    assert hyp["impact"] == "Reads data. The password is [redacted]."
+    # The same word in text from the target is masked, because it may be the echo.
+    page = wrap_untrusted("Sorry, active was refused")
+    assert "Sorry, [redacted] was refused" in h.store.scrub(page)

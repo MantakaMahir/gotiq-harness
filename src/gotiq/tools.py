@@ -66,7 +66,9 @@ from gotiq.redact import (
     SECRET_HEADER_NAMES,
     SENSITIVE_FIELD_WORDS,
     SENSITIVE_TEXT_RE,
+    LoginSecrets,
     is_sensitive_field_name,
+    login_secrets,
     mask_header_value,
     mask_sensitive_text,
     mask_sensitive_url,
@@ -1027,15 +1029,16 @@ def _http_body(
         if path.is_file():
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
-                # Before paging, so no page can show part of a planted value.
+                # Before paging, so no page can show part of a planted value or password.
                 text = canaries.redact_text(harness.store.state_dir, text)
+                text = harness.store.scrub(text, target=True)
                 source = "stored body"
             except OSError:
                 text = ""
     if not source:
         log_body = response.get("body")
         if isinstance(log_body, str):
-            text = log_body
+            text = harness.store.scrub(log_body, target=True)
             source = "traffic log body (stored body file missing or not written; may be truncated)"
     if not source:
         return f"http_body {request_id} has no stored response body."
@@ -1520,6 +1523,9 @@ class HttpOutcome:
     masked_headers: dict[str, str] = field(default_factory=dict)
     method: str = ""
     url: str = ""
+    # The unmasked answer, for checks inside Gotiq only. Never print, log or save it.
+    raw_body: str = field(default="", repr=False)
+    raw_headers: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass
@@ -1538,6 +1544,13 @@ class HttpPlan:
     body_base64_used: bool
     cookie_jar: str
     secret_header_names: frozenset[str]
+    login_secrets: LoginSecrets = field(default_factory=LoginSecrets)
+    login_step: bool = False
+
+    def scrub(self, text: str) -> str:
+        """Mask named-user passwords, then the secrets this request carried."""
+        text = self.login_secrets.scrub(text, login_step=self.login_step)
+        return scrub_secret_values(text, self.scrub_values)
 
 
 def _prepare_http_plan(
@@ -1810,8 +1823,9 @@ def _prepare_http_plan(
                 parsed_json = False
         if parsed_json:
             clean_headers["Content-Type"] = "application/json"
+    users = login_secrets(case)
     logged_headers = {
-        str(name): _mask_header_value(name, value, secret_header_names, hash_key)
+        str(name): _mask_header_value(name, users.scrub(str(value)), secret_header_names, hash_key)
         for name, value in clean_headers.items()
     }
     if body_base64 is not None:
@@ -1831,7 +1845,9 @@ def _prepare_http_plan(
         else:
             logged_body = (
                 mask_sensitive_text(
-                    scrub_secret_values(body, scrub_values), hash_key=hash_key, strong_only=True
+                    scrub_secret_values(users.scrub(body), scrub_values),
+                    hash_key=hash_key,
+                    strong_only=True,
                 )
                 if isinstance(body, str)
                 else None
@@ -1839,7 +1855,7 @@ def _prepare_http_plan(
         body_base64_used = False
     request_log: dict[str, Any] = {
         "method": verb,
-        "url": mask_sensitive_url(target_url, hash_key=hash_key),
+        "url": mask_sensitive_url(users.scrub(target_url), hash_key=hash_key),
         "identity": identity,
         "headers": logged_headers,
         "body": logged_body,
@@ -1884,6 +1900,8 @@ def _prepare_http_plan(
         body_base64_used=body_base64_used,
         cookie_jar=jar,
         secret_header_names=secret_header_names,
+        login_secrets=users,
+        login_step=named_identity is not None and skip_session and verb == "POST",
     )
 
 
@@ -1968,9 +1986,7 @@ def _send_http_plan(
         elapsed = time.monotonic() - started_at
         reason_obj = exc.reason if isinstance(exc, urllib.error.URLError) else exc
         # A malformed status line from the target ends up in this text.
-        reason = scrub_secret_values(
-            canaries.guard_output(harness, str(reason_obj)), plan.scrub_values
-        )
+        reason = plan.scrub(canaries.guard_output(harness, str(reason_obj)))
         logged_error = mask_sensitive_text(reason, hash_key=hash_key)
         log_error = _append_http_log(
             harness,
@@ -2014,9 +2030,7 @@ def _send_http_plan(
 
     elapsed = time.monotonic() - started_at
     if read_error:
-        read_error = scrub_secret_values(
-            canaries.guard_output(harness, read_error), plan.scrub_values
-        )
+        read_error = plan.scrub(canaries.guard_output(harness, read_error))
     resp_headers_dict = _headers_dict_from_items(resp_header_items)
     if pacer is not None and hasattr(pacer, "observe"):
         pacer.observe(
@@ -2057,10 +2071,8 @@ def _send_http_plan(
         request=sent,
         request_id=request_id,
     )
-    resp_text = scrub_secret_values(scan.body, plan.scrub_values)
-    cleaned_resp_items = [
-        (name, scrub_secret_values(value, plan.scrub_values)) for name, value in scan.headers
-    ]
+    resp_text = plan.scrub(scan.body)
+    cleaned_resp_items = [(name, plan.scrub(value)) for name, value in scan.headers]
     cleaned_resp_headers = _headers_dict_from_items(cleaned_resp_items)
     logged_resp_text = mask_sensitive_text(resp_text, hash_key=hash_key)
     if len(logged_resp_text) > MAX_STORED_BODY_CHARS:
@@ -2128,9 +2140,7 @@ def _send_http_plan(
     all_notes = [note for note in (read_error, store_note) if note]
     if all_notes:
         combined_error = "; ".join(all_notes)
-        log_entry["error"] = mask_sensitive_text(
-            scrub_secret_values(combined_error, plan.scrub_values), hash_key=hash_key
-        )
+        log_entry["error"] = mask_sensitive_text(plan.scrub(combined_error), hash_key=hash_key)
     log_error = _append_http_log(harness, log_entry)
     log_line = (
         f"Traffic log write failed: {log_error}. Treat the response as untrusted data."
@@ -2246,7 +2256,7 @@ def _send_http_plan(
         text=(
             f"HTTP {status}\n"
             f"Request ID: {request_id}\n"
-            f"Request: {plan.verb} {plan.target_url}\n"
+            f"Request: {plan.verb} {plan.login_secrets.scrub(plan.target_url)}\n"
             f"{plan.identity_line}\n"
             f"Requests used: {used_count}/{limit}\n"
             f"Elapsed: {elapsed:.2f}s\n"
@@ -2262,6 +2272,8 @@ def _send_http_plan(
         elapsed=elapsed,
         method=plan.verb,
         url=plan.target_url,
+        raw_body=raw_resp_text,
+        raw_headers=resp_headers_dict,
     )
 
 
@@ -2873,6 +2885,7 @@ def _ws_append_log(
     if not hash_key:
         hash_key = harness.store.redact_key()
     secrets = scrub_values or []
+    users = login_secrets(harness.case())
     request_headers = {
         str(name): _mask_header_value(name, value, secret_header_names, hash_key)
         for name, value in (headers or {}).items()
@@ -2880,7 +2893,7 @@ def _ws_append_log(
     request_body = body
     if isinstance(request_body, str) and request_body:
         request_body = mask_sensitive_text(
-            scrub_secret_values(request_body, secrets), hash_key=hash_key
+            scrub_secret_values(users.scrub(request_body), secrets), hash_key=hash_key
         )
     response_masked = {
         str(name): _mask_header_value(name, value, frozenset(), hash_key)
@@ -2889,7 +2902,7 @@ def _ws_append_log(
     logged_response = response_body
     if isinstance(logged_response, str) and logged_response:
         logged_response = mask_sensitive_text(
-            scrub_secret_values(logged_response, secrets), hash_key=hash_key
+            scrub_secret_values(users.scrub(logged_response), secrets), hash_key=hash_key
         )
     entry: dict[str, Any] = {
         "id": request_id,
@@ -2898,7 +2911,7 @@ def _ws_append_log(
         "via": "http",
         "request": {
             "method": "WS",
-            "url": mask_sensitive_url(ws_url, hash_key=hash_key),
+            "url": mask_sensitive_url(users.scrub(ws_url), hash_key=hash_key),
             "identity": identity,
             "headers": request_headers,
             "body": request_body,
@@ -2914,7 +2927,7 @@ def _ws_append_log(
         },
     }
     if error:
-        entry["error"] = mask_sensitive_text(error, hash_key=hash_key)
+        entry["error"] = mask_sensitive_text(users.scrub(error), hash_key=hash_key)
     if canary_hits:
         entry["canary_hits"] = canary_hits
     return _append_http_log(harness, entry)
@@ -3556,7 +3569,7 @@ def _websocket(
         if kind == "close":
             code, reason = close_info or (None, "")
             scan = canaries.scan_response(harness, body=reason, request_id=request_id)
-            reason = scan.body
+            reason = harness.store.scrub(scan.body, target=True)
             sessions.pop(session_name, None)
             with contextlib.suppress(Exception):
                 conn.sock.close()
@@ -3617,7 +3630,8 @@ def _websocket(
             harness, body=data.decode("utf-8", errors="replace"), request_id=request_id
         )
         shown_full = mask_sensitive_text(
-            scrub_secret_values(scan.body, conn.scrub_values), hash_key=hash_key
+            scrub_secret_values(harness.store.scrub(scan.body, target=True), conn.scrub_values),
+            hash_key=hash_key,
         )
         shown = shown_full[:MAX_DISPLAY_CHARS]
         note = (

@@ -115,7 +115,7 @@ def append_traffic(
             number = highest_traffic_number(harness, case_id) + 1
             record["id"] = f"REQ-{number}"
         record["masked_by"] = MASKED_BY
-        append_jsonl(path, record)
+        append_jsonl(path, harness.store.scrub(record, target=True))
         return str(record["id"])
 
 
@@ -172,14 +172,16 @@ def record_browser_observations(
                 "note": BROWSER_NOTE,
                 "request": {
                     "method": item["method"],
-                    "url": mask_sensitive_url(item["url"], hash_key=key_hash),
+                    "url": mask_sensitive_url(
+                        harness.store.scrub(item["url"], target=True), hash_key=key_hash
+                    ),
                     "identity": identity,
                     "headers": {},
                     "body": "",
                 },
                 "masked_by": MASKED_BY,
             }
-            append_jsonl(harness.store.evidence_path(), entry)
+            append_jsonl(harness.store.evidence_path(), harness.store.scrub(entry, target=True))
             number += 1
             count += 1
         return count
@@ -260,7 +262,7 @@ def record_shell_event(harness: Any, event: dict[str, Any]) -> str:
             ),
             "request": {
                 "method": method,
-                "url": mask_sensitive_url(url, hash_key=key_hash),
+                "url": mask_sensitive_url(harness.store.scrub(url, target=True), hash_key=key_hash),
                 "identity": "sandbox",
                 "headers": masked_headers,
                 "body": "",
@@ -275,7 +277,7 @@ def record_shell_event(harness: Any, event: dict[str, Any]) -> str:
                 "body": "",
                 "partial": True,
             }
-        append_jsonl(harness.store.evidence_path(), entry)
+        append_jsonl(harness.store.evidence_path(), harness.store.scrub(entry, target=True))
         return str(entry["id"])
 
 
@@ -459,6 +461,7 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
                 for name, value in req_pairs
             ]
             body_raw, _body_truncated = _har_request_body(request)
+            body_raw = harness.store.scrub(body_raw, target=True)
             masked_body = (
                 mask_sensitive_text(body_raw, hash_key=key_hash, strong_only=True)
                 if body_raw
@@ -498,7 +501,9 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
                         resp_body = f"[binary HAR body omitted: {len(resp_text)} base64 chars]"
                         resp_truncated = True
                     else:
-                        resp_body = mask_sensitive_text(resp_text, hash_key=key_hash)
+                        resp_body = mask_sensitive_text(
+                            harness.store.scrub(resp_text, target=True), hash_key=key_hash
+                        )
                         resp_body, resp_truncated = _clip_body(resp_body)
                         resp_truncated = resp_truncated or len(resp_text) > len(resp_body)
                 else:
@@ -528,7 +533,9 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
                 "scope_status": scope_status,
                 "request": {
                     "method": method,
-                    "url": mask_sensitive_url(url.strip(), hash_key=key_hash),
+                    "url": mask_sensitive_url(
+                        harness.store.scrub(url.strip(), target=True), hash_key=key_hash
+                    ),
                     "identity": "",
                     "headers": _pairs_dict(masked_req_pairs),
                     "headers_list": [list(pair) for pair in masked_req_pairs],
@@ -544,7 +551,9 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
                 canary_requests.append(request_id)
             if not access.allowed:
                 item_entry["scope_reason"] = access.reason
-            append_jsonl(harness.store.evidence_path(), item_entry)
+            append_jsonl(
+                harness.store.evidence_path(), harness.store.scrub(item_entry, target=True)
+            )
             existing_sources.add(source)
             if not first_id:
                 first_id = request_id
