@@ -18,6 +18,7 @@ from gotiq.coverage import (
     route_coverage,
     route_facts,
 )
+from gotiq.errors import HarnessError
 from gotiq.service import Harness
 from gotiq.surface import keep_tests
 from gotiq.tools import _http_request
@@ -695,6 +696,34 @@ def test_agent_cannot_credit_a_user_that_did_not_send_the_request(tmp_path, app)
     assert pair["harness"]["users"] == ["operator"]
     assert pair["harness"]["missing_users"] == ["alice", "bob"]
     assert after["tested"] == before["tested"] == 1
+
+
+def test_account_must_be_a_named_user_and_match_the_log(tmp_path, app):
+    h = _lab(tmp_path, app, users=("alice", "bob"))
+    _http_request(h, method="GET", url="/search?q=hello")
+    with pytest.raises(HarnessError, match=r"scope\.identities"):
+        h.add_evidence(
+            kind="note", summary="claimed", request_id="REQ-1", account="mallory", redacted=True
+        )
+    assert h.case()["evidence"] == []
+    for account, stored in (("Bob", "bob"), ("none", "none"), ("custom", "custom")):
+        h.add_evidence(
+            kind="note", summary="cited", request_id="REQ-1", account=account, redacted=True
+        )
+        item = h.case()["evidence"][-1]
+        assert item["account"] == stored and item["request_identity"] == "operator"
+    # A request the log ties to one named user cannot be cited as another one.
+    entry = json.loads(h.store.evidence_path().read_text(encoding="utf-8").splitlines()[0])
+    entry["request"]["identity"] = "alice"
+    h.store.evidence_path().write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    with pytest.raises(HarnessError, match="sent as 'alice'"):
+        h.add_evidence(
+            kind="note", summary="claimed", request_id="REQ-1", account="bob", redacted=True
+        )
+    for account in ("alice", ""):
+        h.add_evidence(
+            kind="note", summary="ok", request_id="REQ-1", account=account, redacted=True
+        )
 
 
 def test_account_stays_free_text_without_named_users_and_never_reaches_coverage(tmp_path, app):

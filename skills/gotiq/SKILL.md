@@ -139,7 +139,8 @@ incomplete instead of treating them as clean.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
    Cite recorded requests with `request_id` and `role` (`normal`, `attack`,
    `control` or `repeat`). Add `account` to each cited evidence item to name the
-   test account that sent the request. Typed evidence without a request is
+   test account that sent the request. When the scope has named users, use one of
+   those names (or `operator`, `none`, `custom`). Typed evidence without a request is
    labelled an agent statement, not verified by Gotiq. High and critical findings
    need a recorded attack request and a distinct recorded control request; both
    must have answers, fit the finding target, differ as requests and have

@@ -88,7 +88,7 @@ assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
 | `redacted` | boolean | Set true only after secrets are removed. Report gate requires it and scans summaries and references for secret patterns. Mark an existing item with `gotiq set evidence.E-1.redacted true`. No other evidence field can be edited in place. |
 | `request_id` | text | Optional recorded request (`REQ-1`, ...) this item cites. Unknown IDs are refused. Only the harness sets the resulting `recorded` flag and `exchange` snapshot; neither can be set with `gotiq set`. |
 | `role` | enum | Role of the cited request: `normal` (default when a request id is given), `attack`, `control` or `repeat`. A role without a request id is refused. |
-| `account` | text | Test account that sent the cited request, for example `alice`. Needs a request id. Changed-data proofs require it on the attack, control, before and after reads. |
+| `account` | text | Test account that sent the cited request, for example `alice`. Needs a request id. When `scope.identities` has users it must be one of them (or `operator`, `none`, `custom`) and match the named user in the traffic log. Changed-data proofs require it on the attack, control, before and after reads. |
 | `recorded` | boolean | Read-only. `true` only when a known recorded request was cited; typed evidence is `false`. |
 | `exchange` | object | Read-only redacted request and response snapshot attached to recorded evidence. |
 | `stage` | text | Stage the item was added in, used to decide retest freshness. |

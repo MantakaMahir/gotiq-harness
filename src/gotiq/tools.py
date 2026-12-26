@@ -5589,7 +5589,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         Tool(
             "gotiq_add_evidence",
             "Add evidence. Set redacted true only after secrets are removed. request_id (REQ-n), "
-            "role (normal, attack, control, repeat) and account (the test account that sent it) cite "
+            "role (normal, attack, control, repeat) and account (the scope.identities user that sent it, when users are named) cite "
             "a recorded request; Gotiq attaches its redacted exchange. For kind 'code', pass file, "
             "start_line, end_line and quote; the quote must match those exact lines. Typed evidence "
             "is an agent statement.",

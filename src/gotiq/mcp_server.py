@@ -452,7 +452,8 @@ def build_server(
         quote: str = "",
     ) -> str:
         """Add evidence. Set redacted true only after secrets are removed. request_id (REQ-n),
-        role and optional account cite a recorded request; Gotiq attaches the redacted exchange.
+        role and optional account (the scope.identities user that sent it, when users are
+        named) cite a recorded request; Gotiq attaches the redacted exchange.
         For kind 'code', pass file, start_line, end_line and exact quote. Other evidence is an
         agent statement."""
         return run(

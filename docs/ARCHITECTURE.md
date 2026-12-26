@@ -312,7 +312,9 @@ is not a harness test. The user dimension lists scope identities when present,
 otherwise `operator` and `none`. Credit goes to the identity in the traffic log,
 never to the `account` label on evidence; shell and browser requests have no
 recorded user and show as `unnamed`. `missing_users` lists named users that have
-not run a test yet. The ledger keeps up to 25 requests per endpoint and drops plain
+not run a test yet. When `scope.identities` has users, `account` must be one of
+them (or `operator`, `none`, `custom`) and cannot differ from the named user the
+log recorded. The ledger keeps up to 25 requests per endpoint and drops plain
 traffic first, so a real test is not pushed out. POST, PUT, PATCH and DELETE
 traffic joins the surface ledger so write routes are covered too. Least-tested
 pairs flow into `gotiq surface`, `gotiq next`, `gotiq export --format coverage`

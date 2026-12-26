@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from gotiq import canaries
+from gotiq.auth import RESERVED_IDENTITIES, identity_names
 from gotiq.chains import normalize_powers
 from gotiq.coach import doubt_hints, render_explain, render_next, render_status
 from gotiq.coverage import route_coverage
@@ -1169,6 +1170,15 @@ class Harness:
             raise HarnessError(f"role must be one of: {', '.join(EVIDENCE_ROLES)}")
         if account_text and not requested_id:
             raise HarnessError("account requires a recorded request_id.")
+        named_users = identity_names(case)
+        if account_text and named_users:
+            choices = {name.lower(): name for name in (*named_users, *RESERVED_IDENTITIES)}
+            if account_text.lower() not in choices:
+                raise HarnessError(
+                    f"account {account_text!r} is not a user in scope.identities. Use one of: "
+                    f"{', '.join((*named_users, 'operator', 'none', 'custom'))}."
+                )
+            account_text = choices[account_text.lower()]
         # Any request id named in free text must still exist in this case's log.
         referenced_ids = sorted(
             {token.upper() for token in _REQUEST_ID_TOKEN.findall(reference_text)}
@@ -1186,6 +1196,11 @@ class Harness:
         sent_as = (
             _text_value(logged_request.get("identity")) if isinstance(logged_request, dict) else ""
         )
+        if account_text and sent_as in named_users and account_text != sent_as:
+            raise HarnessError(
+                f"{requested_id} was sent as {sent_as!r}, not {account_text!r}. Name the user "
+                "that sent it, or leave account empty."
+            )
         item: dict[str, Any] = {
             "kind": kind_text,
             "summary": summary_text,
