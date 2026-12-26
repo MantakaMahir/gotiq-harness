@@ -64,13 +64,14 @@ run. `--workspace-write` opts into a writable project mount. `--no-sandbox`
 disables terminal and Python tools. It does not isolate the model provider or
 protect against a container or kernel escape.
 
-The container starts with `--network none`. In-scope hosts and ports are offered
-on its loopback interface by a relay. The other end of that relay runs in the
+The container starts with `--network none`. Shell and Python traffic is off until a
+person approves `shell-network`. After that, a relay offers the in-scope hosts and
+ports on the container's loopback interface. The other end of that relay runs in the
 Kaiken process and checks recorded scope before it opens each connection, so code
-inside the container cannot widen it. The relay checks host and port only: a
-sandbox command can request any path or method on an in-scope host, and its
-traffic does not count toward the request budget. `--open-egress` gives the
-container a normal network. Use it only where the network itself is isolated.
+inside the container cannot widen it. Each connection uses one request from the
+budget. The relay checks host and port only: a sandbox command can request any path
+or method on an in-scope host. `--open-egress` gives the container a normal network
+and needs the same approval. Use it only where the network itself is isolated.
 
 The browser checks the URL and method of every request, redirect hop, WebSocket
 and service worker fetch against recorded scope. Chromium has no direct network
