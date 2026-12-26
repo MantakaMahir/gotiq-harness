@@ -558,6 +558,9 @@ class AnthropicProvider(Provider):
         return self._complete(tools)
 
 
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
 class OpenAIProvider(Provider):
     """OpenAI-compatible Chat Completions API: POST /chat/completions."""
 
@@ -579,6 +582,12 @@ class OpenAIProvider(Provider):
         self.api_key: str = key
         self.api_key_env = api_key_env
         self.extra_headers = dict(extra_headers or {})
+        # Unset leaves the choice to the server. Some proxies then use no reasoning at all.
+        self.reasoning_effort = os.environ.get("KAIKEN_REASONING_EFFORT", "").strip().lower()
+        if self.reasoning_effort and self.reasoning_effort not in REASONING_EFFORTS:
+            raise ProviderError(
+                "KAIKEN_REASONING_EFFORT must be one of " + ", ".join(REASONING_EFFORTS)
+            )
         base = (
             base_url
             or os.environ.get("OPENAI_BASE_URL")
@@ -642,6 +651,8 @@ class OpenAIProvider(Provider):
             "model": self.model,
             "messages": self.messages,
         }
+        if self.reasoning_effort:
+            body["reasoning_effort"] = self.reasoning_effort
         if tools:
             body["tools"] = [
                 {

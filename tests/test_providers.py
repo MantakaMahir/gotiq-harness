@@ -659,3 +659,26 @@ def test_providers_send_user_agent_that_fork_keeps_and_caller_overrides(model_se
     )
     custom.first_turn(system="s", user="u", tools=TOOLS)
     assert c_server.requests[0]["headers"]["user-agent"] == "custom/9"
+
+
+def test_reasoning_effort_is_sent_only_when_it_is_set(monkeypatch):
+    from kaiken import providers
+
+    sent = []
+
+    def reply(_url, _headers, body):
+        sent.append(body)
+        return {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+
+    monkeypatch.setattr(providers, "_post_json", reply)
+    monkeypatch.delenv("KAIKEN_REASONING_EFFORT", raising=False)
+    providers.OpenAIProvider("m", api_key="k").first_turn(system="s", user="u", tools=[])
+    monkeypatch.setenv("KAIKEN_REASONING_EFFORT", "High")
+    model = providers.OpenAIProvider("m", api_key="k")
+    for item in (model, model.fork(), model.with_model("n")):
+        item.first_turn(system="s", user="u", tools=[])
+    assert ["reasoning_effort" in body for body in sent] == [False, True, True, True]
+    assert sent[1]["reasoning_effort"] == "high"
+    monkeypatch.setenv("KAIKEN_REASONING_EFFORT", "a lot")
+    with pytest.raises(providers.ProviderError, match="must be one of"):
+        providers.OpenAIProvider("m", api_key="k")

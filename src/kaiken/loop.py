@@ -270,6 +270,7 @@ class RunRecorder:
         error: str = "",
         agents: list[dict[str, Any]] | None = None,
         provider_label: str = "",
+        reasoning_effort: str = "",
         resumed_from: str = "",
         compaction: dict[str, Any] | None = None,
         budget: dict[str, Any] | None = None,
@@ -321,6 +322,8 @@ class RunRecorder:
         }
         if provider_label:
             summary["provider"] = provider_label
+        if reasoning_effort:
+            summary["reasoning_effort"] = reasoning_effort
         if resumed_from:
             summary["resumed_from"] = resumed_from
         if compaction:
@@ -865,6 +868,7 @@ def run_loop(
             usage=list(provider.total_usage),
             agents=agent_snapshot(),
             provider_label=provider_label,
+            reasoning_effort=getattr(provider, "reasoning_effort", ""),
             resumed_from=resumed_from,
             compaction=compaction_summary(),
             budget=budget_summary(),
