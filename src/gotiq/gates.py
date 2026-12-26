@@ -1471,7 +1471,7 @@ def prove_approval(case: dict[str, Any]) -> CheckResult:
     )
 
 
-def _hyp_has_engine_proof(case: dict[str, Any], hyp: dict[str, Any]) -> bool:
+def hyp_has_engine_proof(case: dict[str, Any], hyp: dict[str, Any]) -> bool:
     """True when a linked recorded evidence item says code decided the conclusion."""
     by_id = _evidence_by_id(case)
     for eid in _list(hyp.get("evidence_ids")):
@@ -1491,7 +1491,7 @@ def needs_verification(case: dict[str, Any], hyp: dict[str, Any]) -> bool:
         return False
     if _effective_severity(case, hyp) not in ("high", "critical"):
         return False
-    if _hyp_has_engine_proof(case, hyp):
+    if hyp_has_engine_proof(case, hyp):
         return False
     record = hyp.get("verify")
     record = record if isinstance(record, dict) else {}

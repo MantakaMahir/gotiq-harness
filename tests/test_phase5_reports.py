@@ -443,10 +443,36 @@ def test_fixed_report_header_uses_plain_verified_state():
         "security_property": "q is escaped",
         "evidence_ids": ["E-2"],
     }
+    # A typed answer is a statement, so the report does not call the bug fixed.
+    typed = render_report(case)
+    assert "- **State:** closed" in typed.split("## Summary", 1)[0]
+    assert "stated by the tester, not run by Gotiq" in typed
+
+    case["evidence"].append(
+        {
+            "id": "E-9",
+            "kind": "engine_proof",
+            "stage": "retest",
+            "summary": "retest run",
+            "recorded": True,
+            "redacted": True,
+            "engine_proof": {"outcome": "not_reproduced", "run_id": "RT-1"},
+        }
+    )
+    case["retest"]["evidence_ids"] = ["E-9"]
+    case["retest"]["run"] = {
+        "id": "RT-1",
+        "hypothesis_id": case["report"]["hypothesis_id"],
+        "outcome": "not_reproduced",
+        "poc_passed": False,
+        "property_passed": True,
+        "evidence_ids": ["E-9"],
+    }
     report = render_report(case)
     header = report.split("## Summary", 1)[0]
     assert "- **State:** fixed and verified" in header
     assert "- **Status:**" not in header
+    assert "stated by the tester" not in report
 
 
 def test_closed_outcome_header_and_escaping(tmp_path):

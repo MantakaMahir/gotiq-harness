@@ -1106,6 +1106,28 @@ def test_fixed_finding_exports_as_fixed_and_sarif_marks_it(tmp_path):
     h.set_field("retro", {"learned": "l"})
     assert "Case closed" in h.advance()
     case = h.case()
+    # Typed answers alone stay a statement by the tester.
+    typed = json.loads(findings_json(case))["findings"][0]
+    assert typed["status"] == "proven"
+    assert typed["retest_outcome"] == "not_reproduced"
+    assert "not run by Gotiq" in typed["retest_note"]
+
+    # A retest that Gotiq ran marks the finding fixed.
+    case["evidence"][1].update(
+        {
+            "kind": "engine_proof",
+            "stage": "retest",
+            "engine_proof": {"outcome": "not_reproduced", "run_id": "RT-1"},
+        }
+    )
+    case["retest"]["run"] = {
+        "id": "RT-1",
+        "hypothesis_id": "H-1",
+        "outcome": "not_reproduced",
+        "poc_passed": False,
+        "property_passed": True,
+        "evidence_ids": ["E-2"],
+    }
     data = json.loads(findings_json(case))
     assert data["findings"][0]["status"] == "fixed"
     assert data["findings"][0]["retest_outcome"] == "not_reproduced"

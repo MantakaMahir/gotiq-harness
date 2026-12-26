@@ -23,7 +23,14 @@ from gotiq.fingerprint import finding_fingerprint as _compute_fingerprint
 from gotiq.fingerprint import hash_parts as _hash_parts
 from gotiq.fingerprint import match_known as _match_known
 from gotiq.fingerprint import proof_hash as _proof_hash
-from gotiq.gates import SEVERITIES, hypothesis_fingerprint, report_recorded
+from gotiq.gates import (
+    SEVERITIES,
+    hyp_has_engine_proof,
+    hypothesis_fingerprint,
+    needs_verification,
+    report_recorded,
+    retest_verified_fix,
+)
 from gotiq.redact import MASKED_BY, mask_exchange_snapshot
 from gotiq.secretscan import mask_secret_matches
 from gotiq.store import duration_seconds, now_iso
@@ -885,6 +892,33 @@ def _retest_display(value: Any) -> str:
     return "not run" if text.lower().replace(" ", "_") == "not_run" else text
 
 
+def _second_check(case: dict[str, Any], hyp: dict[str, Any]) -> str:
+    """Who repeated the finding, in plain words, and with which requests."""
+    record = _as_dict(hyp.get("verify"))
+    outcome = _text(record.get("outcome"))
+    if needs_verification(case, hyp):
+        return f"not passed ({outcome.replace('_', ' ')})" if outcome else "not done"
+    if outcome != "reproduced":
+        return "decided by code" if hyp_has_engine_proof(case, hyp) else "not needed"
+    request_ids = [str(rid) for rid in _as_list(record.get("request_ids"))]
+    ids = " and ".join(request_ids)
+    if len(request_ids) == 1:
+        ids += ", a read only; the change itself was not repeated"
+    source = _text(record.get("model_source"))
+    if source == "host":
+        who = "repeated by the coding agent itself, independence not checked"
+    else:
+        who = f"repeated by a fresh checker with {'another' if source == 'separate' else 'the same'} model"
+    return f"{who} ({ids})" if ids else who
+
+
+def _retest_source_note(retest: dict[str, Any]) -> str:
+    outcome = _text(retest.get("outcome")).lower().replace(" ", "_")
+    if outcome in ("", "not_run") or _as_dict(retest.get("run")):
+        return ""
+    return " (stated by the tester, not run by Gotiq)"
+
+
 def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
     """Structured proven findings, worst first, with consistent effective fields."""
     report = _as_dict(case.get("report"))
@@ -892,7 +926,8 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
     reported_severity = _severity_of(report.get("severity"))
     retest = _as_dict(case.get("retest"))
     retest_outcome = _text(retest.get("outcome")).lower().replace(" ", "_")
-    fixed = retest_outcome == "not_reproduced" and retest.get("property_passed") is True
+    # Only a retest that Gotiq ran can mark a finding fixed. A typed answer stays a statement.
+    fixed = retest_verified_fix(case)
     by_evidence = _evidence(case)
     raw_hyps = case.get("hypotheses")
     hyps: list[Any] = raw_hyps if isinstance(raw_hyps, list) else []
@@ -969,6 +1004,7 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                 "severity_reason": reason,
                 "status": "fixed" if (is_reported and fixed) else "proven",
                 "retest_outcome": _retest_display(retest_outcome) if is_reported else "",
+                "retest_note": _retest_source_note(retest) if is_reported else "",
                 "reported": is_reported,
                 "bug_class": _text(hyp.get("bug_class")),
                 "target": _text(hyp.get("target")),
@@ -991,6 +1027,7 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                 "recorded": any(item["recorded"] for item in evidence_items),
                 "evidence_statements": [item["statement"] for item in evidence_items],
                 "proof_strength": _proof_strength(evidence_items),
+                "second_check": _second_check(case, hyp),
                 "_order": index,
             }
         )
@@ -1130,7 +1167,8 @@ def _finding_section_lines(item: dict[str, Any]) -> list[str]:
     elif item["severity"] in ("critical", "high"):
         lines.append("- **Severity reason:** not recorded (high and critical need a reason)")
     if item.get("retest_outcome"):
-        lines.append(f"- **Retest outcome:** {_md_inline(_retest_display(item['retest_outcome']))}")
+        shown = _retest_display(item["retest_outcome"]) + str(item.get("retest_note") or "")
+        lines.append(f"- **Retest outcome:** {_md_inline(shown)}")
     if item["bug_class"]:
         lines.append(f"- **Bug class:** {_md_inline(item['bug_class'])}")
     if item["target"]:
@@ -1248,14 +1286,15 @@ def _chains_html(case: dict[str, Any]) -> str:
 def _honest_lines(case: dict[str, Any], items: list[dict[str, Any]]) -> list[str]:
     lines = ["## Proof strength and limits", "", "### Proof strength", ""]
     if items:
-        lines.append("| Finding | Evidence strength | Traffic comparison/control |")
-        lines.append("|---|---|---|")
+        lines.append("| Finding | Evidence strength | Traffic comparison/control | Second check |")
+        lines.append("|---|---|---|---|")
         for item in items:
             strength = item.get("proof_strength") or _proof_strength(item.get("evidence", []))
             safe_id = _md_inline(item["id"])
             safe_strength = _md_inline(strength["summary"])
             safe_traffic = _md_inline(strength["traffic_summary"])
-            lines.append(f"| {safe_id} | {safe_strength} | {safe_traffic} |")
+            safe_check = _md_inline(str(item.get("second_check") or "not recorded"))
+            lines.append(f"| {safe_id} | {safe_strength} | {safe_traffic} | {safe_check} |")
     else:
         lines.append(
             "No finding was proven, so there is no proof strength to rate. "
@@ -1554,7 +1593,7 @@ def _honest_html(case: dict[str, Any], items: list[dict[str, Any]]) -> str:
     if items:
         parts.append(
             "<table><thead><tr><th>Finding</th><th>Evidence strength</th>"
-            "<th>Traffic comparison/control</th></tr></thead><tbody>"
+            "<th>Traffic comparison/control</th><th>Second check</th></tr></thead><tbody>"
         )
         for item in items:
             strength = item.get("proof_strength") or _proof_strength(item.get("evidence", []))
@@ -1563,6 +1602,7 @@ def _honest_html(case: dict[str, Any], items: list[dict[str, Any]]) -> str:
                 f"<td>{_html_text(item['id'])}</td>"
                 f"<td>{_html_text(strength['summary'])}</td>"
                 f"<td>{_html_text(strength['traffic_summary'])}</td>"
+                f"<td>{_html_text(str(item.get('second_check') or 'not recorded'))}</td>"
                 "</tr>"
             )
         parts.append("</tbody></table>")
@@ -1720,7 +1760,7 @@ def _finding_html(item: dict[str, Any]) -> str:
     if item.get("retest_outcome"):
         parts.append(
             f"<li><strong>Retest outcome:</strong> "
-            f"{_html_text(_retest_display(item['retest_outcome']))}</li>"
+            f"{_html_text(_retest_display(item['retest_outcome']) + str(item.get('retest_note') or ''))}</li>"
         )
     if item["bug_class"]:
         parts.append(f"<li><strong>Bug class:</strong> {_html_text(item['bug_class'])}</li>")
@@ -1853,7 +1893,9 @@ def render_html(case: dict[str, Any]) -> str:
         lines.append(_finding_html(item))
 
     if retest:
-        outcome_display = _retest_display(retest.get("outcome")) or "not set"
+        outcome_display = (
+            _retest_display(retest.get("outcome")) + _retest_source_note(retest)
+        ) or "not set"
         lines.append('<section id="retest"><h2>Retest</h2><ul>')
         lines.append(f"<li>Outcome: {_html_text(outcome_display)}</li>")
         if outcome_display == "not run":
@@ -2058,7 +2100,9 @@ def render_report(case: dict[str, Any]) -> str:
     lines += _chain_lines(case)
 
     if retest:
-        outcome_display = _retest_display(retest.get("outcome")) or "not set"
+        outcome_display = (
+            _retest_display(retest.get("outcome")) + _retest_source_note(retest)
+        ) or "not set"
         lines += ["## Retest"]
         lines.append(f"- Outcome: {_md_inline(outcome_display)}")
         if outcome_display == "not run":
