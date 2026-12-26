@@ -7,13 +7,16 @@ Results are hints. The text comes from the target, so it is untrusted.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from itertools import islice
 from urllib.parse import urljoin, urlsplit
 
-from kaiken.secretscan import find_secret_patterns
+from kaiken.redact import is_login_secret_name, mask_field_value
+from kaiken.secretscan import SECRET_PATTERNS, find_secret_patterns
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 MAX_ITEMS = 2_000  # per script, so a hostile bundle cannot fill memory
@@ -93,6 +96,36 @@ class Route:
 _KEY_HEADER = re.compile(
     r"[{,\s\"'](apikey|api-key|x-api-key|x-client-key)[\"']?\s*:", re.IGNORECASE
 )
+
+# A literal given to a name that says it is a key, such as SERVICE_ROLE_KEY = "...".
+_NAMED_VALUE = re.compile(
+    r"(?<![\w$-])([A-Za-z_$][\w$-]{0,60})[\"']?\s{0,5}"
+    r"(?::\s{0,3}string\s{0,3}=|[:=]|\|\||\?\?)\s{0,5}([\"'`])([^\"'`\s]{12,4000})\2"
+)
+_KEY_NAME = re.compile(
+    r"(?:service|role|secret|private|api|access|signing|encryption|master|admin|anon"
+    r"|publishable|client|auth|license|webhook)key$"
+)
+_NOT_A_KEY_NAME = re.compile(
+    r"(?:header|name|url|uri|path|route|type|label|placeholder|text|message|error|title|field|id)$"
+)
+# Known token formats. Two patterns match ordinary code such as `password = event.target.value`,
+# and the shared database URL pattern is slow on hostile bundles, so it is bounded here.
+_KEY_FORMATS = {
+    name: pattern
+    for name, pattern in SECRET_PATTERNS.items()
+    if name not in ("password_assignment", "cookie_session", "database_url")
+} | {
+    "database_url": re.compile(
+        r"(?<![\w+.-])[a-z][a-z0-9+.-]{0,30}://[^\s:/@\"'`$]{1,200}:[^\s/@\"'`$]{1,500}@",
+        re.IGNORECASE,
+    )
+}
+_LIBRARY_FILE = re.compile(
+    r"(?:^|/)node_modules/|^webpack://[^/]*/(?:webpack/|external )|^external |\(webpack\)"
+)
+MAX_MAP_FILES = 2_000
+MAX_KEY_HINTS = 20
 
 
 @dataclass
@@ -1042,6 +1075,114 @@ def extract(js: str, script_url: str, page_origin: str) -> ScriptHints:
     if maps and not maps[-1].startswith("data:"):
         hints.source_map = join_url(script_url, maps[-1])
     return hints
+
+
+@dataclass(frozen=True)
+class KeyHint:
+    """A key-like string in original code. The value is masked."""
+
+    file: str
+    line: int
+    name: str
+    value: str
+
+
+@dataclass
+class SourceMap:
+    files: list[str] = field(default_factory=list)  # the app's own files
+    library_files: int = 0
+    keys: list[KeyHint] = field(default_factory=list)
+    hints: ScriptHints = field(default_factory=ScriptHints)
+
+
+def _string_lists(text: str, key: str) -> list[list[str]]:
+    """Every JSON list of strings under a key. A cut-off map gives what was read."""
+    decoder = json.JSONDecoder()
+    lists: list[list[str]] = []
+    total = 0
+    for match in re.finditer(rf'"{key}"\s*:\s*\[', text):
+        values: list[str] = []
+        position = match.end()
+        while total < MAX_MAP_FILES:
+            position = _skip_blanks(text, position)
+            if text[position : position + 1] == "]":
+                break
+            try:
+                value, position = decoder.raw_decode(text, position)
+            except (ValueError, RecursionError):
+                break
+            values.append(value if isinstance(value, str) else "")
+            total += 1
+            position = _skip_blanks(text, position)
+            if text[position : position + 1] != ",":
+                break
+            position += 1
+        lists.append(values)
+    return lists
+
+
+def _key_hints(name: str, code: str) -> list[KeyHint]:
+    """Key-like strings in one file, by known token format or by the name they are given."""
+    found: dict[tuple[int, str], str] = {}
+    for kind, pattern in _KEY_FORMATS.items():
+        for match in islice(pattern.finditer(code), MAX_KEY_HINTS):
+            found.setdefault((code.count("\n", 0, match.start()), kind), match.group(0))
+    kept = 0
+    for match in _NAMED_VALUE.finditer(code):
+        if kept >= MAX_KEY_HINTS:
+            break
+        label, value = match.group(1), match.group(3)
+        joined = re.sub(r"[^a-z]", "", label.lower())
+        if _NOT_A_KEY_NAME.search(joined) or not (
+            is_login_secret_name(label) or _KEY_NAME.search(joined)
+        ):
+            continue
+        mixed = value != value.lower() and value != value.upper() and re.search(r"[-_.+/=]", value)
+        if value.startswith("/") or "://" in value or "${" in value:
+            continue
+        if not mixed and not any(char.isdigit() for char in value):
+            continue
+        kept += 1
+        found.setdefault((code.count("\n", 0, match.start()), label), value)
+    return [
+        KeyHint(name, line + 1, label, mask_field_value(value))
+        for (line, label), value in sorted(found.items())
+    ]
+
+
+def read_source_map(text: str, map_url: str, page_origin: str) -> SourceMap | None:
+    """Read a source map: original file names, routes and masked key hints. None when it is not one."""
+    sources = _string_lists(text, "sources")
+    if not sources:
+        return None
+    contents = _string_lists(text, "sourcesContent")
+    result = SourceMap()
+    seen: set[Route] = set()
+    for index, names in enumerate(sources):
+        codes = contents[index] if index < len(contents) else []
+        for position, raw_name in enumerate(names):
+            name = "".join(char for char in raw_name.split("?", 1)[0] if char.isprintable())[:200]
+            if not name or _LIBRARY_FILE.search(name):
+                result.library_files += 1
+                continue
+            result.files.append(name)
+            code = codes[position] if position < len(codes) else ""
+            if not code:
+                continue
+            if len(result.keys) < MAX_KEY_HINTS:
+                result.keys += _key_hints(name, code)
+            # Imports in original code are not URLs on the site, so its script names are dropped.
+            hints = extract(code, map_url, page_origin)
+            result.hints.key_headers |= hints.key_headers
+            result.hints.api_hosts |= hints.api_hosts
+            for host in hints.api_hosts & hints.hosts.keys():
+                result.hints.hosts.setdefault(host, set()).update(hints.hosts[host])
+            for route in hints.routes:
+                if route not in seen and len(seen) < MAX_ITEMS:
+                    seen.add(route)
+                    result.hints.routes.append(route)
+    result.keys = result.keys[:MAX_KEY_HINTS]
+    return result
 
 
 def _script_references(text: str, script_url: str) -> list[str]:

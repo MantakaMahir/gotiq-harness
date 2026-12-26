@@ -159,6 +159,7 @@ MAX_SWEEP_ENDPOINTS = 25
 MAX_SCRIPT_BYTES = 2_000_000
 MAX_SCRIPTS = 25
 MAX_TRACKED_ROUTES = 40
+MAX_SOURCE_MAPS = 5
 SWEEP_PLACEHOLDER = "1"
 _SENSITIVE_FIELD_WORDS = SENSITIVE_FIELD_WORDS
 _SENSITIVE_TEXT_RE = SENSITIVE_TEXT_RE
@@ -4533,7 +4534,74 @@ def _js_routes(
         found.append((script, hints))
         queue += hints.scripts
 
+    maps: list[dict[str, Any]] = []
+    keys: list[dict[str, Any]] = []
+    unread_maps = jsroutes.reading_order([h.source_map for _, h in found if h.source_map])
+    unread_maps = [item for item in unread_maps if in_scope(item, targets, denied)]
+    for source_map in unread_maps[:MAX_SOURCE_MAPS]:
+        try:
+            outcome = fetch(source_map)
+        except HarnessError as exc:
+            notes.append(f"Stopped early: {exc}")
+            break
+        unread_maps.remove(source_map)
+        content = (
+            jsroutes.read_source_map(outcome.body, source_map, origin)
+            if outcome.status == 200
+            else None
+        )
+        if content is None:
+            kind = _content_type_of(outcome.headers).split(";", 1)[0] or "no content type"
+            notes.append(
+                f"{source_map} could not be read as a source map "
+                f"(HTTP {outcome.status or 'error'}, {kind})."
+            )
+            continue
+        if outcome.truncated:
+            notes.append(
+                f"{source_map} is larger than {MAX_SCRIPT_BYTES} bytes. Its end was not read."
+            )
+        found.append((source_map, content.hints))
+        maps.append(
+            {
+                "map": source_map,
+                "request_id": outcome.request_id,
+                "files": [mask_sensitive_text(name) for name in content.files[:30]],
+                "files_total": len(content.files),
+                "library_files": content.library_files,
+            }
+        )
+        keys += [
+            {
+                "file": mask_sensitive_text(hint.file),
+                "line": hint.line,
+                "name": hint.name,
+                "value": hint.value,
+                "request_id": outcome.request_id,
+            }
+            for hint in content.keys
+        ]
+
     result = _route_summary(harness, page_url, origin, found, track)
+    if maps:
+        result["source_map_content"] = maps
+    if keys:
+        result["key_hints"] = {
+            "found": keys[: jsroutes.MAX_KEY_HINTS],
+            "total": len(keys),
+            "next": (
+                "Key-like strings in the original code, values masked. Read the lines around each "
+                "one with http_body(request_id, pattern=name). A key made for browsers is not a "
+                "finding. A server or admin key in a public file is. Use it only if scope and "
+                "rules allow it."
+            ),
+        }
+    if unread_maps:
+        result["source_maps_next"] = (
+            "Not read yet: "
+            + ", ".join(unread_maps[:5])
+            + ". Read each one. It can hold original code and comments."
+        )
     unread = [item for item in dict.fromkeys(queue) if item not in done]
     outside += [item for item in unread if not in_scope(item, targets, denied)]
     unread = [item for item in unread if in_scope(item, targets, denied)]
@@ -4542,7 +4610,7 @@ def _js_routes(
         result["scripts"]["out_of_scope"] = outside[:10]
     if unread:
         notes.append("Pass the scripts under scripts.next in scripts=[...] to read more.")
-    result["notes"] = notes[:10]
+    result["notes"] = list(dict.fromkeys(notes))[:10]
     return json.dumps(result, indent=1, ensure_ascii=False)
 
 
@@ -4646,7 +4714,6 @@ def _route_summary(
         result["base_url_note"] = " ".join(notes)
     if maps:
         result["source_maps"] = list(dict.fromkeys(maps))[:10]
-        result["source_maps_next"] = "Read each map. It can hold original code and comments."
     if keys:
         result["client_key"] = {
             "headers": [{"name": name, "script": script} for name, script in keys.items()][:5],
