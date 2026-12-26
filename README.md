@@ -41,11 +41,11 @@ Every test is one **case** in your project. It moves through eight stages, and e
 |---|---|
 | **Scope** | Permission, targets, budget and rules are written down before any test |
 | **Map** | The app's parts, entry points and trust boundaries are listed |
-| **Pick** | One to three leads, each with a reason, an impact and a test plan |
-| **Prove** | A real request shows the bug. High and critical findings also need a control request and a fresh second check |
+| **Pick** | At least one lead, each with a reason, an impact and a test plan |
+| **Prove** | The bug has linked evidence. High and critical findings also need a recorded attack, a control request and a second check. Code-decided findings skip the second check |
 | **Report** | Steps, impact and fix are written, secrets are hidden, and no found endpoint is silently left out |
 | **Fix** | There is a proposal and an owner |
-| **Retest** | The old attack, two variations and a normal request run again on the new version |
+| **Retest** | The old attack, at least two variations and a normal request run again. Only a retest Kaiken ran itself can be reported as fixed |
 | **Retro** | One lesson is written, then the case closes |
 
 - **54 MCP tools** for your agent: scoped requests, crawling, API maps, code-decided checks, retests and reports.
@@ -66,8 +66,8 @@ uv run python -m kaiken.range --port 8765
 # terminal 2: install the MCP extra, set a model provider key, and run a complete scan
 uv sync --extra mcp                   # adds the MCP server dependency
 export ANTHROPIC_API_KEY=...          # or OPENAI_API_KEY
-uv run --extra mcp kaiken setup        # create a case and connect your coding agent
-uv run --extra mcp kaiken doctor       # optional: check environment, provider, MCP extra and Docker
+uv run --extra mcp kaiken setup       # create a case and connect your coding agent
+uv run --extra mcp kaiken doctor      # optional: check environment, provider, MCP extra and Docker
 uv run --extra mcp kaiken scan --target http://127.0.0.1:8765 --authorized-by "Your Name" \
   --model YOUR-MODEL --no-sandbox
 ```
@@ -103,9 +103,9 @@ One run is an example, not a measurement. Some runs went badly: 0.4.0 found none
 
 ## Safety
 
-- **Read-only by default.** Active and write tests need a person's approval, typed in a terminal.
+- **Read-only by default.** Active and write tests need a person's approval, typed in a terminal or given as a scan flag such as `--allow-active`.
 - **Scope is checked on every request** Kaiken sends. It cannot check your agent's other tools.
-- **Cases stay in your project.** No telemetry. `kaiken run` and `kaiken scan` send the task and results to the model you choose.
+- **Cases stay in your project.** No telemetry. `kaiken run`, `kaiken scan` and `kaiken verify` send case data and results to the model you choose.
 - **No promise of "secure".** Reports say what was checked and what was not.
 
 Kaiken is a workflow harness. The host package does not ship scanner engines. The optional Docker sandbox installs common open-source tools. Never test a system without permission. [All safety rules](docs/REFERENCE.md#safety).
