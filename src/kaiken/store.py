@@ -405,14 +405,17 @@ class Store:
     # ---- lifecycle -----------------------------------------------------
 
     def is_initialized(self) -> bool:
-        if self.config_path.is_file():
-            return True
-        if (self.root / OLD_STATE_DIR / CONFIG_FILE).is_file():
+        self._refuse_old_folder()
+        return self.config_path.is_file()
+
+    def _refuse_old_folder(self) -> None:
+        """Never start empty next to cases from before the rename."""
+        old = self.root / OLD_STATE_DIR / CONFIG_FILE
+        if old.is_file() and not self.config_path.is_file():
             raise HarnessError(
                 f"This project has cases from before the rename, in {OLD_STATE_DIR}/. "
                 f"Rename that folder to {STATE_DIR} and use the new name in .gitignore."
             )
-        return False
 
     def initialize(
         self, *, name: str | None = None, track: str = "engineer", mode: str = "guided"
@@ -488,6 +491,7 @@ class Store:
             return
         with _PROCESS_LOCK:
             self._check_state_symlinks(self.state_dir)
+            self._refuse_old_folder()
             _private_dir(self.state_dir)
             if is_link(lock_path):
                 raise HarnessError("refused: .kaiken/.lock is a symlink")
