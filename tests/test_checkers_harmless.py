@@ -186,3 +186,38 @@ def test_sqli_real_union_answer_still_confirms(lab):
 def test_sqli_is_not_confirmed_by_a_busy_database(lab):
     answers = itertools.cycle(["ok", "sqlite3.OperationalError: database is locked"] + ["ok"] * 4)
     assert lab(lambda path, value: (200, next(answers)), "sqli")["verdict"] != "confirmed"
+
+
+# ---- template injection -----------------------------------------------------
+
+
+def _every_six_digit_number() -> str:
+    """A digit stream that holds every number of up to six digits (a de Bruijn sequence)."""
+    seen, out, state = bytearray(10**6), ["000000"], 0
+    seen[0] = 1
+    while True:
+        tail = (state % 100_000) * 10
+        state = next((tail + d for d in range(9, -1, -1) if not seen[tail + d]), -1)
+        if state < 0:
+            return "".join(out)
+        seen[state] = 1
+        out.append(str(state % 10))
+
+
+def test_ssti_is_not_confirmed_by_a_page_full_of_numbers(lab):
+    dump = _every_six_digit_number()
+
+    def app(path: str, value: str) -> tuple:
+        # An error page with a long dump, shown only for unusual characters.
+        return (200, dump) if re.search(r"[{$<#]", value) else (200, "ok")
+
+    assert lab(app, "ssti")["verdict"] != "confirmed"
+
+
+def test_ssti_real_bug_still_confirms_on_a_page_with_some_numbers(lab):
+    def app(path: str, value: str) -> tuple:
+        match = re.fullmatch(r"\$\{(\d+)\*(\d+)\}", value)
+        text = str(int(match[1]) * int(match[2])) if match else value
+        return 200, f"Order 48213, total 1999. Hello {text}"
+
+    assert lab(app, "ssti")["verdict"] == "confirmed"

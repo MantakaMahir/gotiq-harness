@@ -615,6 +615,19 @@ SSTI_FORMS: tuple[tuple[str, str], ...] = (
 )
 
 
+DECOY_PRODUCTS = 64
+
+
+def _random_factors() -> tuple[int, int]:
+    return 100 + secrets.randbelow(900), 100 + secrets.randbelow(900)
+
+
+def _holds_any_number(body: str, product: int) -> bool:
+    """True when the page also holds products that were never sent, so a match means nothing."""
+    decoys = {a * b for a, b in (_random_factors() for _ in range(DECOY_PRODUCTS))} - {product}
+    return any(str(decoy) in body for decoy in decoys)
+
+
 class SSTIChecker(_Checker):
     """Two harness-made numbers per round; the product must appear only in the attack answer."""
 
@@ -632,8 +645,7 @@ class SSTIChecker(_Checker):
             trios: list[tuple[_Step, _Step, _Step]] = []
             form_unclear = ""
             for r in range(self.rounds):
-                a = 100 + secrets.randbelow(900)
-                b = 100 + secrets.randbelow(900)
+                a, b = _random_factors()
                 product = a * b
                 expression = template % (a, b)
                 plain_text = f"{a}*{b}"
@@ -663,6 +675,11 @@ class SSTIChecker(_Checker):
                         and str(product) not in (normal.body or "")
                         and str(product) not in (control.body or "")
                     )
+                    if evaluated and _holds_any_number(attack.body or "", product):
+                        form_unclear = (
+                            f"{form_name} form answer also holds numbers the check never sent, so "
+                            "the expected product may be there by chance"
+                        )
                     passes.append(evaluated)
             details["forms"][form_name] = {"rounds": passes}
             if form_unclear:
