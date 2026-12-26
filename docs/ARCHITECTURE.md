@@ -404,25 +404,30 @@ Each pack is `data/skills/<slug>/SKILL.md` with YAML-style frontmatter (`name`,
 validates names against `^[a-z0-9][a-z0-9-]{0,63}$`, and returns the raw markdown
 through `load_skill`. `skill_index()` is included in the first message of the
 root loop, and scan and loop prompts tell the model to load only the matching
-packs, not all of them. Forty-four packs ship in the wheel:
-access-control-idor, api-security, api-surface-testing, authentication-jwt,
-browser-security, business-logic-race, cache-host-header-redirect,
-cloud-and-secrets, cloud-providers, command-injection-rce,
-counterevidence-and-severity, csrf, expert-methodology, exploit-chaining,
-file-upload-path-traversal, fix-verification, framework-deep-dives,
-frameworks-and-source-review, graphql-and-websockets, http-request-smuggling,
-identity-platforms, information-disclosure, kubernetes-and-containers,
-llm-and-ai-apps, mass-assignment, nosql-injection, oauth-sso-saml,
-observability-and-desktop, planner-executor-discipline, prototype-pollution,
-recon-and-attack-surface, recon-tooling, scan-strategies, session-mfa-ato,
+packs, not all of them. 56 packs ship in the wheel:
+access-control-idor, ai-agent-security, api-security, api-surface-testing,
+argument-and-parser-edge-cases, authentication-jwt, browser-security,
+business-logic-race, cache-host-header-redirect, clickjacking,
+cloud-and-secrets, cloud-providers, command-injection-rce, cors,
+counterevidence-and-severity, csrf, desktop-apps, expert-methodology,
+exploit-chaining, file-upload-path-traversal, fix-verification,
+framework-deep-dives, graphql-and-websockets, grpc, header-injection,
+http-request-smuggling, identity-platforms, information-disclosure,
+kubernetes-and-containers, ldap-and-xpath, llm-and-ai-apps, mass-assignment,
+mcp-servers, nosql-injection, oauth-sso-saml, observability-stacks, passkeys,
+php-and-aspnet, planner-executor-discipline, prototype-pollution,
+query-language-injection, recon-and-attack-surface, recon-tooling,
+resource-exhaustion, saml, scan-strategies, session-mfa-ato,
 source-audit-playbook, sql-injection, ssti-and-deserialization, ssrf,
-subdomain-takeover, supply-chain-and-ci, tooling-code-and-browser,
-web-edge-cases, xss and xxe.
+subdomain-takeover, supply-chain-and-ci, tooling-code-and-browser, xss, xxe.
 The library covers the methods reviewed in Strix, Shannon and PentestGPT:
-cloud and Kubernetes providers, framework deep dives, identity platforms,
-observability and Electron, browser security, source audit, exploit chaining,
-fix verification, supply chain and CI, planner/executor discipline, scan
-strategies and tooling references. The `fix-verification` pack is adapted from
+cloud and Kubernetes providers, framework deep dives and source review,
+identity platforms, observability stacks, desktop apps, browser security,
+source audit, exploit chaining, fix verification, supply chain and CI,
+planner/executor discipline, scan strategies, tooling references and topic
+packs for clickjacking, passkeys, resource exhaustion, CORS, SAML, gRPC,
+LDAP and XPath, header injection, PHP and ASP.NET, argument and parser edge
+cases and query-language injection. The `fix-verification` pack is adapted from
 Strix, as listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Host
 agents that cannot call `load_skill` can read a pack with
 `gotiq skills show NAME`.
@@ -742,7 +747,7 @@ container is removed at shutdown or case switch. Docker being missing returns
 the existing sandbox error and the command never runs on the host.
 `gotiq_record_finding` wraps `Harness.record_finding`. `gotiq_skill` is
 read-only: an empty name returns the "Which tool, when" guide and the index of
-all 46 packs, and a name returns that pack text. `gotiq_prove` and `gotiq_set`
+all 56 packs, and a name returns that pack text. `gotiq_prove` and `gotiq_set`
 accept plain text list fields where the service supports them. The server
 lifespan and `gotiq mcp`'s try/finally call the cleanup hook, which closes the
 browser, removes the sandbox container, closes WebSocket sessions and stops the

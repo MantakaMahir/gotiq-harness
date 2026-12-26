@@ -5,6 +5,28 @@ own alpha track.
 
 ## 0.8.0 (not released yet)
 
+### Knowledge packs
+
+- The library now has 56 built-in skill packs. Nine missing topics were added:
+  `clickjacking`, `passkeys`, `resource-exhaustion`, `cors`, `saml`, `grpc`,
+  `ldap-and-xpath`, `header-injection` and `php-and-aspnet`.
+- `frameworks-and-source-review` was merged into `framework-deep-dives` and
+  `source-audit-playbook`. `observability-and-desktop` was split into
+  `observability-stacks` and `desktop-apps`. `web-edge-cases` was split into
+  `argument-and-parser-edge-cases` and `query-language-injection`, with weak
+  password checks moved into `authentication-jwt`.
+- Every pack has a short "With Gotiq" section naming current tools, a ready call
+  and the approval rule (`http-write` for writes or bodies, hypothesis approval
+  for active tests, never self-approve).
+- Pack claims now match the sandbox image and Gotiq tools. Rewritten packs remove
+  absent tools, state listener and egress limits, and fix the smuggling proof
+  rule, regression test direction, cloud metadata and GCS facts, scan mode
+  wording, host and path override wording, prototype pollution sink wording and
+  CSRF proof page path.
+- The five weakest packs and the JWT, OAuth, SQL injection and XSS packs were
+  rewritten with payload shapes, expected results, proof rules, false-positive
+  checks and primary sources.
+
 ### Security
 
 - Sandbox network access is limited to recorded scope. The container runs with

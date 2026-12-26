@@ -74,15 +74,17 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
   listener.
 - Coverage artifact (`coverage.json`), `gotiq export --format coverage`,
   `gotiq surface` (with `--skip`), compact `surface_sweep` /
-  `gotiq_surface_sweep` batch triage, 46 built-in skill packs including
+  `gotiq_surface_sweep` batch triage, 56 built-in skill packs including
   `expert-methodology`, recon, GraphQL and WebSockets, OAuth and SAML, cache and
   host headers, SSTI and deserialization, cloud providers, Kubernetes, identity
   platforms, request smuggling, session/MFA takeover, LLM and agentic apps,
-  AI agent security, MCP servers,
+  AI agent security, MCP servers, clickjacking, passkeys, resource exhaustion,
+  CORS, SAML, gRPC, LDAP and XPath, header injection, PHP and ASP.NET,
   NoSQL injection, mass assignment, prototype pollution, subdomain takeover,
-  framework deep dives, browser security, source audit, exploit chaining, fix
-  verification, supply chain and CI, planner/executor discipline and scan
-  strategies.
+  framework deep dives and source review, observability stacks, desktop apps,
+  argument and parser edge cases, query-language injection, browser security,
+  source audit, exploit chaining, fix verification, supply chain and CI,
+  planner/executor discipline and scan strategies.
 - Host-agent HTTP parity: MCP `gotiq_http_request`, `gotiq_http_replay`,
   `gotiq_http_history` and `gotiq_http_diff` run through the same scope, budget,
   approval, logging and surface rules; `gotiq_surface_import` and

@@ -1,8 +1,8 @@
 # Skill coverage map
 
-Last updated: 2026-12-25.
+Last updated: 2026-12-26.
 
-Gotiq has 46 built-in skill packs. During the methodology review we read the public Strix skills, the Shannon prompt set and the
+Gotiq has 56 built-in skill packs. During the methodology review we read the public Strix skills, the Shannon prompt set and the
 PentestGPT Supervisor/Executor design in the local evaluation checkouts. This
 file maps those source topics to the Gotiq pack that carries the method. The
 `fix-verification` pack is adapted from Strix. See
@@ -15,7 +15,7 @@ file maps those source topics to the Gotiq pack that carries the method. The
 | `analysis/counterevidence.md` | `counterevidence-and-severity` |
 | `analysis/fix_verification.md` | `fix-verification` |
 | `analysis/severity_calibration.md` | `counterevidence-and-severity` |
-| `analysis/source_aware_discovery.md` | `source-audit-playbook`, `frameworks-and-source-review` |
+| `analysis/source_aware_discovery.md` | `source-audit-playbook`, `framework-deep-dives` |
 | `cloud/aws.md` | `cloud-providers` |
 | `cloud/azure.md` | `cloud-providers` |
 | `cloud/gcp.md` | `cloud-providers` |
@@ -26,7 +26,7 @@ file maps those source topics to the Gotiq pack that carries the method. The
 | `custom/dependency_cve_scanning.md` | `supply-chain-and-ci` |
 | `custom/npx_confusion.md` | `supply-chain-and-ci` |
 | `custom/source_aware_sast.md` | `source-audit-playbook`, `tooling-code-and-browser` |
-| `frameworks/django.md` | `framework-deep-dives`, `frameworks-and-source-review` |
+| `frameworks/django.md` | `framework-deep-dives`, `source-audit-playbook` |
 | `frameworks/fastapi.md` | `framework-deep-dives` |
 | `frameworks/nestjs.md` | `framework-deep-dives` |
 | `frameworks/nextjs.md` | `framework-deep-dives` |
@@ -42,9 +42,9 @@ file maps those source topics to the Gotiq pack that carries the method. The
 | `scan_modes/diff.md` | `scan-strategies` |
 | `technologies/active_directory.md` | `identity-platforms` |
 | `technologies/auth0.md` | `identity-platforms` |
-| `technologies/electron_desktop_apps.md` | `observability-and-desktop` |
+| `technologies/electron_desktop_apps.md` | `desktop-apps` |
 | `technologies/firebase.md` | `identity-platforms` |
-| `technologies/grafana_prometheus.md` | `observability-and-desktop` |
+| `technologies/grafana_prometheus.md` | `observability-stacks` |
 | `technologies/llm_applications.md` | `llm-and-ai-apps` |
 | `technologies/supabase.md` | `identity-platforms` |
 | `tooling/agent_browser.md` | `tooling-code-and-browser` |
@@ -61,13 +61,13 @@ file maps those source topics to the Gotiq pack that carries the method. The
 | `tooling/sqlmap.md` | `recon-tooling`, `sql-injection` |
 | `tooling/subfinder.md` | `recon-tooling` |
 | `vulnerabilities/agentic_system_security.md` | `llm-and-ai-apps` |
-| `vulnerabilities/argument_injection.md` | `web-edge-cases`, `command-injection-rce` |
+| `vulnerabilities/argument_injection.md` | `argument-and-parser-edge-cases`, `command-injection-rce` |
 | `vulnerabilities/authentication_jwt.md` | `authentication-jwt` |
 | `vulnerabilities/broken_function_level_authorization.md` | `access-control-idor` |
 | `vulnerabilities/browser_security.md` | `browser-security` |
 | `vulnerabilities/business_logic.md` | `business-logic-race` |
 | `vulnerabilities/csrf.md` | `csrf` |
-| `vulnerabilities/header_injection.md` | `cache-host-header-redirect` |
+| `vulnerabilities/header_injection.md` | `header-injection`, `cache-host-header-redirect` |
 | `vulnerabilities/http_request_smuggling.md` | `http-request-smuggling` |
 | `vulnerabilities/idor.md` | `access-control-idor` |
 | `vulnerabilities/information_disclosure.md` | `information-disclosure` |
@@ -79,15 +79,15 @@ file maps those source topics to the Gotiq pack that carries the method. The
 | `vulnerabilities/open_redirect.md` | `cache-host-header-redirect` |
 | `vulnerabilities/path_traversal_lfi_rfi.md` | `file-upload-path-traversal` |
 | `vulnerabilities/prototype_pollution.md` | `prototype-pollution` |
-| `vulnerabilities/query_language_injection.md` | `web-edge-cases` |
+| `vulnerabilities/query_language_injection.md` | `query-language-injection`, `ldap-and-xpath` |
 | `vulnerabilities/race_conditions.md` | `business-logic-race` |
 | `vulnerabilities/rce.md` | `command-injection-rce` |
-| `vulnerabilities/semantic_confusion.md` | `web-edge-cases` |
+| `vulnerabilities/semantic_confusion.md` | `argument-and-parser-edge-cases`, `browser-security` |
 | `vulnerabilities/sql_injection.md` | `sql-injection` |
 | `vulnerabilities/ssrf.md` | `ssrf` |
 | `vulnerabilities/ssti.md` | `ssti-and-deserialization` |
 | `vulnerabilities/subdomain_takeover.md` | `subdomain-takeover` |
-| `vulnerabilities/weak_password_detection.md` | `web-edge-cases`, `authentication-jwt` |
+| `vulnerabilities/weak_password_detection.md` | `authentication-jwt`, `passkeys` |
 | `vulnerabilities/xss.md` | `xss` |
 | `vulnerabilities/xxe.md` | `xxe` |
 
@@ -109,7 +109,7 @@ The Strix `README.md` is an index and maps to no single pack.
 | `exploit-injection.txt` | `exploit-chaining`, `sql-injection`, `command-injection-rce`, `ssti-and-deserialization` |
 | `exploit-ssrf.txt` | `exploit-chaining`, `ssrf` |
 | `exploit-xss.txt` | `exploit-chaining`, `xss`, `browser-security` |
-| `exploit-miscellaneous.txt` | `exploit-chaining`, `web-edge-cases` |
+| `exploit-miscellaneous.txt` | `exploit-chaining`, `argument-and-parser-edge-cases` |
 | `validate-authentication.txt` | `exploit-chaining`, `authentication-jwt` |
 | `report-executive.txt` | `counterevidence-and-severity`, `exploit-chaining`, `fix-verification` |
 
@@ -129,23 +129,44 @@ The Strix `README.md` is an index and maps to no single pack.
 | `ai-agent-security` | Prompt injection, indirect injection through untrusted content, tool misuse and exfiltration, over-permissioned tools, approval and sandbox bypass | OWASP Top 10 for LLM Applications; OWASP Agentic AI Threats and Mitigations; OWASP Top 10 for Agentic Applications 2026 |
 | `mcp-servers` | Tool poisoning, token passthrough, tools changing after approval, config swaps, tool name clashes, MCP supply chain | MCP Security Best Practices; MCP Authorization and Tools specifications; OWASP MCP Top 10 |
 
+## Topic packs
+
+| Gotiq pack | Focus | Primary sources |
+|---|---|---|
+| `clickjacking` | Frame embedding, `X-Frame-Options`, CSP `frame-ancestors`, overlay click proof | OWASP Clickjacking Defense Cheat Sheet; MDN X-Frame-Options; W3C CSP3 |
+| `passkeys` | WebAuthn registration and assertions, challenge, origin and RP ID binding, sign count, recovery | W3C WebAuthn Level 2; FIDO Alliance passkeys; OWASP Authentication Cheat Sheet |
+| `resource-exhaustion` | Bounded tests for missing rate limits, pagination and size limits, timeouts, regex cost | OWASP API4:2023; CWE-400; CWE-770; RFC 6585 |
+| `cors` | Origin reflection, credentials, null origin, allowlist bypass, preflight and browser proof | WHATWG Fetch CORS protocol; MDN CORS; PortSwigger CORS |
+| `saml` | SAML assertions, XSW, signature stripping, comment injection, audience, destination and replay | OASIS SAML 2.0 Core and Bindings; OWASP SAML Security Cheat Sheet |
+| `grpc` | gRPC and gRPC-Web over HTTP/2, reflection, health, protobuf framing, status codes and honest tool limits | gRPC security, reflection and status docs; Protocol Buffers; RFC 9113 |
+| `ldap-and-xpath` | LDAP filter injection, XPath injection and blind boolean extraction | OWASP LDAP and XPath Injection; RFC 4515; W3C XPath 3.1 |
+| `header-injection` | CRLF injection, response splitting, Location and Set-Cookie injection, Host header poisoning | OWASP HTTP Response Splitting; CWE-113; RFC 9110 |
+| `php-and-aspnet` | PHP source and debug exposure, wrappers, type juggling, ASP.NET ViewState, Event Validation and overposting | PHP manual Security; OWASP PHP Configuration Cheat Sheet; Microsoft ASP.NET security docs |
+| `argument-and-parser-edge-cases` | Shell-free argument injection, option smuggling, parser and semantic confusion | OWASP WSTG parameter pollution; CWE-88; CWE-436; RFC 9110 |
+| `query-language-injection` | JSONPath, OData, Lucene, Cypher and custom filter expressions | RFC 9535; OData conventions; OWASP Query Parameterization Cheat Sheet |
+| `observability-stacks` | Grafana, Prometheus, Alertmanager and monitoring dashboards | Grafana, Prometheus and Alertmanager docs |
+| `desktop-apps` | Electron and Tauri bridges, IPC, navigation, custom protocols and updates | Electron security checklist; Tauri security docs; OWASP Desktop App Security Cheat Sheet |
+
 ## Complete pack index
 
 `access-control-idor`, `ai-agent-security`, `api-security`,
-`api-surface-testing`, `authentication-jwt`, `browser-security`,
-`business-logic-race`, `cache-host-header-redirect`, `cloud-and-secrets`,
-`cloud-providers`, `command-injection-rce`, `counterevidence-and-severity`,
-`csrf`, `expert-methodology`, `exploit-chaining`, `file-upload-path-traversal`,
-`fix-verification`, `framework-deep-dives`, `frameworks-and-source-review`,
-`graphql-and-websockets`, `http-request-smuggling`, `identity-platforms`,
-`information-disclosure`, `kubernetes-and-containers`, `llm-and-ai-apps`,
+`api-surface-testing`, `argument-and-parser-edge-cases`,
+`authentication-jwt`, `browser-security`, `business-logic-race`,
+`cache-host-header-redirect`, `clickjacking`, `cloud-and-secrets`,
+`cloud-providers`, `command-injection-rce`, `cors`,
+`counterevidence-and-severity`, `csrf`, `desktop-apps`, `expert-methodology`,
+`exploit-chaining`, `file-upload-path-traversal`, `fix-verification`,
+`framework-deep-dives`, `graphql-and-websockets`, `grpc`, `header-injection`,
+`http-request-smuggling`, `identity-platforms`, `information-disclosure`,
+`kubernetes-and-containers`, `ldap-and-xpath`, `llm-and-ai-apps`,
 `mass-assignment`, `mcp-servers`, `nosql-injection`, `oauth-sso-saml`,
-`observability-and-desktop`, `planner-executor-discipline`,
-`prototype-pollution`, `recon-and-attack-surface`, `recon-tooling`,
-`scan-strategies`, `session-mfa-ato`, `source-audit-playbook`,
-`sql-injection`, `ssti-and-deserialization`, `ssrf`, `subdomain-takeover`,
-`supply-chain-and-ci`, `tooling-code-and-browser`, `web-edge-cases`, `xss`,
-`xxe`.
+`observability-stacks`, `passkeys`, `php-and-aspnet`,
+`planner-executor-discipline`, `prototype-pollution`,
+`query-language-injection`, `recon-and-attack-surface`, `recon-tooling`,
+`resource-exhaustion`, `saml`, `scan-strategies`, `session-mfa-ato`,
+`source-audit-playbook`, `sql-injection`, `ssti-and-deserialization`, `ssrf`,
+`subdomain-takeover`, `supply-chain-and-ci`, `tooling-code-and-browser`,
+`xss`, `xxe`.
 
 ## Maintenance
 

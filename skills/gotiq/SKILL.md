@@ -29,7 +29,7 @@ For a full autonomous run, use `gotiq scan` or `gotiq run`.
 
 Use `gotiq_sandbox` over MCP or `terminal` in the own loop for these ten tools
 inside the Docker sandbox. Over MCP, `gotiq_skill` with no name returns this
-guide and all 46 pack names in one call.
+guide and all 56 pack names in one call.
 Fill `{target_url}`, `{target_host}` and `{target_port}` with values recorded in
 scope. Scanner output is a lead, never proof. Proof needs a recorded attack and
 a distinct recorded control, or a code-decided check recorded by Gotiq. The
@@ -405,7 +405,7 @@ The own loop uses the same tools and gates plus:
   out and same-origin read-only API-like requests join the surface ledger as
   untested. Controls come first in the element list with an explicit count of
   elements left out.
-- `load_skill` for built-in skill packs such as `expert-methodology`, `exploit-chaining`, `sql-injection` or `access-control-idor` (46 packs; load only the ones that fit)
+- `load_skill` for built-in skill packs such as `expert-methodology`, `exploit-chaining`, `sql-injection` or `access-control-idor` (56 packs; load only the ones that fit)
 - `spawn_agent`, `wait_agent` and `list_agents` for read-only parallel helpers
 
 Host agents connected over MCP should send target HTTP through
@@ -427,7 +427,7 @@ page-load request reports), `gotiq_oob` for the local callback listener
 (loopback only unless the server runs with `--oob-network`; optional reply
 fields set a validated custom reply or redirect), `gotiq_sandbox` for the
 read-only Docker sandbox (network off until a person records `shell-network`),
-and `gotiq_skill` for the "Which tool, when" guide and all 46 packs. Record a
+and `gotiq_skill` for the "Which tool, when" guide and all 56 packs. Record a
 lead, evidence, proof and report fields in one call with
 `gotiq_record_finding`. `gotiq mcp --tls-cert PATH` trusts one PEM or DER
 certificate for HTTPS tools and pins its SPKI hash in Chromium; `--header-env`,
