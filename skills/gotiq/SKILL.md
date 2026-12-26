@@ -84,6 +84,7 @@ incomplete instead of treating them as clean.
 | Retest the saved proof against the current app | `gotiq_retest` | `gotiq retest P-1 --revision REV --property "PROPERTY"` |
 | Import a HAR file into unified traffic (offline) | `gotiq_import_har` | `gotiq import-har FILE` |
 | Read the tool guide and security packs | `gotiq_skill` | `gotiq skills list`, `gotiq skills show NAME` |
+| Second check of a high or critical finding | `gotiq_verify` | `gotiq verify H-1 --model MODEL` |
 | Resolve a lead without proof | `gotiq_resolve` | `gotiq resolve ID --status not_reproduced` |
 | List objects the test created (accounts, records) | `gotiq_record_created` | `gotiq record-created "label" --url URL` |
 | Probe accepted body fields on a created object | `gotiq_body_fields` | `gotiq body-fields REQ-1` |
@@ -153,6 +154,11 @@ incomplete instead of treating them as clean.
    `gotiq resolve H-1 --status unconfirmed --note "WHY"`. Recorded evidence says
    `recorded by Gotiq, conclusion by the agent` unless code decided the result.
    Give every proven finding its own `steps`, `fix` and `verification`.
+   Then run the second check for each high or critical finding: call
+   `gotiq_verify` with `start`, hand the brief to a fresh subagent and nothing
+   else, then call it with `finish` and the subagent's JSON. It passes only if the
+   subagent sent its own attack and control requests. Do not write the answer
+   yourself. If the check fails, lower the severity or mark it `unconfirmed`.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
    If most of the request budget or time budget is left, the gate warns and lists
    what was refused or skipped with one next idea for each; an honest early stop
@@ -206,7 +212,8 @@ incomplete instead of treating them as clean.
   snapshot only when a known request is cited; typed evidence is labelled `agent
   statement, not verified by Gotiq` in every export, while recorded evidence
   says `recorded by Gotiq, conclusion by the agent` unless code decided the
-  result. High and critical findings need recorded attack and control requests
+  result. Imported HAR traffic is a lead; send it again with
+  `gotiq_http_replay` and cite the new request. High and critical findings need recorded attack and control requests
   that have answers, fit the target, differ as requests and have different
   answers. Changed-data findings also need named-account before and after reads
   of the affected record with the same record shown changed and no other write
@@ -244,7 +251,8 @@ incomplete instead of treating them as clean.
   requests with a body need `scope` `"http-write"`. A scan can
   record the scope-wide grants `"active-tests"` or `"write-tests"` from the
   command line; those cover matching risks for any hypothesis in that case. An
-  engineer case closes as fixed only when `retest.outcome` is `not_reproduced`;
+  engineer case closes only when `retest.outcome` is `not_reproduced`, and the
+  report says fixed only when `gotiq_retest` ran the retest;
   otherwise use `gotiq_close` with an honest reason.
 
 ## Examples

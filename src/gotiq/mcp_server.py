@@ -491,8 +491,7 @@ def build_server(
         also accept comma or space separated text). Optionally add steps, fix and verification so
         this finding is triage-ready on its own, the same way the primary report is. Set severity
         from what was proven. For high or critical, severity_reason says why it is not one level
-        lower. High and critical findings need a passing fresh blind second check (a person runs
-        `gotiq verify H-1`). grants and needs are optional comma-separated power ids (at most 5
+        lower. High and critical findings then need a second check: call gotiq_verify. grants and needs are optional comma-separated power ids (at most 5
         each). Optional cwe, cvss, file and line record finding metadata; file must exist and line
         must be inside it."""
         return run(
@@ -545,8 +544,8 @@ def build_server(
         Evidence entries use gotiq_add_evidence fields; code entries need file, start_line,
         end_line and exact quote. Proof fields work like gotiq_prove: evidence_ids defaults to new
         evidence, and steps and evidence_ids accept plain text lines or a JSON list. report sets
-        report fields in the same call. High and critical findings need a passing fresh blind
-        second check (`gotiq verify H-1`). grants and needs are optional comma-separated power ids
+        report fields in the same call. High and critical findings then need a second check:
+        call gotiq_verify. grants and needs are optional comma-separated power ids
         (at most 5 each). Optional cwe, cvss, file and line record finding metadata; file must
         exist and line must be inside it. Gates, scope, approvals and redaction rules are unchanged."""
         return run(
@@ -576,6 +575,33 @@ def build_server(
                 line=line,
             )
         )
+
+    @mcp.tool(annotations=records)
+    def gotiq_verify(
+        hypothesis_id: str,
+        action: Literal["start", "finish"] = "start",
+        answer: dict[str, Any] | str = "",
+    ) -> str:
+        """Second check for a proven high or critical finding. start returns a brief: give it to a
+        fresh subagent that has not seen this case, and nothing else. It repeats the attack and a
+        control with its own requests. finish takes its JSON as answer. It passes only if those
+        new requests are in the traffic log and their answers differ."""
+        from gotiq import agents
+
+        def execute() -> str:
+            if action == "start":
+                return agents.start_host_check(harness, hypothesis_id)
+            record = agents.finish_host_check(harness, hypothesis_id, answer)
+            line = f"Second check for {hypothesis_id}: {record['outcome'].replace('_', ' ')}."
+            if record.get("reason"):
+                line += f" {record['reason']}."
+            if record["outcome"] == "reproduced":
+                return line + " The finding can go into the report."
+            return line + (
+                " Start another check, or lower the severity or mark the finding unconfirmed."
+            )
+
+        return run(execute)
 
     @mcp.tool(annotations=records)
     def gotiq_resolve(

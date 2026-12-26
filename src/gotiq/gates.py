@@ -54,6 +54,7 @@ _TARGET_GUIDANCE = (
 MAX_LISTED_ENDPOINTS = 12
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _RECORD_CHANGE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DATA_CHANGE_VERB = (
     r"(?:change(?:s|d|ing)?|modif(?:y|ies|ied|ying)|updat(?:e|es|ed|ing)|"
     r"overwrit(?:e|es|ing)|overwrote|overwritten|alter(?:s|ed|ing)?|tamper(?:s|ed|ing)?|"
@@ -1387,19 +1388,19 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                 )
             ]
             if not (attacks and controls):
-                problems.append(
                 imported = [
                     _text(item.get("request_id")) for item in recorded if item.get("imported")
                 ]
+                problems.append(
                     f"{hid} is high or critical and needs a recorded attack request and a "
                     "recorded control request (evidence with request_id and role attack/control)"
-                )
                     + (
                         f". {', '.join(imported)} came from an imported file; send it again with "
                         "http_replay and cite the new request"
                         if imported
                         else ""
                     )
+                )
             else:
                 engine_used = any(
                     item.get("kind") == "engine_proof"
@@ -1495,7 +1496,51 @@ def needs_verification(case: dict[str, Any], hyp: dict[str, Any]) -> bool:
         return False
     record = hyp.get("verify")
     record = record if isinstance(record, dict) else {}
-    return _text(record.get("outcome")) != "reproduced"
+    return _text(record.get("outcome")) != "reproduced" or _verify_is_stale(hyp, record)
+
+
+def _verify_is_stale(hyp: dict[str, Any], record: dict[str, Any]) -> bool:
+    """True when the finding now points at another target or entirely different evidence."""
+    if "target" not in record:
+        return False
+    checked = {str(eid) for eid in _list(record.get("evidence_ids"))}
+    current = {str(eid) for eid in _list(hyp.get("evidence_ids"))}
+    return _text(record.get("target")) != _text(hyp.get("target")) or not (checked & current)
+
+
+def second_check_problem(
+    case: dict[str, Any], hyp: dict[str, Any], fresh: list[dict[str, Any]]
+) -> tuple[list[str], str]:
+    """Decide from traffic whether a second check really repeated the finding.
+
+    ``fresh`` holds pseudo evidence for requests sent during the check. Returns
+    the attack and control request ids, or a reason why the check does not count.
+    """
+    hid = str(hyp.get("id", "?"))
+    answered = [item for item in fresh if _got_answer(item.get("exchange"))]
+    if not answered:
+        return [], f"{hid}: the check sent no request of its own that got an answer"
+    by_id = _evidence_by_id(case)
+    recorded = [by_id.get(str(eid), {}) for eid in _list(hyp.get("evidence_ids"))]
+    reason = ""
+    for attack in answered:
+        for control in answered:
+            if attack is control:
+                continue
+            reason = _proof_pair_problem(hid, hyp.get("target"), [attack], [control])
+            if not reason:
+                return [_text(attack.get("request_id")), _text(control.get("request_id"))], ""
+    sent = [_request_parts(item) for item in recorded if item.get("recorded") is True]
+    writes = any(method and method not in _READ_METHODS for method, _ in sent)
+    if writes or _is_changed_data_finding(hyp, recorded):
+        # The checker is read-only, so it cannot repeat the write. Reading the same
+        # record again is the most it can do, and the report says so.
+        for item in reversed(answered):
+            url = _request_parts(item)[1]
+            if any(_same_record_url(known, url) for _, known in sent if known):
+                return [_text(item.get("request_id"))], ""
+        return [], f"{hid}: the check did not read the record that the finding changed"
+    return [], reason or f"{hid}: the check sent only one request; it needs attack and control"
 
 
 def _verify_problems(case: dict[str, Any]) -> list[str]:
@@ -1508,9 +1553,15 @@ def _verify_problems(case: dict[str, Any]) -> list[str]:
         record = hyp.get("verify")
         record = record if isinstance(record, dict) else {}
         current = _text(record.get("outcome")) or "not run"
+        if current == "reproduced":
+            current = "out of date, the finding changed"
+        elif _has_text(record.get("reason")):
+            current += f", {_text(record.get('reason'))}"
         problems.append(
-            f"{hid} is rated {severity} and needs a fresh blind second check: run "
-            f"`gotiq verify {hid}` and have it reproduced (current: {current})"
+            f"{hid} is rated {severity} and needs a fresh blind second check that reproduces it "
+            f"(current: {current}). In a coding agent call gotiq_verify for {hid}; on the command "
+            f"line run `gotiq verify {hid} --model MODEL`. If it cannot be repeated, lower the "
+            "severity or mark it unconfirmed"
         )
     return problems
 
@@ -2114,6 +2165,32 @@ def _retest_run_problem(run: dict[str, Any], by_id: dict[str, dict[str, Any]]) -
     return ""
 
 
+def _retest_finding_problem(case: dict[str, Any], run: dict[str, Any]) -> str:
+    """A retest closes only the finding it was run for."""
+    reported = _text(_dict(case.get("report")).get("hypothesis_id"))
+    if not reported:
+        return ""
+    tested = _text(run.get("hypothesis_id"))
+    if tested == reported:
+        return ""
+    return (
+        f"the retest run tested {tested or 'no named finding'}, but the report is about "
+        f"{reported}. Run the retest again with hypothesis_id {reported}"
+    )
+
+
+def retest_verified_fix(case: dict[str, Any]) -> bool:
+    """True when a harness run, not a typed answer, shows the reported finding is fixed."""
+    run = _retest_run(_dict(case.get("retest")))
+    return (
+        run is not None
+        and _canonical_retest_outcome(run.get("outcome")) == "not_reproduced"
+        and run.get("property_passed") is True
+        and not _retest_run_problem(run, _evidence_by_id(case))
+        and not _retest_finding_problem(case, run)
+    )
+
+
 def _retest_run_claims_problem(run: dict[str, Any], retest: dict[str, Any]) -> str:
     outcome = _canonical_retest_outcome(run.get("outcome"))
     claimed_outcome = _canonical_retest_outcome(retest.get("outcome"))
@@ -2174,32 +2251,6 @@ def retest_fields(case: dict[str, Any]) -> CheckResult:
     run = _retest_run(retest)
     if run is not None:
         run_problem = _retest_run_problem(run, by_id) or _retest_finding_problem(case, run)
-def _retest_finding_problem(case: dict[str, Any], run: dict[str, Any]) -> str:
-    """A retest closes only the finding it was run for."""
-    reported = _text(_dict(case.get("report")).get("hypothesis_id"))
-    if not reported:
-        return ""
-    tested = _text(run.get("hypothesis_id"))
-    if tested == reported:
-        return ""
-    return (
-        f"the retest run tested {tested or 'no named finding'}, but the report is about "
-        f"{reported}. Run the retest again with hypothesis_id {reported}"
-    )
-
-
-def retest_verified_fix(case: dict[str, Any]) -> bool:
-    """True when a harness run, not a typed answer, shows the reported finding is fixed."""
-    run = _retest_run(_dict(case.get("retest")))
-    return (
-        run is not None
-        and _canonical_retest_outcome(run.get("outcome")) == "not_reproduced"
-        and run.get("property_passed") is True
-        and not _retest_run_problem(run, _evidence_by_id(case))
-        and not _retest_finding_problem(case, run)
-    )
-
-
         if run_problem:
             return CheckResult("retest.fields", False, "Retest run is invalid: " + run_problem)
         outcome = _canonical_retest_outcome(run.get("outcome"))

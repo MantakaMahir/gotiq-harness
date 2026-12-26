@@ -37,6 +37,7 @@ def test_mcp_lists_tools_and_returns_gate_blockers_without_crashing(tmp_path):
                 "gotiq_add_evidence",
                 "gotiq_prove",
                 "gotiq_resolve",
+                "gotiq_verify",
                 "gotiq_list_cases",
                 "gotiq_new_case",
                 "gotiq_use_case",

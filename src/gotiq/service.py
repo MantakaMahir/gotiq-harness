@@ -2656,6 +2656,15 @@ class Harness:
         }
 
     @_locked
+    def begin_second_check(self, hypothesis_id: str, *, after_request: int) -> None:
+        """Remember where the traffic log stood when a second check started."""
+        case = self._editable_case()
+        hyp = self._find_hypothesis(case, hypothesis_id)
+        hyp["verify_started"] = {"at": now_iso(), "after_request": int(after_request)}
+        self.store.append_audit(case, "verify_started", str(hyp["id"]))
+        self.store.save_case(case)
+
+    @_locked
     def record_verification(
         self,
         hypothesis_id: str,
@@ -2676,6 +2685,8 @@ class Harness:
         transcript: dict[str, Any] | None = None,
         transcript_path: str = "",
         transcript_sha256: str = "",
+        reason: str = "",
+        request_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Store the second-check result on a hypothesis, service-managed."""
         case = self._editable_case()
@@ -2708,7 +2719,7 @@ class Harness:
             and suggested_severity.strip().lower() in SEVERITIES
             else ""
         )
-        source_text = "separate" if model_source == "separate" else "same"
+        source_text = model_source if model_source in ("separate", "host") else "same"
         highest = 0
         for item in case.get("hypotheses", []):
             if not isinstance(item, dict):
@@ -2751,8 +2762,15 @@ class Harness:
             "transcript_path": saved_path,
             "transcript_sha256": saved_sha,
             "recorded_at": now_iso(),
-            "blind": True,
+            # A coding agent's own subagent may have seen the case; Gotiq cannot check that.
+            "blind": source_text != "host",
+            "reason": " ".join(reason.split())[:500] if isinstance(reason, str) else "",
+            "request_ids": [str(rid) for rid in request_ids or []][:2],
+            # What was checked, so a changed finding needs a new check.
+            "target": str(hyp.get("target") or ""),
+            "evidence_ids": [str(eid) for eid in hyp.get("evidence_ids") or []],
         }
+        hyp.pop("verify_started", None)
         hyp["verify"] = record
         self.store.append_audit(
             case, "verify_recorded", f"{hyp['id']}: {clean_outcome} ({record['model']})"

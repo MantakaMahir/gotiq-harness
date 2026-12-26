@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+
+import pytest
 
 from gotiq import agents
 from gotiq.agents import AgentPool
 from gotiq.cli import EXIT_OK, main
-from gotiq.gates import CHECKERS, evaluate_stage, report_recorded
+from gotiq.gates import (
+    CHECKERS,
+    evaluate_stage,
+    needs_verification,
+    report_recorded,
+    second_check_problem,
+)
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
+from gotiq.report import render_report
 from gotiq.service import Harness
 from gotiq.tools import ToolOptions, _http_request, build_tools
 
@@ -163,8 +173,10 @@ def test_blind_helper_sees_facts_not_conclusion_and_records_transcript(tmp_path,
     user = child.users[0]
     assert "GET /api/orders" in user
     assert f"{http_server.url}/api/orders?id=2" in user
-    assert "Expected marker: owner user-2" in user
-    assert "Control marker: owner user-1" in user
+    # The recorded answers are there. The first tester's reading of them is not.
+    assert "user-2" in user and "user-1" in user
+    assert "Expected marker" not in user
+    assert "Control marker" not in user
     for hidden in (
         "CONCLUSION TITLE secret-title",
         "REASONING WHY secret-why",
@@ -504,3 +516,160 @@ def test_cli_verify_runs_helper_and_reports_outcome(tmp_path, http_server, monke
     hyp = h.case()["hypotheses"][0]
     assert hyp["verify"]["outcome"] == "reproduced"
     assert hyp["verify"]["model"] == "verify-cli-model"
+
+
+# ---- a "reproduced" verdict needs real, repeated requests --------------------
+
+
+def _blocker_ids(h: Harness, stage: str = "prove") -> list[str]:
+    gate = evaluate_stage({**h.case(), "stage": stage}, root=h.store.root)
+    return [item.id for item in gate.blockers]
+
+
+def test_reproduced_verdict_without_its_own_requests_is_unclear(tmp_path, http_server):
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    only_history = ScriptedProvider(
+        [
+            ModelTurn(tool_calls=[_call("http_history", "v1")]),
+            ModelTurn(text=_answer("reproduced")),
+        ]
+    )
+    record = agents.verify_and_record(h, only_history, "H-1", base_options=ToolOptions())
+    assert record["outcome"] == "unclear"
+    assert "no request of its own" in record["reason"]
+
+    one_side = ScriptedProvider(
+        [
+            ModelTurn(
+                tool_calls=[_call("http_request", "v1", url=f"{http_server.url}/api/orders?id=2")]
+            ),
+            ModelTurn(text=_answer("reproduced")),
+        ]
+    )
+    record = agents.verify_and_record(h, one_side, "H-1", base_options=ToolOptions())
+    assert record["outcome"] == "unclear"
+    assert "prove.verify" in _blocker_ids(h)
+
+
+def test_verified_record_names_its_requests_and_goes_stale(tmp_path, http_server):
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    child = ScriptedProvider(_verify_turns(http_server.url))
+    record = agents.verify_and_record(h, child, "H-1", base_options=ToolOptions())
+    assert record["outcome"] == "reproduced"
+    assert record["request_ids"] == ["REQ-3", "REQ-4"]
+    assert "prove.verify" not in _blocker_ids(h)
+
+    case = h.case()
+    case["hypotheses"][0]["target"] = "GET /api/other"
+    assert needs_verification(case, case["hypotheses"][0]) is True
+    case = h.case()
+    case["hypotheses"][0]["evidence_ids"] = ["E-9"]
+    assert needs_verification(case, case["hypotheses"][0]) is True
+    # Adding one more piece of evidence does not force a new check.
+    case = h.case()
+    case["hypotheses"][0]["evidence_ids"].append("E-9")
+    assert needs_verification(case, case["hypotheses"][0]) is False
+
+
+def test_check_of_changed_data_accepts_a_fresh_read(tmp_path, http_server):
+    h = _harness(tmp_path, http_server.url)
+    base = http_server.url
+
+    def sent(rid: str, method: str, path: str) -> dict:
+        return {
+            "id": rid.replace("REQ", "E"),
+            "request_id": rid,
+            "recorded": True,
+            "exchange": {
+                "request": {"method": method, "url": f"{base}{path}"},
+                "response": {"status": 200, "body": rid},
+            },
+        }
+
+    case = h.case()
+    case["evidence"] = [sent("REQ-1", "PATCH", "/api/orders/2")]
+    hyp = {"id": "H-1", "target": "PATCH /api/orders/{id}", "evidence_ids": ["E-1"]}
+    same_record = sent("REQ-9", "GET", "/api/orders/2")
+    assert second_check_problem(case, hyp, [same_record]) == (["REQ-9"], "")
+    # Any other request does not show anything about the changed record.
+    ids, problem = second_check_problem(case, hyp, [sent("REQ-9", "GET", "/api/health")])
+    assert ids == [] and "did not read the record" in problem
+    ids, problem = second_check_problem(case, hyp, [])
+    assert ids == [] and "no request" in problem
+
+
+# ---- coding agents without a model key ---------------------------------------
+
+
+def _mcp(tmp_path, scenario):
+    pytest.importorskip("mcp")
+    from mcp import Client
+
+    from gotiq.mcp_server import build_server
+
+    async def main_():
+        async with Client(build_server(tmp_path)) as client:
+
+            async def call(name, **arguments):
+                result = await client.call_tool(name, arguments)
+                text = "\n".join(getattr(item, "text", "") for item in result.content)
+                return bool(result.is_error), text
+
+            await scenario(call)
+
+    asyncio.run(main_())
+
+
+def test_mcp_host_can_pass_the_second_check_without_a_model_key(tmp_path, http_server, monkeypatch):
+    for name in ("GOTIQ_MODEL", "GOTIQ_VERIFY_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    assert "prove.verify" in _blocker_ids(h)
+
+    async def scenario(call):
+        is_error, text = await call("gotiq_verify", hypothesis_id="H-1", action="finish")
+        assert is_error and "start first" in text
+
+        is_error, brief = await call("gotiq_verify", hypothesis_id="H-1")
+        assert is_error is False, brief
+        assert "gotiq_http_request" in brief and "/api/orders?id=2" in brief
+        for hidden in ("secret-title", "secret-why", "secret-impact", "secret-proof"):
+            assert hidden not in brief
+
+        # Saying "reproduced" without sending anything does not count.
+        is_error, text = await call(
+            "gotiq_verify", hypothesis_id="H-1", action="finish", answer=_answer()
+        )
+        assert is_error is False and "unclear" in text
+        assert "prove.verify" in _blocker_ids(h)
+
+        await call("gotiq_verify", hypothesis_id="H-1")
+        for order in (2, 1):
+            is_error, text = await call(
+                "gotiq_http_request", url=f"{http_server.url}/api/orders?id={order}"
+            )
+            assert is_error is False, text
+        is_error, text = await call(
+            "gotiq_verify", hypothesis_id="H-1", action="finish", answer=_answer()
+        )
+        assert is_error is False and "reproduced" in text, text
+
+    _mcp(tmp_path, scenario)
+    assert "prove.verify" not in _blocker_ids(h)
+    record = h.case()["hypotheses"][0]["verify"]
+    assert record["model_source"] == "host" and record["blind"] is False
+    assert record["request_ids"] == ["REQ-3", "REQ-4"]
+    assert "verify_started" not in h.case()["hypotheses"][0]
+    page = render_report(h.case())
+    assert "repeated by the coding agent itself, independence not checked (REQ-3 and REQ-4)" in page
+
+
+def test_report_says_when_the_second_check_is_missing(tmp_path, http_server):
+    h = _harness(tmp_path, http_server.url)
+    _proven_high(h, http_server.url)
+    page = render_report(h.case())
+    assert "| Second check |" in page
+    assert "| not done |" in page

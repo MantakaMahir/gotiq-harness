@@ -5,6 +5,20 @@ own alpha track.
 
 ## 0.8.0 (not released yet)
 
+### Proof, retest and second check
+
+- New MCP tool `gotiq_verify`: a coding agent can pass the second check of a high
+  or critical finding with a fresh subagent, without its own model key.
+- A second check counts only when Gotiq's traffic log shows that it repeated the
+  finding with its own attack and control requests. The report shows the result
+  and who ran the check.
+- Reports say "fixed" only for a retest that Gotiq ran for the reported finding.
+  Rate limits, server errors, an expired login or a changed proof script give
+  `unclear`, not "fixed".
+- Imported HAR traffic is a lead. It no longer counts as recorded proof.
+- Attack chains keep a proven power when an unrelated lead fails, and a finding
+  that needs several others joins their chains.
+
 ### Knowledge packs
 
 - The library now has 56 built-in skill packs. Nine missing topics were added:
@@ -129,7 +143,8 @@ own alpha track.
   53 tools / 47,838 chars (+1,025, +2.2%), with instructions unchanged at 668
   chars; own-loop tools are 50 (53 with subagents, 55 with stop_agent and
   message_agent), and the gate list grows to 33 checks with prove.verify and
-  report.verify.
+  report.verify. The second-check tool measures 53 tools / 47,838 chars ->
+  54 tools / 49,708 chars (+1,870, +3.9%).
 - MCP server exposes 41 tools (was 35). New tools `gotiq_http_body`,
   `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_crawl`
   and `gotiq_traffic_checks`. `gotiq_http_request` and `gotiq_http_replay`

@@ -5217,6 +5217,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         if outcome == "reproduced":
             note += " The fresh blind check reproduced it."
         else:
+            if record.get("reason"):
+                note += f" {record['reason']}."
             note += (
                 f" The gate still needs a reproduced second check; run `gotiq verify {hypothesis_id}` "
                 "or adjust the finding."

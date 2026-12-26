@@ -232,7 +232,7 @@ This version closes the gaps from the production-readiness list (issue #8).
   confirmed write is lost.
 - **Benchmark table from raw runs**, a Next.js and Supabase style lab, and a release
   workflow with checksums, an SBOM and attestations.
-- **Counts:** 53 MCP tools, 50 own-loop tools plus 3 subagent tools and 2 helper
+- **Counts:** 54 MCP tools, 50 own-loop tools plus 3 subagent tools and 2 helper
   control tools (55 total), 33 gates, 56 skill packs, 1607 tests.
 - **Still open:** a fresh benchmark with several runs per target, the PyPI publisher, and
   scope checks by path or method inside the sandbox.

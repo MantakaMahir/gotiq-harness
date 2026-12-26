@@ -18,10 +18,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from gotiq import traffic
 from gotiq.bounding import bound_output
 from gotiq.coach import case_brief
 from gotiq.errors import HarnessError
-from gotiq.gates import SEVERITIES
+from gotiq.gates import SEVERITIES, second_check_problem
 from gotiq.providers import (
     Provider,
     ToolResult,
@@ -30,7 +31,7 @@ from gotiq.providers import (
     resolve_provider,
 )
 from gotiq.redact import mask_exchange_snapshot, redact_tool_arguments
-from gotiq.service import VERIFY_FACTS, VERIFY_OUTCOMES, Harness
+from gotiq.service import VERIFY_FACTS, VERIFY_OUTCOMES, Harness, _exchange_snapshot
 from gotiq.skills import skill_text
 from gotiq.store import now_iso
 from gotiq.tools import Tool, ToolOptions, build_tools
@@ -52,6 +53,7 @@ VERIFY_TOOL_NAMES = (
 )
 VERIFY_MAX_TURNS = 8
 VERIFY_MAX_TOOLS_PER_TURN = 4
+MAX_FRESH_REQUESTS = 40
 VERIFY_FACT_QUESTIONS = {
     "who_controls_input": "Who controls the input?",
     "what_they_could_already_do": "What could they already do before this bug?",
@@ -119,6 +121,12 @@ def _one_line(value: Any, limit: int = 500) -> str:
     return text[: limit - 3].rstrip() + "..." if len(text) > limit else text
 
 
+def _has_recorded_answer(item: dict[str, Any]) -> bool:
+    exchange = item.get("exchange")
+    response = exchange.get("response") if isinstance(exchange, dict) else None
+    return isinstance(response, dict) and bool(_one_line(response.get("body"), 20))
+
+
 def build_blind_verify_prompt(case: dict[str, Any], hyp: dict[str, Any]) -> str:
     """Build the user prompt for the second checker from facts only.
 
@@ -163,9 +171,10 @@ def build_blind_verify_prompt(case: dict[str, Any], hyp: dict[str, Any]) -> str:
             lines.append(f"  request_id: {_one_line(item['request_id'], 40)}")
         if isinstance(item.get("account"), str) and item["account"].strip():
             lines.append(f"  account: {_one_line(item['account'], 80)}")
+        # The recorded answer speaks for itself. A summary is the first tester's reading of it.
         summary = _one_line(item.get("summary"), 1000)
-        if summary:
-            lines.append(f"  summary: {summary}")
+        if summary and not _has_recorded_answer(item):
+            lines.append(f"  first tester's note, may be wrong: {summary}")
         reference = _one_line(item.get("reference"), 300)
         if reference:
             lines.append(f"  reference: {reference}")
@@ -293,6 +302,99 @@ def _verify_tool_options(base_options: ToolOptions) -> ToolOptions:
     )
 
 
+def _fresh_requests(harness: Harness, after: int) -> list[dict[str, Any]]:
+    """Requests Gotiq itself sent after a point in the log, shaped like evidence."""
+    case_id = str(harness.case().get("id", ""))
+    key = harness.store.redact_key()
+    return [
+        {
+            "request_id": str(entry.get("id") or ""),
+            "recorded": True,
+            "exchange": _exchange_snapshot(entry, key),
+        }
+        for entry in traffic.entries_after(harness, case_id, after)
+        if str(entry.get("via") or "http") == "http"
+    ][-MAX_FRESH_REQUESTS:]
+
+
+def _judge_check(
+    harness: Harness, hypothesis_id: str, outcome: str, after: int
+) -> tuple[str, list[str], str]:
+    """A "reproduced" verdict counts only when the traffic log shows it was repeated."""
+    if outcome != "reproduced":
+        return outcome, [], ""
+    case = harness.case()
+    hyp = _find_hypothesis(case, hypothesis_id)
+    ids, problem = second_check_problem(case, hyp, _fresh_requests(harness, after))
+    return ("unclear", [], problem) if problem else ("reproduced", ids, "")
+
+
+HOST_CHECK_RULES = """Tools: gotiq_http_request, gotiq_http_body, gotiq_http_replay, gotiq_http_diff.
+Do not call gotiq_case, gotiq_next, gotiq_status or gotiq_export. They show the first
+tester's conclusion, and this check only has value if you do not know it."""
+
+
+def start_host_check(harness: Harness, hypothesis_id: str) -> str:
+    """Start a second check that a coding agent's own fresh subagent will run."""
+    case = harness.case()
+    hyp = _find_hypothesis(case, hypothesis_id)
+    hid = str(hyp.get("id"))
+    if str(hyp.get("status", "")) != "proven":
+        raise HarnessError(f"{hid} is not marked proven yet. Prove it first, then verify.")
+    after = traffic.highest_traffic_number(harness, str(case.get("id", "")))
+    harness.begin_second_check(hid, after_request=after)
+    brief = "\n\n".join(
+        [VERIFY_SYSTEM_PROMPT.strip(), HOST_CHECK_RULES, build_blind_verify_prompt(case, hyp)]
+    )
+    return (
+        f"Second check for {hid} started. Give the brief below, and nothing else, to a fresh "
+        "subagent that has not seen this case. Do not tell it what you think the bug is. Then "
+        f"call gotiq_verify with action finish, hypothesis_id {hid} and its JSON as answer. It "
+        "counts only if new attack and control requests are in the traffic log. No subagents "
+        f"here? A person can run `gotiq verify {hid} --model MODEL`.\n\n"
+        f"--- brief ---\n{brief}\n--- end of brief ---"
+    )
+
+
+def finish_host_check(harness: Harness, hypothesis_id: str, answer: Any) -> dict[str, Any]:
+    """Judge and record a second check that a coding agent's subagent ran."""
+    hyp = _find_hypothesis(harness.case(), hypothesis_id)
+    hid = str(hyp.get("id"))
+    started = hyp.get("verify_started")
+    if not isinstance(started, dict):
+        raise HarnessError(f"no second check is running for {hid}. Call action start first.")
+    text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+    parsed = parse_verify_answer(text)
+    after = int(started.get("after_request") or 0)
+    outcome, request_ids, reason = _judge_check(harness, hid, parsed["outcome"], after)
+    if parsed["outcome"] == "unclear":
+        reason = "the answer was unclear or did not fill every field"
+    fresh = _fresh_requests(harness, after)
+    return harness.record_verification(
+        hid,
+        outcome=outcome,
+        facts=parsed["facts"],
+        attack=parsed["attack"],
+        control=parsed["control"],
+        suggested_severity=parsed["suggested_severity"],
+        severity_reason=parsed["severity_reason"],
+        provider="coding agent",
+        model_source="host",
+        tool_calls=len(fresh),
+        transcript={
+            "hypothesis_id": hid,
+            "blind": "requested, not checked by Gotiq",
+            "model_source": "host",
+            "started_at": str(started.get("at") or ""),
+            "finished_at": now_iso(),
+            "request_ids": [item["request_id"] for item in fresh],
+            "final_text": text[:4000],
+        },
+        reason=reason,
+        request_ids=request_ids,
+    )
+
+
 def verify_and_record(
     harness: Harness,
     provider: Provider,
@@ -336,6 +438,7 @@ def verify_and_record(
         "events": [],
     }
     events: list[dict[str, Any]] = transcript["events"]
+    after = traffic.highest_traffic_number(harness, str(case.get("id", "")))
     turns = 0
     tool_calls = 0
     successful_tool_calls = 0
@@ -444,6 +547,7 @@ def verify_and_record(
         or parsed["attack"].casefold() == parsed["control"].casefold()
     ):
         outcome = "unclear"
+    outcome, request_ids, reason = _judge_check(harness, hid, outcome, after)
     transcript["turns"] = turns
     transcript["tool_calls"] = tool_calls
     transcript["final_text"] = final_text[:4000]
@@ -465,6 +569,8 @@ def verify_and_record(
         turns=turns,
         tool_calls=tool_calls,
         transcript=transcript,
+        reason=reason,
+        request_ids=request_ids,
     )
 
 
