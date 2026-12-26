@@ -71,3 +71,8 @@ description: "Load when an API has many endpoints and you need a full inventory,
 - Capture method, path, parameters, account used, status and a short masked body excerpt.
 - Say what was not tested. A probed route is not a safe route. It only means the listed checks were run.
 - Avoid overclaiming by counting endpoints as findings. Tie each finding to one observed response.
+
+## With Gotiq
+- Tools: `gotiq_surface` (MCP: `gotiq_surface`), `surface_sweep` (MCP: `gotiq_surface_sweep`), `http_request` (MCP: `gotiq_http_request`), `http_body` (MCP: `gotiq_http_body`), `http_replay` (MCP: `gotiq_http_replay`), `js_routes` (MCP: `gotiq_js_routes`), `crawl_site` (MCP: `gotiq_crawl`), `gotiq_coverage` (MCP: `gotiq_coverage`), `load_skill`.
+- Ready call: `gotiq_surface()` to list untested read-only routes, then `surface_sweep(limit=10)` for one compact logged batch; replay a returned request id with `http_request` or inspect its body with `http_body(request_id="REQ-3")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

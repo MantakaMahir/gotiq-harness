@@ -89,3 +89,8 @@ description: "Load when closing a lead, weighing evidence against a finding, or 
 - State severity with one reason for it and one reason it is not higher.
 - List `needs_follow_up` leads with the next check, so another person can continue.
 - Avoid overclaiming with words like "could" and "might". Say what was shown and what was not.
+
+## With Gotiq
+- Tools: `gotiq_prove` (MCP: `gotiq_prove`), `gotiq_resolve` (MCP: `gotiq_resolve`), `gotiq_add_evidence` (MCP: `gotiq_add_evidence`), `gotiq_record_finding` (MCP: `gotiq_record_finding`), `http_request` (MCP: `gotiq_http_request`), `http_history` (MCP: `gotiq_http_history`), `load_skill`.
+- Ready call: close a ruled-out lead with `gotiq_resolve(hypothesis_id="H-1", status="not_reproduced", note="control on /api/orders returns 403 for the test user")`; record a proven finding with `gotiq_prove(hypothesis_id="H-1", proof="...", evidence_ids=["E-1"], severity="high", severity_reason="...", steps=["..."], fix="...", verification="...")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

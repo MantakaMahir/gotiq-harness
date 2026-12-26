@@ -12,8 +12,9 @@ description: "Load when a JavaScript or Node.js target merges user objects, pars
 - Only test targets in recorded scope. Do not use denial of service or destructive gadget chains without approval.
 
 ## Find merge sinks
-- Client bundle or source: search for `Object.assign`, `lodash.merge`, `defaultsDeep`, `deepmerge`, `qs.parse`, `JSON.parse` followed by a merge, and custom recursive merge functions.
-- Server source: the same patterns plus config loaders, `req.query` or `req.body` passed to merge helpers, and template options.
+- Client bundle or source: search recursive merge helpers such as `lodash.merge` (older vulnerable versions), `defaultsDeep`, `deepmerge`, `qs.parse`, custom recursive merge functions and path-setting helpers, plus `JSON.parse` followed by a recursive merge.
+- `Object.assign` is common for shallow copies and is not the usual global prototype pollution sink. Copying an own `__proto__` key onto a target can change that target's prototype at most, so do not claim prototype pollution from `Object.assign` alone without a second request that observes changed behavior. Search for the recursive merge helpers first.
+- Server source: the same recursive merge patterns plus config loaders, `req.query` or `req.body` passed to merge helpers, and template options.
 - Input channels: JSON body, query string, form fields, multipart, WebSocket message, GraphQL variables, YAML or JSON import.
 - Check Node and library versions only after a sink is found; a version alone is not a finding.
 
@@ -40,3 +41,8 @@ description: "Load when a JavaScript or Node.js target merges user objects, pars
 ## Reporting notes
 - Name the endpoint or channel, the sink, the populated property and the impact. Redact tokens and personal data.
 - Note any side effects and whether the process was restarted or cleaned up.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `http_body` (MCP: `gotiq_http_body`), `js_routes` (MCP: `gotiq_js_routes`) to find client bundles, `browser` (MCP: `gotiq_browser`) for a client-side marker, `python_exec` (MCP: `gotiq_sandbox`) for JSON checks, `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/api/config")` for the baseline; after approval `http_request(method="POST", url="{target_url}/api/settings", headers={"Content-Type": "application/json"}, body="{\"__proto__\":{\"polluted_marker\":\"1\"}}", hypothesis_id="H-1")`; then repeat the baseline with `http_request` and compare with `http_diff(baseline_id="REQ-1", comparison_id="REQ-2")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

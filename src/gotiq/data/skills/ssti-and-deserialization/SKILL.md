@@ -38,3 +38,8 @@ description: "Load when input reaches templates, PDF or email renderers, view st
 ## Reporting notes
 - Record the parameter or container, engine or library, probe, output and impact. Include the approval reference for any active execution probe.
 - Avoid destructive payloads and note anything you wrote or changed.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `http_body` (MCP: `gotiq_http_body`), `oob_start`, `oob_new_url` and `oob_poll` (MCP: `gotiq_oob`), `python_exec` (MCP: `gotiq_sandbox`), `load_skill`.
+- Ready call: baseline `http_request(method="GET", url="{target_url}/preview?name=gotiq-baseline")`; after approval `http_request(method="GET", url="{target_url}/preview?name=%7B%7B7*7%7D%7D", hypothesis_id="H-1")` and compare with `http_diff`. For callback proof `oob_start(reply_content_type="text/plain", reply_body="ok")` then `oob_new_url(label="ssti")`. The listener is HTTP loopback only by default, with no DNS callbacks; remote targets need an in-scope callback host or operator `--oob-network` with a public URL.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

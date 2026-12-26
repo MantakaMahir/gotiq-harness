@@ -12,17 +12,20 @@ description: "Load when a target sits behind a cache or CDN, builds URLs from he
 - Cache poisoning and host header attacks can affect other users. Get approval and use an isolated path or test account.
 
 ## Host header probes
-- Send the request with the normal Host, then test `X-Forwarded-Host`, `X-Forwarded-Server`, `Forwarded`, `X-Original-URL` and `Host` changes only if scope and rules allow.
-- Check where the value appears: password reset links, account emails, absolute links, canonical URLs, cache keys, redirects, OAuth issuer or routing.
-- For reset poisoning, request a reset for your own test account, capture the delivered link and confirm the host is attacker-controlled. Do not request resets for real users.
-- Switch between two valid hosts in scope to see which one the server trusts.
+- Send the request with the normal Host, then test `X-Forwarded-Host`, `X-Forwarded-Server`, `Forwarded` and `X-Forwarded-Proto`.
+- `Host` header changes: `http_request` allows a `Host` override only when the supplied host[:port] is itself in recorded scope; an out-of-scope Host is refused. Switch between two valid in-scope hosts to see which one the server trusts.
+- `X-Original-URL` and `X-Rewrite-URL` are path override headers, not a host header. They are refused while a path scope or deny rule exists, and they belong to path routing tests, not Host header poisoning.
+- Check where the host value appears: password reset links, account emails, absolute links, canonical URLs, cache keys, redirects, OAuth issuer or routing.
+- For reset poisoning, request a reset for your own test account, capture the delivered link and confirm the host is attacker-controlled in the in-scope test sense. Do not request resets for real users.
+- Record whether a configured base URL or `Host`/forwarded header wins; compare a normal Host control request.
 
 ## Cache poisoning and deception
 - Read cache headers: `Age`, `Cache-Control`, `Vary`, `X-Cache`, `CF-Cache-Status` and server-specific markers.
 - Identify unkeyed inputs: extra headers, query parameters, cookies, method overrides and path normalization differences.
-- Compare a request with a unique benign marker and check whether a second clean request receives the cached marker.
+- Use a cache-buster on every request: a unique benign query parameter such as `?gotiq-cb=<random>` and a unique path when possible, so you do not hit or fill a shared cached entry. Record whether the response still shows `Age` or a cache hit.
+- Compare a request with a unique benign marker and check whether a second clean request with the same cache-buster receives the cached marker. Never test shared production cache poisoning without explicit written approval.
 - Check web cache deception: a private page requested with a static suffix or path confusion technique. Only use your own test account and session.
-- Never leave a poisoned response in a shared cache. Use a harmless marker, a unique test path where possible, and verify cleanup.
+- Never leave a poisoned response in a shared cache. Use a harmless marker, a unique test path and cache-buster, and verify cleanup or wait for expiry.
 
 ## Open redirects
 - Test common redirect parameters and form fields with a same-site path, a relative path, and an external URL only when it is your own controlled host in scope.
@@ -42,3 +45,8 @@ description: "Load when a target sits behind a cache or CDN, builds URLs from he
 ## Reporting notes
 - Include the injected header or parameter, response markers and timing or cache state. Redact tokens and emails.
 - Note whether other users could be affected and what cleanup was done.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_history` (MCP: `gotiq_http_history`), `http_diff` (MCP: `gotiq_http_diff`), `browser` (MCP: `gotiq_browser`) for redirect chains, `traffic_checks` (MCP: `gotiq_traffic_checks`) for passive header leads, `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/redirect?next=gotiq-baseline&gotiq-cb=1")`; an approved host-header test uses only an in-scope host: `http_request(method="GET", url="{target_url}/reset?gotiq-cb=2", headers={"X-Forwarded-Host": "in-scope-test.test"})`; compare with `http_diff(baseline_id="REQ-1", comparison_id="REQ-2")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

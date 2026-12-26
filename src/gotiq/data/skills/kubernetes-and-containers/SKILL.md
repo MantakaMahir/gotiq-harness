@@ -10,6 +10,7 @@ description: "Load when a target exposes Kubernetes, kubelet, etcd, a dashboard,
 - A workload runs in a cluster, exposes a pod, or mounts a service account token.
 - SSRF, file read or a compromised workload may reach the API server, metadata or a mounted socket.
 - Only test clusters and containers in recorded scope. Do not change workloads, delete pods or escalate beyond the boundary the engagement covers.
+- Tool limits: the sandbox image has no Kubernetes client or cluster command-line tool, and its network is off until the operator records the `shell-network` approval. Test API server and kubelet endpoints that are in recorded `http(s)` scope with `http_request`; use `curl` through `terminal` after approval where a client certificate or raw TLS option is needed. Read manifests, compose files and config in the workspace with `read_file`, `search_files`, `rg` and `opengrep`. Full RBAC enumeration or exec sessions need operator-provided client output outside the sandbox unless an HTTP endpoint exposes them in scope.
 
 ## Map the cluster surface
 - API server: ports 6443, 8443, 443, `/version`, `/api`, `/apis`, `/openapi/v2`, `/healthz`.
@@ -52,3 +53,8 @@ description: "Load when a target exposes Kubernetes, kubelet, etcd, a dashboard,
 ## Reporting notes
 - Name the cluster or workload, endpoint, identity, permission evaluated and exact data or action reached.
 - Separate a misconfiguration that is only reachable from a compromised pod from one reachable from the internet; the severity and fix differ.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`) for in-scope API server, kubelet and dashboard endpoints, `http_diff` (MCP: `gotiq_http_diff`), `read_file` and `search_files`, `terminal` (MCP: `gotiq_sandbox`) for `opengrep`, `rg` and `curl`, `python_exec` (MCP: `gotiq_sandbox`), `oob_start` (MCP: `gotiq_oob`) for SSRF callbacks, `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/version")`; then `http_request(method="GET", url="{target_url}/api/v1/pods")` for anonymous API discovery in scope; for a manifest search `search_files(query="hostPath", glob="*.yaml")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; sandbox network commands need `shell-network`; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

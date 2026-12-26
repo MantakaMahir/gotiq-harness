@@ -45,3 +45,8 @@ description: "Load when the target has a chatbot, RAG search, AI agent, MCP or t
 ## Reporting notes
 - Include the feature, input channel, the exact prompt or document, tool or sink reached, request ids and redacted output.
 - State the trust boundary that broke and whether the impact is disclosure, action, cross-tenant access or client execution.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `browser` (MCP: `gotiq_browser`), `oob_start`, `oob_new_url` and `oob_poll` (MCP: `gotiq_oob`), `http_diff` (MCP: `gotiq_http_diff`), `surface_sweep` (MCP: `gotiq_surface_sweep`), `load_skill`. Load `ai-agent-security` for tool-using agents and `mcp-servers` for MCP.
+- Ready call: baseline `http_request(method="POST", url="{target_url}/chat", headers={"Content-Type": "application/json"}, body="{\"message\":\"hello\"}", hypothesis_id="H-1")` after approval; callback test with `oob_start()` then `oob_new_url(label="llm")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body (including chat POSTs and tool actions) needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

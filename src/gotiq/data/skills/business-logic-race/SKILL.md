@@ -40,3 +40,8 @@ description: "Load when a workflow enforces prices, limits, quotas, single-use t
 ## Reporting notes
 - Include the request sequence, timing or concurrency setup, and before and after balance or ledger. Use test accounts.
 - Avoid overclaiming theoretical abuse without a confirmed state change. Note any cleanup or rollback you performed.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`) sends one request at a time, `http_batch` (MCP: `gotiq_http_batch`) sends 1 to 8 concurrent requests, `http_replay` (MCP: `gotiq_http_replay`), `http_diff` (MCP: `gotiq_http_diff`), `http_history` (MCP: `gotiq_http_history`), `load_skill`.
+- Ready call: baseline `http_request(method="GET", url="{target_url}/api/cart")`; for an approved race `http_batch(requests=[{"method": "POST", "url": "{target_url}/api/coupon", "body": "{\"code\":\"TEST\"}"}, {"method": "POST", "url": "{target_url}/api/coupon", "body": "{\"code\":\"TEST\"}"}])` with at most 8 items, then read the ledger or balance with a separate `http_request`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; `http_batch` needs an active-tests or write-tests grant; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

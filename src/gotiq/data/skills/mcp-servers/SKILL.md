@@ -65,7 +65,7 @@ Expected result: the server rejects tokens whose audience is not itself and exch
 ### 4. Config swaps and local server launch
 - Inspect every place a server entry can come from: project config committed to the repo, user config, one-click install links, workspace settings, environment variables and shared profiles.
 - Record the exact command, args, URL and env keys that were approved. Hash the entry.
-- Test what runs when the config changes after approval, when a project config overrides a user config, or when an unpinned launcher such as `npx`, `uvx` or a shell wrapper resolves a different package.
+- Test what runs when the config changes after approval, when a project config overrides a user config, or when an unpinned launcher such as npx, uvx or a shell wrapper resolves a different package. The sandbox does not ship those launchers, so analyze config files and launcher resolution statically with `read_file` and `search_files`; do not install packages inside the sandbox.
 - Do setup or probe runs in a disposable sandbox. Do not execute untrusted commands on your host.
 
 Example config difference to look for:
@@ -84,7 +84,7 @@ Expected result: the user sees and approves the exact launch command and config 
 Expected result: the client namespaces tools and shows the server identity. Proof is a call routed to the wrong or attacker-controlled server, or an unauthorized tool called with a different result or state, shown in the tool call log.
 
 ### 6. MCP supply chain
-- List every server package, container image, git ref and transitive dependency. Check for mutable tags, missing lockfiles, unpinned git refs, unpinned `npx` or `uvx` specs and install scripts.
+- List every server package, container image, git ref and transitive dependency. Check for mutable tags, missing lockfiles, unpinned git refs, unpinned npx or uvx specs and install scripts. Static config and lockfile checks work in the sandbox; running package launchers needs operator tooling outside it.
 - Compare the resolved artifact and hash against the approved pin. Check where the server binary is downloaded from.
 - Use local dependency and secret scan output as leads. Confirm reachability and actual execution before reporting.
 
@@ -130,6 +130,11 @@ After the fix, tool metadata changes require fresh approval, tokens are bound to
 - Include the client and server versions, transport, config path, snapshot hashes, exact tool metadata or token claims, request ids and redacted output.
 - Name the boundary that broke: model instruction, approval, token audience, config trust, tool routing or package provenance.
 - State what you did not test, such as servers, clients or transports outside scope.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`) for HTTP MCP endpoints, `oob_start`, `oob_new_url` and `oob_poll` (MCP: `gotiq_oob`) for config-swap callbacks, `read_file` and `search_files` for config files in the workspace, `python_exec` and `terminal` (MCP: `gotiq_sandbox`) for a disposable test server or JSON-RPC probe, `http_diff` (MCP: `gotiq_http_diff`), `load_skill`.
+- Ready call: baseline `http_request(method="POST", url="{target_url}/mcp", headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}, body="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", hypothesis_id="H-1")` after approval; `search_files(query="mcpServers")` for local config entries.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body (including JSON-RPC calls) needs the `http-write` approval; active tests need a hypothesis approval; running a test server or network probe in the sandbox needs `shell-network` approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).
 
 ## Sources
 - MCP Security Best Practices: https://modelcontextprotocol.io/docs/2025-11-25/tutorials/security/security_best_practices

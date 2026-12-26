@@ -45,3 +45,8 @@ description: "Load when mapping a new web or API target, a single-page app, or b
 - Recon outputs are leads, not findings. A route being public, hidden or versioned is not a bug by itself.
 - For each lead, record the request id and the exact response difference that would prove it.
 - Report what you did not map: unauthenticated-only coverage, missing roles, skipped routes and why.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `js_routes` (MCP: `gotiq_js_routes`), `crawl_site` (MCP: `gotiq_crawl`), `surface_sweep` (MCP: `gotiq_surface_sweep`), `gotiq_surface`, `browser` (MCP: `gotiq_browser`), `traffic_checks` (MCP: `gotiq_traffic_checks`), `http_history` (MCP: `gotiq_http_history`), `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/")`; `js_routes(url="{target_url}")`; `crawl_site(url="{target_url}", max_depth=1, max_pages=10)`; then `surface_sweep(limit=10)`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

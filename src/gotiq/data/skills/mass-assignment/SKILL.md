@@ -38,3 +38,8 @@ description: "Load when API create, update, profile, signup or admin forms bind 
 ## Reporting notes
 - Name the endpoint, the accepted field, the role or object it affects and the impact.
 - Include the exact body, request ids and redacted before and after excerpts.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `http_body` (MCP: `gotiq_http_body`), `http_history` (MCP: `gotiq_http_history`), `load_skill`.
+- Ready call: baseline `http_request(method="GET", url="{target_url}/api/me")`; after approval `http_request(method="PATCH", url="{target_url}/api/me", headers={"Content-Type": "application/json"}, body="{\"display_name\":\"gotiq-test\",\"role\":\"admin\"}", hypothesis_id="H-1")`; then read `/api/me` again and compare with `http_diff`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

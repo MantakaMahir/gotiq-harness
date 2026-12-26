@@ -10,6 +10,8 @@ description: "Load when DNS records, CNAME chains, cloud storage, Pages hosting 
 - DNS shows a CNAME, A, ALIAS or NS record pointing at a third-party service, cloud bucket or static host.
 - Old docs, links, scripts or OAuth redirect URIs reference retired services.
 - Only test assets in recorded scope. Claiming a resource is a write action and needs explicit approval and your own provider account.
+- Tool limits: Gotiq scope accepts `http(s)` URLs only, and the sandbox relay blocks DNS queries. Use DNS records, certificate transparency output and passive DNS results provided by the operator or the program, then add each candidate hostname to recorded scope before fetching it with `http_request`. Do not attempt DNS resolution or hostname brute force from the sandbox.
+- `http_request` and `browser` fetch each in-scope candidate host over HTTP or HTTPS. `http_diff` compares the placeholder response with a known live host control. A provider placeholder is a lead; confirmation that a new account could bind the exact name comes from the provider's documented behaviour and, when approved, an actual harmless claim.
 
 ## Map the DNS and HTTP evidence
 - Gather hostnames from certificate transparency, passive DNS, sitemaps, the app, JS bundles and docs, then filter to recorded scope.
@@ -38,3 +40,8 @@ description: "Load when DNS records, CNAME chains, cloud storage, Pages hosting 
 ## Reporting notes
 - List the hostname, record type and target, provider fingerprint, evidence ids, claim status, potential impact and the cleanup you performed.
 - Do not include content or credentials belonging to another tenant.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`) for each in-scope candidate host, `http_diff` (MCP: `gotiq_http_diff`) against a live host control, `http_history` (MCP: `gotiq_http_history`), `browser` (MCP: `gotiq_browser`) when a client-side app checks the host, `load_skill`.
+- Ready call: `http_request(method="GET", url="https://candidate-host-in-scope.test/")` after the user records the hostname in scope; compare with `http_diff(baseline_id="REQ-1", comparison_id="REQ-2")` against a normal in-scope host.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; claiming a provider resource needs explicit approval and the operator's own account outside Gotiq; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

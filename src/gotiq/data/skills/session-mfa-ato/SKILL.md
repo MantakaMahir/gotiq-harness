@@ -45,3 +45,8 @@ description: "Load when testing sessions, logout, MFA and OTP, password reset, e
 ## Reporting notes
 - Include the flow in order, the broken control and the exact impact on the account. Redact cookies, tokens, OTPs and personal data.
 - Avoid reporting missing cookie flags alone unless a demonstrated theft or cross-site path exists.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_replay` (MCP: `gotiq_http_replay`), `http_diff` (MCP: `gotiq_http_diff`), `http_history` (MCP: `gotiq_http_history`), `http_cookies` (MCP: `gotiq_http_cookies`), `browser` (MCP: `gotiq_browser`), `oob_start` (MCP: `gotiq_oob`), `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/api/me", headers={"Cookie": "session=<user-b>"}, identity="custom")` for the victim baseline; after logout or password change replay the old session with `http_replay(request_id="REQ-1")` and compare with `http_diff`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body (including login, password change and reset POSTs) needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

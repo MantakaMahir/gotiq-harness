@@ -42,3 +42,8 @@ description: "Load when the target uses MongoDB, Mongoose, CouchDB, Redis, Elast
 ## Reporting notes
 - Name the endpoint, parameter, store and payload shape. State the impact: auth bypass, data disclosure, blind extraction or denial of service.
 - Note probes that were skipped or stopped for safety.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `http_batch` (MCP: `gotiq_http_batch`) for a small bounded regex oracle matrix, `http_replay` (MCP: `gotiq_http_replay`), `http_history` (MCP: `gotiq_http_history`), `load_skill`.
+- Ready call: baseline `http_request(method="POST", url="{target_url}/login", headers={"Content-Type": "application/json"}, body="{\"username\":\"test-user\",\"password\":\"wrong\"}", hypothesis_id="H-1")` after approval; then an approved probe with an operator object and `http_diff(baseline_id="REQ-1", comparison_id="REQ-2")`. Keep extraction probes short because each one spends budget.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; `http_batch` needs an active-tests or write-tests grant; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

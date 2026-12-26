@@ -25,9 +25,12 @@ description: "Load when the target references cloud storage, metadata services, 
 - Look for public snapshots, database backups, serverless function URLs and storage CORS misconfigurations.
 
 ## Metadata and internal services
-- If the target makes outbound requests, test SSRF only in scope. Probe AWS metadata with IMDSv1 header behavior and, if reachable, IMDSv2 token flow; GCP metadata requires `Metadata-Flavor: Google`; Azure uses its own metadata endpoint.
+- If the target makes outbound requests, test SSRF only in scope. AWS IMDSv1 answers with no special header and no token; IMDSv2 requires a PUT request for a token first. GCP metadata requires the `Metadata-Flavor: Google` header. Azure IMDS requires the `Metadata: true` header.
+- The metadata address is not in scope unless the user added it to `scope.allow`; Gotiq scope accepts `http(s)` URLs only. Prefer a callback to your in-scope listener as the first proof, and only probe a metadata endpoint when it is explicitly recorded in scope.
+- The sandbox has no cloud CLI. Cloud API checks use `curl` through `terminal` against an in-scope endpoint after the `shell-network` approval, or read-only output the operator provides from outside the sandbox.
+- The Gotiq callback listener is HTTP only and binds to loopback by default. There are no DNS callbacks, and a remote target cannot call back to loopback unless the operator opens it with `--oob-network` and a public URL. Use an in-scope controlled HTTP callback host for remote targets.
 - Treat metadata responses as sensitive. Prove access to a safe identity document or a single non-sensitive field and redact everything else.
-- Check Kubernetes service account paths, Docker API on 2375 or unix socket exposure, etcd, Jenkins, Grafana, Kibana and Spring actuator only when reachable in scope.
+- Check Kubernetes service account paths, Docker API on 2375 or unix socket exposure, etcd, Jenkins, Grafana, Kibana and Spring actuator only when reachable in scope. The sandbox does not include a Kubernetes or cloud client; use `http_request` or `curl` to recorded HTTP endpoints.
 - Do not pivot to other hosts or accounts. Report the boundary that was crossed.
 
 ## Prove it
@@ -41,3 +44,8 @@ description: "Load when the target references cloud storage, metadata services, 
 ## Reporting notes
 - Name the asset, key type, how it was exposed, what access was confirmed and how to rotate it.
 - Note what you did not access. Never include live credentials or personal data in evidence.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `js_routes` (MCP: `gotiq_js_routes`), `oob_start`, `oob_new_url` and `oob_poll` (MCP: `gotiq_oob`), `terminal` (MCP: `gotiq_sandbox`) for `gitleaks`, `curl` and `rg`, `http_diff` (MCP: `gotiq_http_diff`), `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/config.js")` for an in-scope bundle lead; `terminal("gitleaks dir /workspace --no-banner --redact --exit-code 0 --verbose")` for workspace secrets; `oob_start()` then `oob_new_url(label="ssrf")` before an approved SSRF probe.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; sandbox network commands need `shell-network` approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

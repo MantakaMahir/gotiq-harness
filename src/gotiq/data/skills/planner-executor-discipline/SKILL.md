@@ -54,3 +54,8 @@ A task without a basis or completion evidence is not ready. Do not run it.
 - Record hypotheses before active probes and link evidence by ID.
 - Resolve weak leads honestly with a reason; do not leave stale leads open.
 - Stop when the report gate is recorded or the case is closed, with the exact evidence list and limits.
+
+## With Gotiq
+- Tools: `gotiq_status`, `gotiq_next`, `gotiq_case`, `gotiq_add_hypothesis`, `gotiq_add_evidence`, `gotiq_prove`, `gotiq_resolve`, `http_request` (MCP: `gotiq_http_request`), `load_skill`.
+- Ready call: `gotiq_status()` and `gotiq_next()` at the start of every turn; record one task basis with `gotiq_add_hypothesis(title="...", bug_class="...", target="GET /api/orders/{id}", why="...", impact="...", test_plan="...", risk="read_only")`; close a weak lead with `gotiq_resolve(hypothesis_id="H-1", status="inconclusive", note="needs missing role")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

@@ -48,3 +48,8 @@ description: "Load when source code is in scope: white-box recon, route and guar
 - Cite file and symbol as context, then request ID and response excerpt as proof.
 - Name the broken guard, the data or action reached and the smallest repository-native fix.
 - List what source and live testing did not cover, especially code paths that were unreachable in the test environment.
+
+## With Gotiq
+- Tools: `read_file`, `search_files`, `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `terminal` (MCP: `gotiq_sandbox`) for `opengrep` and `rg`, `spawn_agent` and `wait_agent` for read-only helpers, `load_skill`.
+- Ready call: `search_files(query="def login", glob="*.py")` and `read_file(path="src/app.py", start_line=1, max_lines=120)`; `terminal("opengrep scan --config /opt/gotiq/rules/opengrep-minimal.yml --quiet /workspace")`; turn a candidate into a live request with `http_request(method="GET", url="{target_url}/api/orders/1")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

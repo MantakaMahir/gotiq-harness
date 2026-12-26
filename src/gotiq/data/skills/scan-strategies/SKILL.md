@@ -1,6 +1,6 @@
 ---
 name: scan-strategies
-description: "Load when choosing scan depth or approach: quick, standard, deep, diff scope, tool-first, prompt chaining or hybrid."
+description: "Load when choosing scan depth or approach: quick, standard, deep, diff review, tool-first, prompt chaining or hybrid."
 ---
 
 # Scan strategies
@@ -14,7 +14,7 @@ description: "Load when choosing scan depth or approach: quick, standard, deep, 
 - **Quick:** highest-signal entry points only: auth and access control, debug and admin routes, exposed secrets, obvious injection and SSRF, API docs and surface sweep. Use when time or request budget is small.
 - **Standard:** map the main surface, review key business flows and roles, test the strongest leads and prove what you can. Default balanced choice.
 - **Deep:** map broadly, cover multiple roles and workflows, test many leads, explore chains and record coverage limits. Only with a budget that matches it.
-- **Diff:** restrict attention to changed routes, files, dependencies and config. Trace the diff to its callers and data paths, test the new or changed behavior and run the affected security regression. Do not re-audit the whole system unless the diff reaches a shared control.
+- **Diff review is a way to work, not a `--mode diff` flag:** `gotiq scan --mode` accepts only `quick`, `standard` and `deep`. When a change set or diff is the starting point, restrict attention to changed routes, files, dependencies and config. Trace the diff to its callers and data paths, test the new or changed behavior and run the affected security regression. Compare recorded responses with `http_diff`. Do not re-audit the whole system unless the diff reaches a shared control.
 
 ## Approach modes
 - **Tool-first (`--approach tool`):** use compact deterministic tools as the engine: `surface_sweep`, `http_diff`, `http_history`, `http_replay`, OOB listener and short-lived subagents. Read the compact result, replay only suspicious IDs and keep turns short. Best for known target types, recurring scans and tight token budgets.
@@ -26,7 +26,7 @@ description: "Load when choosing scan depth or approach: quick, standard, deep, 
 - Small budget or simple API: quick + tool.
 - Unknown app with login or multi-step flows: standard + hybrid, or standard + chain when token budget allows deeper reasoning.
 - High-value target with rich API and roles: deep + hybrid.
-- Recurring CI scan or changed commit: quick + tool or diff scope.
+- Recurring CI scan or changed commit: quick + tool, starting with a diff review of changed routes and dependencies.
 - Explain the choice in the final summary and lower depth if the request or time budget is nearly spent.
 
 ## Token and time discipline
@@ -38,3 +38,8 @@ description: "Load when choosing scan depth or approach: quick, standard, deep, 
 ## Finishing
 - The report gate needs every discovered read-only endpoint tested or skipped, each proven issue with its own proof and evidence, and honest coverage notes.
 - A quick or tool-first scan is allowed to find less. It is not allowed to overclaim or hide what it skipped.
+
+## With Gotiq
+- Tools: `gotiq_status`, `gotiq_next`, `gotiq_surface`, `surface_sweep` (MCP: `gotiq_surface_sweep`), `http_diff` (MCP: `gotiq_http_diff`), `http_history` (MCP: `gotiq_http_history`), `http_replay` (MCP: `gotiq_http_replay`), `load_skill`.
+- Ready call: `gotiq_status()` then `gotiq_surface()` to see untested read-only endpoints, then `surface_sweep(limit=10)` for one compact logged batch; compare two recorded answers with `http_diff(baseline_id="REQ-1", comparison_id="REQ-2")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; `surface_sweep` or `http_batch` need the relevant grants where required; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

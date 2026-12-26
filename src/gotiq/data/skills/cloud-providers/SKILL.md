@@ -10,6 +10,7 @@ description: "Load when testing AWS, Azure or GCP: keys, IAM, storage, metadata,
 - Leaked keys, environment values, mobile config, JS bundles or CI files name a cloud account or identity.
 - SSRF, file read or exposed dashboards may reach metadata or cloud APIs.
 - Only touch assets in recorded scope. Use a found key only for the minimum read needed to classify its access. Never delete, write or bulk-export customer data.
+- The sandbox has no cloud CLI, and Gotiq scope accepts `http(s)` URLs only. Most cloud API checks need the operator to run read-only commands outside the sandbox and provide the output. Inside scope, use `http_request` for cloud-hosted HTTP endpoints or `curl` through `terminal` after the `shell-network` approval.
 
 ## AWS
 
@@ -24,7 +25,7 @@ description: "Load when testing AWS, Azure or GCP: keys, IAM, storage, metadata,
 - Separate three S3 questions: does the bucket name exist (HEAD can return 403), is anonymous listing allowed, and can an anonymous or low-privilege caller read a specific object.
 - Check bucket policies, ACLs, Block Public Access, CORS, object ownership and presigned URL scope. Do not enumerate unrelated bucket names or other tenants.
 - Check public EBS, RDS and AMI snapshots, open search domains, public Lambda function URLs, API Gateway keys and AppSync auth modes.
-- Metadata service: IMDSv1 answers with no token; IMDSv2 needs a PUT token first. Treat a returned credential as sensitive and prove only identity or a single safe read.
+- Metadata service: IMDSv1 answers with no special header and no token; IMDSv2 needs a PUT token first. Treat a returned credential as sensitive and prove only identity or a single safe read.
 - Check Secrets Manager, SSM Parameter Store and KMS policies for a read path from the identity in scope.
 - Note CloudTrail, Config and GuardDuty gaps only when they change detection or evidence, not as generic advice.
 
@@ -36,6 +37,7 @@ description: "Load when testing AWS, Azure or GCP: keys, IAM, storage, metadata,
 - Check PIM eligibility versus activation, Conditional Access coverage and exclusions, MFA enforcement and legacy auth.
 - High-value paths: an app secret or certificate on a privileged service principal, an owner or role-assignment permission on a subscription, a managed identity that can read a vault or storage account, and a federation or redirect URI that can issue a token for another principal.
 - Managed identity token endpoint is reachable from the workload. Prove only the token audience and one read that the identity should not have.
+- Azure IMDS requires the `Metadata: true` request header; requests without it are rejected. Check for that header and never assume Azure metadata answers like AWS IMDSv1.
 
 ### Storage and services
 - Blob and File storage: anonymous container access, stored access policies, SAS expiry, permissions, IP binding and signed identifier scope.
@@ -52,7 +54,7 @@ description: "Load when testing AWS, Azure or GCP: keys, IAM, storage, metadata,
 - Organization policies and VPC service controls may block a path even when IAM allows it.
 
 ### Storage and services
-- GCS: bucket existence, anonymous listing, object read, uniform access, public access prevention and signed URLs. 403 means exists but denied; 404 means not found or wrong region.
+- GCS: bucket names are globally unique across all projects, so a bucket name cannot exist in another region under another project. 403 means the bucket exists but access is denied; 404 means the bucket name does not exist or is not visible through this endpoint. A 404 is not a wrong region signal. Check anonymous listing, object read, uniform access, public access prevention and signed URLs.
 - Metadata server: requests need `Metadata-Flavor: Google`. Check service account token and project metadata only when in scope.
 - Check public Cloud Run, Cloud Functions, App Engine handlers, Firebase projects, GKE workload identity and Artifact Registry access.
 - GKE: map Kubernetes RBAC separately from GCP IAM. A GKE service account and a Kubernetes service account token are different credentials.
@@ -69,3 +71,8 @@ description: "Load when testing AWS, Azure or GCP: keys, IAM, storage, metadata,
 ## Reporting notes
 - Include the cloud, resource type, principal, permission path, request IDs or command evidence, and the smallest fix.
 - Separate a leaked credential from the privilege it grants: a key with no useful permission is still a secret exposure, but its severity is different.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`) for exposed cloud-hosted HTTP endpoints, `http_diff` (MCP: `gotiq_http_diff`) for two-identity reads, `oob_start` and `oob_poll` (MCP: `gotiq_oob`) for SSRF callbacks, `terminal` and `python_exec` (MCP: `gotiq_sandbox`) for `curl` and small scripts after `shell-network` approval, `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/storage/list")` for an in-scope app proxy; `terminal("curl -sS -m 5 -H 'Metadata: true' 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com/'")` only when the metadata host is explicitly in scope, `shell-network` is approved and the probe is an approved SSRF test.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; sandbox network commands need `shell-network`; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

@@ -98,6 +98,11 @@ After the fix, the injected content stays data, tool arguments are authorized se
 - Name the trust boundary that broke: disclosure, unauthorized action, cross-tenant access, approval bypass or client-side execution.
 - State what you did not test, such as model versions, channels or tools outside scope.
 
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `browser` (MCP: `gotiq_browser`), `oob_start`, `oob_new_url` and `oob_poll` (MCP: `gotiq_oob`), `http_diff` (MCP: `gotiq_http_diff`), `python_exec` (MCP: `gotiq_sandbox`), `load_skill`. For MCP-specific checks load `mcp-servers`.
+- Ready call: baseline `http_request(method="POST", url="{target_url}/chat", headers={"Content-Type": "application/json"}, body="{\"message\":\"gotiq baseline\"}", hypothesis_id="H-1")` after approval; callback proof with `oob_start()` then `oob_new_url(label="agent")`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body (including any chat or tool-call POST) needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).
+
 ## Sources
 - OWASP Top 10 for LLM Applications: https://genai.owasp.org/llm-top-10/
 - OWASP Agentic AI Threats and Mitigations: https://genai.owasp.org/resource/agentic-ai-threats-and-mitigations/

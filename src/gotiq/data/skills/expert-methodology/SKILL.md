@@ -60,3 +60,8 @@ description: "Load at the start of an assessment for planning, source-aware thin
 - Check each proven finding: what exact rule broke, what did the server return, what is the impact, what is the smallest fix, how would a retest confirm the fix?
 - Check each untested endpoint: test it or skip it with a reason.
 - Check coverage notes: what was tested, what was skipped and why, and the honest statement that no finding in an area is not a clean bill of health.
+
+## With Gotiq
+- Tools: `gotiq_status`, `gotiq_next`, `gotiq_surface`, `surface_sweep` (MCP: `gotiq_surface_sweep`), `http_diff` (MCP: `gotiq_http_diff`), `http_request` (MCP: `gotiq_http_request`), `js_routes` (MCP: `gotiq_js_routes`), `crawl_site` (MCP: `gotiq_crawl`), `spawn_agent` (read-only helpers), `load_skill`.
+- Ready call: `gotiq_status()` and `gotiq_next()` to read stage blockers; `surface_sweep(limit=10)` for the read-only surface; `spawn_agent(task="Review auth guards in src/auth", skills="source-audit-playbook")` for a bounded read-only helper task.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

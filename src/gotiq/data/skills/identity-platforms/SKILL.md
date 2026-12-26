@@ -10,6 +10,11 @@ description: "Load for Active Directory, Auth0, Firebase or Supabase identity, t
 - You have a low-privilege test identity and need to check tenant, role or token boundaries.
 - Only use test accounts you own or identities the engagement provides. Do not lock out accounts, spray production users or change tenant settings.
 
+## Tool limits you must plan around
+- Gotiq scope accepts `http(s)` URLs only. The sandbox image has no Active Directory, LDAP, Kerberos or SMB client tooling and its network is off until the operator records the `shell-network` approval.
+- Active Directory checks such as Kerberoasting, AS-REP roasting, delegation, AD CS and NTLM relay need operator-provided tooling and output outside Gotiq, or an isolated lab approved separately. Do not claim you ran them from the sandbox.
+- Auth0, Firebase and Supabase checks are mostly HTTP and work through `http_request`; Supabase Realtime subscriptions use `websocket`. Use `python_exec` for local JWT claim decoding and `read_file`/`search_files` on downloaded configuration or source in the workspace.
+
 ## Active Directory
 - First map the domain, naming context, DCs, LDAP and LDAPS, SMB signing, Kerberos and which ports are reachable from the in-scope network.
 - Recon: LDAP rootDSE, anonymous bind limits, SMB null sessions, username-less Kerberos pre-auth for user enumeration if allowed, SPN and service account discovery.
@@ -60,3 +65,8 @@ description: "Load for Active Directory, Auth0, Firebase or Supabase identity, t
 ## Reporting notes
 - Name the platform, project or tenant, rule or configuration file, test identities, request IDs and exact data reached.
 - Explain the smallest rule, policy or backend check that fixes it, and whether the issue affects one tenant or all tenants.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `websocket` (MCP: `gotiq_websocket`) for Supabase Realtime, `browser` (MCP: `gotiq_browser`) for hosted login flows, `oob_start` (MCP: `gotiq_oob`) for loopback redirect callbacks, `python_exec` (MCP: `gotiq_sandbox`) for local token decoding, `read_file` and `search_files`, `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/.well-known/openid-configuration")` for an Auth0/tenant config; `http_request(method="GET", url="{target_url}/rest/v1/orders?select=*", headers={"apikey": "anon-key", "Authorization": "Bearer <test-user-token>"})` for a Supabase table with your test account.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; WebSocket sends need `http-write` and test-like messages need an active-tests grant; sandbox network commands need `shell-network`; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

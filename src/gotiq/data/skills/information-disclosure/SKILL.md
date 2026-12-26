@@ -38,3 +38,8 @@ description: "Load when verbose errors, debug pages, exposed artifacts or leaked
 ## Reporting notes
 - Mask all secret values in evidence and reports. Record URL, status, content type and a redacted snippet.
 - Avoid overclaiming version banners or public email addresses as high severity. State the practical impact.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_body` (MCP: `gotiq_http_body`), `http_history` (MCP: `gotiq_http_history`), `http_diff` (MCP: `gotiq_http_diff`), `js_routes` (MCP: `gotiq_js_routes`), `traffic_checks` (MCP: `gotiq_traffic_checks`), `terminal` (MCP: `gotiq_sandbox`) for `gitleaks` and `rg` over workspace files, `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/.env")` (mask secret values immediately) and `http_request(method="GET", url="{target_url}/")` for header baseline; `http_request(method="GET", url="{target_url}/api/errors?test=gotiq-baseline")` for error format.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

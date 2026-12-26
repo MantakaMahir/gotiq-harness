@@ -1,14 +1,15 @@
 ---
 name: api-security
-description: "Load when mapping and testing REST, GraphQL, gRPC or versioned API backends."
+description: "Load when mapping and testing REST, GraphQL or versioned API backends. Load the grpc pack for gRPC endpoints."
 ---
 
 # API security
 
 ## When to use
-- REST, GraphQL, gRPC and mobile backend endpoints.
+- REST, GraphQL and mobile backend endpoints.
 - Versioned APIs, API keys, gateway rules and mass assignment.
 - When mapping a single-page app's backend calls.
+- For gRPC endpoints, load the `grpc` pack. This pack gives no gRPC steps, and the sandbox ships no gRPC client.
 - Only test targets listed in recorded scope.
 
 ## Understand the surface
@@ -40,3 +41,8 @@ description: "Load when mapping and testing REST, GraphQL, gRPC or versioned API
 ## Reporting notes
 - Capture endpoint, method, version, request and response, and the account used. Mask keys and tokens.
 - Avoid overclaiming by listing endpoints without impact. Tie every finding to an observed response.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `js_routes` (MCP: `gotiq_js_routes`), `surface_sweep` (MCP: `gotiq_surface_sweep`), `gotiq_surface` (MCP: `gotiq_surface`), `http_batch` (MCP: `gotiq_http_batch`), `load_skill`.
+- Ready call: `http_request(method="GET", url="{target_url}/openapi.json")` then `gotiq_surface` to see the read-only endpoint ledger; for a single endpoint `http_request(method="GET", url="{target_url}/api/items/1", headers={"Authorization": "Bearer ..."})`.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; `http_batch` needs an active-tests or write-tests grant; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

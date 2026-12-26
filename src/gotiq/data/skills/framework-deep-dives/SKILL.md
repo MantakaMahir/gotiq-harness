@@ -3,13 +3,21 @@ name: framework-deep-dives
 description: "Load for Django, FastAPI/Flask, NestJS/Express, Next.js, Spring Boot or Rails route, middleware, auth and data-binding details."
 ---
 
-# Framework deep dives
+# Framework deep dives and source review
 
 ## Shared method
 - Start from the router and follow one request: routing and middleware order, authentication, authorization, validation and binding, handler logic, data access, template or response, background job.
 - List the guard that runs and the line that proves it dominates every path. A decorator on one handler does not protect a sibling route, admin blueprint, older API version, static file handler or background job.
 - Dangerous sinks to trace backward: raw SQL or query builder fragments, shell and process calls, file paths, URL fetch clients, template render with user input, XML parsers, deserializers, redirect targets and HTML output.
 - Source review is a lead map. Every finding needs a live request and response in scope. If dynamic testing is impossible, state the limit.
+
+## Source-aware review method
+- Use this when source code or a repository is mounted in the workspace, or when headers, cookies, error pages or routes identify a framework.
+- Trace each route from the router through auth middleware, permission checks, validation, input parsing and the sink (query, file system, HTTP client, template, shell).
+- List the check that runs and where. A decorator on one route does not protect a sibling, admin blueprint, older API version or background job.
+- Search for the dangerous sink, then work backward to whether user input reaches it without a control. Use `search_files` and `read_file` for narrow lookups and the sandbox `opengrep` and `rg` commands for pattern families.
+- Record route, control, sink and the exact request that would prove the gap in `map` before probing. Turn each source lead into the smallest live request and pair it with a control.
+- A dangerous call with a guard that always runs is not a finding. Note the control that stops it and why you could not bypass it. If the target cannot be reached from scope, record the lead and the limit instead of filing a finding.
 
 ## Django
 - URL patterns and routers: include order, `<path:...>` and `<slug:...>` converters, duplicate routes, admin and DRF routers, older API versions.
@@ -57,3 +65,9 @@ description: "Load for Django, FastAPI/Flask, NestJS/Express, Next.js, Spring Bo
 - Cite the route, middleware or guard, and sink in context. Then show the live request that bypassed the guard and the protected data or action reached.
 - Keep a control request that passes or fails for the intended reason. Note unexploitable source leads as limits, not findings.
 - Suggest the fix at the exact control point with the framework-native mechanism, and name the retest property.
+- Cite the file and function as context, then the request id and response excerpt as proof. Note framework-specific mistakes in the retest property.
+
+## With Gotiq
+- Tools: `load_skill`, `read_file`, `search_files`, `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `terminal` (MCP: `gotiq_sandbox`) for `opengrep` and `rg`, `surface_sweep` (MCP: `gotiq_surface_sweep`).
+- Ready call: `search_files(query="render_template_string")` then `http_request(method="GET", url="{target_url}/route?name=gotiq-baseline")`; to confirm a source lead with a live request, add an approved hypothesis before sending test input.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

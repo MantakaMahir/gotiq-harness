@@ -41,3 +41,8 @@ description: "Load when testing object references, roles, tenants, admin functio
 ## Reporting notes
 - Capture both sides: account A's request and response, and account B's own view or setup. Redact personal data.
 - Avoid overclaiming sequential ids as a finding by themselves, or public profile fields as private data exposure.
+
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_diff` (MCP: `gotiq_http_diff`), `http_replay` (MCP: `gotiq_http_replay`), `http_history` (MCP: `gotiq_http_history`), `http_batch` (MCP: `gotiq_http_batch`), `websocket` (MCP: `gotiq_websocket`), `load_skill`.
+- Ready call: request the object as account A (`http_request(method="GET", url="{target_url}/api/orders/2", headers={"Authorization": "Bearer <user-a-token>"}, identity="custom")`) and as account B, then `http_diff(baseline_id="REQ-1", comparison_id="REQ-2")` to compare status and body fields.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; `http_batch` needs an active-tests or write-tests grant; never self-approve. The user records approvals with `gotiq approve H-1 --reason "why" --by NAME` (or `--allow-active` / `--allow-write` on `gotiq scan`).

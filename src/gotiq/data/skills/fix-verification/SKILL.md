@@ -60,4 +60,9 @@ Never trade an earlier property for a later one. A shorter, cleaner patch that l
 - Show the broken path, the fix at the control point and the evidence that the old proof fails while the legitimate flow passes.
 - Note any unfixed sibling, residual risk or untested environment honestly.
 
+## With Gotiq
+- Tools: `http_request` (MCP: `gotiq_http_request`), `http_replay` (MCP: `gotiq_http_replay`), `http_diff` (MCP: `gotiq_http_diff`), `gotiq_add_evidence` (MCP: `gotiq_add_evidence`), `gotiq_prove` (MCP: `gotiq_prove`), `read_file`, `search_files`, `terminal` (MCP: `gotiq_sandbox`) for `opengrep` and tests, `load_skill`.
+- Ready call: repeat the old proof with `http_request(method="GET", url="{target_url}/api/orders/2", headers={"Authorization": "Bearer <user-a-token>"})` and the legitimate flow with `http_request(method="GET", url="{target_url}/api/orders/1", headers={"Authorization": "Bearer <user-a-token>"})`; add fresh retest evidence with `gotiq_add_evidence` after the fix.
+- Approval: read-only GET requests need no approval. Any write request, method override or request with a body needs the `http-write` approval; active tests need a hypothesis approval; applying or retesting a fix needs the matching approval scope; never self-approve. The user records approvals with `gotiq approve fix --reason "why" --by NAME` or `gotiq approve H-1 --reason "why" --by NAME`.
+
 <!-- Adapted from Strix (Apache-2.0) and changed. See THIRD_PARTY_NOTICES.md. -->
