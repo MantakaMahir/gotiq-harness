@@ -549,8 +549,9 @@ def test_docs_keep_exit_codes_quick_start_and_stale_claims_honest():
         assert "64" in text, name
         assert "usage" in text.lower(), name
     assert "usage or argument error" in readme
-    assert "| Juice Shop | 0.00 |" in readme
-    assert "| VAmPI (direct) | 0.00 |" in readme
+    assert "found none of the scored bugs on Juice Shop" in readme
+    reference = (ROOT / "docs/REFERENCE.md").read_text(encoding="utf-8")
+    assert "usage or argument error" in reference
     for name in ("README.md", "skills/kaiken/SKILL.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         for old in ("claude-sonnet-4-5", "z-ai/glm-5.3", "llama3.2"):
@@ -566,6 +567,8 @@ def test_docs_keep_exit_codes_quick_start_and_stale_claims_honest():
     assert "0.8.0 is not released yet" in releasing
     benchmark = (ROOT / "docs/BENCHMARK.md").read_text(encoding="utf-8")
     assert "website comparison" not in benchmark
+    for target in ("juice_shop", "vampi"):
+        assert f"| 0.4.0 | direct, 10 min cap | {target} | 3 | 0.00 " in benchmark
     architecture = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
     assert "SPA JavaScript bundles and hidden endpoints are not parsed" not in architecture
     assert "read as text" in architecture

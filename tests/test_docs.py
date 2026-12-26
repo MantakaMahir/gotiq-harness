@@ -30,9 +30,13 @@ def _stated(name: str, pattern: str) -> int:
 def test_own_loop_tool_count(tmp_path):
     Harness(tmp_path).init()
     names = {tool.name for tool in build_tools(Harness(tmp_path))}
-    helpers = {"spawn_agent", "wait_agent", "list_agents"}
-    assert _stated("README.md", r"plus (\d+) tools \(") == len(names - helpers)
-    assert _stated("README.md", r"plus \d+ tools \((\d+) when") == len(names | helpers)
+    helpers = {"spawn_agent", "wait_agent", "list_agents", "stop_agent", "message_agent"}
+    page = "docs/REFERENCE.md"
+    assert _stated(page, r"(\d+) tools in total") == len(names - helpers)
+    assert _stated(page, r"or (\d+) tools when subagents are on") == len(names | helpers)
+    # Every tool of the loop itself is described. The shared kaiken_* tools are in the skill.
+    own = {name for name in names | helpers if not name.startswith("kaiken_")}
+    assert {name for name in own if f"`{name}`" not in _read(page)} == set()
 
 
 def test_mcp_tool_count(tmp_path):
@@ -41,7 +45,8 @@ def test_mcp_tool_count(tmp_path):
 
     tools = asyncio.run(build_server(tmp_path).list_tools())
     names = {tool.name for tool in getattr(tools, "tools", tools)}
-    assert _stated("README.md", r"MCP server exposes (\d+) tools") == len(names)
+    assert _stated("README.md", r"\*\*(\d+) MCP tools\*\*") == len(names)
+    assert _stated("docs/REFERENCE.md", r"MCP server exposes (\d+) tools") == len(names)
     assert _stated("docs/ARCHITECTURE.md", r"MCP server with (\d+) tools") == len(names)
     assert _stated("docs/VISION.md", r"through (\d+) MCP tools") == len(names)
     # The skill a host agent reads must name every tool it can call.

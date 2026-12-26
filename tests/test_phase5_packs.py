@@ -573,10 +573,12 @@ def test_api_security_does_not_promise_missing_grpc_steps():
 
 def test_docs_counts_and_lists_match():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "56 built-in security knowledge packs" in readme
-    assert "all 56 packs" in readme
-    assert "56 built-in security packs" in readme
-    load_line = next(line for line in readme.splitlines() if "load one of 56" in line)
+    assert "**56 skill packs**" in readme
+    reference = (ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
+    assert "56 built-in security knowledge packs" in reference
+    assert "all 56 packs" in reference
+    assert "56 built-in security packs" in reference
+    load_line = next(line for line in reference.splitlines() if "load one of 56" in line)
     for name in EXPECTED_PACKS:
         assert f"`{name}`" in load_line, name
     for name in REMOVED_PACKS:
