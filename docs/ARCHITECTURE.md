@@ -899,9 +899,9 @@ OpenAPI/Swagger JSON, `robots.txt` or sitemap XML depending on the path and
 content, filters discovered endpoints through the current scope and deny rules
 so an unreachable path can never block the report, and records the request id,
 status class, HTTP status, identity and whether JSON was expected. Only a valid
-2xx answer marks the endpoint `tested`; refused, missing, rate-limited,
-HTML-fallback, 5xx and failed answers mark it `reached` with `status_class`
-(`2xx`, `4xx`, `5xx`, `failed`). Reached endpoints still block the report gate
+2xx answer marks the endpoint `tested`; redirected, refused, missing,
+rate-limited, HTML-fallback, 5xx and failed answers mark it `reached` with
+`status_class` (`2xx`, `3xx`, `4xx`, `5xx`, `failed`). Reached endpoints still block the report gate
 and `kaiken_close`. Specs over 1 MB are refused; specs over 300 tracked endpoints
 count the extras as dropped and show that count in the tool result, report and
 gate; YAML specs and other-origin server URLs return a clear reason. A direct
@@ -1160,7 +1160,7 @@ same way:
 - `callback`, `ai_callback` and `ai_tool`: the control URL has the shape of an
   issued token that the listener never issued. A callback proves that the target
   sent a request, not that a command or an AI tool ran. `ai_tool` always needs its
-  per-run nonce, and a custom template without `{nonce}` is refused.
+  per-round nonce, and a custom template without `{nonce}` is refused.
 - `ai_mcp`: the answer must be JSON-RPC 2.0 with named tools.
 
 `kaiken_canary` wraps `canary_tool`; its add action returns only the owner
