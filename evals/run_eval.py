@@ -15,10 +15,13 @@ Examples:
   python evals/run_eval.py --targets clean_app --baseline --runs 1
 
 The clean app has no bugs; any finding reported on it is junk and lowers the score.
-``--baseline`` runs the same model with one plain read-only fetch tool and no Gotiq,
-so the same scorer can compare it with Gotiq on the same target. Passing
-``--input-cost-per-million`` and ``--output-cost-per-million`` adds a cost estimate
-and cost per confirmed (matched) bug to each run and summary.
+``--baseline`` runs the same model and provider with one plain read-only fetch tool
+and no Gotiq, using the same per-mode budget as Gotiq's SCAN_MODES (turns, requests,
+minutes), so the same scorer can compare it with Gotiq on the same target.
+``--max-turns``, ``--max-requests`` and ``--max-minutes`` override the caps for every
+selected mode in both runners. Passing ``--input-cost-per-million`` and
+``--output-cost-per-million`` adds a cost estimate and cost per confirmed (matched)
+bug to each run and summary.
 """
 
 from __future__ import annotations
@@ -51,6 +54,7 @@ from gotiq.eval import (  # noqa: E402
     total_tokens,
     usage_cost,
 )
+from gotiq.scan import SCAN_MODES  # noqa: E402
 
 KNOWN_TARGETS = ("range", "spa_lab", "stack_lab", "clean_app", "vampi", "juice_shop")
 # Targets the runner starts itself; the others must already be running.
@@ -154,6 +158,20 @@ def _selected_modes(args: argparse.Namespace) -> list[str]:
     return [args.scan_mode]
 
 
+def _mode_budgets(args: argparse.Namespace, mode: str) -> dict[str, int]:
+    """The effective caps for one scan mode: SCAN_MODES unless explicitly overridden."""
+    turns, requests, minutes = SCAN_MODES[mode]
+    return {
+        "max_turns": args.max_turns if getattr(args, "max_turns", None) is not None else turns,
+        "max_requests": (
+            args.max_requests if getattr(args, "max_requests", None) is not None else requests
+        ),
+        "max_minutes": (
+            args.max_minutes if getattr(args, "max_minutes", None) is not None else minutes
+        ),
+    }
+
+
 def _cost_fields(
     run_summary: dict[str, Any], args: argparse.Namespace, matched_count: int
 ) -> dict[str, Any]:
@@ -182,9 +200,14 @@ def _run_fields(
     workspace: Path,
     args: argparse.Namespace,
 ) -> dict[str, Any]:
+    budget = run_summary.get("budget") if isinstance(run_summary.get("budget"), dict) else {}
     fields: dict[str, Any] = {
         "target": target,
         "scan_mode": mode,
+        "max_turns": budget.get("max_turns"),
+        "max_requests": budget.get("max_requests"),
+        "max_minutes": budget.get("max_minutes"),
+        "budget": dict(budget),
         "exit_code": exit_code,
         "error": error,
         "coverage_count": coverage_count,
@@ -243,6 +266,8 @@ def run_one(
         "--instruction",
         prompt,
     ]
+    if args.max_turns is not None:
+        cmd += ["--max-turns", str(args.max_turns)]
     if args.max_requests is not None:
         cmd += ["--max-requests", str(args.max_requests)]
     if args.max_minutes is not None:
@@ -297,15 +322,18 @@ def run_baseline_one(
     from gotiq.providers import resolve_provider
 
     workspace.mkdir(parents=True, exist_ok=True)
+    scan_mode = mode or args.scan_mode
+    budgets = _mode_budgets(args, scan_mode)
     provider = resolve_provider(args.provider, args.model)
     started = time.monotonic()
     result = baseline.run_baseline(
         provider,
         target_url=url,
         out_dir=workspace,
-        max_turns=20,
-        max_minutes=args.max_minutes or 10,
-        max_requests=args.max_requests or 50,
+        max_turns=budgets["max_turns"],
+        max_minutes=budgets["max_minutes"],
+        max_requests=budgets["max_requests"],
+        scan_mode=scan_mode,
         instruction=args.instruction or "",
     )
     wall = time.monotonic() - started
@@ -317,7 +345,7 @@ def run_baseline_one(
     return _run_fields(
         score,
         target=target,
-        mode=mode or args.scan_mode,
+        mode=scan_mode,
         exit_code=0 if result.get("status") == "done" else 1,
         error=result.get("parse_error", ""),
         coverage_count=0,
@@ -400,6 +428,7 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         "provider": args.provider,
         "scan_mode": args.scan_mode,
         "modes": modes,
+        "budgets": {mode: _mode_budgets(args, mode) for mode in modes},
         "runs_per_target": args.runs,
         "fail_on": args.fail_on,
         "input_cost_per_million": args.input_cost_per_million,
@@ -412,6 +441,12 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
     )
 
     runner = "model without Gotiq (baseline)" if args.baseline else "Gotiq"
+    budget_text = "; ".join(
+        f"{mode}: turns={budget['max_turns']} requests={budget['max_requests']} "
+        f"minutes={budget['max_minutes']}"
+        for mode in modes
+        for budget in (metadata["budgets"][mode],)
+    )
     lines = [
         "# Gotiq evaluation summary",
         "",
@@ -419,6 +454,7 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         f"- Runner: {runner}",
         f"- Model: {args.model} (provider {args.provider})",
         f"- Modes: {', '.join(modes)}, runs per target: {args.runs}",
+        f"- Budgets: {budget_text}",
         f"- Timestamp: {metadata['timestamp']}",
         "",
         (
@@ -457,8 +493,15 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         lines.append("")
         for i, run in enumerate(result["runs"], 1):
             note = f" error: {run['error']}" if run.get("error") else ""
+            budget_note = ""
+            if run.get("max_turns") is not None:
+                budget_note = (
+                    f", budget turns={run.get('max_turns')} "
+                    f"requests={run.get('max_requests')} "
+                    f"minutes={run.get('max_minutes')}"
+                )
             lines.append(
-                f"- run {i} ({run.get('scan_mode', 'standard')}): matched "
+                f"- run {i} ({run.get('scan_mode', 'standard')}{budget_note}): matched "
                 f"{len(run['matched'])}/{run['expected_total']} "
                 f"(missed {', '.join(run['missed']) or 'none'}); "
                 f"score {_fmt(run.get('score'), '.2f')}; "
@@ -520,8 +563,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="USD per million output tokens, for cost and cost per confirmed bug",
     )
-    parser.add_argument("--max-requests", type=int, default=None)
-    parser.add_argument("--max-minutes", type=int, default=None)
+    parser.add_argument(
+        "--max-turns", type=int, default=None, help="override the per-mode turn cap"
+    )
+    parser.add_argument(
+        "--max-requests", type=int, default=None, help="override the per-mode request cap"
+    )
+    parser.add_argument(
+        "--max-minutes", type=int, default=None, help="override the per-mode time cap in minutes"
+    )
     parser.add_argument("--python", default=sys.executable, help="python to run gotiq with")
     parser.add_argument("--instruction", default="", help="override the scan instruction prompt")
     parser.add_argument(

@@ -310,3 +310,278 @@ def test_run_eval_accepts_baseline_and_modes_together():
     assert args.baseline is True
     assert module._selected_modes(args) == ["quick", "standard"]
     assert module._lab_command("clean_app", "python", 18779)[1].endswith("clean_lab.py")
+
+
+def _loopback_ok_server():
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "5")
+            self.end_headers()
+            self.wfile.write(b"hello")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_port}"
+
+
+class _BudgetScriptedBaseline(Provider):
+    """One fetch, then an empty findings array, recording what it was asked."""
+
+    def __init__(self, target_url: str):
+        super().__init__("scripted-budget-baseline")
+        self.target_url = target_url
+
+    def first_turn(self, *, system, user, tools):
+        return ModelTurn(
+            tool_calls=[
+                ToolCall(id="call-1", name="fetch_url", arguments={"url": self.target_url + "/"})
+            ],
+            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        )
+
+    def next_turn(self, *, results, tools):
+        assert results and "200" in results[0].output
+        return ModelTurn(
+            text="[]",
+            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        )
+
+
+def test_baseline_uses_gotiq_scan_mode_budgets_per_mode(tmp_path, monkeypatch):
+    from gotiq import providers as providers_module
+    from gotiq.scan import SCAN_MODES
+
+    module = _load_module("run_eval_budgets", EVALS / "run_eval.py")
+    parser = module.build_parser()
+    args = parser.parse_args(["--targets", "clean_app", "--all-modes", "--baseline", "--runs", "1"])
+    assert module._selected_modes(args) == ["quick", "standard", "deep"]
+    server, base = _loopback_ok_server()
+    oracle = {"id": "clean_app", "name": "Clean", "url": base, "clean": True, "expected": []}
+    monkeypatch.setattr(
+        providers_module,
+        "resolve_provider",
+        lambda provider, model: _BudgetScriptedBaseline(base),
+    )
+    try:
+        runs = []
+        for mode in module._selected_modes(args):
+            runs.append(
+                module.run_baseline_one("clean_app", base, oracle, tmp_path / mode, args, mode=mode)
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    recorded = []
+    for mode, run in zip(module._selected_modes(args), runs, strict=True):
+        turns, requests, minutes = SCAN_MODES[mode]
+        assert run["scan_mode"] == mode
+        assert run["max_turns"] == turns
+        assert run["max_requests"] == requests
+        assert run["max_minutes"] == minutes
+        assert run["turns"] <= turns and run["requests_used"] <= requests
+        baseline_run = json.loads((tmp_path / mode / "run.json").read_text(encoding="utf-8"))
+        assert baseline_run["budget"] == {
+            "max_turns": turns,
+            "max_requests": requests,
+            "max_minutes": minutes,
+        }
+        recorded.append((run["max_turns"], run["max_requests"], run["max_minutes"]))
+    assert len(set(recorded)) == 3
+    assert recorded == [
+        SCAN_MODES["quick"],
+        SCAN_MODES["standard"],
+        SCAN_MODES["deep"],
+    ]
+
+    # Explicit overrides apply to every selected mode.
+    overridden = parser.parse_args(
+        [
+            "--targets",
+            "clean_app",
+            "--all-modes",
+            "--baseline",
+            "--max-turns",
+            "7",
+            "--max-requests",
+            "11",
+            "--max-minutes",
+            "3",
+        ]
+    )
+    assert module._mode_budgets(overridden, "deep") == {
+        "max_turns": 7,
+        "max_requests": 11,
+        "max_minutes": 3,
+    }
+
+
+def test_baseline_run_eval_records_labels_and_budgets_in_summary(tmp_path, monkeypatch):
+    from gotiq import providers as providers_module
+
+    module = _load_module("run_eval_summary_budgets", EVALS / "run_eval.py")
+    parser = module.build_parser()
+    args = parser.parse_args(["--targets", "clean_app", "--all-modes", "--baseline", "--runs", "1"])
+    server, base = _loopback_ok_server()
+    oracle = {"id": "clean_app", "name": "Clean", "url": base, "clean": True, "expected": []}
+    monkeypatch.setattr(
+        providers_module,
+        "resolve_provider",
+        lambda provider, model: _BudgetScriptedBaseline(base),
+    )
+    try:
+        results = {}
+        for mode in module._selected_modes(args):
+            run = module.run_baseline_one(
+                "clean_app", base, oracle, tmp_path / "runs" / mode, args, mode=mode
+            )
+            results.setdefault("clean_app", {"runs": [], "manifest": {"modes": []}})
+            results["clean_app"]["runs"].append(run)
+        results["clean_app"]["manifest"]["modes"] = module._selected_modes(args)
+        results["clean_app"]["manifest"]["expected"] = []
+        results["clean_app"]["aggregate"] = eval_module.aggregate_runs(results["clean_app"]["runs"])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    module.write_summary(tmp_path, results, args)
+    saved = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert saved["metadata"]["runner"] == "baseline-no-gotiq"
+    assert saved["metadata"]["modes"] == ["quick", "standard", "deep"]
+    assert saved["metadata"]["budgets"] == {
+        "quick": {"max_turns": 40, "max_requests": 100, "max_minutes": 15},
+        "standard": {"max_turns": 120, "max_requests": 300, "max_minutes": 60},
+        "deep": {"max_turns": 300, "max_requests": 800, "max_minutes": 240},
+    }
+    runs = saved["targets"]["clean_app"]["runs"]
+    assert [run["scan_mode"] for run in runs] == ["quick", "standard", "deep"]
+    assert [(run["max_turns"], run["max_requests"], run["max_minutes"]) for run in runs] == [
+        (40, 100, 15),
+        (120, 300, 60),
+        (300, 800, 240),
+    ]
+    page = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "quick" in page and "standard" in page and "deep" in page
+    assert "turns=40" in page and "requests=100" in page and "minutes=15" in page
+    assert "turns=300" in page and "requests=800" in page and "minutes=240" in page
+
+
+def test_baseline_runner_enforces_turn_and_request_caps(tmp_path):
+    baseline = _load_module("baseline_caps", EVALS / "baseline.py")
+
+    class EndlessProvider(Provider):
+        def __init__(self, target_url: str):
+            super().__init__("endless")
+            self.target_url = target_url
+
+        def first_turn(self, *, system, user, tools):
+            return self._calls(0)
+
+        def next_turn(self, *, results, tools):
+            return self._calls(1)
+
+        def _calls(self, offset: int) -> ModelTurn:
+            calls = [
+                ToolCall(
+                    id=f"call-{offset}-{i}",
+                    name="fetch_url",
+                    arguments={"url": self.target_url + "/"},
+                )
+                for i in range(3)
+            ]
+            return ModelTurn(tool_calls=calls)
+
+    server, base = _loopback_ok_server()
+    try:
+        turns_result = baseline.run_baseline(
+            EndlessProvider(base),
+            target_url=base,
+            out_dir=tmp_path / "turns",
+            max_turns=2,
+            max_requests=100,
+            max_minutes=5,
+            scan_mode="quick",
+        )
+        requests_result = baseline.run_baseline(
+            EndlessProvider(base),
+            target_url=base,
+            out_dir=tmp_path / "requests",
+            max_turns=100,
+            max_requests=4,
+            max_minutes=5,
+            scan_mode="quick",
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert turns_result["status"] == "max_turns"
+    assert turns_result["turns"] == 2
+    assert requests_result["status"] == "max_requests"
+    assert requests_result["requests_used"] == 4
+    run = json.loads((tmp_path / "turns" / "run.json").read_text(encoding="utf-8"))
+    assert run["scan_mode"] == "quick"
+    assert run["budget"]["max_turns"] == 2
+    assert run["budget"]["max_requests"] == 100
+
+
+def test_baseline_fetch_refuses_off_origin_redirect_before_following():
+    baseline = _load_module("baseline_eval_redirect_guard", EVALS / "baseline.py")
+    off_hits: list[str] = []
+
+    class OffOriginHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            off_hits.append(self.path)
+            body = b"secret-off-origin"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    off_server = ThreadingHTTPServer(("127.0.0.1", 0), OffOriginHandler)
+    threading.Thread(target=off_server.serve_forever, daemon=True).start()
+    off_base = f"http://127.0.0.1:{off_server.server_port}"
+
+    class OriginHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            if self.path == "/go":
+                self.send_response(302)
+                self.send_header("Location", off_base + "/secret")
+                self.end_headers()
+                return
+            if self.path == "/same-origin":
+                self.send_response(302)
+                self.send_header("Location", "/ok")
+                self.end_headers()
+                return
+            body = b"ok"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    origin_server = ThreadingHTTPServer(("127.0.0.1", 0), OriginHandler)
+    threading.Thread(target=origin_server.serve_forever, daemon=True).start()
+    origin_base = f"http://127.0.0.1:{origin_server.server_port}"
+    try:
+        refused = baseline.fetch_url(origin_base, "/go")
+        assert refused.startswith("error:") and "redirect" in refused.lower()
+        assert off_hits == []
+        allowed = baseline.fetch_url(origin_base, "/same-origin")
+        assert allowed.startswith("HTTP 200")
+        assert "ok" in allowed
+    finally:
+        origin_server.shutdown()
+        origin_server.server_close()
+        off_server.shutdown()
+        off_server.server_close()

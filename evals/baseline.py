@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from gotiq.providers import Provider, ToolResult
+from gotiq.scan import SCAN_MODES
 
 MAX_BODY_CHARS = 12000
 
@@ -53,6 +54,27 @@ def _origin(url: str) -> tuple[str, str]:
     return (parts.scheme.lower(), parts.netloc.lower())
 
 
+class _RedirectBlocked(Exception):
+    """A redirect left the target origin, so it is refused before any request is sent."""
+
+    def __init__(self, location: str):
+        super().__init__(location)
+        self.location = location
+
+
+class _OriginGuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only when every hop stays on the target origin."""
+
+    def __init__(self, allowed_origin: tuple[str, str]):
+        super().__init__()
+        self._allowed_origin = allowed_origin
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if _origin(newurl) != self._allowed_origin:
+            raise _RedirectBlocked(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch_url(
     target_url: str, url: str, *, timeout: int = 10, max_chars: int = MAX_BODY_CHARS
 ) -> str:
@@ -60,15 +82,25 @@ def fetch_url(
     raw = (url or "").strip()
     if not raw:
         return "error: url is required"
+    target_origin = _origin(target_url)
     absolute = urljoin(target_url, raw)
-    if _origin(absolute) != _origin(target_url):
+    if _origin(absolute) != target_origin:
         return "error: only URLs on the target origin may be fetched"
     request = urllib.request.Request(absolute, method="GET")
+    # The target is a local lab, so a system proxy must never see this traffic.
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _OriginGuardedRedirectHandler(target_origin)
+    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             body = response.read(max_chars + 1).decode("utf-8", errors="replace")
             headers = "\n".join(f"{name}: {value}" for name, value in response.headers.items())
             status = response.status
+    except _RedirectBlocked as exc:
+        return (
+            f"error: refused redirect to {exc.location}: "
+            "only URLs on the target origin may be fetched"
+        )
     except urllib.error.HTTPError as exc:
         body = exc.read(max_chars + 1).decode("utf-8", errors="replace")
         headers = "\n".join(f"{name}: {value}" for name, value in exc.headers.items())
@@ -140,12 +172,31 @@ def run_baseline(
     *,
     target_url: str,
     out_dir: Path,
-    max_turns: int = 20,
-    max_minutes: int = 10,
-    max_requests: int = 50,
+    max_turns: int | None = None,
+    max_minutes: int | None = None,
+    max_requests: int | None = None,
+    scan_mode: str = "standard",
     instruction: str = "",
 ) -> dict[str, Any]:
-    """Run one no-Gotiq baseline scan and write findings.json and run.json."""
+    """Run one no-Gotiq baseline scan and write findings.json and run.json.
+
+    Unless overridden, the caps match the selected Gotiq scan mode's SCAN_MODES
+    budget so a baseline run is compared on the same per-mode effort.
+    """
+    mode = (scan_mode or "standard").strip().lower()
+    if mode not in SCAN_MODES:
+        raise ValueError(f"scan mode must be one of: {', '.join(SCAN_MODES)}")
+    mode_turns, mode_requests, mode_minutes = SCAN_MODES[mode]
+    turn_cap = mode_turns if max_turns is None else int(max_turns)
+    request_cap = mode_requests if max_requests is None else int(max_requests)
+    minute_cap = mode_minutes if max_minutes is None else int(max_minutes)
+    if turn_cap < 1 or request_cap < 1 or minute_cap < 1:
+        raise ValueError("baseline budgets must all be at least 1")
+    budget = {
+        "max_turns": turn_cap,
+        "max_requests": request_cap,
+        "max_minutes": minute_cap,
+    }
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     user = (
@@ -176,11 +227,11 @@ def run_baseline(
         if not turn.tool_calls:
             final_text = turn.text or ""
             break
-        if turns >= max_turns:
+        if turns >= turn_cap:
             status = "max_turns"
             final_text = turn.text or ""
             break
-        if time.monotonic() - started >= max_minutes * 60:
+        if time.monotonic() - started >= minute_cap * 60:
             status = "max_minutes"
             final_text = turn.text or ""
             break
@@ -192,7 +243,7 @@ def run_baseline(
                     ToolResult(call=call, output=f"error: unknown tool {call.name}", is_error=True)
                 )
                 continue
-            if requests_used >= max_requests:
+            if requests_used >= request_cap:
                 status = "max_requests"
                 results.append(
                     ToolResult(call=call, output="error: request cap reached", is_error=True)
@@ -228,6 +279,8 @@ def run_baseline(
         json.dumps(
             {
                 "status": status,
+                "scan_mode": mode,
+                "budget": budget,
                 "turns": turns,
                 "tool_calls": tool_calls,
                 "requests_used": requests_used,
@@ -245,6 +298,8 @@ def run_baseline(
     )
     return {
         "status": status,
+        "scan_mode": mode,
+        "budget": budget,
         "turns": turns,
         "tool_calls": tool_calls,
         "requests_used": requests_used,
