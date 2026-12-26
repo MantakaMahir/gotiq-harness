@@ -29,7 +29,7 @@ One case is the shared memory for every role.
 
 ## Shipped (today)
 
-These exist on `main` and are tested. This is the whole list. The latest release is
+These are the main features on `main`, and they are tested. The latest release is
 v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
 
 - Own agent loop (`kaiken run`) with gated stages. A stage gate must pass before
@@ -98,6 +98,16 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
 - Code-decided checks and planted canaries: MCP `kaiken_checker`, `kaiken_canary`
   and `kaiken_ai_check` bring engine-proof vulnerability checks, hash-only canary
   scanning and real AI feature and MCP probes to host agents.
+- A fresh second check for every high and critical finding that code did not decide
+  (`kaiken verify`, MCP `kaiken_verify`).
+- Named users with real logins, and an access matrix that sends one recorded request
+  as every user.
+- A same-site crawler (`crawl_site`), passive checks over recorded traffic, and
+  routes read from local source code (`kaiken source`).
+- A cost cap (`--max-cost`) and fallback models for the own loop.
+- Known issues, so a repeated finding is marked as known, and scope requests that
+  only a person can accept.
+- Reports in Markdown, HTML, JSON, CSV and SARIF.
 
 ## Future (not built yet)
 
