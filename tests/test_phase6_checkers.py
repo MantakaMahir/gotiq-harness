@@ -23,6 +23,7 @@ from gotiq.service import Harness
 from gotiq.tools import ToolOptions, build_tools
 
 PASSWD = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class _VulnHandler(BaseHTTPRequestHandler):
@@ -92,7 +93,7 @@ class _VulnHandler(BaseHTTPRequestHandler):
 
     def _fetch_quiet(self, url: str) -> None:
         with contextlib.suppress(Exception):
-            urllib.request.urlopen(url, timeout=2).read()
+            _OPENER.open(url, timeout=5).read()
 
     def _callback(self, value: str, path: str) -> None:
         if path == "/callback":
