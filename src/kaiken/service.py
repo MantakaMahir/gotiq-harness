@@ -1609,6 +1609,35 @@ class Harness:
         )
         return f"Recorded created object {added['id']}: {added['description']}. {policy}"
 
+    def body_fields(
+        self,
+        request_id: str,
+        *,
+        limit: int = 60,
+        identity: str = "operator",
+        hypothesis_id: str = "",
+        proxy: str = "",
+        tls_cert: str = "",
+    ) -> str:
+        """Probe which body fields a route accepts on an object the test created.
+
+        A thin public wrapper over the body-field probe so callers (the CLI, the
+        MCP tool) go through the Harness instead of importing a private helper.
+        Refuses unless http-write is approved and the cited request created a
+        listed object; results are a lead, not proof.
+        """
+        from kaiken.tools import _body_fields_probe
+
+        return _body_fields_probe(
+            self,
+            request_id=request_id,
+            limit=limit,
+            identity=identity,
+            hypothesis_id=hypothesis_id,
+            proxy=proxy,
+            tls_cert=tls_cert,
+        )
+
     @_locked
     def record_created_reply(
         self,

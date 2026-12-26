@@ -1191,12 +1191,9 @@ def _cmd_record_created(args: argparse.Namespace) -> int:
 
 
 def _cmd_body_fields(args: argparse.Namespace) -> int:
-    from kaiken.tools import _body_fields_probe
-
     print(
-        _body_fields_probe(
-            _harness(args),
-            request_id=args.request_id,
+        _harness(args).body_fields(
+            args.request_id,
             limit=args.limit,
             identity=args.identity,
             hypothesis_id=args.hypothesis,
