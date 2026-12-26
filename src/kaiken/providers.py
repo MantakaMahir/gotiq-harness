@@ -878,7 +878,7 @@ def resolve_provider(
     """
     model = (model or os.environ.get("KAIKEN_MODEL") or "").strip()
     if not model:
-        raise ProviderError("set --model or KAIKEN_MODEL, for example claude-sonnet-4-5 or gpt-5")
+        raise ProviderError("set --model or KAIKEN_MODEL, for example claude-opus-4-5 or gpt-5")
     name = (provider or os.environ.get("KAIKEN_PROVIDER") or "").strip().lower()
     aliases = ("anthropic", "openai", "openai-compatible", "openrouter", "ollama")
     if "/" in model:
