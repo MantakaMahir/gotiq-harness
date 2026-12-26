@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from kaiken import agents
+from kaiken import agents, gates
 from kaiken.agents import AgentPool
 from kaiken.cli import EXIT_OK, main
 from kaiken.gates import (
@@ -673,3 +673,20 @@ def test_report_says_when_the_second_check_is_missing(tmp_path, http_server):
     page = render_report(h.case())
     assert "| Second check |" in page
     assert "| not done |" in page
+
+
+def test_the_control_for_a_leaking_page_is_a_path_below_it():
+    def sent(request_id, path, status, body):
+        request = {"method": "GET", "url": f"http://127.0.0.1:9{path}", "headers": {}}
+        response = {"status": status, "body": body, "headers": {}}
+        return {"request_id": request_id, "exchange": {"request": request, "response": response}}
+
+    leak = sent("REQ-1", "/users/_debug", 200, "passwords")
+    below = sent("REQ-2", "/users/_debug/no-such-page", 404, "")
+    neighbour = sent("REQ-3", "/users", 200, "names")
+    problem = gates._proof_pair_problem
+    assert problem("H-1", "GET /users/_debug", [leak], [below]) == ""
+    refused = problem("H-1", "GET /users/_debug", [leak], [neighbour])
+    assert "does not fit the finding target" in refused
+    assert "made-up path below it" in refused
+    assert "a made-up path below it" in agents.VERIFY_SYSTEM_PROMPT

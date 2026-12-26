@@ -603,7 +603,8 @@ def build_server(
             if record["outcome"] == "reproduced":
                 return line + " The finding can go into the report."
             return line + (
-                " Start another check, or lower the severity or mark the finding unconfirmed."
+                " Start another check. If a recorded request shows the bug, you can keep the finding"
+                " and rate it medium or lower. Mark it unconfirmed only when you doubt the bug."
             )
 
         return run(execute)

@@ -1241,7 +1241,9 @@ def _proof_pair_problem(
             ):
                 reasons.append(
                     f"{hid} attack request {attack_id} or control request {control_id} "
-                    f"does not fit the finding target {target!r}"
+                    f"does not fit the finding target {target!r}. Use the same method and "
+                    "path for both. When the page itself is the leak, use a made-up path below it as "
+                    "the control"
                 )
                 continue
             if not _requests_differ(attack_request, control_request):
@@ -1698,8 +1700,9 @@ def _verify_problems(case: dict[str, Any]) -> list[str]:
         problems.append(
             f"{hid} is rated {severity} and needs a fresh blind second check that reproduces it "
             f"(current: {current}). In a coding agent call kaiken_verify for {hid}; on the command "
-            f"line run `kaiken verify {hid} --model MODEL`. If it cannot be repeated, lower the "
-            "severity or mark it unconfirmed"
+            f"line run `kaiken verify {hid} --model MODEL`. If the check stays unclear but a "
+            "recorded request shows the bug, keep the finding and rate it medium or lower. Mark "
+            "it unconfirmed only when you doubt the bug itself"
         )
     return problems
 

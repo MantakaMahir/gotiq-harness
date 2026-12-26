@@ -158,8 +158,11 @@ incomplete instead of treating them as clean.
    Then run the second check for each high or critical finding: call
    `kaiken_verify` with `start`, hand the brief to a fresh subagent and nothing
    else, then call it with `finish` and the subagent's JSON. It passes only if the
-   subagent sent its own attack and control requests. Do not write the answer
-   yourself. If the check fails, lower the severity or mark it `unconfirmed`.
+   subagent sent its own attack and control requests. Both use the target's method
+   and path. When the page itself is the leak, the control is a made-up path below
+   it, not a neighbouring page. Do not write the answer yourself. If the check stays
+   unclear but a recorded request shows the bug, keep the finding and rate it medium
+   or lower. Mark it `unconfirmed` only when you doubt the bug itself.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
    If most of the request budget or time budget is left, the gate warns and lists
    what was refused or skipped with one next idea for each; an honest early stop
