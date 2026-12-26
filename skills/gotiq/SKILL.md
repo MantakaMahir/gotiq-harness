@@ -77,6 +77,9 @@ incomplete instead of treating them as clean.
 | Drive the scope-checked browser (events, page requests, dialog choice) | `gotiq_browser` | - |
 | Run the local callback listener (start, new_url, poll, stop; custom reply or redirect) | `gotiq_oob` | - |
 | Run a shell command in the Docker sandbox | `gotiq_sandbox` | - |
+| Save, list, show or run a proof script (attack and control) | `gotiq_proof_script` | `gotiq proof save NAME --file FILE`, `gotiq proof list`, `gotiq proof show P-1`, `gotiq proof run P-1` |
+| Retest the saved proof against the current app | `gotiq_retest` | `gotiq retest P-1 --revision REV --property "PROPERTY"` |
+| Import a HAR file into unified traffic (offline) | `gotiq_import_har` | `gotiq import-har FILE` |
 | Read the tool guide and security packs | `gotiq_skill` | `gotiq skills list`, `gotiq skills show NAME` |
 | Resolve a lead without proof | `gotiq_resolve` | `gotiq resolve ID --status not_reproduced` |
 | Ask for a person's approval | `gotiq_approve` (returns the command for the user) | The user runs `gotiq approve SCOPE --reason "..." --by NAME` |

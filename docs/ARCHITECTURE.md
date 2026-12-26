@@ -28,12 +28,14 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `coverage.py` | Coverage report over the case: API surface counts, hypotheses, evidence, report coverage notes and completeness. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
-| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `mcp`. |
-| `mcp_server.py` | MCP server with 41 tools for host agents. |
+| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `mcp`. |
+| `mcp_server.py` | MCP server with 44 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
-| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
+| `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, HAR import, proof scripts, retest, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
+| `traffic.py` | One unified traffic log format for `via=http`, `browser`, `shell` and `har`, shared `REQ-n` id allocation, browser and shell recorders, HAR parsing with size and entry caps, masking and scope annotation. |
+| `proof.py` | Proof scripts stored under `.gotiq/proofs`, run twice with a fresh random marker, engine proof evidence creation, and harness-run script or recorded-request retests with run records. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
 | `trafficdiff.py` | Compares two recorded exchanges and reports credential class, request match, body/status change and changed JSON fields. |
@@ -66,7 +68,8 @@ Everything for a project sits under `.gotiq/`:
 .gotiq/
   config.json                 active case, last track and mode
   cases/<case-id>.json        one complete case record
-  evidence/http.jsonl         requests made by the own-loop HTTP tools, with REQ-n ids
+  evidence/http.jsonl         unified traffic log: via http, browser, shell or har, with REQ-n ids
+  proofs/<case-id>-P-n.py     saved proof scripts, metadata only in the case
   runs/<run-id>/
     events.jsonl              append-only turn, tool-call and tool-result log
     run.json                  status "running" at start, then final summary and usage
@@ -182,10 +185,17 @@ reason; reached-but-not-tested endpoints still block, while endpoints dropped by
 the cap produce a warning naming the count. `report.severity` warns when a
 `high` or `critical` finding has no `severity_reason`, and compares the report
 rating with the hypothesis rating. A retest must cite fresh evidence recorded in
-the retest stage or later. An engineer case reaches `closed` only when the
-retest outcome is `not_reproduced` (or retest was skipped with a reason, or
-marked `not_run` with a reason and no boolean answers); otherwise close it
-honestly with a reason. Blank map list items are rejected. Targets are checked
+the retest stage or later. A harness retest run stores `retest.run` with its
+outcome, booleans, variants, control, normal request and evidence ids. Gates
+derive outcome, booleans and evidence from that run record, reject claims that
+contradict it, and reject `unclear` (a crash, non-zero exit, missing traffic,
+route mismatch or failed normal request) because an unclear run is not a fix.
+Retest outcomes include `partly_reproduced` (old proof failed, the security
+property still fails) alongside `reproduced` and `not_reproduced`. Old cases
+with typed booleans and no run record keep working unchanged. An engineer case
+reaches `closed` only when the retest outcome is `not_reproduced` (or retest
+was skipped with a reason, or marked `not_run` with a reason and no boolean
+answers); otherwise close it honestly with a reason. Blank map list items are rejected. Targets are checked
 when set: `METHOD /path`, `METHOD /path on http://host:port`, URLs, bare paths
 and source files are accepted; two routes in one target are refused with
 guidance. `record_finding` accepts an existing `hypothesis_id` with lead fields
@@ -616,8 +626,17 @@ patterns, and stops at 60 matches.
   left in the case budget; event streams (`text/event-stream`) stop after a few
   seconds, the partial body is kept and logged, and the body is read in bounded
   chunks;
-- a simple `User-Agent` is added, and request and response are appended to
-  `.gotiq/evidence/http.jsonl` with an id `REQ-<n>`. Once the request counter
+- a simple `User-Agent` is added, and request and response are appended to the
+  unified traffic log `.gotiq/evidence/http.jsonl` with an id `REQ-<n>` and
+  `via=http`. Browser-observed requests enter the same log with `via=browser`;
+  sandbox relay events enter with `via=shell` and only the fields the relay can
+  see honestly: method, URL, masked headers and status for plain HTTP, and
+  `host_only` host plus port for TLS and other TCP with no invented path or
+  body. HAR imports enter with `via=har` and stable `har:<file>#<index>` source
+  references (32 MiB and 2000 entry caps), masked and annotated in or out of
+  scope against recorded scope. Every entry shares one `REQ-n` id space and
+  works with traffic history, replay, diff, surface and coverage; replay
+  refuses `host_only` and partial-visibility write entries. Once the request counter
   goes up, exactly one log entry is written even for URL, decoding, redirect,
   chunk or connection errors (with an `error` field and whatever response was
   read). Failed connections are labelled `tool/network failure, not an app
@@ -658,6 +677,24 @@ HTML line snippets when the bodies differ and the JSON diff is empty, and ignore
 reflected values so an echoed input does not look like a change. Recorded
 requests that carry a redacted header placeholder are refused unless a default
 header supplies the value.
+
+Proof scripts are saved under `.gotiq/proofs/<case-id>-P-n.py` with only metadata
+in the reserved `proofs` case list; the script body is capped at 64 KiB and a
+case holds at most 50 scripts. The harness runs a script twice in the sandbox
+with a fresh random marker in the environment (`GOTIQ_MARKER`, plus
+`GOTIQ_MODE`, `GOTIQ_CONTROL` and `GOTIQ_VARIANT`). Attack mode must exit 0 and
+print the marker; control mode must exit 0 and must not print it. A crash or
+timeout is `unclear`; a control marker is `failed`; a missing attack marker is
+`failed`; missing traffic or the same request in both runs is `unclear`. Both
+runs must reach the same route with a different payload or user in the unified
+traffic log. Confirmed runs record two `engine_proof` evidence items tied to
+the attack and control request ids; the public evidence methods refuse to create
+`engine_proof` evidence. A retest runs the saved script with attack, control,
+two payload variants and one normal request, or replays a recorded proof request
+with explicit variant and normal request objects through `_http_exchange` so
+scope, approval and budget checks apply. It records fresh `retest` stage
+`engine_proof` evidence and the `retest.run` record; `unclear` never closes a
+finding.
 
 The OOB tools share one `OutOfBandListener` per run through
 `ToolOptions.oob_listener`. It binds loopback by default, can advertise a public
@@ -785,7 +822,11 @@ stays `200 text/plain ok`. `gotiq_crawl` wraps `_crawl_site`, so every page goes
 through `_http_exchange` with scope, budget, approval, pacing and logging rules
 and write forms are recorded as found, needs approval without ever being
 submitted. `gotiq_traffic_checks` wraps the passive checks over recorded
-traffic; it sends nothing and marks nothing. `gotiq_sandbox` runs a shell command
+traffic; it sends nothing and marks nothing. `gotiq_import_har` wraps the same
+offline HAR importer as the own-loop tool. `gotiq_proof_script` and
+`gotiq_retest` wrap the same proof stores and retest runs as the own-loop tools,
+using the shared sandbox manager with `ShellNetworkPolicy` for execution and the
+scope-checked HTTP path for recorded-request retests. `gotiq_sandbox` runs a shell command
 through `SandboxManager` with a read-only project mount, no host environment,
 `ShellNetworkPolicy` and `open_egress=False`: there is no network until a person
 records `shell-network`, then scope and budget apply through the policy, and the
@@ -941,7 +982,9 @@ There is no rotation: the traffic log grows for the life of a project. Put
 - Sandbox shell and Python traffic is off until a person records the
   `shell-network` approval. When granted, egress is limited to in-scope hosts
   and ports, not to paths, methods or per-host approval; each connection uses
-  one request from the budget. A path-only deny rule does not stop a sandbox
+  one request from the budget and the relay records only what it can see: plain
+  HTTP method, URL, masked headers and status, or host and port only for TLS and
+  other TCP with no invented path, method or body. A path-only deny rule does not stop a sandbox
   command. Sandbox traffic is TCP only. Removing a host from scope during a run
   closes open connections and refuses new ones within a second. `--open-egress`
   removes the host limit and needs the same approval.
