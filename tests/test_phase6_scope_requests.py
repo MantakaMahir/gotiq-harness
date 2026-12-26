@@ -247,3 +247,42 @@ def test_cli_request_and_answer_scope(tmp_path, terminal, capsys):
     case = h.case()
     assert case["scope_requests"][0]["status"] == "approved"
     assert "http://127.0.0.1:4000/api" in case["scope"]["allow"]
+
+
+def test_request_for_a_denied_target_is_refused(tmp_path):
+    h = _ready(tmp_path)
+    denies = ["http://127.0.0.1:4000/admin", "secret.test", "no load tests please"]
+    h.set_field("scope.deny", json.dumps(denies))
+    for target in (
+        "http://127.0.0.1:4000/admin",
+        "http://127.0.0.1:4000/Admin/users",
+        "https://secret.test/api",
+    ):
+        with pytest.raises(HarnessError, match=r"scope\.deny"):
+            h.request_scope(target, "linked from the app")
+    assert h.case()["scope_requests"] == []
+    # A deny rule for one path does not block the rest of the origin.
+    assert "SR-1" in h.request_scope("http://127.0.0.1:4000", "linked from the app")
+    assert "SR-2" in h.request_scope("http://127.0.0.1:4000/administrators", "linked too")
+
+
+def test_approval_cannot_add_a_target_that_scope_deny_covers(tmp_path):
+    h = _ready(tmp_path)
+    h.request_scope("http://127.0.0.1:4000/admin", "linked from the app")
+    h.request_scope("http://127.0.0.1:4000", "linked from the app")
+    h.set_field("scope.deny", json.dumps(["http://127.0.0.1:4000/admin"]))
+    text, _digest = h.scope_request_request("SR-1")
+    assert "Current scope deny: http://127.0.0.1:4000/admin" in text
+    with pytest.raises(HarnessError, match=r"scope\.deny"):
+        h.answer_scope_request("SR-1", decision="approve", approved_by="Owner", reason="ok")
+    case = h.case()
+    assert case["scope"]["allow"] == ["http://127.0.0.1:3000"]
+    assert case["scope_requests"][0]["status"] == "pending"
+    # A person can still deny it, and can approve the origin the rule only partly covers.
+    assert "denied" in h.answer_scope_request(
+        "SR-1", decision="deny", approved_by="Owner", reason="kept out on purpose"
+    )
+    assert "approved" in h.answer_scope_request(
+        "SR-2", decision="approve", approved_by="Owner", reason="owned"
+    )
+    assert h.case()["scope"]["allow"] == ["http://127.0.0.1:3000", "http://127.0.0.1:4000"]

@@ -685,7 +685,9 @@ patterns, and stops at 60 matches.
   single-label hosts), a trailing `/*`, or a wildcard subdomain
   (`*.example.test/internal`). Deny matching ignores letter case and matrix
   path parameters (`;...`). A malformed non-note entry is refused. Other text
-  with spaces is kept for people and shown as note only;
+  with spaces is kept for people and shown as note only. A scope request for a
+  target that a deny rule fully covers is refused, and so is approving one, so
+  `scope.allow` never lists a target that stays blocked;
 - path scope checks run on the percent-decoded, dot-normalized path. Dot
   segments (`.` / `..`, including `.;` / `..;` forms) and raw or encoded
   delimiters are refused on path-scoped targets and while any path deny rule is

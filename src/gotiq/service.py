@@ -2899,6 +2899,7 @@ class Harness:
         allow = raw_scope.get("allow") if isinstance(raw_scope, dict) else None
         if isinstance(allow, list) and target_text in allow:
             raise HarnessError(f"{target_text} is already in scope.allow.")
+        self._refuse_denied_target(case, target_text)
         for existing in scope_request_summary(case, limit=0):
             if existing.get("status") == "pending" and existing.get("target") == target_text:
                 raise HarnessError(
@@ -2921,6 +2922,17 @@ class Harness:
             "must not test the target until it is approved.",
         )
 
+    @staticmethod
+    def _refuse_denied_target(case: dict[str, Any], target: str) -> None:
+        """Adding a target the owner put in scope.deny would look open but stay blocked."""
+        from gotiq.scope import deny_rules, url_access
+
+        if url_access(target, [], deny_rules(case)).reason == "denied":
+            raise HarnessError(
+                f"{target} is covered by a scope.deny rule, so it cannot be added to "
+                "scope.allow. Nothing was recorded. Only a person can change scope.deny."
+            )
+
     def scope_request_request(self, request_id: str) -> tuple[str, str]:
         """What a person is asked to decide on a scope request, and a digest for that text."""
         case = self.case()
@@ -2929,12 +2941,15 @@ class Harness:
         limits = raw_scope if isinstance(raw_scope, dict) else {}
         allow = limits.get("allow")
         allow_text = "; ".join(_plain(v) for v in allow) if isinstance(allow, list) else "none"
+        deny = limits.get("deny")
+        deny_text = "; ".join(_plain(v) for v in deny) if isinstance(deny, list) else "none"
         status = _plain(entry.get("status") or "pending")
         lines = [
             f"Scope request {_plain(entry.get('id'))}: {status}",
             f"Target: {_plain(entry.get('target'))}",
             f"Reason: {_plain(entry.get('reason'))}",
             f"Current scope allow: {allow_text or 'none'}",
+            f"Current scope deny: {deny_text or 'none'}",
         ]
         if entry.get("decided_by"):
             lines.append(f"Decided by: {_plain(entry.get('decided_by'))}")
@@ -2987,6 +3002,7 @@ class Harness:
         reason_text = self._require_text(reason, "reason")
         target = _plain(entry.get("target"))
         if status == "approved":
+            self._refuse_denied_target(case, target)
             raw_scope = case.get("scope")
             allow = raw_scope.get("allow") if isinstance(raw_scope, dict) else None
             current = list(allow) if isinstance(allow, list) else []
