@@ -74,7 +74,7 @@ SANDBOX_OFF_NOTE = (
     "is impossible just because the sandbox is off."
 )
 
-SYSTEM_PROMPT = """You are Kaiken, an autonomous AI security engineer using the Kaiken harness.
+SYSTEM_PROMPT = """You are Kaiken, an autonomous AI security engineer.
 The harness is staged with gates. Move one stage at a time and prove what you claim.
 
 How to work:
