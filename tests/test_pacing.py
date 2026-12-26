@@ -107,6 +107,32 @@ def test_wait_releases_lock_before_sleeping():
     assert acquired, "wait() held its lock during sleep"
 
 
+def test_late_wake_does_not_compress_the_next_interval(monkeypatch):
+    class OvershootTime:
+        def __init__(self):
+            self.now = 1000.0
+            self.sleeps = 0
+
+        def monotonic(self) -> float:
+            return self.now
+
+        def sleep(self, seconds: float) -> None:
+            self.now += seconds
+            if self.sleeps == 0:
+                self.now += 0.045
+            self.sleeps += 1
+
+    fake = OvershootTime()
+    monkeypatch.setattr("gotiq.pacing.time", fake)
+    pacer = RequestPacer(100)
+    stamps: list[float] = []
+    for _ in range(3):
+        pacer.wait()
+        stamps.append(fake.now)
+    gaps = [stamps[i + 1] - stamps[i] for i in range(len(stamps) - 1)]
+    assert all(gap >= 0.1 - 1e-9 for gap in gaps), gaps
+
+
 def test_validation_rejects_bad_values():
     with pytest.raises(ValueError):
         RequestPacer(-1)

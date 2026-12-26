@@ -76,6 +76,7 @@ class RequestPacer:
         self.current_interval_ms = float(min_interval_ms)
         self._lock = threading.Lock()
         self._next_allowed = 0.0
+        self._last_grant = float("-inf")
         self._blocked_until = 0.0
         self._refused_logins = 0
         self._login_blocked_until = 0.0
@@ -112,6 +113,21 @@ class RequestPacer:
         delay = slot - time.monotonic()
         if delay > 0:
             time.sleep(delay)
+        if interval <= 0:
+            return
+        # A late wake must not compress the gap to the next dispatch. Anchor
+        # the spacing to the time this caller actually gets its slot.
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                earliest = max(self._last_grant + interval, self._blocked_until)
+                if now >= earliest:
+                    self._last_grant = now
+                    self._next_allowed = max(self._next_allowed, now + interval)
+                    return
+                delay = earliest - now
+            if delay > 0:
+                time.sleep(delay)
 
     def observe(
         self,
