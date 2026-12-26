@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from gotiq import jsroutes, traffic
+from gotiq import canaries, jsroutes, traffic
 from gotiq.egress import Policy, ScopeProxy
 from gotiq.errors import HarnessError
 from gotiq.install import GITHUB_INSTALL_COMMAND
@@ -99,6 +99,8 @@ _ELEMENT_QUERY = """() => {
         }))
     };
 }"""
+_FIELD_VALUES_QUERY = """() => Array.from(document.querySelectorAll('input,textarea,select'))
+    .map((el) => String(el.value || '')).join('\\n')"""
 _ELEMENT_PRIORITY = {"input": 0, "button": 0, "textarea": 0, "select": 0}
 
 
@@ -311,6 +313,7 @@ class BrowserSession:
         self._observed: list[dict[str, str]] = []
         self._observed_dropped = 0
         self._dialog_mode = "dismiss"
+        self._canary_hits: list[canaries.CanaryHit] = []
         self._worker: _Worker | None = None
         self._proxy: ScopeProxy | None = None
         self._playwright: Any = None
@@ -366,7 +369,78 @@ class BrowserSession:
                 raise HarnessError(f"{BROWSER_INSTALL_HINT} ({exc})") from None
             raise HarnessError(f"could not start the browser: {exc}") from None
 
+    def _harness(self) -> Any:
+        return getattr(self._scope, "_harness", None)
+
+    def _redact(self, value: Any) -> str:
+        """Remove planted canaries from page text, and keep each hit for _settle_canaries.
+
+        Runs before any masking or clipping, which could hide or split a value.
+        """
+        text = str(value if value is not None else "")
+        harness = self._harness()
+        if harness is None:
+            return text
+        safe, hits = canaries.scan_output(harness, text)
+        if hits:
+            with self._events_lock:
+                self._canary_hits.extend(hits)
+        return safe
+
+    def _settle_canaries(self, *, keep_unlinked: bool = False) -> str:
+        """Record proof for canaries this page showed, tied to the logged page request."""
+        with self._events_lock:
+            pending = {hit.canary_id: hit for hit in self._canary_hits}
+            self._canary_hits = []
+        harness = self._harness()
+        if not pending or harness is None:
+            return ""
+        page_url = ""
+        with contextlib.suppress(Exception):
+            page_url = str(self._page.url or "")
+        request_id = ""
+        with contextlib.suppress(HarnessError, OSError):
+            case = harness.case()
+            if in_scope(page_url.split("#", 1)[0], scope_targets(case), deny_rules(case)):
+                request_id = traffic.browser_request_id(harness, page_url)
+        echoes = [hit for hit in pending.values() if hit.sent_from]
+        hits = [hit for hit in pending.values() if not hit.sent_from]
+        note = ""
+        if hits and not request_id:
+            if keep_unlinked:
+                with self._events_lock:
+                    self._canary_hits.extend(hits)
+                return ""
+            ids = ", ".join(hit.canary_id for hit in hits)
+            note = (
+                f"\nPlanted canary seen but not counted as proof: {ids}. The value was redacted, but "
+                "no logged in-scope request explains this page. Request it with http_request."
+            )
+            hits = []
+        return note + canaries.settle(
+            harness,
+            hits=hits,
+            echoes=echoes,
+            request_id=request_id,
+            target_url=page_url,
+            source="browser",
+        )
+
+    def _page_shows_canary(self) -> bool:
+        """True when a screenshot would picture a planted value. Pixels cannot be redacted."""
+        harness = self._harness()
+        if harness is None or not canaries.any_registered(harness):
+            return False
+        texts: list[Any] = []
+        for frame in [self._page, *(getattr(self._page, "frames", None) or [])]:
+            with contextlib.suppress(Exception):
+                texts.append(frame.inner_text("body"))
+            with contextlib.suppress(Exception):
+                texts.append(frame.evaluate(_FIELD_VALUES_QUERY))
+        return any(self._redact(text) != str(text) for text in texts if text is not None)
+
     def _note(self, message: str) -> None:
+        message = self._redact(message)
         if message not in self.blocked[self._shown :] and len(self.blocked) < MAX_BLOCKED_KEPT:
             self.blocked.append(message)
 
@@ -454,10 +528,8 @@ class BrowserSession:
             with contextlib.suppress(Exception):
                 add(event, handler)
 
-    @staticmethod
-    def _mask_event_text(value: Any) -> str:
-        text = str(value if value is not None else "")
-        masked = mask_sensitive_text(text, None)
+    def _mask_event_text(self, value: Any) -> str:
+        masked = mask_sensitive_text(self._redact(value), None)
         masked = re.sub(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}", r"\1 [masked]", masked)
         if len(masked) > MAX_EVENT_CHARS:
             masked = masked[:MAX_EVENT_CHARS] + "... [truncated]"
@@ -523,12 +595,13 @@ class BrowserSession:
 
     def _take_observed_report(self) -> tuple[str, str]:
         with self._events_lock:
-            raw = list(self._observed)
+            observed = list(self._observed)
             dropped = self._observed_dropped
             self._observed = []
             self._observed_dropped = 0
-        if not raw:
+        if not observed:
             return "", ""
+        raw = [{**item, "url": self._redact(item["url"])} for item in observed]
         harness = getattr(self._scope, "_harness", None)
         if harness is not None and callable(getattr(harness, "case", None)):
             with contextlib.suppress(HarnessError, OSError):
@@ -730,15 +803,15 @@ class BrowserSession:
     def _page_summary(self) -> str:
         page = self._page
         try:
-            title = page.title()
+            title = self._redact(page.title())
         except Exception:
             title = ""
         try:
-            url = page.url
+            url = self._redact(page.url)
         except Exception:
             url = ""
         try:
-            body_text = page.inner_text("body")
+            body_text = self._redact(page.inner_text("body"))
         except Exception:
             body_text = ""
         shown = body_text[:MAX_TEXT_CHARS]
@@ -781,7 +854,7 @@ class BrowserSession:
             if len(json.dumps(candidate, ensure_ascii=False)) > MAX_ELEMENT_CHARS:
                 break
             shown = candidate
-        controls = mask_sensitive_text(json.dumps(shown, ensure_ascii=False), None)
+        controls = mask_sensitive_text(self._redact(json.dumps(shown, ensure_ascii=False)), None)
         omitted = max(0, total - len(shown))
         if omitted <= 0:
             return controls + (
@@ -837,6 +910,9 @@ class BrowserSession:
             check_url = url.split("#", 1)[0] or url
             if not self._scope.allows_url(check_url):
                 raise HarnessError(f"refused: {url} is outside recorded scope or denied")
+        harness = self._harness()
+        if harness is not None:
+            canaries.note_sent(harness, url, text, script)
 
         def work() -> str:
             self._ensure()
@@ -846,10 +922,19 @@ class BrowserSession:
             except HarnessError as exc:
                 raise HarnessError(
                     f"{exc}{self._take_events_report()}{self._blocked_note()}"
+                    f"{self._settle_canaries(keep_unlinked=True)}"
                 ) from None
             events_report = self._take_events_report()
             observed_report, surface_note = self._take_observed_report()
-            return shown + events_report + observed_report + surface_note + self._blocked_note()
+            # After the observed requests are logged, so a proof can cite the page load.
+            return (
+                shown
+                + events_report
+                + observed_report
+                + surface_note
+                + self._blocked_note()
+                + self._settle_canaries()
+            )
 
         with self._lock:
             if self._worker is None:
@@ -914,6 +999,12 @@ class BrowserSession:
                 result = page.evaluate(script)
                 return self._format_value(result, "Evaluation result (untrusted data)")
             if action == "screenshot":
+                refused = (
+                    "Screenshot not saved: the page shows a planted canary, and a picture cannot be "
+                    "redacted. The redacted page text is below."
+                )
+                if self._page_shows_canary():
+                    return f"{refused}\n{self._page_summary()}"
                 self._shot_count += 1
                 out_dir = self.artifacts_dir / "browser"
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -925,6 +1016,10 @@ class BrowserSession:
                 if os.name == "posix":
                     with contextlib.suppress(OSError):
                         out.chmod(0o600)
+                # The value can appear while the picture is being taken.
+                if self._page_shows_canary():
+                    out.unlink(missing_ok=True)
+                    return f"{refused}\n{self._page_summary()}"
                 return f"Screenshot saved to {out}\n{self._page_summary()}"
             if action == "back":
                 page.go_back(timeout=timeout_ms)
@@ -941,7 +1036,7 @@ class BrowserSession:
         except HarnessError:
             raise
         except Exception as exc:
-            raise HarnessError(f"browser action failed: {exc}") from None
+            raise HarnessError(f"browser action failed: {self._redact(exc)}") from None
         raise HarnessError(f"unsupported browser action {action!r}")
 
     def _format_value(self, value: Any, label: str) -> str:
@@ -949,6 +1044,7 @@ class BrowserSession:
             shown = json.dumps(value, ensure_ascii=False, default=str)
         except TypeError:
             shown = str(value)
+        shown = self._redact(shown)
         if len(shown) > MAX_EVAL_CHARS:
             shown = shown[:MAX_EVAL_CHARS] + f"\n... [truncated; {len(shown)} chars total]"
         return f"{label}:\n{shown}"
