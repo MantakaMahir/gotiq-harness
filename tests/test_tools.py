@@ -92,7 +92,7 @@ def test_scope_matching_blocks_traversal_lookalikes_and_other_origins(http_serve
     assert not in_scope(f"{base}/api/..%5cadmin", targets)
     assert not in_scope(f"{base}/api\\..\\admin", targets)
     assert not in_scope(f"{base}/api/%00orders", targets)
-    assert not in_scope(f"{base}/api/orders#frag", targets)
+    assert in_scope(f"{base}/api/orders#frag", targets)
     assert not in_scope(f"{base}/api/..;/admin", targets)
     assert not in_scope(f"{base}/api/.;/admin", targets)
     assert not in_scope(f"{base}/admin/users/..%2f..%2fapi", targets)

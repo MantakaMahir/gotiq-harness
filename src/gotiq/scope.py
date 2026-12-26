@@ -65,18 +65,35 @@ class ParsedURL:
     port: int
 
 
+@dataclass(frozen=True)
+class UrlAccess:
+    """Why a URL is or is not allowed, with the true reason for refusals."""
+
+    allowed: bool
+    reason: str = ""
+    traversal: bool = False
+    path: str = ""
+    detail: str = ""
+
+
 def parse_http_url(raw: str) -> ParsedURL | None:
-    """Parse a strict HTTP(S) URL. Returns None when the URL is ambiguous."""
+    """Parse a strict HTTP(S) URL. Returns None when the URL is ambiguous.
+
+    A fragment is dropped before any check. Fragments never go on the wire.
+    """
     if not isinstance(raw, str) or not raw:
         return None
     if len(raw) > MAX_URL_LENGTH:
         return None
-    if "\\" in raw or any(ch.isspace() for ch in raw):
+    cleaned = raw.split("#", 1)[0]
+    if not cleaned:
         return None
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+    if "\\" in cleaned or any(ch.isspace() for ch in cleaned):
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
         return None
     try:
-        parsed = urlsplit(raw)
+        parsed = urlsplit(cleaned)
         port = parsed.port
     except ValueError:
         return None
@@ -121,6 +138,38 @@ def normalize_path(raw_path: str) -> str | None:
     if not normalized.startswith("/"):
         normalized = "/" + normalized
     return re.sub(r"/{2,}", "/", normalized)
+
+
+def path_kind(raw_path: str) -> tuple[str, str]:
+    """Classify a raw URL path.
+
+    Returns ("ok", normalized), ("traversal", raw_path) for dot-segment and
+    encoded-delimiter test forms, or ("invalid", reason) for paths that are
+    never valid scope material (backslashes, control characters).
+    """
+    raw = raw_path or "/"
+    if "\\" in raw:
+        return ("invalid", "backslash")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        return ("invalid", "control")
+    decoded = unquote(raw)
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in decoded):
+        return ("invalid", "control")
+    traversal = False
+    for candidate in (raw, decoded):
+        for segment in candidate.split("/"):
+            if segment in (".", "..") or segment.startswith((".;", "..;")):
+                traversal = True
+    if _RAW_AMBIGUOUS_ESCAPE.search(raw):
+        traversal = True
+    if _AMBIGUOUS_PATH_ESCAPE.search(decoded) or "\\" in decoded:
+        traversal = True
+    if traversal:
+        return ("traversal", raw)
+    normalized = normalize_path(raw)
+    if normalized is None:
+        return ("invalid", "ambiguous")
+    return ("ok", normalized)
 
 
 def parse_targets(items: Any) -> list[ScopeTarget]:
@@ -193,6 +242,8 @@ def _parse_port(raw: str) -> int:
 
 
 def _parse_deny_text(text: str) -> DenyRule:
+    if "#" in text:
+        raise ValueError("a deny URL cannot contain a query or fragment")
     parsed_url = parse_http_url(text)
     if parsed_url is not None:
         if parsed_url.parsed.query:
@@ -358,11 +409,30 @@ def deny_matches(parsed: ParsedURL, path: str, rules: list[DenyRule]) -> bool:
     return False
 
 
+def _deny_rule_has_path(rule: DenyRule) -> bool:
+    if rule.prefix != "/":
+        return True
+    return rule.target is not None and rule.target.prefix != "/"
+
+
 def has_path_rules(case: dict[str, Any]) -> bool:
     """True when an allow target or deny rule limits specific paths."""
     if any(target.prefix != "/" for target in scope_targets(case)):
         return True
-    return any(rule.prefix != "/" for rule in deny_rules(case))
+    return any(_deny_rule_has_path(rule) for rule in deny_rules(case))
+
+
+def has_wide_grant(case: dict[str, Any], scopes: tuple[str, ...]) -> bool:
+    """True when a person recorded a scope-wide approval such as active-tests."""
+    approvals = case.get("approvals")
+    for approval in approvals if isinstance(approvals, list) else []:
+        if not isinstance(approval, dict):
+            continue
+        if str(approval.get("decision", "")).lower() != "approved":
+            continue
+        if str(approval.get("scope", "")) in scopes:
+            return True
+    return False
 
 
 def describe_deny(rule: DenyRule) -> str:
@@ -374,16 +444,126 @@ def describe_deny(rule: DenyRule) -> str:
     return rule.prefix
 
 
-def in_scope(url: str, targets: list[ScopeTarget], denied: list[DenyRule] | None = None) -> bool:
+def _same_origin(parsed: ParsedURL, target: ScopeTarget) -> bool:
+    return (
+        parsed.scheme == target.scheme and parsed.host == target.host and parsed.port == target.port
+    )
+
+
+def _deny_rule_applies_to_origin(rule: DenyRule, parsed: ParsedURL) -> bool:
+    if rule.target is not None:
+        return _same_origin(parsed, rule.target)
+    host = rule.host_pattern
+    if host:
+        if host.startswith("*."):
+            base = host[2:]
+            if parsed.host != base and not parsed.host.endswith("." + base):
+                return False
+        elif parsed.host != host:
+            return False
+    return rule.port is None or parsed.port == rule.port
+
+
+def _traversal_allowed(
+    parsed: ParsedURL, targets: list[ScopeTarget], denied: list[DenyRule]
+) -> UrlAccess:
+    """Decide a dot-segment or encoded-delimiter path on a whole-origin target."""
+    raw_path = parsed.parsed.path or "/"
+    for rule in denied:
+        if _deny_rule_applies_to_origin(rule, parsed) and _deny_rule_has_path(rule):
+            return UrlAccess(False, "path_deny_traversal", traversal=True, path=raw_path)
+    if deny_matches(parsed, "/", denied):
+        return UrlAccess(False, "denied", traversal=True, path=raw_path)
+    same_origin = [target for target in targets if _same_origin(parsed, target)]
+    if any(target.prefix == "/" for target in same_origin):
+        return UrlAccess(True, traversal=True, path=raw_path)
+    if same_origin:
+        return UrlAccess(False, "path_scoped_traversal", traversal=True, path=raw_path)
+    return UrlAccess(False, "outside_scope", traversal=True, path=raw_path)
+
+
+def url_access(
+    url: str,
+    targets: list[ScopeTarget],
+    denied: list[DenyRule] | None = None,
+    *,
+    allow_traversal: bool = True,
+) -> UrlAccess:
+    """Return whether a URL is allowed and the true reason when it is refused."""
+    rules = denied or []
     parsed = parse_http_url(url)
     if parsed is None:
-        return False
-    path = normalize_path(parsed.parsed.path)
-    if path is None:
-        return False
-    if deny_matches(parsed, path, denied or []):
-        return False
-    return any(matches(parsed, path, target) for target in targets)
+        return UrlAccess(False, "bad_url")
+    kind, value = path_kind(parsed.parsed.path)
+    if kind == "ok":
+        if deny_matches(parsed, value, rules):
+            return UrlAccess(False, "denied", path=value)
+        if any(matches(parsed, value, target) for target in targets):
+            return UrlAccess(True, path=value)
+        if any(_same_origin(parsed, target) for target in targets):
+            return UrlAccess(False, "outside_path_scope", path=value)
+        return UrlAccess(False, "outside_scope", path=value)
+    if kind == "traversal":
+        if not allow_traversal:
+            return UrlAccess(False, "traversal_not_allowed", True, parsed.parsed.path)
+        return _traversal_allowed(parsed, targets, rules)
+    return UrlAccess(False, "invalid_path", path=value, detail=value)
+
+
+def url_parse_hint(raw: str) -> str:
+    """A plain reason a strict HTTP URL could not be parsed, for refusal text."""
+    if not isinstance(raw, str) or not raw:
+        return "url is required"
+    cleaned = raw.split("#", 1)[0]
+    if not cleaned:
+        return "url is required"
+    if len(cleaned) > MAX_URL_LENGTH:
+        return f"URL is longer than {MAX_URL_LENGTH} characters and is outside recorded scope."
+    if any(ch.isspace() for ch in cleaned):
+        return (
+            "URL contains a space or whitespace character. Encode it (for example %20) "
+            "before sending."
+        )
+    if "\\" in cleaned:
+        return "URL contains a backslash. Use forward slashes."
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        return "URL contains a control character."
+    scheme = cleaned.split(":", 1)[0].lower() if ":" in cleaned else ""
+    if scheme in ("ws", "wss"):
+        return (
+            "WebSocket URLs (ws:// or wss://) are not sent by the HTTP tools. "
+            "Use the websocket tool for WebSocket connections."
+        )
+    if scheme and scheme not in ("http", "https"):
+        return f"unsupported URL scheme {scheme!r}. Use http:// or https://."
+    try:
+        parsed = urlsplit(cleaned)
+        _ = parsed.port
+    except ValueError as exc:
+        return f"URL could not be parsed: {exc}."
+    if parsed.username is not None or parsed.password is not None:
+        return "URL contains user info (user:pass@). Put credentials in headers or --header-env."
+    if not parsed.netloc:
+        return "URL is missing a scheme and host. Use http://host/path."
+    if "%" in parsed.netloc:
+        return "URL host contains a percent sign."
+    if not (parsed.hostname or "").strip():
+        return "URL is missing a host name."
+    try:
+        (parsed.hostname or "").encode("ascii")
+    except UnicodeEncodeError:
+        return "URL host name must be ASCII (punycode for international names)."
+    return "URL is not a valid http or https URL."
+
+
+def in_scope(
+    url: str,
+    targets: list[ScopeTarget],
+    denied: list[DenyRule] | None = None,
+    *,
+    allow_traversal: bool = False,
+) -> bool:
+    return url_access(url, targets, denied, allow_traversal=allow_traversal).allowed
 
 
 def url_in_scope(harness: Harness, url: str) -> bool:
@@ -392,7 +572,12 @@ def url_in_scope(harness: Harness, url: str) -> bool:
     targets = scope_targets(case)
     if not targets:
         return False
-    return in_scope(url, targets, deny_rules(case))
+    access = url_access(url, targets, deny_rules(case), allow_traversal=True)
+    if not access.allowed:
+        return False
+    if access.traversal:
+        return has_wide_grant(case, ("active-tests", "write-tests"))
+    return True
 
 
 def scope_endpoints(case: dict[str, Any]) -> list[tuple[str, int]]:
@@ -479,7 +664,12 @@ class ScopePolicy:
         case = self._current()
         if not case_traffic_ready(case):
             return False
-        return in_scope(url, scope_targets(case), deny_rules(case))
+        access = url_access(url, scope_targets(case), deny_rules(case), allow_traversal=True)
+        if not access.allowed:
+            return False
+        if access.traversal:
+            return has_wide_grant(case, ("active-tests", "write-tests"))
+        return True
 
     def allows_method(self, method: str) -> bool:
         case = self._current()
