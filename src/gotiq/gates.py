@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shlex
 from collections.abc import Callable
@@ -17,12 +18,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from gotiq.errors import HarnessError
 from gotiq.playbook import index_of, stage_by_id, stage_ids
 from gotiq.secretscan import find_secret_patterns
-from gotiq.surface import label, ledger, untested
+from gotiq.surface import auto_skip_reason, label, ledger, template_matches, untested
 from gotiq.trafficdiff import body_equal
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -658,7 +659,7 @@ def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
     wanted = [part for part in _normalized_request_path(raw_path).split("/") if part]
     actual = [part for part in _normalized_request_path(parsed_request.path).split("/") if part]
     if not wanted:
-        return True
+        return not actual
     if len(actual) < len(wanted):
         return False
     for want, got in zip(wanted, actual, strict=False):
@@ -669,6 +670,72 @@ def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
         if want != got:
             return False
     return True
+
+
+def _fit_path(raw_path: str) -> str:
+    """Resolve dot segments and one or two encoding layers of a request or target path."""
+    decoded = raw_path or "/"
+    for _ in range(2):
+        decoded = unquote(decoded)
+    segments = posixpath.normpath(decoded.replace("\\", "/")).split("/")
+    return "/" + "/".join(part for part in segments if part and part != ".")
+
+
+def _url_origin(url: str) -> str:
+    """scheme://host:port with the default port written out, or "" for anything else."""
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return ""
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+    return f"{scheme}://{parsed.hostname.lower()}:{port or (443 if scheme == 'https' else 80)}"
+
+
+def target_mismatch(
+    target: Any, method: str, url: str, *, default_origin: str = "", param: str | None = None
+) -> str:
+    """Why a test request is outside an approved hypothesis target, or "" when it fits.
+
+    One approval covers one route: the same origin, method and path. ``/`` is only ``/``, a
+    ``{name}`` segment stands for one path segment, and child paths are other routes. A target
+    without a host means default_origin, the origin a path-only request goes to. Pass param (the
+    tested query parameter, or "") to also hold the request to the query the target names.
+    """
+    text = _text(target)
+    wanted_method, scheme, host, port, path = _target_parts(text)
+    if not path:
+        return "the target names no single web route"
+    if wanted_method and wanted_method != method.upper():
+        return f"the target names {wanted_method}, not {method.upper()}"
+    wanted_origin = f"{scheme}://{host}:{port or (443 if scheme == 'https' else 80)}"
+    if not host:
+        wanted_origin = _url_origin(default_origin)
+    if _url_origin(url) != wanted_origin:
+        return f"the target is on {wanted_origin or 'no known origin'}"
+    parts = urlsplit(url)
+    wanted, actual = _fit_path(path), _fit_path(parts.path)
+    if wanted != actual:
+        if not template_matches(wanted, actual):
+            return f"the target path is {wanted}, not {actual}"
+        for hole, filled in zip(wanted.split("/"), actual.split("/"), strict=True):
+            plain = re.fullmatch(r"[A-Za-z][\w.-]*", filled)
+            if hole != filled and plain and auto_skip_reason(f"/{filled}"):
+                return f"{actual} is a state-changing path, not a value for {hole}"
+    query = re.search(r"\?([^\s#]*)", text)
+    if param is None or query is None:
+        return ""
+    named = parse_qsl(query.group(1), keep_blank_values=True)
+    if param and named and param not in {name for name, _ in named}:
+        listed = ", ".join(repr(name) for name, _ in named)
+        return f"the target names the parameter {listed}, not {param!r}"
+    sent = parse_qsl(parts.query, keep_blank_values=True)
+    for name, value in named:
+        if value and name != param and value[0] not in "{<" and (name, value) not in sent:
+            return f"the target names {name}={value} in the query"
+    return ""
 
 
 def _headers_equal(first: Any, second: Any) -> bool:

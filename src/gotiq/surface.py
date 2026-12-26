@@ -1391,7 +1391,7 @@ def _segment_matches(pattern: str, segment: str) -> bool:
     )
 
 
-def _template_matches(template: str, path: str) -> bool:
+def template_matches(template: str, path: str) -> bool:
     patterns, segments = template.split("/"), path.split("/")
     return len(patterns) == len(segments) and all(
         _segment_matches(p, s) for p, s in zip(patterns, segments, strict=True)
@@ -1421,7 +1421,7 @@ def match_endpoints(endpoints: list[dict[str, Any]], method: str, url: str) -> l
     matched = exact or [
         ep
         for ep in candidates
-        if ep.get("template") and _template_matches(str(ep.get("path", "")), path)
+        if ep.get("template") and template_matches(str(ep.get("path", "")), path)
     ]
     return [ep for ep in matched if ep.get("method") == method.upper()]
 
