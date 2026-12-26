@@ -881,7 +881,7 @@ MAX_TIMING_DELAY = 5.0
 
 
 class TimingChecker(_Checker):
-    """Alternating delayed attack and zero-delay control; the delay must repeat."""
+    """Delayed attack and zero-delay control. The pause must grow with the requested delay."""
 
     name = "timing"
 
@@ -926,7 +926,9 @@ class TimingChecker(_Checker):
             if not 0.05 <= margin_value < delay_value:
                 raise HarnessError("margin must be at least 0.05 seconds and smaller than delay")
         self.margin = margin_value
-        self.tolerance = max(0.75, delay_value * 0.6)
+        # Every second round asks for another delay. A pause that stays the same is not the payload.
+        longer = delay_value * 2
+        self.second_delay = longer if longer <= MAX_TIMING_DELAY else delay_value / 2
         super().__init__(harness, options, **kwargs)
 
     def _render(self, orig: str, delay_text: str) -> str:
@@ -934,19 +936,22 @@ class TimingChecker(_Checker):
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         orig = _original_value(self.url, self.param, self.value)
-        attack_value = self._render(orig, f"{self.delay:g}")
         control_value = self._render(orig, "0")
         details: dict[str, Any] = {
             "delay_seconds": self.delay,
+            "second_delay_seconds": self.second_delay,
             "margin_seconds": self.margin,
-            "tolerance_seconds": self.tolerance,
             "rounds": [],
         }
+        extra_seconds: dict[float, list[float]] = {self.delay: [], self.second_delay: []}
         passes: list[bool] = []
         slower: list[bool] = []
         trios: list[tuple[_Step, _Step, _Step]] = []
         unclear = ""
         for r in range(self.rounds):
+            delay = self.second_delay if r % 2 else self.delay
+            margin = self.margin * delay / self.delay
+            attack_value = self._render(orig, f"{delay:g}")
             normal = self._send(r, "normal", "baseline", self._url_with(orig))
             attack = self._send(r, "attack", "delayed payload", self._url_with(attack_value))
             control = self._send(r, "control", "zero-delay control", self._url_with(control_value))
@@ -959,13 +964,15 @@ class TimingChecker(_Checker):
             normal_seconds = normal.elapsed
             delta_control = attack_seconds - control_seconds
             delta_normal = attack_seconds - normal_seconds
-            is_slower = delta_control >= self.margin and delta_normal >= self.margin
-            follows = is_slower and abs(delta_control - self.delay) <= self.tolerance
+            is_slower = delta_control >= margin and delta_normal >= margin
+            follows = is_slower and abs(delta_control - delay) <= max(0.75, delay * 0.6)
+            extra_seconds[delay].append(delta_control)
             passes.append(follows)
             slower.append(is_slower)
             details["rounds"].append(
                 {
                     "round": r + 1,
+                    "delay_seconds": delay,
                     "attack_seconds": round(attack_seconds, 3),
                     "control_seconds": round(control_seconds, 3),
                     "normal_seconds": round(normal_seconds, 3),
@@ -975,14 +982,26 @@ class TimingChecker(_Checker):
             )
         if unclear:
             return "unclear", unclear, details, None
+        short, long = sorted(extra_seconds)
+        grew = min(extra_seconds[long]) - max(extra_seconds[short])
+        if all(passes) and grew < (long - short) / 2:
+            return (
+                "unclear",
+                (
+                    f"the answer was slower, but not longer for a {long:g}s delay than for a "
+                    f"{short:g}s delay; a fixed pause is not proof that the payload ran"
+                ),
+                details,
+                None,
+            )
         if all(passes):
             decisive = [step for trio in trios for step in trio]
             return (
                 "confirmed",
                 (
                     f"timing injection confirmed: the answer followed the requested "
-                    f"{self.delay:g}s delay against the zero-delay control in {self.rounds} rounds "
-                    f"with a {self.margin:g}s margin"
+                    f"{short:g}s and {long:g}s delays against the zero-delay control in "
+                    f"{self.rounds} rounds with a {self.margin:g}s margin"
                 ),
                 details,
                 decisive,

@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -246,3 +247,28 @@ def test_path_traversal_refuses_a_signature_the_payload_itself_matches(lab):
                 file_signature=signature,
             )
     assert lab.records == []
+
+
+# ---- timing -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("slow", [0.6, 1.0])
+def test_timing_is_not_confirmed_by_a_fixed_pause(lab, slow):
+    # A tarpit that slows every request with a non-zero number, always by the same time.
+    def app(path: str, value: str) -> tuple:
+        if re.search(r"SLEEP\((?!0\))", value):
+            time.sleep(slow)
+        return 200, "ok"
+
+    assert lab(app, "timing", delay=0.6)["verdict"] == "unclear"
+
+
+def test_timing_real_bug_follows_two_different_delays(lab):
+    def app(path: str, value: str) -> tuple:
+        match = re.search(r"SLEEP\(([\d.]+)\)", value)
+        time.sleep(float(match[1]) if match else 0)
+        return 200, "ok"
+
+    result = lab(app, "timing", delay=0.5)
+    assert result["verdict"] == "confirmed"
+    assert [item["delay_seconds"] for item in result["details"]["rounds"]] == [0.5, 1.0]
