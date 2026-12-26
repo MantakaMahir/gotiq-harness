@@ -2164,7 +2164,33 @@ def retest_fields(case: dict[str, Any]) -> CheckResult:
     by_id = _evidence_by_id(case)
     run = _retest_run(retest)
     if run is not None:
-        run_problem = _retest_run_problem(run, by_id)
+        run_problem = _retest_run_problem(run, by_id) or _retest_finding_problem(case, run)
+def _retest_finding_problem(case: dict[str, Any], run: dict[str, Any]) -> str:
+    """A retest closes only the finding it was run for."""
+    reported = _text(_dict(case.get("report")).get("hypothesis_id"))
+    if not reported:
+        return ""
+    tested = _text(run.get("hypothesis_id"))
+    if tested == reported:
+        return ""
+    return (
+        f"the retest run tested {tested or 'no named finding'}, but the report is about "
+        f"{reported}. Run the retest again with hypothesis_id {reported}"
+    )
+
+
+def retest_verified_fix(case: dict[str, Any]) -> bool:
+    """True when a harness run, not a typed answer, shows the reported finding is fixed."""
+    run = _retest_run(_dict(case.get("retest")))
+    return (
+        run is not None
+        and _canonical_retest_outcome(run.get("outcome")) == "not_reproduced"
+        and run.get("property_passed") is True
+        and not _retest_run_problem(run, _evidence_by_id(case))
+        and not _retest_finding_problem(case, run)
+    )
+
+
         if run_problem:
             return CheckResult("retest.fields", False, "Retest run is invalid: " + run_problem)
         outcome = _canonical_retest_outcome(run.get("outcome"))
@@ -2266,7 +2292,7 @@ def retest_consistency(case: dict[str, Any]) -> CheckResult:
     by_id = _evidence_by_id(case)
     run = _retest_run(retest)
     if run is not None:
-        run_problem = _retest_run_problem(run, by_id)
+        run_problem = _retest_run_problem(run, by_id) or _retest_finding_problem(case, run)
         if run_problem:
             return CheckResult("retest.consistency", False, "Retest run is invalid: " + run_problem)
         claims = _retest_run_claims_problem(run, retest)
@@ -2332,7 +2358,9 @@ def retest_weak_property(case: dict[str, Any]) -> CheckResult:
     retest = _dict(case.get("retest"))
     run = _retest_run(retest)
     if run is not None:
-        run_problem = _retest_run_problem(run, _evidence_by_id(case))
+        run_problem = _retest_run_problem(run, _evidence_by_id(case)) or _retest_finding_problem(
+            case, run
+        )
         if run_problem:
             return CheckResult(
                 "retest.weak_property", False, "Retest run is invalid: " + run_problem

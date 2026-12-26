@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq import gates, traffic
+from gotiq import gates, proof, traffic
 from gotiq import range as range_module
 from gotiq import sandbox as sandbox_module
 from gotiq.cli import main as cli_main
@@ -428,6 +428,13 @@ def _save_range_proof(h: Harness, server) -> str:
     return "P-1"
 
 
+def _confirm_then_switch(h: Harness, server, fake, mode: str, proof_id: str = "P-1") -> None:
+    """Prove the bug on the vulnerable range first, then ship the "fix"."""
+    server.server.mode = "vulnerable"
+    assert h.run_proof_script(proof_id, sandbox=fake)["outcome"] == "confirmed"
+    server.server.mode = mode
+
+
 def test_retest_weak_fix_is_partly_reproduced_range_loopback_only(tmp_path):
     server = _range_server("weak")
     try:
@@ -473,6 +480,7 @@ def test_retest_fixed_range_is_not_reproduced(tmp_path):
         h = _case(tmp_path, [f"{server.url}/fetch", f"{server.url}/"])
         proof_id = _save_range_proof(h, server)
         fake = LocalScriptSandbox(h, server, records_attr="request_records")
+        _confirm_then_switch(h, server, fake, "fixed")
         result = h.retest(
             proof_id=proof_id,
             sandbox=fake,
@@ -670,7 +678,7 @@ def test_retest_recorded_request_path_runs_variants_and_normal(tmp_path, http_se
             {"method": "GET", "url": "/api/orders?id=3"},
             {"method": "GET", "url": "/api/orders?id=4"},
         ],
-        normal={"method": "GET", "url": "/api/echo"},
+        normal={"method": "GET", "url": "/api/orders?id=1"},
         hypothesis_id="H-1",
         revision="rec-1",
         security_property="Order access is scoped to the owner.",
@@ -695,7 +703,7 @@ def test_retest_recorded_request_path_runs_variants_and_normal(tmp_path, http_se
                 {"method": "GET", "url": "http://example.test/api/orders?id=3"},
                 {"method": "GET", "url": "/api/orders?id=4"},
             ],
-            normal={"method": "GET", "url": "/api/echo"},
+            normal={"method": "GET", "url": "/api/orders?id=1"},
             revision="rec-2",
             security_property="Order access is scoped to the owner.",
         )
@@ -710,7 +718,7 @@ def test_retest_recorded_normal_failure_is_unclear(tmp_path, http_server):
             {"method": "GET", "url": "/api/orders?id=3"},
             {"method": "GET", "url": "/api/orders?id=4"},
         ],
-        normal={"method": "GET", "url": "/api/missing"},
+        normal={"method": "GET", "url": "/api/orders/"},
         revision="rec-1",
         security_property="Order access is scoped to the owner.",
     )
@@ -857,7 +865,7 @@ def test_mcp_proof_script_retest_and_import_har(tmp_path, http_server):
                         {"method": "GET", "url": "/api/orders?id=3"},
                         {"method": "GET", "url": "/api/orders?id=4"},
                     ],
-                    "normal": {"method": "GET", "url": "/api/echo"},
+                    "normal": {"method": "GET", "url": "/api/orders?id=1"},
                     "hypothesis_id": "H-1",
                     "revision": "mcp-1",
                     "security_property": "Order access is scoped to the owner.",
@@ -878,3 +886,248 @@ def test_mcp_proof_script_retest_and_import_har(tmp_path, http_server):
     assert len(imported) == 1
     assert imported[0]["id"] == "REQ-2"
     assert imported[0]["source"] == "har:capture.har#0"
+
+
+# ---- a quiet run is not a fix ----------------------------------------------
+
+
+def _idor_finding(h: Harness, server) -> None:
+    h.add_hypothesis(
+        title="Order 2 IDOR",
+        bug_class="IDOR",
+        target=f"GET /api/orders on http://127.0.0.1:{server.port}",
+        why="no ownership check",
+        impact="read another user's order",
+        test_plan="request id=2 as another user",
+        risk="read_only",
+    )
+
+
+def test_script_that_never_confirmed_cannot_show_a_fix(tmp_path):
+    server = _range_server("fixed")
+    try:
+        h = _case(tmp_path, [f"{server.url}/fetch", f"{server.url}/"])
+        _save_range_proof(h, server)
+        fake = LocalScriptSandbox(h, server, records_attr="request_records")
+        result = h.retest(proof_id="P-1", sandbox=fake, revision="r1", security_property="x")
+        assert result["outcome"] == "unclear"
+        assert "never confirmed" in result["reason"]
+        assert gates.retest_verified_fix(h.case()) is False
+        assert gates.retest_fields(h.case()).ok is False
+    finally:
+        server.stop()
+
+
+def test_script_confirmed_for_another_finding_cannot_close_this_one(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    _idor_finding(h, http_server)
+    h.add_hypothesis(
+        title="Another bug",
+        bug_class="IDOR",
+        target=f"GET /api/orders on http://127.0.0.1:{http_server.port}",
+        why="w",
+        impact="i",
+        test_plan="p",
+    )
+    h.save_proof_script(_orders_script(http_server.url), hypothesis_id="H-1")
+    fake = LocalScriptSandbox(h, http_server)
+    assert h.run_proof_script("P-1", sandbox=fake)["outcome"] == "confirmed"
+    case = h.case()
+    sha = case["proofs"][0]["sha256"]
+    assert proof._confirmed_before(case, sha, "H-1") is True
+    assert proof._confirmed_before(case, sha, "H-2") is False
+
+
+def test_saved_script_changed_on_disk_is_refused(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.save_proof_script("print('one')\r\nprint('two')\r\n")
+    assert h.get_proof_script("P-1")["script"] == "print('one')\nprint('two')\n"
+    path = next((h.store.state_dir / "proofs").glob("*.py"))
+    path.write_text("print('other')\n", encoding="utf-8")
+    fake = LocalScriptSandbox(h, http_server)
+    with pytest.raises(HarnessError, match="changed on disk"):
+        h.run_proof_script("P-1", sandbox=fake)
+    assert fake.calls == []
+
+
+def test_shared_setup_request_does_not_hide_the_real_difference(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    _idor_finding(h, http_server)
+    setup = (
+        "import os, urllib.request\n"
+        f"urllib.request.urlopen({http_server.url!r} + '/api/echo', timeout=5).read()\n"
+    )
+    h.save_proof_script(setup + _orders_script(http_server.url), hypothesis_id="H-1")
+    fake = LocalScriptSandbox(h, http_server)
+    result = h.run_proof_script("P-1", sandbox=fake)
+    assert result["outcome"] == "confirmed", result["reason"]
+    by_id = {e["id"]: e for e in read_jsonl(h.store.evidence_path())}
+    assert "id=2" in by_id[result["attack_request_id"]]["request"]["url"]
+    assert "id=1" in by_id[result["control_request_id"]]["request"]["url"]
+
+
+def test_script_that_misses_the_finding_target_is_unclear(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    h.add_hypothesis(
+        title="Other route",
+        bug_class="IDOR",
+        target=f"GET /api/invoices on http://127.0.0.1:{http_server.port}",
+        why="w",
+        impact="i",
+        test_plan="p",
+    )
+    h.save_proof_script(_orders_script(http_server.url), hypothesis_id="H-1")
+    result = h.run_proof_script("P-1", sandbox=LocalScriptSandbox(h, http_server))
+    assert result["outcome"] == "unclear"
+    assert "target" in result["reason"]
+    assert _proof_evidence(h) == []
+
+
+def test_https_script_run_says_why_it_cannot_be_compared():
+    entries = [{"id": "REQ-1", "request": {"method": "TLS", "url": "https://127.0.0.1:8443/"}}]
+    attack, control, reason = proof._traffic_pair(entries, entries)
+    assert attack is None and control is None
+    assert "HTTPS" in reason
+
+
+def _proven_idor(h: Harness, server) -> None:
+    _http_request(h, url="/api/orders?id=2")
+    _http_request(h, url="/api/orders?id=1")
+    _idor_finding(h, server)
+    for rid, role in (("REQ-1", "attack"), ("REQ-2", "control")):
+        h.add_evidence(kind="http", summary=role, hypothesis_id="H-1", request_id=rid, role=role)
+    h.prove_hypothesis("H-1", "Order 2 is readable.", ["E-1", "E-2"])
+
+
+GOOD_VARIANTS = [
+    {"method": "GET", "url": "/api/orders?id=3"},
+    {"method": "GET", "url": "/api/orders?id=4"},
+]
+
+
+def test_recorded_retest_refuses_requests_on_another_feature_before_sending(tmp_path, http_server):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    _proven_idor(h, http_server)
+    sent = len(http_server.records)
+    with pytest.raises(HarnessError, match="same feature"):
+        h.retest(
+            request_id="REQ-1",
+            variants=[{"url": "/api/echo?a=1"}, {"url": "/api/echo?a=2"}],
+            normal={"url": "/api/orders?id=1"},
+            hypothesis_id="H-1",
+        )
+    with pytest.raises(HarnessError, match="same feature"):
+        h.retest(
+            request_id="REQ-1",
+            variants=GOOD_VARIANTS,
+            normal={"url": "/api/echo"},
+            hypothesis_id="H-1",
+        )
+    with pytest.raises(HarnessError, match="not recorded attack evidence"):
+        h.retest(
+            request_id="REQ-2",
+            variants=GOOD_VARIANTS,
+            normal={"url": "/api/orders?id=1"},
+            hypothesis_id="H-1",
+        )
+    assert len(http_server.records) == sent
+
+
+def test_same_feature_accepts_record_ids_and_target_paths():
+    old = {"method": "GET", "url": "http://127.0.0.1:8/api/orders/2"}
+    ok = {"method": "GET", "url": "http://127.0.0.1:8/api/orders/7"}
+    assert proof._same_feature(old, ok, "") is True
+    assert proof._same_feature(old, ok, "GET /api/orders/{id}") is True
+    assert proof._same_feature(old, {**ok, "url": "http://127.0.0.1:9/api/orders/7"}, "") is False
+    assert proof._same_feature(old, {**ok, "url": "http://127.0.0.1:8/health"}, "") is False
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_server_trouble_after_the_fix_is_unclear(tmp_path, http_server, monkeypatch, status):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    _proven_idor(h, http_server)
+    answers = [status, 403, 403, 200]
+
+    def fake_execute(harness, spec, **kwargs):
+        return SimpleNamespace(
+            status=answers.pop(0), body="", headers={}, request_id="REQ-1", error=""
+        )
+
+    monkeypatch.setattr(proof, "_execute_spec", fake_execute)
+    result = h.retest(
+        request_id="REQ-1",
+        variants=GOOD_VARIANTS,
+        normal={"url": "/api/orders?id=1"},
+        hypothesis_id="H-1",
+    )
+    assert result["outcome"] == "unclear"
+    assert str(status) in result["reason"]
+
+
+def test_refusal_after_the_fix_counts_and_expired_login_does_not(
+    tmp_path, http_server, monkeypatch
+):
+    h = _case(tmp_path, [f"{http_server.url}/api"])
+    _proven_idor(h, http_server)
+    h.set_field("report.hypothesis_id", "H-1")
+
+    def run(answers, normal_identity=""):
+        queue = list(answers)
+
+        def fake_execute(harness, spec, **kwargs):
+            return SimpleNamespace(
+                status=queue.pop(0), body="", headers={}, request_id="REQ-1", error=""
+            )
+
+        monkeypatch.setattr(proof, "_execute_spec", fake_execute)
+        normal = {"url": "/api/orders?id=1"}
+        if normal_identity:
+            normal["identity"] = normal_identity
+        return h.retest(request_id="REQ-1", variants=GOOD_VARIANTS, normal=normal)
+
+    fixed = run([403, 403, 403, 200])
+    assert fixed["outcome"] == "not_reproduced"
+    # No hypothesis was named, so the run is tied to the reported finding.
+    assert fixed["run"]["hypothesis_id"] == "H-1"
+    expired = run([401, 401, 401, 200], normal_identity="none")
+    assert expired["outcome"] == "unclear"
+    assert "login" in expired["reason"]
+    # The same user still gets the feature, so 401 on the attack is a real refusal.
+    assert run([401, 401, 401, 200])["outcome"] == "not_reproduced"
+
+
+def test_run_for_another_finding_does_not_close_the_reported_one():
+    case = {
+        "report": {"hypothesis_id": "H-1"},
+        "retest": {
+            "outcome": "not_reproduced",
+            "poc_passed": False,
+            "property_passed": True,
+            "security_property": "x",
+            "revision": "r1",
+            "evidence_ids": ["E-1"],
+            "run": {
+                "id": "RT-1",
+                "hypothesis_id": "H-2",
+                "outcome": "not_reproduced",
+                "poc_passed": False,
+                "property_passed": True,
+                "evidence_ids": ["E-1"],
+            },
+        },
+        "evidence": [
+            {
+                "id": "E-1",
+                "kind": "engine_proof",
+                "stage": "retest",
+                "summary": "s",
+                "engine_proof": {"outcome": "not_reproduced"},
+            }
+        ],
+    }
+    assert gates.retest_fields(case).ok is False
+    assert gates.retest_consistency(case).ok is False
+    assert gates.retest_verified_fix(case) is False
+    case["retest"]["run"]["hypothesis_id"] = "H-1"
+    assert gates.retest_fields(case).ok is True
+    assert gates.retest_verified_fix(case) is True

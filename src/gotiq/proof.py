@@ -22,7 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from gotiq import traffic
 from gotiq.errors import HarnessError
-from gotiq.store import now_iso
+from gotiq.store import clean_text, now_iso
 
 MAX_PROOF_SCRIPT_BYTES = 64 * 1024
 MAX_PROOF_SCRIPTS = 50
@@ -33,6 +33,8 @@ MAX_TRAFFIC_WAIT_SECONDS = 2.0
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _PROOF_ID_RE = re.compile(r"^P-(\d+)$")
 _ENGINE_KINDS = ("engine_proof",)
+# The relay sees only host and port for these, so they cannot be compared.
+_OPAQUE_METHODS = ("TLS", "TCP", "WS")
 _RETEST_OUTCOMES = ("reproduced", "partly_reproduced", "not_reproduced", "unclear")
 
 
@@ -82,6 +84,8 @@ def save_script(
     """Store a proof script under .gotiq/proofs and its metadata in the case."""
     if not isinstance(script, str) or not script.strip():
         raise HarnessError("script is required.")
+    # Store and hash the same text the sandbox will run, whatever line endings came in.
+    script = clean_text(script).replace("\r\n", "\n").replace("\r", "\n")
     size = len(script.encode("utf-8"))
     if size > MAX_PROOF_SCRIPT_BYTES:
         raise HarnessError(
@@ -117,7 +121,7 @@ def save_script(
             "id": proof_id,
             "name": clean_name or f"proof-{proof_id.split('-')[-1]}",
             "path": rel,
-            "sha256": hashlib.sha256(script.encode("utf-8")).hexdigest(),
+            "sha256": _script_hash(script),
             "size": size,
             "created_at": now_iso(),
         }
@@ -137,7 +141,49 @@ def get_script(harness: Any, proof_id: str) -> dict[str, Any]:
     if not path.is_file():
         raise HarnessError(f"proof script file for {record['id']} is missing from .gotiq/proofs.")
     text = path.read_text(encoding="utf-8")
+    if _script_hash(text) != str(record.get("sha256") or ""):
+        raise HarnessError(
+            f"proof script {record['id']} changed on disk after it was saved. Save the new "
+            "version as its own proof script and run that one."
+        )
     return {**record, "script": text}
+
+
+def _script_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _finding_target(case: dict[str, Any], hypothesis_id: str) -> str:
+    raw = case.get("hypotheses")
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict) and hypothesis_id and str(item.get("id", "")) == hypothesis_id:
+            return str(item.get("target") or "")
+    return ""
+
+
+def _reported_finding(case: dict[str, Any]) -> str:
+    """The finding the report is about, so a retest is tied to it by default."""
+    report = case.get("report")
+    wanted = str(report.get("hypothesis_id") or "").strip() if isinstance(report, dict) else ""
+    return wanted if _finding_target(case, wanted) else ""
+
+
+def _confirmed_before(case: dict[str, Any], script_sha: str, hypothesis_id: str) -> bool:
+    """True when this exact script already confirmed the bug, for this finding if one is named."""
+    evidence = case.get("evidence")
+    for item in evidence if isinstance(evidence, list) else []:
+        if not isinstance(item, dict) or item.get("kind") != "engine_proof":
+            continue
+        meta = item.get("engine_proof")
+        if (
+            isinstance(meta, dict)
+            and meta.get("source") == "proof_script"
+            and meta.get("outcome") == "confirmed"
+            and meta.get("script_sha256") == script_sha
+            and (not hypothesis_id or item.get("hypothesis_id") == hypothesis_id)
+        ):
+            return True
+    return False
 
 
 def list_scripts(harness: Any) -> list[dict[str, Any]]:
@@ -156,7 +202,7 @@ def _route_of(entry: dict[str, Any]) -> tuple[str, str, str, int, str] | None:
     request = _request_of(entry)
     method = str(request.get("method") or "").upper()
     url = str(request.get("url") or "")
-    if not method or not url:
+    if not method or not url or method in _OPAQUE_METHODS:
         return None
     try:
         parts = urlsplit(url)
@@ -205,33 +251,68 @@ def _response_status(entry: dict[str, Any]) -> int | None:
     return status if isinstance(status, int) and not isinstance(status, bool) else None
 
 
+def _no_traffic(label: str, entries: list[dict[str, Any]]) -> str:
+    if any(str(_request_of(entry).get("method") or "").upper() == "TLS" for entry in entries):
+        return (
+            f"{label} run used HTTPS, where the sandbox relay sees only host and port. Prove "
+            "this target with recorded gotiq HTTP requests instead of a script"
+        )
+    return f"{label} run recorded no HTTP traffic"
+
+
 def _traffic_pair(
     attack_entries: list[dict[str, Any]],
     control_entries: list[dict[str, Any]],
     *,
     attack_label: str = "attack",
     control_label: str = "control",
+    target: str = "",
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str]:
+    """Find one attack and one control request on the same route that differ.
+
+    Shared setup requests, such as a login both runs send, are skipped. When the
+    script belongs to a finding, the pair must also fit that finding's target.
+    """
+    from gotiq.gates import _request_fits_target
+
     attacks = _valid_entries(attack_entries)
     controls = _valid_entries(control_entries)
     if not attacks:
-        return None, None, f"{attack_label} run recorded no HTTP traffic"
+        return None, None, _no_traffic(attack_label, attack_entries)
     if not controls:
-        return None, None, f"{control_label} run recorded no HTTP traffic"
+        return None, None, _no_traffic(control_label, control_entries)
+    same_request = off_target = False
     for attack in attacks:
         for control in controls:
             if _route_of(attack) != _route_of(control):
                 continue
             if not _requests_differ(_request_of(attack), _request_of(control)):
-                return (
-                    None,
-                    None,
-                    (
-                        f"{attack_label} and {control_label} sent the same request; "
-                        "they must reach the same route with a different payload or user"
-                    ),
-                )
+                same_request = True
+                continue
+            if target and not (
+                _request_fits_target(target, _request_of(attack))
+                and _request_fits_target(target, _request_of(control))
+            ):
+                off_target = True
+                continue
             return attack, control, ""
+    if off_target:
+        return (
+            None,
+            None,
+            f"{attack_label} and {control_label} did not reach the finding's target {target!r}",
+        )
+    if same_request:
+        return (
+            None,
+            None,
+            (
+                f"{attack_label} and {control_label} sent the same request; "
+                "they must reach the same route with a different payload or user. The sandbox "
+                "relay does not record request bodies, so a difference only in the body is not "
+                "visible here"
+            ),
+        )
     return (
         None,
         None,
@@ -463,7 +544,9 @@ def run_proof_script(
         reason = "attack run exited cleanly but did not print the marker"
     else:
         attack_entry, control_entry, pair_problem = _traffic_pair(
-            attack.get("entries") or [], control.get("entries") or []
+            attack.get("entries") or [],
+            control.get("entries") or [],
+            target=_finding_target(case, linked),
         )
         if pair_problem:
             outcome, reason = "unclear", pair_problem
@@ -602,6 +685,20 @@ def format_proof_result(result: dict[str, Any]) -> str:
 
 
 # ---- box 6.7: retest by running the saved proof ----------------------------
+
+
+def _is_trouble(status: int | None) -> bool:
+    """Rate limits and server errors say nothing about whether the bug is fixed."""
+    return status is not None and (status == 429 or status >= 500)
+
+
+def _server_trouble(runs: list[dict[str, Any]]) -> int | None:
+    for run in runs:
+        for entry in _valid_entries(run.get("entries") or []):
+            status = _response_status(entry)
+            if _is_trouble(status):
+                return status
+    return None
 
 
 def _run_variant_check(
@@ -756,10 +853,11 @@ def run_script_retest(
     proof_text = str(loaded["script"])
     script_sha = str(loaded["sha256"])
     linked = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
-    linked = linked or str(loaded.get("hypothesis_id") or "")
+    linked = linked or str(loaded.get("hypothesis_id") or "") or _reported_finding(case)
     if linked:
         harness._find_hypothesis(case, linked)
     case_id = str(case.get("id", ""))
+    confirmed_before = _confirmed_before(case, script_sha, linked)
     marker = f"GOTIQ-RETEST-{secrets.token_hex(16)}"
     started = now_iso()
 
@@ -820,14 +918,17 @@ def run_script_retest(
     if not outcome and control["marker_seen"]:
         outcome = "unclear"
         reason = "control run printed the marker; the script cannot tell control from attack"
-    if not outcome:
-        old_entry, _control_entry, pair_problem = _traffic_pair(
-            old.get("entries") or [], control.get("entries") or []
-        )
-        if pair_problem:
-            outcome, reason = "unclear", f"old proof traffic check: {pair_problem}"
-    valid_old = _valid_entries(old.get("entries") or [])
-    old_entry = valid_old[0] if valid_old else None
+    # The compared attack request, not a shared setup request, stands for the old proof.
+    old_entry, _control_entry, pair_problem = _traffic_pair(
+        old.get("entries") or [],
+        control.get("entries") or [],
+        target=_finding_target(case, linked),
+    )
+    if not outcome and pair_problem:
+        outcome, reason = "unclear", f"old proof traffic check: {pair_problem}"
+    if old_entry is None:
+        valid_old = _valid_entries(old.get("entries") or [])
+        old_entry = valid_old[0] if valid_old else None
     if not outcome:
         for label, mode_run in variant_runs:
             problem = _run_variant_check(old_entry, mode_run.get("entries") or [], label)
@@ -837,9 +938,10 @@ def run_script_retest(
     if not outcome:
         normal_entries = _valid_entries(normal.get("entries") or [])
         if not normal_entries:
-            outcome, reason = "unclear", "normal run recorded no HTTP traffic"
+            outcome, reason = "unclear", _no_traffic("normal", normal.get("entries") or [])
         else:
-            status = _response_status(normal_entries[0])
+            # Setup requests come first, so the last answer is the feature itself.
+            status = _response_status(normal_entries[-1])
             if status is None or not 200 <= status < 400:
                 outcome = "unclear"
                 reason = f"normal request failed with status {status if status is not None else 'unknown'}"
@@ -847,10 +949,22 @@ def run_script_retest(
     old_works = bool(old.get("marker_seen"))
     working_variants = [name for name, mode_run in variant_runs if mode_run.get("marker_seen")]
     if not outcome:
+        failing = _server_trouble([old, *(mode_run for _, mode_run in variant_runs)])
         if old_works:
             outcome = "reproduced"
         elif working_variants:
             outcome = "partly_reproduced"
+        elif failing:
+            outcome = "unclear"
+            reason = f"the app answered {failing}, so a quiet proof does not show a fix"
+        elif not confirmed_before:
+            outcome = "unclear"
+            reason = (
+                f"proof script {proof_id} never confirmed "
+                + (f"{linked} " if linked else "the bug ")
+                + "before the fix, so a quiet run does not show a fix. Run the proof script "
+                "against the version that still has the bug first"
+            )
         else:
             outcome = "not_reproduced"
     if outcome == "reproduced":
@@ -863,7 +977,7 @@ def run_script_retest(
         poc, prop = None, None
 
     normal_entries = _valid_entries(normal.get("entries") or [])
-    normal_entry = normal_entries[0] if normal_entries else None
+    normal_entry = normal_entries[-1] if normal_entries else None
     normal_status = _response_status(normal_entry) if normal_entry else None
     normal_ok = bool(
         normal_entry is not None
@@ -957,7 +1071,44 @@ def _clean_spec(spec: Any, *, label: str) -> dict[str, Any]:
     body = spec.get("body")
     if body is not None and not isinstance(body, str):
         raise HarnessError(f"{label} body must be a string.")
-    return {"method": method, "url": url, "headers": headers, "body": body}
+    identity = spec.get("identity")
+    if identity is not None and not isinstance(identity, str):
+        raise HarnessError(f"{label} identity must be text.")
+    return {
+        "method": method,
+        "url": url,
+        "headers": headers,
+        "body": body,
+        "identity": (identity or "").strip(),
+    }
+
+
+def _same_feature(old_spec: dict[str, Any], spec: dict[str, Any], target: str) -> bool:
+    """True when a retest request exercises the feature the proof was about.
+
+    Same origin, and either the same path or a path that fits the finding's target.
+    The method may differ, for example a read that shows the feature still works.
+    """
+    from gotiq.gates import _request_fits_target
+
+    old_route = _route_of({"request": old_spec})
+    route = _route_of({"request": spec})
+    if old_route is None or route is None or route[1:4] != old_route[1:4]:
+        return False
+    if route[4] == old_route[4]:
+        return True
+    if not target:
+        return _shape(route[4]) == _shape(old_route[4])
+    return _request_fits_target(target, {"method": old_route[0], "url": spec["url"]}) or (
+        _shape(route[4]) == _shape(old_route[4])
+    )
+
+
+def _shape(path: str) -> str:
+    """The path with record ids replaced, so /orders/2 and /orders/7 are one feature."""
+    return "/".join(
+        "{id}" if re.fullmatch(r"\d+|[0-9a-fA-F-]{16,}", part) else part for part in path.split("/")
+    )
 
 
 def _spec_from_entry(entry: dict[str, Any]) -> dict[str, Any]:
@@ -1137,25 +1288,51 @@ def _execute_spec(
     )
 
 
+def _json_shape(text: Any) -> frozenset[str] | None:
+    """The field names of a JSON object answer, or None for anything else."""
+    if not isinstance(text, str) or not text.lstrip().startswith("{"):
+        return None
+    try:
+        parsed = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    return frozenset(str(key) for key in parsed) if isinstance(parsed, dict) else None
+
+
 def _recorded_works(outcome: Any, baseline: dict[str, Any]) -> bool:
+    """True when the answer still looks like the one that proved the bug."""
     status = getattr(outcome, "status", None)
     if not isinstance(status, int) or isinstance(status, bool):
         return False
     baseline_status = _response_status(baseline)
     if baseline_status is None or status != baseline_status:
         return False
-    body = getattr(outcome, "body", "") or ""
-    if body.lstrip().startswith("{"):
-        try:
-            parsed = json.loads(body)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict) and "error" in parsed:
-            raw_response = baseline.get("response")
-            baseline_body = raw_response.get("body") if isinstance(raw_response, dict) else ""
-            if "error" not in str(baseline_body):
-                return False
-    return True
+    raw_response = baseline.get("response")
+    before = _json_shape(raw_response.get("body") if isinstance(raw_response, dict) else "")
+    if before is None:
+        return True
+    after = _json_shape(getattr(outcome, "body", "") or "")
+    # Same status with none of the old fields, for example only an error, is a refusal.
+    return after is None or bool(before & after)
+
+
+def _sent_login(spec: dict[str, Any]) -> bool:
+    return str(spec.get("identity") or "operator").lower() != "none"
+
+
+def _login_refused(outcome: Any, baseline: dict[str, Any]) -> bool:
+    """The app asked for a login where the recorded proof got an answer."""
+    status = getattr(outcome, "status", None)
+    before = _response_status(baseline)
+    if status == before or not isinstance(status, int):
+        return False
+    if status == 401:
+        return True
+    headers = getattr(outcome, "headers", None)
+    location = ""
+    if isinstance(headers, dict):
+        location = next((str(v) for k, v in headers.items() if str(k).lower() == "location"), "")
+    return 300 <= status < 400 and bool(re.search(r"log-?in|sign-?in|auth", location, re.I))
 
 
 def run_recorded_retest(
@@ -1199,7 +1376,21 @@ def run_recorded_retest(
     if hypothesis_id.strip():
         hypothesis_id = hypothesis_id.strip()
         harness._find_hypothesis(case, hypothesis_id)
-    linked = hypothesis_id
+    linked = hypothesis_id or _reported_finding(case)
+    if linked:
+        cited = {
+            str(item.get("request_id") or "").upper()
+            for item in case.get("evidence", [])
+            if isinstance(item, dict)
+            and item.get("hypothesis_id") == linked
+            and item.get("role") == "attack"
+        }
+        if wanted not in cited:
+            raise HarnessError(
+                f"{wanted} is not recorded attack evidence for {linked}. Retest the request that "
+                f"proved {linked}" + (f": {', '.join(sorted(cited - {''}))}." if cited else ".")
+            )
+    target = _finding_target(case, linked)
     normal_spec_raw = normal
     if normal_spec_raw is None and linked:
         for item in case.get("evidence", []):
@@ -1242,6 +1433,21 @@ def run_recorded_retest(
             "Pass normal={method,url,headers,body}."
         )
     normal_spec = _clean_spec(normal_spec_raw, label="normal request")
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(old_spec["url"]))
+    for label, spec in (
+        *((f"variant {index}", item) for index, item in enumerate(variant_specs, 1)),
+        ("the normal request", normal_spec),
+    ):
+        if spec["url"].startswith("/"):
+            spec["url"] = origin + spec["url"]
+        if not _same_feature(old_spec, spec, target):
+            raise HarnessError(
+                f"{label} goes to {spec['url']}, which is not the feature the proof was about "
+                f"({old_spec['method']} {urlsplit(old_spec['url']).path or '/'}). Variants and the "
+                "normal request must use the same feature. Nothing was sent."
+            )
+    old_identity = str(old_spec.get("identity") or identity or "operator")
+    normal_identity = str(normal_spec.get("identity") or identity or "operator")
     started = now_iso()
 
     old_outcome = _execute_spec(
@@ -1253,7 +1459,7 @@ def run_recorded_retest(
         pacer=pacer,
         proxy=proxy,
         tls_cert=tls_cert,
-        identity=str(old_spec.get("identity") or identity or "operator"),
+        identity=old_identity,
         cookie_jar=cookie_jar,
     )
     variant_outcomes = [
@@ -1269,7 +1475,7 @@ def run_recorded_retest(
                 pacer=pacer,
                 proxy=proxy,
                 tls_cert=tls_cert,
-                identity=identity,
+                identity=str(spec.get("identity") or old_identity),
                 cookie_jar=cookie_jar,
             ),
         )
@@ -1284,7 +1490,7 @@ def run_recorded_retest(
         pacer=pacer,
         proxy=proxy,
         tls_cert=tls_cert,
-        identity=identity,
+        identity=normal_identity,
         cookie_jar=cookie_jar,
     )
 
@@ -1310,7 +1516,23 @@ def run_recorded_retest(
         elif any(_recorded_works(item, baseline) for _name, _spec, item in variant_outcomes):
             outcome = "partly_reproduced"
         else:
-            outcome = "not_reproduced"
+            answers = [old_outcome, *(item for _name, _spec, item in variant_outcomes)]
+            trouble = next((a.status for a in answers if _is_trouble(a.status)), None)
+            if trouble is not None and not _is_trouble(_response_status(baseline)):
+                outcome = "unclear"
+                reason = f"the app answered {trouble}, so a quiet proof does not show a fix"
+            elif (
+                _sent_login(old_spec)
+                and normal_identity != old_identity
+                and any(_login_refused(a, baseline) for a in answers)
+            ):
+                outcome = "unclear"
+                reason = (
+                    "the app asked for a login where the old proof got an answer, so the login "
+                    f"may have expired. Send the normal request as the same user ({old_identity})"
+                )
+            else:
+                outcome = "not_reproduced"
     if outcome == "reproduced":
         poc, prop = True, False
     elif outcome == "partly_reproduced":
