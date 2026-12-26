@@ -5,6 +5,12 @@ own alpha track.
 
 ## Unreleased
 
+- `kaiken mcp` now stops with a clear error when the project folder does not exist,
+  instead of starting on a new empty folder and quietly ignoring your real case.
+- The Windsurf install note now shows the exact `kaiken mcp <project>` command to add.
+- The browser-extra install hint now pins to the version you are running, not `main`.
+- Smaller message fixes: the missing-model hint names a current model, and
+  `kaiken retest` points at `kaiken proof list`.
 - When only the Chromium download is missing, the browser tool now says to run
   `playwright install chromium`. Before, it said to reinstall Kaiken. Thanks to
   [mobin14012](https://github.com/mobin14012) ([#10](https://github.com/GotiqLab/kaiken/pull/10)).
