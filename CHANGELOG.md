@@ -176,7 +176,7 @@ own alpha track.
   chars; own-loop tools are 50 (53 with subagents, 55 with stop_agent and
   message_agent), and the gate list grows to 33 checks with prove.verify and
   report.verify. The second-check tool measures 53 tools / 47,838 chars ->
-  54 tools / 49,708 chars (+1,870, +3.9%).
+  54 tools / 50,134 chars (+2,296, +4.8%).
 - MCP server exposes 41 tools (was 35). New tools `gotiq_http_body`,
   `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_crawl`
   and `gotiq_traffic_checks`. `gotiq_http_request` and `gotiq_http_replay`
