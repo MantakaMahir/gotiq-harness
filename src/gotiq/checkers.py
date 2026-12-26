@@ -1050,6 +1050,12 @@ _META_REFRESH_REVERSED_RE = re.compile(
     r"http-equiv\s*=\s*[\"']?refresh",
     re.IGNORECASE,
 )
+# Text a browser never treats as a refresh instruction.
+_INERT_HTML_RE = re.compile(
+    r"<!--.*?(?:-->|$)|<(script|style|textarea|template|title|xmp)\b.*?(?:</\1\s*>|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 _REFRESH_HEADER_RE = re.compile(r"^\s*\d*\s*[;,]?\s*url\s*=\s*(.+?)\s*$", re.IGNORECASE)
 
 
@@ -1062,16 +1068,19 @@ def _header_value(headers: dict[str, str], name: str) -> str:
 
 
 def _redirect_target(step: _Step, request_url: str) -> str:
-    """Where a response redirects (Location, Refresh header or meta refresh), or ''."""
+    """Where a browser would be sent (Location, Refresh header or meta refresh), or ''."""
     location = _header_value(step.headers, "location").strip()
-    if step.status is not None and 300 <= step.status < 400 and location:
+    if step.status in _REDIRECT_STATUSES and location:
         return urllib.parse.urljoin(request_url, location)
     refresh = _header_value(step.headers, "refresh").strip()
     if refresh:
         match = _REFRESH_HEADER_RE.match(refresh)
         if match:
             return urllib.parse.urljoin(request_url, match.group(1).strip("\"'"))
-    body = step.body or ""
+    content_type = _header_value(step.headers, "content-type").lower()
+    if content_type and "html" not in content_type:
+        return ""
+    body = _INERT_HTML_RE.sub(" ", step.body or "")
     for pattern in (_META_REFRESH_RE, _META_REFRESH_REVERSED_RE):
         match = pattern.search(body)
         if match:

@@ -272,3 +272,52 @@ def test_timing_real_bug_follows_two_different_delays(lab):
     result = lab(app, "timing", delay=0.5)
     assert result["verdict"] == "confirmed"
     assert [item["delay_seconds"] for item in result["details"]["rounds"]] == [0.5, 1.0]
+
+
+# ---- open redirect ----------------------------------------------------------
+
+
+def _meta(value: str) -> str:
+    return f'<meta http-equiv="refresh" content="0; url={value}">'
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        lambda path, value: (200, f"<!-- {_meta(value)} --><p>home</p>"),
+        lambda path, value: (200, f"<textarea>{_meta(value)}</textarea>"),
+        lambda path, value: (200, f"<script>var t = '{_meta(value)}';</script>"),
+        lambda path, value: (200, f"<template>{_meta(value)}</template>"),
+        lambda path, value: (200, _meta(value), {"Content-Type": "text/plain"}),
+        lambda path, value: (304, "", {"Location": value}),
+        lambda path, value: (201, "saved", {"Location": value}),
+        lambda path, value: (302, "", {"Location": "/leaving?to=" + value}),
+        lambda path, value: (200, f'You are leaving. <a href="{value}">Continue</a>'),
+    ],
+    ids=[
+        "comment",
+        "textarea",
+        "script",
+        "template",
+        "plain-text",
+        "304",
+        "201",
+        "own-page",
+        "link-only",
+    ],
+)
+def test_open_redirect_is_not_confirmed_when_no_browser_would_leave(lab, app):
+    assert lab(app, "open_redirect")["verdict"] == "not_confirmed"
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        lambda path, value: (307, "", {"Location": value}),
+        lambda path, value: (200, "", {"Refresh": f"0; url={value}"}),
+        lambda path, value: (200, _meta(value), {"Content-Type": "text/html; charset=utf-8"}),
+    ],
+    ids=["307", "refresh-header", "meta"],
+)
+def test_open_redirect_real_bug_still_confirms(lab, app):
+    assert lab(app, "open_redirect")["verdict"] == "confirmed"
