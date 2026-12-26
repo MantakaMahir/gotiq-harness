@@ -45,6 +45,14 @@ own alpha track.
 - `surface_sweep` closes a path itself when only the crawler suggested it and it
   gives the same 404 as a random missing path. The reason is recorded. Paths from
   API documents and page scripts still need a test or a reason.
+- Internal code-quality refactors, no change to behaviour, gates or output:
+  - The `run`, `run --resume` and `scan` commands now build their one shared
+    `run_loop` call through a single `_dispatch_run_loop` helper, so each site
+    passes only what differs and a new parameter is threaded in one place.
+  - A resumed run reads its `run.json` once through the resume loader instead of
+    re-opening and parsing the same file in two helpers.
+  - `kaiken body-fields` now goes through a public `Harness.body_fields` method
+    rather than importing a private tools internal from the CLI.
 
 ## 0.8.0 (alpha) - 2026-12-26
 

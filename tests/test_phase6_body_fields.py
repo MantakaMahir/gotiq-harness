@@ -196,3 +196,18 @@ def test_body_fields_tool_and_cli(tmp_path, items_server):
     # CLI entry uses the recorded case.
     code = main(["body-fields", rid, "--limit", "2", "--path", str(tmp_path)])
     assert code == 0
+
+
+def test_body_fields_harness_method(tmp_path, items_server):
+    # The public Harness.body_fields wrapper runs the same probe the CLI used to
+    # reach for directly: the happy path returns the lead, and the refusal when
+    # the cited request created nothing is unchanged.
+    h = _setup(tmp_path, items_server.url)
+    rid = _create_item(h, items_server.url)
+    out = h.body_fields(rid, limit=3)
+    assert "Lead, not proof" in out
+    assert "REQ-2" in out
+    h2 = _setup(tmp_path / "b", items_server.url)
+    _http_request(h2, method="POST", url="/items", body='{"qty":1}', headers={})
+    with pytest.raises(HarnessError, match="only on objects the test created"):
+        h2.body_fields("REQ-1")

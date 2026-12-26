@@ -10,20 +10,21 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from kaiken import __version__, doctor, setup
 from kaiken.coach import render_case_list
 from kaiken.errors import HarnessError
 from kaiken.gates import SEVERITIES, evaluate_stage, is_approved, report_recorded
 from kaiken.install import HOSTS, install, preflight_host_configs
-from kaiken.loop import SANDBOX_EGRESS_NOTE, run_loop
+from kaiken.loop import SANDBOX_EGRESS_NOTE, LoopResult, run_loop
 from kaiken.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
 from kaiken.providers import Provider, resolve_provider
 from kaiken.report import export_content, findings
 from kaiken.resume import (
     build_resume_brief,
     ensure_resumable,
+    load_run_json,
     remaining_minutes,
     resolve_run_id,
 )
@@ -1190,12 +1191,9 @@ def _cmd_record_created(args: argparse.Namespace) -> int:
 
 
 def _cmd_body_fields(args: argparse.Namespace) -> int:
-    from kaiken.tools import _body_fields_probe
-
     print(
-        _body_fields_probe(
-            _harness(args),
-            request_id=args.request_id,
+        _harness(args).body_fields(
+            args.request_id,
             limit=args.limit,
             identity=args.identity,
             hypothesis_id=args.hypothesis,
@@ -1561,17 +1559,13 @@ def _print_run_footer(label: str, result) -> None:
         )
 
 
-def _prior_run_model_provider(harness: Harness, run_id: str) -> tuple[str, str]:
+def _prior_run_model_provider(data: dict[str, Any]) -> tuple[str, str]:
     """The model and provider alias recorded in a prior run's run.json, if any.
 
-    A class-name label from an older run is dropped: only a known provider alias
-    is a usable --provider value; otherwise the model name infers the provider.
+    `data` is the already-loaded run.json summary. A class-name label from an
+    older run is dropped: only a known provider alias is a usable --provider
+    value; otherwise the model name infers the provider.
     """
-    path = harness.store.run_path(run_id) / "run.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return "", ""
     model = str(data.get("model") or "").strip()
     provider = str(data.get("provider") or "").strip()
     if provider not in PROVIDER_CHOICES:
@@ -1579,17 +1573,13 @@ def _prior_run_model_provider(harness: Harness, run_id: str) -> tuple[str, str]:
     return model, provider
 
 
-def _prior_run_resume_settings(harness: Harness, run_id: str) -> tuple[int, list[str]]:
+def _prior_run_resume_settings(data: dict[str, Any]) -> tuple[int, list[str]]:
     """Rate limit and auth header names recorded in a prior run's run.json.
 
-    Header names only: values are never stored. Older runs without these fields
-    resume with interval 0 and no required headers.
+    `data` is the already-loaded run.json summary. Header names only: values are
+    never stored. Older runs without these fields resume with interval 0 and no
+    required headers.
     """
-    path = harness.store.run_path(run_id) / "run.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return 0, []
     raw_interval = data.get("min_interval_ms", 0)
     interval = (
         raw_interval
@@ -1621,6 +1611,56 @@ def _resolve_run_provider(
     return resolve_provider(provider=provider or None, model=model)
 
 
+def _dispatch_run_loop(
+    args: argparse.Namespace,
+    harness: Harness,
+    provider: Provider,
+    task: str,
+    *,
+    max_turns: int,
+    min_interval_ms: int,
+    max_minutes: float | None,
+    workspace_write: bool,
+    sandbox_enabled: bool,
+    approach: str,
+    default_headers: dict[str, str],
+    secret_header_names: frozenset[str],
+    resumed_from: str = "",
+    stop_on_report: bool = False,
+) -> LoopResult:
+    """Build the one run_loop call that `run`, `run --resume` and `scan` share.
+
+    Every argument that is identical across the three call sites is read from
+    `args` here; only the arguments that genuinely differ between them (harness,
+    task, the budget and sandbox fields, and the resume/scan-only flags) are
+    passed in. A new run_loop parameter is then threaded in one place.
+    """
+    return run_loop(
+        harness,
+        provider,
+        task,
+        max_turns=max_turns,
+        min_interval_ms=min_interval_ms,
+        max_minutes=max_minutes,
+        resumed_from=resumed_from,
+        on_event=_event_printer(args.quiet),
+        workspace_write=workspace_write,
+        sandbox_enabled=sandbox_enabled,
+        open_egress=args.open_egress,
+        allow_agents=not args.no_agents,
+        approach=approach,
+        oob_allow_network=args.oob_network,
+        proxy=args.proxy,
+        tls_cert=args.tls_cert,
+        default_headers=default_headers,
+        secret_header_names=secret_header_names,
+        max_cost=args.max_cost,
+        helper_model=args.helper_model,
+        fallback_models=args.fallback_model,
+        stop_on_report=stop_on_report,
+    )
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     harness = _harness(args)
     if not harness.is_initialized():
@@ -1638,7 +1678,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "the case time budget is spent; start a new authorized scan or close the case"
             )
         max_minutes = rem  # float remaining (sub-minute kept) or None when no budget
-        prior_interval, required_headers = _prior_run_resume_settings(harness, run_id)
+        # Read run.json once with the resume loader (ensure_resumable already
+        # validated it above) and reuse it for both the resume settings and the
+        # prior model/provider, instead of re-opening the same file twice.
+        run_summary = load_run_json(harness.store, run_id)
+        prior_interval, required_headers = _prior_run_resume_settings(run_summary)
         supplied = {name.lower(): name for name in default_headers}
         missing = [name for name in required_headers if name.lower() not in supplied]
         if missing:
@@ -1656,33 +1700,25 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "--open-egress needs the shell-network approval. Ask the user to run "
                 "`kaiken approve shell-network` in their own terminal first."
             )
-        prior_model, prior_provider = _prior_run_model_provider(harness, run_id)
+        prior_model, prior_provider = _prior_run_model_provider(run_summary)
         provider = _resolve_run_provider(args, prior_model, prior_provider)
         task = build_resume_brief(harness, run_id)
         if args.task:
             task += "\n\nOperator note: " + args.task
-        result = run_loop(
+        result = _dispatch_run_loop(
+            args,
             scoped,
             provider,
             task,
             max_turns=args.max_turns,
             min_interval_ms=interval,
             max_minutes=max_minutes,
-            resumed_from=run_id,
-            on_event=_event_printer(args.quiet),
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
-            open_egress=args.open_egress,
-            allow_agents=not args.no_agents,
             approach=args.approach,
-            oob_allow_network=args.oob_network,
-            proxy=args.proxy,
-            tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
-            max_cost=args.max_cost,
-            helper_model=args.helper_model,
-            fallback_models=args.fallback_model,
+            resumed_from=run_id,
         )
     else:
         # Apply the case time budget here too (resume already did): a spent or
@@ -1705,27 +1741,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "`kaiken approve shell-network` in their own terminal first."
             )
         provider = resolve_provider(provider=args.provider, model=args.model)
-        result = run_loop(
+        result = _dispatch_run_loop(
+            args,
             harness,
             provider,
             args.task,
             max_turns=args.max_turns,
             min_interval_ms=interval,
             max_minutes=max_minutes,
-            on_event=_event_printer(args.quiet),
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
-            open_egress=args.open_egress,
-            allow_agents=not args.no_agents,
             approach=args.approach,
-            oob_allow_network=args.oob_network,
-            proxy=args.proxy,
-            tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
-            max_cost=args.max_cost,
-            helper_model=args.helper_model,
-            fallback_models=args.fallback_model,
         )
     if result.final_text:
         print(result.final_text)
@@ -1840,28 +1868,20 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         f"allow_active={plan.allow_active} allow_write={plan.allow_write}",
         file=sys.stderr,
     )
-    result = run_loop(
+    result = _dispatch_run_loop(
+        args,
         scoped,
         provider,
         plan_task(plan),
         max_turns=plan.max_turns,
-        max_minutes=plan.max_minutes,
         min_interval_ms=plan.min_interval_ms,
-        on_event=_event_printer(args.quiet),
+        max_minutes=plan.max_minutes,
         workspace_write=plan.workspace_write,
         sandbox_enabled=plan.sandbox_enabled,
-        open_egress=args.open_egress,
-        allow_agents=not args.no_agents,
+        approach=plan.approach,
         default_headers=default_headers,
         secret_header_names=secret_header_names,
         stop_on_report=True,
-        approach=plan.approach,
-        oob_allow_network=args.oob_network,
-        proxy=args.proxy,
-        tls_cert=args.tls_cert,
-        max_cost=args.max_cost,
-        helper_model=args.helper_model,
-        fallback_models=args.fallback_model,
     )
     final_case = scoped.case()
     artifacts: list[str] = []
