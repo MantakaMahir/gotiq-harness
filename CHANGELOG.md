@@ -135,6 +135,26 @@ own alpha track.
 
 ### Fixed
 
+- Scope allow entries with a trailing `/*` are read as the path in front of it,
+  and entries that cannot match any request (bare host, `host:port`, `/api/*`,
+  malformed wildcard) are refused with guidance before the scope can lock. No
+  wider address is reachable.
+- Private key blocks are masked whole, including escaped and cut-off forms, and
+  secret values in XML elements, HTML inputs and JSON inside JSON strings are
+  masked by field name. Identity proof values (`admin`, `role`, `user`, short
+  role names, test user names) stay readable while secret fields are always
+  masked, with whole-word field matching so `user_agent` is not treated as an
+  identity field.
+- On Linux the sandbox container and commands run with the project owner's
+  UID/GID, never root, keeping the read-only mount and all limits; an incomplete
+  gitleaks scan that skipped unreadable files says the result is incomplete.
+- The sandbox image ships a general 4000-path web and API wordlist, our own
+  multi-language Opengrep rules for the main bug types, a bounded second Nuclei
+  command over useful template groups from the full offline set, and a generic
+  SQLMap example.
+- Sandbox image version 6 carries those resources. CI builds the real sandbox
+  image when its files change and weekly, runs the Docker sandbox tests on it and
+  runs each of the ten example commands against a local server.
 - Sandbox image version 5 makes the ten toolbox commands work in the real
   container: nmap runs as a plain connect-scan wrapper without file capabilities
   under `no-new-privileges`, the default nuclei command scans a small bundled

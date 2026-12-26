@@ -39,7 +39,7 @@ description: "Load for asset discovery, subdomain and DNS mapping, staged port s
 - Resolve and probe: `subfinder -d example.com -silent` then `httpx -l hosts.txt -sc -title -tech-detect -follow-redirects`.
 - Ports: `naabu -list hosts.txt -top-ports 1000 -rate 100` then targeted `nmap -sV -Pn -p <ports> <host>`.
 - Crawl: `katana -u https://app.example -d 2 -jc -silent -rl 20`.
-- Content: `ffuf -u https://app.example/FUZZ -w small.txt -mc 200,204,301,302,401,403 -rate 20`.
+- Content: `ffuf -u https://app.example/FUZZ -w /opt/gotiq/wordlists/common.txt -mc 200,204,301,302,401,403 -rate 20`.
 - Templates: `nuclei -l urls.txt -severity medium,high,critical -rl 20 -stats`.
 - Always check each tool's scope flags and prefer the built-in Gotiq HTTP, browser and surface tools when they cover the job, because they enforce scope, budget and logging.
 

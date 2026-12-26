@@ -38,9 +38,9 @@ a distinct recorded control, or a code-decided check recorded by Gotiq. The
 | Situation | Tool | Example command | What counts as proof |
 |---|---|---|---|
 | Find open ports and service versions | `nmap` | `nmap -sT -Pn -sV --version-light -p {target_port} {target_host}` | An open port or banner is only a lead. Proof is a recorded response or unauthorized access on that port, with a closed or filtered control port. |
-| Find paths and files under a URL | `ffuf` | `ffuf -s -u {target_url}/FUZZ -w /opt/gotiq/wordlists/small.txt -mc 200,204,301,302,401,403 -rate 10 -t 2` | A 200 or 403 is a lead. Proof is a recorded request showing data or behaviour, compared with a random-path control. |
-| Match known templates and CVEs | `nuclei` | `nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 2 -t /opt/gotiq/nuclei-templates -severity info,low,medium,high,critical` | A template match is a lead. Proof is a recorded manual attack request with its expected effect and a control, or a code-decided check. |
-| Probe one parameter for SQL injection | `sqlmap` | `sqlmap -u "{target_url}/api/orders/1?id=1" --headers="X-User: 1" --batch --smart --level 1 --risk 1 --threads 1 --timeout 10 --retries 0 --flush-session --output-dir=/tmp/gotiq-sqlmap` | The injectable line is a lead. Proof is a recorded boolean or time difference against an escaped or removed control, or extracted data in the response. |
+| Find paths and files under a URL | `ffuf` | `ffuf -s -u {target_url}/FUZZ -w /opt/gotiq/wordlists/common.txt -mc 200,204,301,302,401,403 -rate 100 -t 10` | A 200 or 403 is a lead. Proof is a recorded request showing data or behaviour, compared with a random-path control. |
+| Match known templates and CVEs | `nuclei` | `nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 2 -t /opt/gotiq/nuclei-templates -severity info,low,medium,high,critical`. Second example uses useful groups from the full offline set within a 60s bound: `timeout 60 nuclei -u {target_url} -silent -nc -duc -ni -rl 5 -c 1 --timeout 5 -etags dos,fuzz,intrusive -severity info,low,medium -t /home/pentester/.local/nuclei-templates/http/exposures -t /home/pentester/.local/nuclei-templates/http/misconfiguration -t /home/pentester/.local/nuclei-templates/http/default-logins`. | A template match is a lead. Proof is a recorded manual attack request with its expected effect and a control, or a code-decided check. |
+| Probe one parameter for SQL injection | `sqlmap` | `sqlmap -u "{target_url}/?id=1" --batch --smart --level 1 --risk 1 --threads 1 --timeout 10 --retries 0 --flush-session --output-dir=/tmp/gotiq-sqlmap` | The injectable line is a lead. Proof is a recorded boolean or time difference against an escaped or removed control, or extracted data in the response. |
 | Check that a URL answers, its title and type | `httpx` | `httpx -u {target_url} -sc -title -ct -silent -nc -duc -timeout 5` | Status, title and technology are leads. Proof is the behaviour of a recorded request, not a fingerprint. |
 | Collect linked URLs and forms | `katana` | `katana -u {target_url} -d 1 -silent -nc -duc -rl 10 -c 2` | A crawled URL or parameter is a lead. Proof is a recorded request to it showing the issue, with a control. |
 | Scan the project for hardcoded secrets | `gitleaks` | `gitleaks dir /workspace --no-banner --redact --exit-code 0 --verbose` | A candidate secret is a lead. Proof is a scoped use of the credential or the code path that consumes it, with the secret redacted and a control. |
@@ -48,10 +48,13 @@ a distinct recorded control, or a code-decided check recorded by Gotiq. The
 | Find risky code patterns in source | `opengrep` | `opengrep scan --config /opt/gotiq/rules/opengrep-minimal.yml --quiet /workspace` | A pattern hit is a lead. Proof is the source-to-sink flow plus a recorded runtime attack and control, or a code-decided check. |
 | Read and filter JSON | `jq` | `curl -s {target_url}/openapi.json \| jq -r '.paths \| keys[]'` | It proves nothing by itself. Its output supports proof only when a recorded request or code-decided check uses it. |
 
-The image ships `/opt/gotiq/wordlists/small.txt`,
-`/opt/gotiq/rules/opengrep-minimal.yml` and a small offline set in
-`/opt/gotiq/nuclei-templates`, so `ffuf`, `opengrep` and the default `nuclei`
-command work offline. `gitleaks` and `osv-scanner` scan the project mounted at
+The image ships `/opt/gotiq/wordlists/common.txt` (4000 general web and API
+paths), `/opt/gotiq/rules/opengrep-minimal.yml` (our own rules for Python,
+JavaScript, TypeScript, Java, Go, PHP and Ruby) and a small fast set in
+`/opt/gotiq/nuclei-templates`; the full offline templates are under
+`/home/pentester/.local/nuclei-templates`, so `ffuf`, `opengrep` and both
+`nuclei` commands work offline. The `sqlmap` example uses a generic `id`
+parameter, not a path from our practice range. `gitleaks` and `osv-scanner` scan the project mounted at
 `/workspace`. The image also bundles an offline PyPI database for `osv-scanner`;
 if a scan reports a missing database, the summary says the results are
 incomplete instead of treating them as clean.

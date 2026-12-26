@@ -673,3 +673,39 @@ def test_linux_sandbox_uses_project_owner_user_and_never_root(tmp_path, monkeypa
     assert "no leaks found" in summary.lower()
     clean = toolbox.summarize_output("gitleaks", "no leaks found")
     assert "incomplete" not in clean.lower()
+
+
+def test_toolbox_resources_are_general_and_multi_language():
+    from pathlib import Path
+
+    from gotiq import toolbox
+
+    sandbox_dir = Path(__file__).resolve().parents[1] / "src" / "gotiq" / "data" / "sandbox"
+    words = (sandbox_dir / "common.txt").read_text(encoding="utf-8").splitlines()
+    assert len(words) >= 2000
+    assert not {"api/debug/config", "api/orders/1", "fetch"} & set(words)
+    assert {"admin", "login", "api/v1/users", "graphql", "openapi.json"} <= set(words)
+    assert toolbox.WORDLIST_PATH == "/opt/gotiq/wordlists/common.txt"
+    assert toolbox.WORDLIST_PATH in toolbox.get_tool("ffuf").example_command
+
+    rules_text = (sandbox_dir / "opengrep.yml").read_text(encoding="utf-8")
+    import yaml
+
+    rules = yaml.safe_load(rules_text)["rules"]
+    assert len(rules) >= 20
+    languages = {lang for rule in rules for lang in rule["languages"]}
+    assert {"python", "javascript", "typescript", "java", "go", "php", "ruby"} <= languages
+    assert all(rule["id"].startswith("gotiq-") for rule in rules)
+    dockerfile = (sandbox_dir / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY common.txt" in dockerfile and "COPY opengrep.yml" in dockerfile
+    assert set(toolbox.get_tool("nuclei").extra_commands)
+    extra = toolbox.format_extra_commands(
+        "nuclei", target_url="http://127.0.0.1:9", target_host="127.0.0.1", target_port=9
+    )
+    assert len(extra) == 1
+    assert "timeout 60" in extra[0]
+    assert toolbox.FULL_NUCLEI_TEMPLATES_PATH + "/http/exposures" in extra[0]
+    assert "127.0.0.1:9" in extra[0]
+    sqlmap = toolbox.get_tool("sqlmap").example_command
+    assert "{target_url}/?id=1" in sqlmap
+    assert "orders" not in sqlmap and "X-User" not in sqlmap

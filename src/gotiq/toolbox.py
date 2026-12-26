@@ -17,9 +17,10 @@ LEAD_LABEL = "Lead, not proof"
 MAX_SUMMARY_CHARS = 700
 MAX_SUMMARY_LINES = 8
 MAX_LINE_CHARS = 160
-WORDLIST_PATH = "/opt/gotiq/wordlists/small.txt"
+WORDLIST_PATH = "/opt/gotiq/wordlists/common.txt"
 OPENGREP_RULES_PATH = "/opt/gotiq/rules/opengrep-minimal.yml"
 NUCLEI_TEMPLATES_PATH = "/opt/gotiq/nuclei-templates"
+FULL_NUCLEI_TEMPLATES_PATH = "/home/pentester/.local/nuclei-templates"
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _OSV_DB_ERROR = re.compile(
@@ -42,6 +43,7 @@ class ToolInfo:
     name: str
     purpose: str
     example_command: str
+    extra_commands: tuple[str, ...] = ()
 
 
 TOOLS: dict[str, ToolInfo] = {
@@ -52,11 +54,14 @@ TOOLS: dict[str, ToolInfo] = {
     ),
     "ffuf": ToolInfo(
         name="ffuf",
-        purpose="Find hidden paths under an in-scope URL with the small wordlist in the image.",
+        purpose=(
+            "Find hidden paths under an in-scope URL with a few thousand common web and API "
+            "paths bundled in the image."
+        ),
         example_command=(
             "ffuf -s -u {target_url}/FUZZ -w "
             + WORDLIST_PATH
-            + " -mc 200,204,301,302,401,403 -rate 10 -t 2"
+            + " -mc 200,204,301,302,401,403 -rate 100 -t 10"
         ),
     ),
     "nuclei": ToolInfo(
@@ -66,12 +71,21 @@ TOOLS: dict[str, ToolInfo] = {
             "nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 2 "
             f"-t {NUCLEI_TEMPLATES_PATH} -severity info,low,medium,high,critical"
         ),
+        extra_commands=(
+            (
+                "timeout 60 nuclei -u {target_url} -silent -nc -duc -ni -rl 5 -c 1 "
+                "--timeout 5 -etags dos,fuzz,intrusive -severity info,low,medium "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/exposures "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/misconfiguration "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/default-logins"
+            ),
+        ),
     ),
     "sqlmap": ToolInfo(
         name="sqlmap",
         purpose="Probe one parameter for SQL injection with low-risk batch flags.",
         example_command=(
-            'sqlmap -u "{target_url}/api/orders/1?id=1" --headers="X-User: 1" '
+            'sqlmap -u "{target_url}/?id=1" '
             "--batch --smart --level 1 --risk 1 --threads 1 --timeout 10 --retries 0 "
             "--flush-session --output-dir=/tmp/gotiq-sqlmap"
         ),
@@ -162,6 +176,14 @@ def get_tool(name: str) -> ToolInfo:
     return info
 
 
+def _format_values(target_url: str, target_host: str, target_port: int | str) -> dict[str, str]:
+    return {
+        "target_url": str(target_url).rstrip("/"),
+        "target_host": str(target_host),
+        "target_port": str(int(target_port)),
+    }
+
+
 def format_command(
     name: str,
     *,
@@ -171,11 +193,20 @@ def format_command(
 ) -> str:
     """Fill the range placeholders in a tool example command."""
     info = get_tool(name)
-    return info.example_command.format(
-        target_url=str(target_url).rstrip("/"),
-        target_host=str(target_host),
-        target_port=int(target_port),
-    )
+    return info.example_command.format(**_format_values(target_url, target_host, target_port))
+
+
+def format_extra_commands(
+    name: str,
+    *,
+    target_url: str,
+    target_host: str,
+    target_port: int | str,
+) -> list[str]:
+    """Fill placeholders in the extra examples for a tool."""
+    info = get_tool(name)
+    values = _format_values(target_url, target_host, target_port)
+    return [command.format(**values) for command in info.extra_commands]
 
 
 def summarize_output(tool: str, output: str, limit: int = MAX_SUMMARY_CHARS) -> str:

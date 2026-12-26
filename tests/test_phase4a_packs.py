@@ -71,7 +71,7 @@ def test_dockerfile_installs_and_wires_every_tool():
     assert toolbox.OPENGREP_RULES_PATH in dockerfile
     assert "printf" in dockerfile
     assert "USER pentester" in dockerfile
-    assert 'LABEL co.gotiq.sandbox.version="5"' in dockerfile
+    assert 'LABEL co.gotiq.sandbox.version="6"' in dockerfile
     assert "nuclei -update-templates" in dockerfile
 
 
@@ -327,7 +327,7 @@ def test_dockerfile_fixes_nmap_and_ships_small_nuclei_set():
     dockerfile = _dockerfile()
     assert "setcap -r /usr/lib/nmap/nmap" in dockerfile
     assert 'exec /usr/lib/nmap/nmap "$@"' in dockerfile
-    assert 'LABEL co.gotiq.sandbox.version="5"' in dockerfile
+    assert 'LABEL co.gotiq.sandbox.version="6"' in dockerfile
     assert toolbox.NUCLEI_TEMPLATES_PATH in dockerfile
     assert "http-missing-security-headers.yaml" in dockerfile
     for name in TOOL_NAMES:
@@ -404,7 +404,8 @@ def test_sandbox_tool_output_adds_short_lead_summary(monkeypatch):
 def test_sqlmap_and_osv_commands_work_against_the_range_offline():
     dockerfile = _dockerfile()
     sqlmap = toolbox.get_tool("sqlmap").example_command
-    assert '--headers="X-User: 1"' in sqlmap
+    assert "{target_url}/?id=1" in sqlmap
+    assert "X-User" not in sqlmap
     osv = toolbox.get_tool("osv-scanner").example_command
     assert "--offline-vulnerabilities" in osv
     assert "--offline" in osv

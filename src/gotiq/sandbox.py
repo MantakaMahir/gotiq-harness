@@ -37,7 +37,7 @@ from gotiq.egress import (
 from gotiq.errors import HarnessError
 
 DEFAULT_IMAGE = "gotiq-sandbox:latest"
-IMAGE_VERSION = "5"  # must match the label in data/sandbox/Dockerfile
+IMAGE_VERSION = "6"  # must match the label in data/sandbox/Dockerfile
 OUTDATED_NOTE = (
     "The image was built by an older Gotiq and lacks current sandbox tools and offline data. "
     "Run `gotiq sandbox build` to rebuild it, because sandbox commands cannot download them."

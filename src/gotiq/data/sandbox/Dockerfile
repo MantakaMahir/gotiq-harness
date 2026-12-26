@@ -1,9 +1,9 @@
 # Gotiq sandbox image. Build with `gotiq sandbox build` or let the first
 # sandboxed run build it. Tools are used only inside the throwaway container.
-FROM kalilinux/kali-rolling:latest
+FROM kalilinux/kali-rolling@sha256:cfd1eff8ffa42665ba7f0d3aa34669f9d9e76cecddc8b01ab0c1117c8f6f6c6a30
 
 # Raise this together with IMAGE_VERSION in sandbox.py when users must rebuild.
-LABEL co.gotiq.sandbox.version="5"
+LABEL co.gotiq.sandbox.version="6"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -67,42 +67,12 @@ RUN set -eux; \
     test -x /usr/local/bin/osv-scanner; \
     test -x /usr/local/bin/opengrep
 
-# Small offline wordlist and SAST rules so tools work without network access.
-RUN mkdir -p /opt/gotiq/wordlists /opt/gotiq/rules \
-    && printf '%s\n' \
-        api admin api/debug/config api/orders/1 fetch openapi.json robots.txt \
-        > /opt/gotiq/wordlists/small.txt \
-    && printf '%s\n' \
-        'rules:' \
-        '  - id: gotiq-python-eval' \
-        '    languages: [python]' \
-        '    message: "Review eval call for untrusted input."' \
-        '    severity: WARNING' \
-        '    pattern: eval(...)' \
-        '  - id: gotiq-python-exec' \
-        '    languages: [python]' \
-        '    message: "Review exec call for untrusted input."' \
-        '    severity: WARNING' \
-        '    pattern: exec(...)' \
-        '  - id: gotiq-python-shell-true' \
-        '    languages: [python]' \
-        '    message: "Review subprocess call with shell=True."' \
-        '    severity: WARNING' \
-        '    pattern: subprocess.$F(..., shell=True, ...)' \
-        '  - id: gotiq-js-innerhtml' \
-        '    languages: [javascript, typescript]' \
-        '    message: "Review innerHTML assignment for untrusted data."' \
-        '    severity: WARNING' \
-        '    pattern: $EL.innerHTML = $VAL' \
-        '  - id: gotiq-js-child-process-exec' \
-        '    languages: [javascript, typescript]' \
-        '    message: "Review child_process exec call for untrusted input."' \
-        '    severity: WARNING' \
-        '    pattern: $CP.exec(...)' \
-        > /opt/gotiq/rules/opengrep-minimal.yml \
-    && test -s /opt/gotiq/wordlists/small.txt \
+# General offline wordlist and our own multi-language SAST rules.
+COPY common.txt /opt/gotiq/wordlists/common.txt
+COPY opengrep.yml /opt/gotiq/rules/opengrep-minimal.yml
+RUN test "$(wc -l < /opt/gotiq/wordlists/common.txt)" -ge 2000 \
     && test -s /opt/gotiq/rules/opengrep-minimal.yml \
-    && chmod 0644 /opt/gotiq/wordlists/small.txt /opt/gotiq/rules/opengrep-minimal.yml
+    && chmod 0644 /opt/gotiq/wordlists/common.txt /opt/gotiq/rules/opengrep-minimal.yml
 
 RUN useradd -m -s /bin/bash pentester \
     && mkdir -p /opt/gotiq/nuclei-templates \
