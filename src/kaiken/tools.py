@@ -4629,6 +4629,7 @@ def _route_summary(
     hosts: dict[str, dict[str, Any]] = {}
     maps: list[str] = []
     keys: dict[str, str] = {}
+    custom: dict[str, tuple[str, str]] = {}
     fetched: dict[str, None] = {}
     clients: dict[str, None] = {}
     api_hosts: set[str] = set()
@@ -4659,6 +4660,8 @@ def _route_summary(
             maps.append(hints.source_map)
         for header in sorted(hints.key_headers):
             keys.setdefault(header, source)
+        for header in sorted(hints.custom_headers):
+            custom.setdefault(header.lower(), (header, source))
     known = {jsroutes.shape(path) for method, path in api if method}
     listed: list[dict[str, Any]] = []
     for method in sorted({method for method, _ in api}, reverse=True):
@@ -4721,6 +4724,18 @@ def _route_summary(
                 "The page sends its own key in this header. If an endpoint answers 401 without it, "
                 "read the script and send the same header, as the page does. A key made for "
                 "browsers is not a finding. Data it should not open is."
+            ),
+        }
+    if custom:
+        # A header that says who the caller is comes first.
+        named = sorted(custom.values(), key=lambda item: (not is_identity_header(item[0]), item[0]))
+        result["custom_headers"] = {
+            "headers": [{"name": name, "script": script} for name, script in named[:10]],
+            "next": (
+                "Page scripts set these request headers themselves, so a caller can choose their "
+                "values. If an endpoint refuses a request without one, send it as the page does. "
+                "If one names the user, role or tenant, test access control with another test "
+                "user's value, within scope and rules."
             ),
         }
     if track:

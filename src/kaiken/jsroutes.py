@@ -15,7 +15,7 @@ from html.parser import HTMLParser
 from itertools import islice
 from urllib.parse import urljoin, urlsplit
 
-from kaiken.redact import is_login_secret_name, mask_field_value
+from kaiken.redact import is_identity_header, is_login_secret_name, mask_field_value
 from kaiken.secretscan import SECRET_PATTERNS, find_secret_patterns
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
@@ -97,6 +97,25 @@ _KEY_HEADER = re.compile(
     r"[{,\s\"'](apikey|api-key|x-api-key|x-client-key)[\"']?\s*:", re.IGNORECASE
 )
 
+# Other headers a script sets itself: {"X-User": id}, h["X-User"] = id, xhr.setRequestHeader(...).
+_X_HEADER = re.compile(
+    r"[{,]\s{0,40}[\"'](x-[a-z0-9][a-z0-9-]{0,60})[\"']\s{0,5}:"
+    r"|\[\s{0,5}[\"'](x-[a-z0-9][a-z0-9-]{0,60})[\"']\s{0,5}\]\s{0,5}=(?!=)"
+    r"|\b(?:set|append|header)\(\s{0,40}[\"'](x-[a-z0-9][a-z0-9-]{0,60})[\"']\s{0,5},"
+    r"|\bsetRequestHeader\(\s{0,40}[\"']([a-z][a-z0-9-]{0,60})[\"']",
+    re.IGNORECASE,
+)
+_HEADER_OBJECT = re.compile(r"\bheaders[\"']?\s{0,5}[:=]\s{0,5}\{([^{}]{1,1000})")
+_OBJECT_KEY = re.compile(r"(?:^|,)\s{0,40}[\"']?([A-Za-z][\w-]{0,60})[\"']?\s{0,5}:")
+# Ordinary browser headers, anti-forgery tokens and framework or tracing headers.
+_USUAL_HEADER = re.compile(
+    r"accept|accept-.+|content-.+|if-.+|sec-.+|access-control-.+|next-.+|x-next.*|x-middleware-.+"
+    r"|x-requested-with|.*(?:csrf|xsrf).*|x-sentry-.+|x-datadog-.+|x-b3-.+|cache-control"
+    r"|user-agent|from|cookie|set-cookie|authorization|last-event-id|x-deployment-id|pragma"
+    r"|range|origin|referer|expires",
+    re.IGNORECASE,
+)
+
 # A literal given to a name that says it is a key, such as SERVICE_ROLE_KEY = "...".
 _NAMED_VALUE = re.compile(
     r"(?<![\w$-])([A-Za-z_$][\w$-]{0,60})[\"']?\s{0,5}"
@@ -136,6 +155,7 @@ class ScriptHints:
     scripts: list[str] = field(default_factory=list)
     source_map: str = ""
     key_headers: set[str] = field(default_factory=set)  # names only, never values
+    custom_headers: set[str] = field(default_factory=set)  # names only, never values
 
     def add_observed(self, observed: Iterable[object], page_origin: str = "") -> list[Route]:
         """Merge browser-observed page-load requests into routes. Returns the new list."""
@@ -855,6 +875,7 @@ def extract(js: str, script_url: str, page_origin: str) -> ScriptHints:
     constants = _collect_constants(text)
     bases = _collect_bases(text, page_origin, constants)
     wrappers = _collect_wrappers(text, constants)
+    hints.custom_headers = _custom_headers(text)
 
     def add(route: Route) -> None:
         if route.path not in ("", "/") and route not in seen and len(seen) < MAX_ITEMS:
@@ -1077,6 +1098,26 @@ def extract(js: str, script_url: str, page_origin: str) -> ScriptHints:
     return hints
 
 
+def _custom_headers(text: str) -> set[str]:
+    """Names of request headers a script sets itself. Values are never kept."""
+    if "headers" not in text and "setRequestHeader" not in text:
+        return set()
+    names = {name for match in _X_HEADER.finditer(text) for name in match.groups() if name}
+    for match in _HEADER_OBJECT.finditer(text):
+        names |= {
+            name
+            for name in _OBJECT_KEY.findall(match.group(1))
+            if "-" in name or is_identity_header(name)
+        }
+        if len(names) >= MAX_ITEMS:
+            break
+    return {
+        name
+        for name in names
+        if not _USUAL_HEADER.fullmatch(name) and not _KEY_HEADER.fullmatch(f"{{{name}:")
+    }
+
+
 @dataclass(frozen=True)
 class KeyHint:
     """A key-like string in original code. The value is masked."""
@@ -1174,6 +1215,7 @@ def read_source_map(text: str, map_url: str, page_origin: str) -> SourceMap | No
             # Imports in original code are not URLs on the site, so its script names are dropped.
             hints = extract(code, map_url, page_origin)
             result.hints.key_headers |= hints.key_headers
+            result.hints.custom_headers |= hints.custom_headers
             result.hints.api_hosts |= hints.api_hosts
             for host in hints.api_hosts & hints.hosts.keys():
                 result.hints.hosts.setdefault(host, set()).update(hints.hosts[host])

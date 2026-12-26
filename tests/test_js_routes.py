@@ -347,6 +347,7 @@ def test_source_maps_give_files_routes_and_masked_keys(spa):
     # Routes in the original code count like script routes. Its imports are not site scripts.
     tracked = {ep["path"] for ep in h.surface_summary()["endpoints"]}
     assert "/api/audit" in tracked and "/lib/route" not in tracked
+    assert "X-Team" in {item["name"] for item in result["custom_headers"]["headers"]}
     assert not any("other.js" in path for path in server.hits)
     assert "source_maps_next" not in result
     assert h.case()["usage"]["http_requests"] == len(server.hits)
@@ -401,6 +402,42 @@ def test_a_cut_off_or_sectioned_source_map_still_gives_what_was_read():
 def test_ordinary_code_gives_no_key_hint(code):
     hits = jsroutes.read_source_map(_map(("a.ts", code))[1], f"{SITE}/x.map", SITE).keys
     assert [hit.name for hit in hits] == (["password"] if "labels" in code else [])
+
+
+@pytest.mark.parametrize(
+    ("js", "names"),
+    [
+        ("fetch(u,{headers:{'X-User':window.currentUser}})", {"X-User"}),
+        (
+            'n={headers:{apikey:"K","Content-Type":"a/b","Tenant-Id":t,user:u}}',
+            {"Tenant-Id", "user"},
+        ),
+        ('x.setRequestHeader("X-Role",r);x.setRequestHeader("Accept","a")', {"X-Role"}),
+        ('o.headers["X-Org"]=1;e.set("X-Actor",a);r.headers.get("X-Total")', {"X-Org", "X-Actor"}),
+        ('{headers:{"X-CSRF-Token":t,"x-nextjs-data":1,Authorization:a}}', set()),
+        ('el={"x-data":1}', set()),
+    ],
+)
+def test_custom_request_headers_are_listed_by_name(js, names):
+    assert jsroutes.extract(js, f"{SITE}/a.js", SITE).custom_headers == names
+
+
+def test_custom_headers_are_reported_with_identity_first(spa):
+    h, server = spa
+    server.files["/_next/static/chunks/pages/_app-2.js"] = (
+        "text/javascript",
+        'fetch("/api/me",{headers:{"X-Build":"b-771","X-User":"u-903",apikey:"pub-55"}})',
+    )
+    text = _js_routes(h)
+    result = json.loads(text)
+    script = f"{server.url}/_next/static/chunks/pages/_app-2.js"
+    assert result["custom_headers"]["headers"] == [
+        {"name": "X-User", "script": script},
+        {"name": "X-Build", "script": script},
+    ]
+    assert "within scope and rules" in result["custom_headers"]["next"]
+    assert [item["name"] for item in result["client_key"]["headers"]] == ["apikey"]
+    assert not any(value in text for value in ("b-771", "u-903", "pub-55"))
 
 
 def test_redirects_fallback_pages_and_large_scripts(spa, monkeypatch):
