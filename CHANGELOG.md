@@ -118,7 +118,10 @@ own alpha track.
   import, named-user login and access matrix) measure 41 tools / 33,381 chars ->
   46 tools / 38,594 chars (+5,213, +15.6%), with instructions unchanged at 668
   chars; own-loop tools are 43 (46 with subagents, 48 with stop_agent and
-  message_agent).
+  message_agent). The checker, canary and AI probe additions measure 46 tools /
+  38,594 chars -> 49 tools / 44,031 chars (+5,437, +14.1%), with instructions
+  unchanged at 668 chars; own-loop tools are 46 (49 with subagents, 51 with
+  stop_agent and message_agent).
 - MCP server exposes 41 tools (was 35). New tools `gotiq_http_body`,
   `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_crawl`
   and `gotiq_traffic_checks`. `gotiq_http_request` and `gotiq_http_replay`

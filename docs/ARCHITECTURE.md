@@ -31,13 +31,16 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
-| `mcp_server.py` | MCP server with 46 tools for host agents. |
+| `mcp_server.py` | MCP server with 49 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
 | `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, HAR import, proof scripts, retest, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
 | `traffic.py` | One unified traffic log format for `via=http`, `browser`, `shell` and `har`, shared `REQ-n` id allocation, browser and shell recorders, HAR parsing with size and entry caps, masking and scope annotation. |
 | `proof.py` | Proof scripts stored under `.gotiq/proofs`, run twice with a fresh random marker, engine proof evidence creation, and harness-run script or recorded-request retests with run records. |
+| `checkers.py` | Code-decided vulnerability checkers for SQL injection, template injection, path traversal, timing, open redirect, path-shape bypass and callbacks. Each sends normal, harness-random attack and near-identical control requests for repeated rounds through the HTTP safety path and records engine proof. |
+| `canaries.py` | Hash-only planted secret canary store (`.gotiq/canaries.json`), bounded response body and header scanning, constant-time hash compare, exact redaction and engine proof tied to the request id on a match. |
+| `ai_check.py` | Real AI feature and MCP probes: planted canary return, OOB callback, tool-side nonce callback and JSON-RPC `tools/list` against an unknown-method control, with normal, attack and control rounds and engine proof. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
 | `trafficdiff.py` | Compares two recorded exchanges and reports credential class, request match, body/status change and changed JSON fields. |
@@ -932,7 +935,15 @@ stays `200 text/plain ok`. `gotiq_crawl` wraps `_crawl_site`, so every page goes
 through `_http_exchange` with scope, budget, approval, pacing and logging rules
 and write forms are recorded as found, needs approval without ever being
 submitted. `gotiq_traffic_checks` wraps the passive checks over recorded
-traffic; it sends nothing and marks nothing. `gotiq_import_har` wraps the same
+traffic; it sends nothing and marks nothing. `gotiq_checker` wraps
+`checkers.run_checker` and `gotiq_ai_check` wraps `ai_check.run_ai_check`: both
+send normal, attack and control requests for at least two rounds through the HTTP
+safety path, keep the same scope, budget, approval and logging rules, return
+`confirmed`, `not_confirmed` or `unclear`, and record engine proof tied to request
+ids. `gotiq_canary` wraps `canary_tool`; its add action returns only the owner
+command, the private `.gotiq/canaries.json` file stores hashes and metadata only,
+and every HTTP response is scanned and matched canary values are redacted before
+storage or display. `gotiq_import_har` wraps the same
 offline HAR importer as the own-loop tool. `gotiq_proof_script` and
 `gotiq_retest` wrap the same proof stores and retest runs as the own-loop tools,
 using the shared sandbox manager with `ShellNetworkPolicy` for execution and the

@@ -880,9 +880,10 @@ class Harness:
         request_id: str = "",
         role: str = "",
         account: str = "",
+        engine_from_harness: bool = False,
     ) -> dict[str, Any]:
         kind_text = self._require_text(kind, "kind")
-        if kind_text.lower().startswith("engine_proof"):
+        if kind_text.lower().startswith("engine_proof") and not engine_from_harness:
             raise HarnessError(
                 "engine_proof evidence is recorded by the harness only when a proof script "
                 "or retest run passes its checks."
@@ -1127,6 +1128,7 @@ class Harness:
                 redacted=True,
                 request_id=request_id,
                 role=role,
+                engine_from_harness=True,
             )
             added["decided_by_code"] = True
             added["engine_proof_id"] = proof_id

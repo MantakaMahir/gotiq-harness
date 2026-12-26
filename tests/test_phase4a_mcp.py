@@ -82,6 +82,9 @@ NEW_TOOLS = {
     "gotiq_import_har",
     "gotiq_http_login",
     "gotiq_access_matrix",
+    "gotiq_checker",
+    "gotiq_canary",
+    "gotiq_ai_check",
 }
 
 
@@ -1112,11 +1115,11 @@ def test_mcp_tls_cert_reaches_http_tools_and_can_be_configured(tmp_path):
     asyncio.run(scenario())
 
 
-def test_mcp_tool_surface_is_43_with_grouped_toolbox(tmp_path):
+def test_mcp_tool_surface_is_49_with_grouped_toolbox(tmp_path):
     async def scenario() -> None:
         items = await _tools(build_server(tmp_path))
         names = {tool.name for tool in items}
-        assert len(items) == 46
+        assert len(items) == 49
         assert names == EXISTING_TOOLS | NEW_TOOLS
         by_name = {tool.name: tool for tool in items}
 
@@ -1364,10 +1367,11 @@ def test_mcp_tool_list_size_is_measured_and_bounded(tmp_path):
     if tools is None:
         tools = asyncio.run(server.list_tools())
     payload = json.dumps([tool.model_dump(mode="json", exclude_none=True) for tool in tools])
-    assert len(tools) == 46
-    assert len(payload) <= 40000, len(payload)
+    assert len(tools) == 49
+    assert len(payload) <= 45000, len(payload)
     assert len(INSTRUCTIONS) <= 700, len(INSTRUCTIONS)
     changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "19,832" in changelog and "26,172" in changelog and "33,087" in changelog
     assert "30 tools" in changelog and "35 tools" in changelog and "41 tools" in changelog
     assert "46 tools" in changelog and "38,594" in changelog
+    assert "49 tools" in changelog and "44,031" in changelog
