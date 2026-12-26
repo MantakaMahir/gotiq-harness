@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import re
@@ -915,3 +916,35 @@ def test_checker_write_like_method_needs_http_write_approval(tmp_path, vuln_serv
     with pytest.raises(HarnessError, match="http-write"):
         _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id", method="POST")
     assert h.case()["usage"]["http_requests"] == 0
+
+
+def test_mcp_gotiq_checker_runs_code_decided_check(tmp_path, vuln_server):
+    pytest.importorskip("mcp")
+    from mcp import Client
+
+    from gotiq.mcp_server import build_server
+
+    base, _server = vuln_server
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            result = await client.call_tool("gotiq_init", {"name": "MCP checker"})
+            assert result.is_error is False
+            h = Harness(tmp_path)
+            h.set_field("scope.authorization", "Self-owned local test range")
+            h.set_field("scope.allow", [base])
+            h.set_field("scope.budget", {"max_requests": 20})
+            h.set_field("scope.rules", ["Read-only tests on the local lab"])
+            h.approve("active-tests", "Lab active tests approved", approved_by="Owner")
+            result = await client.call_tool(
+                "gotiq_checker",
+                {"checker": "sqli", "url": f"{base}/sqli?id=1", "param": "id"},
+            )
+            text = "\n".join(getattr(item, "text", "") for item in result.content)
+            assert result.is_error is False, text
+            data = json.loads(text)
+            assert data["checker"] == "sqli"
+            assert data["verdict"] == "confirmed"
+            assert data["proof_id"] == "EP-1"
+
+    asyncio.run(scenario())

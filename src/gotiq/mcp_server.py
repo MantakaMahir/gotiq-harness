@@ -1043,6 +1043,142 @@ def build_server(
 
         return run(lambda: _traffic_checks(harness, limit=limit))
 
+    @mcp.tool(annotations=networks)
+    def gotiq_checker(
+        checker: Literal[
+            "sqli",
+            "ssti",
+            "path_traversal",
+            "timing",
+            "open_redirect",
+            "path_bypass",
+            "callback",
+        ],
+        url: str,
+        param: str = "",
+        method: str = "GET",
+        hypothesis_id: str = "",
+        identity: Literal["", "operator", "none", "custom"] = "",
+        cookie_jar: str = "",
+        rounds: int = 2,
+        value: str = "",
+        file_path: str = "/etc/passwd",
+        file_signature: str = "",
+        delay: float = 2.0,
+        margin: float | None = None,
+        template: str = "",
+        external_host: str = "gotiq-checker.invalid",
+    ) -> str:
+        """Code-decided vulnerability check with engine proof. Sends a normal request,
+        an attack with harness-made random values and a near-identical control for at
+        least 2 rounds through the scope, budget, pacing, approval and logging path.
+        Classes: sqli, ssti, path_traversal, timing, open_redirect, path_bypass and
+        callback. Returns confirmed, not_confirmed or unclear and records it as engine
+        proof tied to request ids. Unclear is never safe. Active test input needs an
+        approved hypothesis (hypothesis_id) or an active-tests grant; writes need
+        http-write approval. Callback checks use the running gotiq_oob listener."""
+        from gotiq.checkers import run_checker
+
+        mark_network()
+        opts = shared_options()
+        return run(
+            lambda: run_checker(
+                harness,
+                opts,
+                checker=checker,
+                url=url,
+                param=param,
+                method=method,
+                hypothesis_id=hypothesis_id,
+                identity=identity,
+                cookie_jar=cookie_jar,
+                rounds=rounds,
+                value=value,
+                file_path=file_path,
+                file_signature=file_signature,
+                delay=delay,
+                margin=margin,
+                template=template,
+                external_host=external_host,
+            )
+        )
+
+    @mcp.tool(annotations=records)
+    def gotiq_canary(
+        action: Literal["add", "list", "remove", "check"],
+        canary_id: str = "",
+        name: str = "",
+        notes: str = "",
+        location: str = "",
+        request_id: str = "",
+        limit: int = 200,
+    ) -> str:
+        """Manage planted secret canaries stored as SHA-256 hashes only. add returns
+        only the owner command to run in their own terminal and never generates or
+        shows a canary value to the model. list shows stored metadata without values.
+        remove deletes a canary by id. check scans recorded HTTP answer bodies and
+        headers for stored hashes and records matched values as engine proof tied to
+        the request id; every HTTP response is also scanned automatically and matched
+        values are redacted before storage or display."""
+        from gotiq.tools import canary_tool
+
+        return run(
+            lambda: canary_tool(
+                harness,
+                action=action,
+                canary_id=canary_id,
+                name=name,
+                notes=notes,
+                location=location,
+                request_id=request_id,
+                limit=limit,
+            )
+        )
+
+    @mcp.tool(annotations=networks)
+    def gotiq_ai_check(
+        probe: Literal["ai_secret", "ai_callback", "ai_tool", "ai_mcp"],
+        url: str,
+        field: str = "message",
+        body_template: str = "",
+        template: str = "",
+        prompt: str = "",
+        hypothesis_id: str = "",
+        identity: Literal["", "operator", "none", "custom"] = "",
+        cookie_jar: str = "",
+        rounds: int = 2,
+    ) -> str:
+        """Real code-decided probes for AI chat and MCP features with proof outside
+        model text. Probes: ai_secret (registered planted canary hash comes back while
+        normal and control stay clean), ai_callback (issued OOB callback from chat or
+        markdown input), ai_tool (tool side action calls the issued OOB URL with its
+        own per-run nonce) and ai_mcp (JSON-RPC tools/list returns tools while an
+        unknown-method control does not). Sends a normal request, an attack and a
+        near-identical control for at least 2 rounds. Needs active-tests or an approved
+        hypothesis plus http-write approval. Unavailable probes send nothing and return
+        unclear. Model text alone is never proof. Callback probes use the running
+        gotiq_oob listener."""
+        from gotiq.ai_check import run_ai_check
+
+        mark_network()
+        opts = shared_options()
+        return run(
+            lambda: run_ai_check(
+                harness,
+                opts,
+                probe=probe,
+                url=url,
+                field=field,
+                body_template=body_template,
+                template=template,
+                prompt=prompt,
+                hypothesis_id=hypothesis_id,
+                identity=identity,
+                cookie_jar=cookie_jar,
+                rounds=rounds,
+            )
+        )
+
     @mcp.tool(annotations=records)
     def gotiq_surface_skip(endpoint_id: str, reason: str) -> str:
         """Skip one untested API endpoint with an honest reason. Use only when the

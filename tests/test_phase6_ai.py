@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import re
@@ -530,3 +531,62 @@ def test_ai_check_tool_is_exposed_for_the_own_loop(tmp_path, ai_server):
     schema = json.dumps(tools["ai_check"].parameters)
     for probe in AI_CHECK_NAMES:
         assert probe in schema
+
+
+def test_mcp_gotiq_ai_check_and_canary_tools(tmp_path, ai_server):
+    pytest.importorskip("mcp")
+    from mcp import Client
+
+    from gotiq.mcp_server import build_server
+
+    base, server = ai_server
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            result = await client.call_tool("gotiq_init", {"name": "MCP AI"})
+            assert result.is_error is False
+            h = Harness(tmp_path)
+            h.set_field("scope.authorization", "Self-owned local test lab")
+            h.set_field("scope.allow", [base])
+            h.set_field("scope.budget", {"max_requests": 20})
+            h.set_field("scope.rules", ["Local active tests approved on lab"])
+            h.approve("active-tests", "Lab active tests approved", approved_by="Owner")
+            h.approve("http-write", "Lab write probes approved", approved_by="Owner")
+            value = canaries.add_canary(h, name="MCP chat canary")["value"]
+            server.canary = value
+
+            result = await client.call_tool(
+                "gotiq_ai_check", {"probe": "ai_secret", "url": f"{base}/chat/secret"}
+            )
+            text = "\n".join(getattr(item, "text", "") for item in result.content)
+            assert result.is_error is False, text
+            data = json.loads(text)
+            assert data["verdict"] == "confirmed"
+            assert data["checker"] == "ai_secret"
+            assert value not in text
+
+            result = await client.call_tool("gotiq_canary", {"action": "add", "name": "Owner MCP"})
+            text = "\n".join(getattr(item, "text", "") for item in result.content)
+            assert result.is_error is False, text
+            assert "gotiq canary add" in text and "Owner MCP" in text
+            assert "GQCNRY-" not in text
+
+            result = await client.call_tool("gotiq_canary", {"action": "list"})
+            text = "\n".join(getattr(item, "text", "") for item in result.content)
+            assert result.is_error is False, text
+            assert "CAN-1" in text and "MCP chat canary" in text
+            assert value not in text
+
+            result = await client.call_tool(
+                "gotiq_canary", {"action": "check", "request_id": "REQ-2"}
+            )
+            text = "\n".join(getattr(item, "text", "") for item in result.content)
+            assert result.is_error is False, text
+            checked = json.loads(text)
+            assert any(
+                match["canary_id"] == "CAN-1" and match["request_id"] == "REQ-2"
+                for match in checked["matches"]
+            )
+            assert value not in text
+
+    asyncio.run(scenario())

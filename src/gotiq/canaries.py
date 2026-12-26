@@ -115,6 +115,8 @@ def _clean_text(value: Any, label: str, limit: int, *, required: bool = False) -
 
 def load_case_canaries(harness: Harness) -> list[dict[str, Any]]:
     """Stored canary records for the active case, hash and metadata only."""
+    if not _store_path(harness.store).is_file():
+        return []
     case_id = str(harness.case().get("id", ""))
     with harness.store.edit_lock():
         data = _load_document(harness.store)

@@ -76,6 +76,9 @@ incomplete instead of treating them as clean.
 | Record a lead, evidence, proof and report in one call | `gotiq_record_finding` | - |
 | Drive the scope-checked browser (events, page requests, dialog choice) | `gotiq_browser` | - |
 | Run the local callback listener (start, new_url, poll, stop; custom reply or redirect) | `gotiq_oob` | - |
+| Run a code-decided vulnerability check with engine proof | `gotiq_checker` | - |
+| Manage planted secret canaries (hash-only store; add returns owner command) | `gotiq_canary` | `gotiq canary add`, `gotiq canary list`, `gotiq canary remove`, `gotiq canary check` |
+| Run real AI feature and MCP probes with proof outside model text | `gotiq_ai_check` | - |
 | Run a shell command in the Docker sandbox | `gotiq_sandbox` | - |
 | Save, list, show or run a proof script (attack and control) | `gotiq_proof_script` | `gotiq proof save NAME --file FILE`, `gotiq proof list`, `gotiq proof show P-1`, `gotiq proof run P-1` |
 | Retest the saved proof against the current app | `gotiq_retest` | `gotiq retest P-1 --revision REV --property "PROPERTY"` |
@@ -441,6 +444,9 @@ unless overridden. Use `gotiq_http_body` to page or search a stored response,
 rules, reports write forms as found, needs approval and never submits them, and
 records read-only candidates in the surface ledger. `gotiq_traffic_checks` runs
 passive checks over recorded answers and labels every line `Lead, not proof`.
+`gotiq_checker` runs code-decided checks with engine proof, `gotiq_canary`
+manages hash-only planted canaries and `gotiq_ai_check` runs real AI feature and
+MCP probes; callback checks use the shared `gotiq_oob` listener.
 Use `gotiq_surface_sweep` to probe the untested read-only surface in one compact
 logged batch. MCP has the same toolbox as the own loop: `gotiq_browser` for the
 scope-checked browser actions (including `dialog` choice and masked event and
