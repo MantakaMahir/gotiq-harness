@@ -580,7 +580,7 @@ def test_docs_keep_exit_codes_quick_start_and_stale_claims_honest():
     assert "not how deep the coverage is" in coverage
     plan = (ROOT / "docs/PLAN.md").read_text(encoding="utf-8")
     assert "33 gates, 56 skill packs" in plan
-    assert "41 MCP tools, 38 own-loop tools" in plan
+    assert "53 MCP tools, 50 own-loop tools" in plan
 
 
 # ---- helpers used by the remaining tests -----------------------------------
