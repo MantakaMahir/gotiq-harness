@@ -31,14 +31,16 @@ uv run python -m gotiq.range --port 8765
 uv sync --extra mcp                   # adds the MCP server dependency
 export ANTHROPIC_API_KEY=...          # or OPENAI_API_KEY, or set GOTIQ_MODEL
 uv run --extra mcp gotiq setup        # create a case and connect your coding agent
-uv run gotiq doctor                   # optional: check environment, provider, MCP extra and Docker
-uv run gotiq scan --target http://127.0.0.1:8765 --authorized-by "Your Name" \
-  --model claude-sonnet-4-5 --no-sandbox
+uv run --extra mcp gotiq doctor       # optional: check environment, provider, MCP extra and Docker
+uv run --extra mcp gotiq scan --target http://127.0.0.1:8765 --authorized-by "Your Name" \
+  --model YOUR-MODEL --no-sandbox
 ```
 
-`--no-sandbox` is the way to scan without Docker; it skips Docker and the terminal/Python tools while keeping the HTTP, surface, browser and report tools. Drop it when you have built the sandbox image with `gotiq sandbox build`. The scan above hits the bundled practice range; it describes its own endpoints at `/openapi.json`, so the agent finds the surface and a real bug instead of guessing paths. `--model` (or `GOTIQ_MODEL`) and the provider key are checked before Docker is touched, and the target must answer before the scan starts.
+Replace `YOUR-MODEL` with a model id your provider offers, or set `GOTIQ_MODEL`. On PowerShell set the key with `$env:ANTHROPIC_API_KEY = "..."`. `--no-sandbox` is the way to scan without Docker; it skips Docker and the terminal/Python tools while keeping the HTTP, surface, browser and report tools. Drop it when you have built the sandbox image with `gotiq sandbox build`. The scan above hits the bundled practice range; it describes its own endpoints at `/openapi.json`, so the agent finds the surface and a real bug instead of guessing paths. `--model` (or `GOTIQ_MODEL`) and the provider key are checked before Docker is touched, and the target must answer before the scan starts.
 
-`setup` is idempotent: it creates a case if there is none and writes the Gotiq skill and MCP config for every coding agent it detects, without overwriting your config. When it finds no host folder, it lists the supported hosts and the command form to run. Run it with `uv run --extra mcp` so the generated MCP config starts the same Python that has the `mcp` package. `setup`, `install` and `doctor` warn when the optional `mcp` package is missing. In a git project, `setup`, `install`, `init` and `new` warn when `.gotiq/` is not ignored and offer to add it to `.gitignore`. A differing `SKILL.md` is left in place with a warning; `gotiq install HOST --force` replaces it. `doctor` is read-only and offline; it reports the interpreter, the case, whether `.gotiq/` is git-ignored, and whether the provider key, Docker, the sandbox image, Playwright and the `mcp` package are present. It checks Docker when the selected context points at a local socket (including Docker Desktop's `desktop-linux` and `desktop-windows`) and skips remote or unknown contexts.
+CLI exit codes: `0` success (for a scan, a completed scan with no proven finding at or above `--fail-on`), `1` error, `2` a scan proved a finding at or above `--fail-on`, `3` unfinished scan, and `64` a usage or argument error such as an unknown option or bad value. Earlier builds returned `2` for both a finding and a usage error; scripts that check for bad arguments should check `64`.
+
+`setup` is idempotent: it creates a case if there is none and writes the Gotiq skill and MCP config for every coding agent it detects, without overwriting your config. When it finds no host folder, it lists the supported hosts and the command form to run. Run it with `uv run --extra mcp` so the generated MCP config starts the same Python that has the `mcp` package. `setup`, `install` and `doctor` warn when the optional `mcp` package is missing. `init`, `setup` and `install` require an existing project folder; a mistyped `--path` is refused without creating a folder or case, and `install` checks host configs before it creates a case. `set` and the other case edit commands also refuse to run without a case and leave no `.gotiq/` artifact behind. In a git project, `setup`, `install`, `init` and `new` warn when `.gotiq/` is not ignored and offer to add it to `.gitignore`. A differing `SKILL.md` is left in place with a warning; `gotiq install HOST --force` replaces it. `doctor` is read-only and offline; it reports the interpreter, the case, whether `.gotiq/` is git-ignored, and whether the provider key, Docker, the sandbox image, Playwright and the `mcp` package are present. `doctor --path` on a folder that does not exist fails and names the missing folder. It checks Docker when the selected context points at a local socket (including Docker Desktop's `desktop-linux` and `desktop-windows`) and skips remote or unknown contexts.
 
 To run the steps by hand instead:
 
@@ -153,14 +155,14 @@ A scan is a fresh bounty/pro case with its scope, budget and rules filled from t
 - The workspace mounts read-only in the sandbox by default. `--workspace-write` makes it writable. `--no-sandbox` skips Docker and its terminal/Python tools. Sandbox shell traffic needs the `shell-network` approval; `--open-egress` also needs `--allow-shell-network` on a scan and lets sandbox commands reach hosts outside recorded scope. `--proxy URL` routes HTTP tool traffic through a proxy (system proxies are ignored by default). `--tls-cert PATH` on `run` and `scan` trusts one extra PEM or DER certificate for HTTPS tools and pins its public key in Chromium. `--no-agents` disables subagents.
 - `--header-env HEADER=ENV_VAR` (repeatable) attaches an auth header to in-scope requests, reading its value from an environment variable at scan start. The value never lands in the case file, logs or output, and a denied or out-of-scope request never receives it. The agent is told only the header name, never its value. Set the env var just before the scan; do not put the token on the command line. Each request prints which identity was sent: `operator` (the configured default headers win on name clashes), `none` (anonymous; credential headers are stripped) or `custom` (only the agent-supplied headers). `gotiq run` accepts the same flag.
 - Preflight checks run before Docker is built or any model turn is spent: target spelling (an http(s) URL, host or existing local path), the provider key and model, and one short GET to each HTTP target to confirm it answers. Each failure says what to fix. `--no-sandbox` does not skip these checks.
-- Exit codes: `0` clean or below `--fail-on` after a recorded report (or a case closed with a reason), `1` error (bad options, missing model or provider key, Docker unavailable), `2` proven finding at or above `--fail-on`, `3` unfinished scan: the target did not answer preflight, the report gate was not recorded, the case was not closed with a reason, or no HTTP request got an answer from the target. The default threshold is `info`; `--fail-on none` disables only the finding exit code, not the unfinished exit code.
+- Exit codes: `0` completed scan with no proven finding at or above `--fail-on` after a recorded report (or a case closed with a reason) with at least one answered request; `1` error (missing model or provider key, Docker unavailable, or another setup error); `2` proven finding at or above `--fail-on`; `3` unfinished scan: the target did not answer preflight, the report gate was not recorded, the case was not closed with a reason, or no HTTP request got an answer from the target; `64` usage or argument error such as an unknown option or bad value. Earlier builds returned `2` for both a finding and a usage error. The default threshold is `info`; `--fail-on none` disables only the finding exit code, not the unfinished exit code.
 - Each HTTP request has one total deadline: the smaller of 20 seconds and the time left in the case budget. Event streams (`text/event-stream`) stop after a few seconds. The partial body is kept, shown and logged with the deadline note, and every counted request writes one traffic log line even on a read or connection failure.
 - A scan that stops early gets one nudge turn listing what is still open; before stopping on a recorded report it lists unresolved open leads, untested endpoints and unused request budget. A scan stops on the recorded report or closed case, never half-way into the optional fix and retest stages.
 - Every scan writes `.gotiq/runs/<run-id>/artifacts/report.md`, `findings.json`, `findings.sarif` and `coverage.json` next to the run transcript.
 
 Read-only endpoints found in OpenAPI/Swagger docs, `robots.txt`, a sitemap or the site's own JavaScript are tracked in the case (`EP-1`, `EP-2`, ...). Only a valid 2xx answer marks an endpoint `tested` (and JSON when the spec expects JSON); refused, missing, rate-limited, HTML-fallback, server-error and failed requests are `reached, not tested`, with a status class (`2xx`, `4xx`, `5xx`, `failed`) and the identity sent. The report gate blocks until every tracked endpoint is `tested` or skipped with a written reason, and an agent cannot close the case before that. When the request budget is spent, mark every remaining endpoint not reached in one call: `gotiq surface --skip rest --reason "request budget spent"`, or `gotiq_surface_skip("rest", "request budget spent")`; the report and coverage show the count and reason. `gotiq surface` shows the ledger; `gotiq surface --skip EP-1 --reason "Sends email"` skips one endpoint from the terminal; `surface_sweep` / `gotiq_surface_sweep` probe the untested surface in one compact logged batch; `gotiq_surface_import` and `gotiq_surface_test` are available to MCP host agents that use their own HTTP tools. When a sweep hit returns sensitive field names, the same helper asks for a random sibling path: if the answer matches, the hit is marked worthless and the endpoint stays `reached`. Endpoint limits drop extra entries with a visible count in the tool result, report and gate; YAML specs and specs on another origin are refused with a clear reason instead of being silently ignored. `coverage.json` summarizes the surface, hypotheses, evidence and report coverage notes.
 
-`gotiq export` also writes findings in other formats, inferring JSON, SARIF or CSV from the extension or taking `--format`. Every format uses the same finding data: findings worst first with their effective severity and reasons, a `draft` flag, tool and schema version, generated timestamp and target, fixed findings marked fixed (SARIF `baselineState: absent` plus a suppression), and secret matches masked. CSV cells that start with a formula character are prefixed with a quote. Typed evidence is labelled `agent statement, not verified by Gotiq`; recorded evidence keeps its request ID, role and redacted exchange, and is labelled `recorded by Gotiq, conclusion by the agent` unless code decided the result. Use `--format coverage` for the coverage report:
+`gotiq export` also writes findings in other formats, inferring JSON, SARIF, HTML or CSV from the extension or taking `--format`. Every format uses the same finding data: findings worst first with their effective severity and reasons, a `draft` flag, tool and schema version, generated timestamp and target, fixed findings marked fixed (SARIF `baselineState: absent` plus a suppression), and secret matches masked. SARIF 2.1.0 uses fixed CWE rule ids when known, rule help text, `security-severity` when a CVSS score is recorded, `partialFingerprints`, and a `physicalLocation` with file and line when a real location is recorded. Web findings without a recorded file and line use `logicalLocations` only, which GitHub code scanning does not accept as a physical location, and the run says so in a note. A real upload to GitHub code scanning has not been tested. CSV cells that start with a formula character are prefixed with a quote. Typed evidence is labelled `agent statement, not verified by Gotiq`; recorded evidence keeps its request ID, role and redacted exchange, and is labelled `recorded by Gotiq, conclusion by the agent` unless code decided the result. Use `--format coverage` for the coverage report:
 
 ```bash
 gotiq export --out gotiq-report.md
@@ -215,9 +217,20 @@ both with proof. The debug credential leak was rated critical while the oracle
 lists high, so severity match is 1/2; the third finding (books) is outside the
 two scored issues.
 
-On the built-in range and SPA lab (three runs each), Gotiq averaged 0.67 and
-0.89 oracle recall with no oracle false positives and 114-115 s per scan; Strix
-averaged 0.50 and 1.00 in its single quick run.
+The earlier direct 10-minute runs on four targets (three runs each) are in the
+same table in [docs/BENCHMARK.md](docs/BENCHMARK.md). Two targets scored 0.00 recall:
+
+| Gotiq 0.4.0, direct 10 min cap | Oracle recall (3 runs) | Unmatched findings | Time per run |
+|---|---|---|---|
+| Juice Shop | 0.00 | 0.7 | 57 s |
+| VAmPI (direct) | 0.00 | 1.0 | 130 s |
+| Built-in range | 0.67 | 0.0 | 115 s |
+| SPA lab | 0.89 | 0.0 | 114 s |
+
+No oracle false positives were reported on the range and SPA lab, and Strix
+averaged 0.50 and 1.00 in its single quick run on those two. The direct VAmPI
+0.00 is the 10-minute setup; the controlled read-only proxy run above scored
+0.50 on 0.4.0 and 1.00 on 0.6.0 and 0.6.1.
 
 The protocol, limitations and raw artifacts are in
 [docs/BENCHMARK.md](docs/BENCHMARK.md). Oracles are small curated subsets, not
@@ -230,11 +243,14 @@ Gotiq can drive a case without a host agent:
 
 ```bash
 export ANTHROPIC_API_KEY=...            # or OPENAI_API_KEY, OPENROUTER_API_KEY
-gotiq run "Continue from the current stage" --model claude-sonnet-4-5
-gotiq run "Prove or resolve the open lead" --provider openai --model gpt-5
-gotiq run "Check the admin flow" --provider openrouter --model z-ai/glm-5.3
-gotiq run "Map the API" --provider ollama --model llama3.2
+gotiq run "Continue from the current stage" --model YOUR-MODEL
+gotiq run "Prove or resolve the open lead" --provider openai --model YOUR-MODEL
+gotiq run "Check the admin flow" --provider openrouter --model YOUR-MODEL
+gotiq run "Map the API" --provider ollama --model YOUR-MODEL
 ```
+
+Replace `YOUR-MODEL` with a model id your provider offers; the examples show
+each provider's flag shape, not one fixed model name.
 
 Resume an interrupted run with `gotiq run --resume last` (or a run id). Gotiq rebuilds a brief from the recorded transcript and continues on the same case. `run.json` is written with status `running` as soon as a run starts, so a killed run can be resumed. `--min-interval-ms N` (0 to 10000) spaces HTTP requests by at least N milliseconds on both `run` and `scan`. The interval and the auth header names used by a run are saved in `run.json` (values are never saved): resuming restores the interval and refuses until the same `--header-env HEADER=ENV_VAR` logins are supplied again. `gotiq run` also applies the case time budget and refuses a spent or invalid budget before calling the provider. Finishing a run takes the case edit lock, changes only `usage.turns`, and stops and joins helpers first, so other case edits are not overwritten.
 
@@ -274,7 +290,7 @@ Each run writes a private record:
 
 List past runs with `gotiq runs`. Each line shows the run id, status, stage, model and turns, plus `dur=<n>s` when the run recorded a duration. A resumed run also records `provider` and `resumed_from` in `run.json`.
 
-Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`. Set `GOTIQ_MODEL` and optionally `GOTIQ_PROVIDER`, or pass `--model` and `--provider`. A model id with a provider prefix such as `openrouter/z-ai/glm-5.3` or `ollama/llama3.2` picks the provider too. Environment variables: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GOTIQ_API_KEY` (shared fallback), `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOTIQ_API_BASE`, `OPENROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `OLLAMA_API_KEY` (optional for local Ollama).
+Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`. Set `GOTIQ_MODEL` and optionally `GOTIQ_PROVIDER`, or pass `--model` and `--provider`. A model id with a provider prefix such as `openrouter/<model>` or `ollama/<model>` picks the provider too. Environment variables: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GOTIQ_API_KEY` (shared fallback), `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOTIQ_API_BASE`, `OPENROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `OLLAMA_API_KEY` (optional for local Ollama).
 
 ## Safety
 
@@ -288,7 +304,7 @@ Providers: `anthropic`, `openai`, `openai-compatible`, `openrouter` and `ollama`
 - Never promise "secure" or "bulletproof". Say what was checked and what was not checked.
 - No telemetry. Gotiq sends nothing on its own. `gotiq run` and `gotiq scan` send the task, case summary and tool results to the model API you choose.
 
-Gotiq is a workflow harness with an optional Docker sandbox for its own loop. It does not bundle scanner engines, isolate host agents, or guarantee that a system is safe. Coverage limits are reported, not hidden.
+Gotiq is a workflow harness with an optional Docker sandbox for its own loop. The host package does not ship scanner engines; the optional Docker sandbox image installs common open-source tools such as nmap, sqlmap, nuclei and ffuf. Gotiq does not isolate host agents or guarantee that a system is safe. Coverage limits are reported, not hidden.
 
 ## Docs
 
@@ -299,8 +315,9 @@ Gotiq is a workflow harness with an optional Docker sandbox for its own loop. It
 - [docs/LIVE_SCAN_RUNBOOK.md](docs/LIVE_SCAN_RUNBOOK.md): checklist for running a scan against a live target.
 - [docs/EVALUATION.md](docs/EVALUATION.md): the evaluation harness, its targets, oracles and scoring.
 - [docs/BENCHMARK.md](docs/BENCHMARK.md): the 0.4.0 comparison and later 0.6.x Gotiq reruns on local labs, with limitations and raw artifacts.
-- [CONTRIBUTING.md](CONTRIBUTING.md): dev setup and how to add a gate.
+- [CONTRIBUTING.md](CONTRIBUTING.md): dev setup, CI jobs and how to add a gate.
 - [SECURITY.md](SECURITY.md): reporting a problem in Gotiq itself.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): community expectations and contact.
 
 ## License
 

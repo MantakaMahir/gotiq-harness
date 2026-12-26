@@ -494,7 +494,13 @@ runs the own loop with the plan's turn cap and flags. After the loop it writes
 artifacts under `.gotiq/runs/<run-id>/artifacts/` and returns exit code 2 when a
 proven finding reaches `--fail-on`. Exit code 3 means the scan is unfinished:
 the target did not answer preflight, the report gate was not recorded, the case
-was not closed with a reason, or no HTTP request got an answer from the target. The deterministic stop rule runs
+was not closed with a reason, or no HTTP request got an answer from the target.
+Usage and argument errors return exit code 64, separate from finding code 2
+(earlier builds returned 2 for both). `init`, `setup` and `install` refuse a
+folder that does not exist; commands that edit a case fail before taking the
+edit lock when no case exists, so no `.gotiq/` directory or lock file is left
+behind. `install` preflights every host config before creating a case. The
+deterministic stop rule runs
 after each turn: once the report gate is recorded (including `report.surface`)
 or the case is closed the loop stops before another model call. Untested surface
 endpoints therefore block a normal scan finish; closing the case with a reason
@@ -983,9 +989,10 @@ There is no rotation: the traffic log grows for the life of a project. Put
   browser for those.
 - The API surface ledger only sees read-only endpoints in OpenAPI 3 or Swagger 2
   JSON, `robots.txt` literal prefixes, same-origin sitemap `<loc>` URLs and GET
-  calls found by `js_routes`.
-  YAML specs, HTML forms, SPA JavaScript bundles and hidden endpoints are not
-  parsed. A `robots.txt` Disallow prefix is a candidate, not proof of a route.
+  calls found by `js_routes`. SPA JavaScript bundles are read as text by
+  `js_routes` (it does not run JavaScript and misses paths built at run time);
+  YAML specs, HTML forms and hidden endpoints are not parsed. A `robots.txt`
+  Disallow prefix is a candidate, not proof of a route.
 - MCP `gotiq_surface_import` and `gotiq_surface_test` are written attestations
   from the host agent. Gotiq parses the supplied text and filters by scope, but
   it cannot verify a request the agent sent with its own HTTP tool. Use
@@ -995,4 +1002,6 @@ There is no rotation: the traffic log grows for the life of a project. Put
   Callback headers and queries are untrusted data.
 - `http_diff` reflection detection is heuristic, so a field whose value echoes
   caller input may be hidden from the changed-field list.
-- No hosted service, telemetry or bundled scanner engines.
+- No hosted service or telemetry. The host package does not ship scanner
+  engines; the optional Docker sandbox image installs nmap, sqlmap, nuclei,
+  ffuf and other open-source tools.

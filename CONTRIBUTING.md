@@ -15,12 +15,17 @@ uv run ruff format --check src tests evals
 uv run mypy
 ```
 
-CI runs `uv sync --extra mcp` and the test suite without browser binaries; the
+CI runs `uv sync --extra mcp` and the test suite on Linux (Python 3.11, 3.12
+and 3.13), Windows (3.12) and macOS (3.12), without browser binaries; the
 browser tests use a fake Playwright module. A separate CI job runs the scope
-boundary tests in a real container and a real browser. Run them locally with
-`GOTIQ_DOCKER_TESTS=1` and `GOTIQ_BROWSER_TESTS=1` after changing `egress.py`,
-`_relay.py`, `sandbox.py` or `browser.py`. After changing `store.py` or the traffic
-log, also run `uv run python evals/soak.py --minutes 5`. Run the CLI from source:
+boundary tests in a real container and a real browser. The weekly `Sandbox
+image` workflow builds the real sandbox image with `gotiq sandbox build` and
+runs the Docker sandbox tests plus all ten sandbox tool example commands; it
+never publishes an image. The `Soak` workflow runs the share-and-kill test
+weekly. Run the Docker and browser checks locally with `GOTIQ_DOCKER_TESTS=1`
+and `GOTIQ_BROWSER_TESTS=1` after changing `egress.py`, `_relay.py`,
+`sandbox.py` or `browser.py`. After changing `store.py` or the traffic log,
+also run `uv run python evals/soak.py --minutes 5`. Run the CLI from source:
 
 ```bash
 uv run gotiq init --track engineer --mode guided
@@ -118,34 +123,52 @@ a note instead of a guessed config file.
 
 ## Tests
 
+The suite is split across these files:
+
 - `tests/test_harness.py`: store, gates, approvals, exports, service, CLI, install.
 - `tests/test_tools.py`: URL scope, headers, budgets, approvals, HTTP history and
   replay, file tools, readonly belt, sandbox/browser/skill/subagent tool handlers.
-- `tests/test_providers.py`: argument parsing and repair, retries, adapter
-  history shape, aliases, extra headers and fork, against a local mock server.
-- `tests/test_loop.py`: loop behaviour, run records, malformed calls, bounds,
-  v0.2 prompt and flags.
-- `tests/test_mcp.py`: real MCP client against the server.
-- `tests/test_skills.py`: built-in pack loading and validation.
-- `tests/test_sandbox.py`: command construction, limits, image handling, manager.
-- `tests/test_browser.py`: scope route blocking, actions, lazy Playwright import.
-- `tests/test_agents.py`: read-only child belt, transcripts, limits and timeouts.
-- `tests/test_scan.py`: plan validation, fresh case setup, CLI scan, artifacts,
-  exit codes, `sandbox` and `skills` commands.
-- `tests/test_surface.py`: spec, robots.txt and sitemap parsing, endpoint
-  matching, the surface ledger, `report.surface`, tools and the scan stop rule.
-- `tests/test_probe_tools.py`: the diff and OOB tools through local servers.
-- `tests/test_trafficdiff.py`: recorded exchange comparison.
-- `tests/test_oob.py`: callback listener lifecycle, redaction and caps.
-- `tests/test_coverage.py`: coverage report, CLI surface/export/skip and MCP
-  tools.
-- `tests/test_mcp_surface_http.py`: MCP HTTP tools (request, replay, history,
-  diff, budget, scope, approvals, redaction) and MCP surface import/test tools.
+- `tests/test_providers.py`, `tests/test_provider_compaction.py`: argument
+  parsing and repair, retries, adapter history shape, aliases, extra headers,
+  fork and context compaction against a local mock server.
+- `tests/test_loop.py`, `tests/test_loop_budget.py`, `tests/test_context.py`,
+  `tests/test_resume.py`, `tests/test_pacing.py`, `tests/test_reliability.py`:
+  own-loop behaviour, budgets, context, resume, pacing and retries.
+- `tests/test_mcp.py`, `tests/test_mcp_surface_http.py`: real MCP client,
+  MCP HTTP tools and MCP surface import/test tools.
+- `tests/test_skills.py`, `tests/test_phase4a_packs.py`, `tests/test_phase5_packs.py`:
+  built-in pack loading, Dockerfile tool coverage and packed content rules.
+- `tests/test_sandbox.py`, `tests/test_sandbox_docker.py`, `tests/test_egress.py`,
+  `tests/test_browser.py`, `tests/test_browser_real.py`: sandbox limits, real
+  Docker and browser checks, egress relay and browser scope blocking.
+- `tests/test_agents.py`, `tests/test_approvals.py`, `tests/test_safety_phase1.py`,
+  `tests/test_safety_hardening.py`, `tests/test_trust_phase2.py`,
+  `tests/test_verifier_security.py`: read-only child belt, approval rules,
+  scope hardening and trust boundaries.
+- `tests/test_scan.py`, `tests/test_e2e_scan.py`, `tests/test_range.py`,
+  `tests/test_cli_v03.py`, `tests/test_setup.py`, `tests/test_doctor.py`,
+  `tests/test_docs.py`, `tests/test_phase5_docs.py`: scan planning, end-to-end
+  scan, range, CLI edges, setup, doctor, docs facts and contributor files.
+- `tests/test_surface.py`, `tests/test_probe_tools.py`, `tests/test_trafficdiff.py`,
+  `tests/test_oob.py`, `tests/test_coverage.py`, `tests/test_js_routes.py`:
+  API surface, probe tools, traffic diff, callback listener, coverage and
+  JavaScript route discovery.
+- `tests/test_eval.py`, `tests/test_benchmark.py`: evaluation harness and the
+  generated benchmark table.
+- `tests/test_phase3.py`, `tests/test_phase3b.py`, `tests/test_phase3c_core.py`,
+  `tests/test_phase3c_discovery.py`, `tests/test_phase3c_gates.py`,
+  `tests/test_phase3d.py`, `tests/test_phase3d_tail.py`,
+  `tests/test_phase4_core_browser.py`, `tests/test_phase4_core_http.py`,
+  `tests/test_phase4_discovery.py`, `tests/test_phase4_loop_helpers.py`,
+  `tests/test_phase4a_core.py`, `tests/test_phase4a_firstuse.py`,
+  `tests/test_phase4a_gates.py`, `tests/test_phase4a_loop.py`,
+  `tests/test_phase4a_mcp.py`, `tests/test_phase5_reports.py`: phase
+  regression suites for discovery, probes, browsers, first use and reports.
 
-The suite has 559 tests. Tests must not reach the public internet. Use the
-`http_server` and `model_server` fixtures and fake sandbox or browser backends;
-the suite needs neither Docker nor Playwright binaries. Real Docker and browser
-checks are manual smoke tests before a release.
+The suite has 1377 tests. Tests must not reach the public internet. Use
+the `http_server` and `model_server` fixtures and fake sandbox or browser
+backends; the suite needs neither Docker nor Playwright binaries. Real Docker
+and browser checks run in CI and are manual smoke tests before a release.
 
 ## Commits and pull requests
 
@@ -153,4 +176,10 @@ checks are manual smoke tests before a release.
   `refactor:`, `chore:`.
 - One topic per pull request. Describe what changed, why, and how it was
   tested.
-- Run the full check list above before opening a pull request.
+- The pull request checklist mirrors CI: `uv run ruff check src tests evals`,
+  `uv run ruff format --check src tests evals`, `uv run mypy` and `uv run
+  pytest`.
+- By contributing you agree to follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- `CODEOWNERS` asks the maintainer to review every change. Dependabot checks the
+  `uv` lockfile, the sandbox Dockerfile and GitHub Actions weekly; review its
+  pull requests like any other change.

@@ -303,6 +303,27 @@ own alpha track.
 - README, architecture, stages, scan runbook, plan and the bundled skill describe
   the locked scope, grounded proof checks, surface skip counts and report
   labels.
+- CLI usage and argument errors return exit code 64 instead of 2, so they cannot
+  be confused with a proven finding at or above `--fail-on` (2). The README,
+  runbook, bundled skill and `--help` document the old and new codes. Exit code 0
+  for a scan means the scan completed with a recorded report or a case closed
+  with a reason and at least one answered request; an unfinished scan stays 3.
+- `gotiq runs` prints a multiline task on one line. `init`, `setup` and `install`
+  refuse a `--path` folder that does not exist instead of creating it. Case edit
+  commands refuse to run without a case and leave no `.gotiq/` lock behind.
+  `doctor --path` on a missing folder fails and names it. `install` checks host
+  configs before creating a case, so a broken config leaves no half-made project.
+- A second practice range on the same port errors clearly instead of sharing the
+  port silently on Windows.
+- README quick start commands were verified in a temporary project with a
+  scripted provider, the README benchmark now keeps the two 0.00 recall rows,
+  and docs state current counts, exit codes, fixed field references, SARIF
+  limits and CI jobs honestly. Added `CODE_OF_CONDUCT.md`, `CODEOWNERS` and
+  `.github/dependabot.yml`. The weekly sandbox-image workflow builds with
+  `gotiq sandbox build` against a pinned base digest and runs all ten tool
+  examples; the test suite runs on Linux, Windows and macOS. Fixed stale pack
+  counts, old model example names, scanner wording and the security report
+  channel.
 
 ## 0.7.0 (alpha) - first public release
 

@@ -77,8 +77,8 @@ score the real `/users/v1` directory finding instead of the book finding.
   evidence.
 
 Raw artifacts: [`docs/benchmarks/v0.6.1-level/`](benchmarks/v0.6.1-level/).
-This is the Gotiq run shown on the website comparison; the 0.4.0 four-tool
-comparison below is kept unchanged.
+This is the Gotiq run whose headline numbers appear on the website; the 0.4.0
+four-tool comparison below is kept unchanged.
 
 ## Controlled VAmPI test (v0.6.0)
 

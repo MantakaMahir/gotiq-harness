@@ -3,7 +3,7 @@
 Status: v0.7.0 alpha is the first public release, 2026-12-24. 0.8.0 is on `main` and
 not released yet. The harness core, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan with tool-first and chaining
-approaches, Docker sandbox, optional browser, 44 built-in skill packs, read-only
+approaches, Docker sandbox, optional browser, 56 built-in skill packs, read-only
 subagents, one-command setup, an offline
 doctor check, run metrics, context compaction, resume, request pacing, a local
 vulnerable range, evaluation harness, the API surface coverage ledger, compact
@@ -81,9 +81,10 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Autonomous scan:** `gotiq scan` creates a fresh bounty/pro case from
   targets, `--authorized-by`, budgets, deny rules and rules of engagement, then
   runs the own loop. Modes `quick`, `standard` and `deep` set turns, request
-  and time budgets. Exit codes: 0 clean, 1 error, 2 finding at or above
-  `--fail-on`. Scan folders get `report.md`, `findings.json` and
-  `findings.sarif` artifacts.
+  and time budgets. Exit codes were 0 clean, 1 error, 2 finding at or above
+  `--fail-on`; the current CLI returns 3 for an unfinished scan and 64 for a
+  usage or argument error so it cannot be confused with a finding (see README).
+  Scan folders get `report.md`, `findings.json` and `findings.sarif` artifacts.
 - **Docker sandbox:** `terminal` and `python_exec` run in a Kali image built
   from the bundled Dockerfile. Read-only project mount by default, writable
   only with `--workspace-write`, no host environment, memory/CPU/PID limits,
@@ -231,8 +232,8 @@ This version closes the gaps from the production-readiness list (issue #8).
   confirmed write is lost.
 - **Benchmark table from raw runs**, a Next.js and Supabase style lab, and a release
   workflow with checksums, an SBOM and attestations.
-- **Counts:** 30 MCP tools, 31 own-loop tools plus 3 subagent tools, 28 gates, 44 skill
-  packs.
+- **Counts:** 41 MCP tools, 38 own-loop tools plus 3 subagent tools and 2 helper
+  control tools (43 total), 31 gates, 56 skill packs, 1377 tests.
 - **Still open:** a fresh benchmark with several runs per target, the PyPI publisher, and
   scope checks by path or method inside the sandbox.
 
@@ -313,8 +314,10 @@ This version closes the gaps from the production-readiness list (issue #8).
 
 ## What Gotiq is not
 
-- Not a scanner engine bundle. It does not ship SAST, dependency or network
-  scanning engines; the model uses recon and testing tools inside the sandbox.
+- Not a scanner engine bundle on the host. The host package does not ship SAST,
+  dependency or network scanning engines; the optional Docker sandbox image
+  installs common open-source tools such as nmap, sqlmap, nuclei and ffuf, and
+  the model uses them inside that sandbox.
 - Not a hosted service, dashboard, billing product or telemetry pipeline.
 - Not a claim that any tested system is safe. Coverage limits are reported, not
   hidden behind a "secure" label.

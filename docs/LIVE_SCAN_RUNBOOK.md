@@ -223,11 +223,15 @@ uv run gotiq export --path $eng --out ./report-final.md
 
 ## 10. Exit codes
 
-- `0`: clean or below `--fail-on`, after the report gate was recorded or the
-  case was closed with a reason, and at least one HTTP request got an answer.
-- `1`: error (bad options, missing model or provider key, Docker unavailable).
+- `0`: completed scan with no proven finding at or above `--fail-on`, after the
+  report gate was recorded or the case was closed with a reason, and at least one
+  HTTP request got an answer.
+- `1`: error (missing model or provider key, Docker unavailable or another
+  setup error).
 - `2`: a proven finding reached `--fail-on`. It is not a crash.
 - `3`: unfinished scan: the target did not answer preflight, the report gate
   was not recorded, the case was not closed with a reason, or no HTTP request
   got an answer from the target. `--fail-on none` disables only the finding
   code, not this one.
+- `64`: usage or argument error such as an unknown option or bad value. Earlier
+  builds returned `2` for usage errors too; do not treat `64` as a finding.

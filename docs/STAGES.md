@@ -490,12 +490,14 @@ The own loop calls the same operations as tools. These differences matter:
   same-origin read-only API-like requests join the surface ledger as untested
   without spending the HTTP budget. The element list puts inputs, buttons,
   selects and textareas first and states how many elements were left out.
-- `load_skill` loads one of the 46 built-in security packs. `gotiq skills list`
+- `load_skill` loads one of the 56 built-in security packs. `gotiq skills list`
   shows them and `gotiq skills show NAME` prints one for host agents that do not
   have the own-loop tool.
-- `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers. They
-  share the case, sandbox and browser, cannot edit the case, and return a
-  summary for the root agent to record.
+- `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers, and
+  `stop_agent` and `message_agent` control them. A helper shares the pinned
+  case and its own browser session, has a 24-tool read-only belt with no shell
+  or Python tool, cannot edit the case, approve or start another helper, and
+  returns a summary for the root agent to record.
 
 ## MCP toolbox checks
 
@@ -529,7 +531,7 @@ Over MCP the same toolbox is available through grouped tools:
   shell network policy, and the container is removed at shutdown or case switch.
   Docker is required; the command never runs on the host instead.
 - `gotiq_skill` is read-only: with no name it returns the "Which tool, when"
-  guide and all 46 packs; with a name it returns that pack text.
+  guide and all 56 packs; with a name it returns that pack text.
 - `gotiq_record_finding` records a lead, evidence, proof and report fields in
   one call with the same fields and gates as `record_finding`. Passing an
   existing `hypothesis_id` together with lead fields updates that finding
@@ -571,12 +573,17 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 - After the scope stage, `gotiq set` or `gotiq add` on `scope.allow`,
   `scope.budget` or `scope.authorization`, or replacing `scope.deny` to remove a
   rule, needs an interactive terminal and a typed `CONFIRM`.
-- Exit codes: `0` clean or below `--fail-on` after a recorded report (or a case
-  closed with a reason) with at least one answered request, `1` error (bad
-  options, missing model or key, Docker unavailable), `2` proven finding at or
-  above `--fail-on`, `3` unfinished scan (target did not answer preflight,
-  report gate not recorded, not closed with a reason, or no HTTP request got an
-  answer). `--fail-on none` disables only the finding code.
+- Exit codes: `0` completed scan with no proven finding at or above `--fail-on`
+  after a recorded report (or a case closed with a reason) with at least one
+  answered request, `1` error (missing model or key, Docker unavailable or
+  another setup error), `2` proven finding at or above `--fail-on`, `3`
+  unfinished scan (target did not answer preflight, report gate not recorded,
+  not closed with a reason, or no HTTP request got an answer), `64` usage or
+  argument error (unknown option or bad value; earlier builds returned `2` for
+  both a usage error and a finding). `--fail-on none` disables only the finding
+  code. Case edit commands refuse to run without a case and leave no `.gotiq/`
+  lock behind; `init`, `setup` and `install` refuse a `--path` folder that does
+  not exist.
 - A model that stops early gets one nudge turn listing what is still open;
   before stopping on a report the loop lists open leads, untested endpoints and
   unused budget. Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`:

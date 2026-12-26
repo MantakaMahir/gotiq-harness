@@ -5,7 +5,9 @@ How to check a download, and how a release is made.
 ## Verify a download
 
 Releases from 0.8.0 on include `SHA256SUMS`, an SBOM (`gotiq-<version>.cdx.json`,
-CycloneDX) and GitHub attestations. 0.7.0 has none of these.
+CycloneDX) and GitHub attestations. 0.7.0 has none of these. The latest published
+tag is v0.7.0; 0.8.0 is not released yet, so the commands below show the form to
+use with `v0.8.0` as the example once that release exists.
 
 Download the files of one release into an empty folder and run, for example for 0.8.0:
 

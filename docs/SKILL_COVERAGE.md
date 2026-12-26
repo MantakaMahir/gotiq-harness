@@ -8,6 +8,10 @@ file maps those source topics to the Gotiq pack that carries the method. The
 `fix-verification` pack is adapted from Strix. See
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
+The map shows which pack carries a topic, not how deep the coverage is. A pack
+listed as a second source for a tool may only name the tool's limits and place
+in the workflow.
+
 ## Strix skill topics
 
 | Strix source | Gotiq pack(s) |

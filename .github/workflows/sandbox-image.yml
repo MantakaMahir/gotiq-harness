@@ -33,9 +33,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --extra all --python 3.12
-      - name: Build the real sandbox image
-        run: docker build -t gotiq-sandbox:latest -f src/gotiq/data/sandbox/Dockerfile src/gotiq/data/sandbox
-      - name: Run Docker sandbox tests against the real image
+      - name: Build the real sandbox image with Gotiq
+        run: uv run gotiq sandbox build
+      - name: Check the sandbox image is present
+        run: uv run gotiq sandbox status
+      - name: Run Docker sandbox tests and ten tool examples against the real image
         run: uv run pytest tests/test_sandbox_docker.py
         env:
           GOTIQ_DOCKER_TESTS: "1"

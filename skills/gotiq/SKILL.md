@@ -304,13 +304,15 @@ gotiq scan --target-list scope.txt --authorized-by "Your Name" --allow-active
   spelling (an http(s) URL, host or existing local path), the provider key and
   model, and one short GET to each HTTP target to confirm it answers. Each
   failure says what to fix; `--no-sandbox` does not skip these checks.
-- Exit codes: `0` clean or below `--fail-on` after a recorded report (or a case
-  closed with a reason), `1` error (bad options, missing model or provider key,
-  Docker unavailable), `2` proven finding at or above `--fail-on`, `3`
+- Exit codes: `0` completed scan with no proven finding at or above `--fail-on`
+  after a recorded report (or a case closed with a reason) with at least one
+  answered request, `1` error (missing model or provider key, Docker unavailable
+  or another setup error), `2` proven finding at or above `--fail-on`, `3`
   unfinished scan (target did not answer preflight, report gate not recorded,
-  case not closed with a reason, or no HTTP request got an answer). The default
-  threshold is `info`; `--fail-on none` disables only the finding exit code, not
-  the unfinished one.
+  case not closed with a reason, or no HTTP request got an answer), `64` usage
+  or argument error such as an unknown option or bad value (earlier builds
+  returned `2` for usage errors too). The default threshold is `info`;
+  `--fail-on none` disables only the finding exit code, not the unfinished one.
 - When the model stops early the loop sends one nudge turn listing what is still
   open. Before stopping on a recorded report it lists open leads, untested
   endpoints and unused request budget.
@@ -339,8 +341,8 @@ Use the same choice in your own work as the CLI offers:
 Gotiq can also drive the case itself, without a host agent:
 
 ```
-gotiq run "Continue from the current stage" --model claude-sonnet-4-5
-gotiq run "Confirm the open IDOR lead" --provider openrouter --model z-ai/glm-5.3
+gotiq run "Continue from the current stage" --model YOUR-MODEL
+gotiq run "Confirm the open IDOR lead" --provider openrouter --model YOUR-MODEL
 ```
 
 The own loop uses the same tools and gates plus:
