@@ -152,8 +152,9 @@ same rules, but the rules do not depend on the model following them:
   locked, and the lock is stored on the case (`scope_locked`) so a restart does
   not reopen it. A first case from `kaiken_init` can still set its scope.
 - **CLI:** the same checks apply to a person at a terminal. After the scope
-  stage, changing `scope.allow`, `scope.budget` or `scope.authorization`, or
-  removing a deny rule, needs an interactive terminal and a typed `CONFIRM`.
+  stage, changing `scope.allow`, `scope.budget`, `scope.authorization`,
+  `scope.roe` or `scope.marker`, or removing a deny rule, needs an interactive
+  terminal and a typed `CONFIRM`.
 
 Approvals are a human decision. `approved_by` is required everywhere, and the own
 loop cannot record one. MCP `kaiken_approve` returns the command a person must
@@ -165,16 +166,17 @@ characters, so it cannot hide or fake the prompt. `method` records how each
 approval was given.
 An approval for `H-1` stores a SHA-256 fingerprint of `id`, `title`,
 `bug_class`, `target`, `why`, `impact`, `test_plan` and `risk`. If any of those
-fields change, the approval no longer counts and must be asked again. `fix`
-and `http-write` approvals have no hypothesis to bind.
+fields change, the approval no longer counts and must be asked again. `fix`,
+`http-write` and the other scope-wide approvals have no hypothesis to bind.
 
-`kaiken scan` can record two scope-wide grants from the command line:
-`active-tests` for `--allow-active` and `write-tests` plus `http-write` for
-`--allow-write`. `is_approved` accepts `active-tests` or `write-tests` for an
+`kaiken scan` can record scope-wide grants from the command line: `active-tests`
+for `--allow-active`, `write-tests` plus `http-write` for `--allow-write`, and
+`shell-network` for `--allow-shell-network`. `is_approved` accepts `active-tests` or `write-tests` for an
 `active` hypothesis and only `write-tests` for a `write` hypothesis. These
 grants have no hypothesis fingerprint because the person who authorised the
-scan granted the risk class for the whole case. The model cannot add them; only
-the scan CLI does, from its flags.
+scan granted the risk class for the whole case. The own loop cannot add them. They
+come from the scan flags, from `kaiken approve`, or from
+`kaiken mcp --lab-approvals` in a local lab.
 
 `advance` re-checks every earlier stage gate before moving on, so a later edit
 cannot leave a case past a failed gate. `report_recorded` requires every gate
