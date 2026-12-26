@@ -462,7 +462,9 @@ records read-only candidates in the surface ledger. `gotiq_traffic_checks` runs
 passive checks over recorded answers and labels every line `Lead, not proof`.
 `gotiq_checker` runs code-decided checks with engine proof, `gotiq_canary`
 manages hash-only planted canaries and `gotiq_ai_check` runs real AI feature and
-MCP probes; callback checks use the shared `gotiq_oob` listener.
+MCP probes; callback checks use the shared `gotiq_oob` listener. One approval
+covers one target: pass a `hypothesis_id` whose target is the same method and
+address you test, or the call is refused before anything is sent.
 Use `gotiq_surface_sweep` to probe the untested read-only surface in one compact
 logged batch. MCP has the same toolbox as the own loop: `gotiq_browser` for the
 scope-checked browser actions (including `dialog` choice and masked event and

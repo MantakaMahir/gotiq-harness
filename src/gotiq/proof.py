@@ -22,6 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from gotiq import canaries, traffic
 from gotiq.errors import HarnessError
+from gotiq.gates import target_mismatch
 from gotiq.roe import enforce_roe
 from gotiq.store import clean_text, now_iso
 
@@ -33,6 +34,7 @@ MAX_RETEST_VARIANTS = 3
 MAX_TRAFFIC_WAIT_SECONDS = 2.0
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _PROOF_ID_RE = re.compile(r"^P-(\d+)$")
+_OBJECT_ID_RE = re.compile(r"\d+|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _ENGINE_KINDS = ("engine_proof",)
 # The relay sees only host and port for these, so they cannot be compared.
 _OPAQUE_METHODS = ("TLS", "TCP", "WS")
@@ -556,6 +558,8 @@ def run_proof_script(
             control.get("entries") or [],
             target=_finding_target(case, linked),
         )
+        if not pair_problem and linked:
+            pair_problem = _off_target(case, linked, attack_entry)
         if pair_problem:
             outcome, reason = "unclear", pair_problem
 
@@ -707,6 +711,19 @@ def _server_trouble(runs: list[dict[str, Any]]) -> int | None:
             if _is_trouble(status):
                 return status
     return None
+
+
+def _off_target(case: dict[str, Any], hypothesis_id: str, entry: dict[str, Any] | None) -> str:
+    """Why a recorded proof request cannot count for this hypothesis, or "" when it can."""
+    from gotiq.tools import target_fit_problem
+
+    request = _request_of(entry or {})
+    return target_fit_problem(
+        case,
+        hypothesis_id,
+        method=str(request.get("method") or ""),
+        url=str(request.get("url") or ""),
+    )
 
 
 def _run_variant_check(
@@ -933,6 +950,8 @@ def run_script_retest(
         control.get("entries") or [],
         target=_finding_target(case, linked),
     )
+    if not pair_problem and linked:
+        pair_problem = _off_target(case, linked, old_entry)
     if not outcome and pair_problem:
         outcome, reason = "unclear", f"old proof traffic check: {pair_problem}"
     if old_entry is None:
@@ -1265,6 +1284,31 @@ def _dedupe_variants(variants: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _require_retest_route(
+    case: dict[str, Any],
+    hypothesis_id: str,
+    old_spec: dict[str, Any],
+    variant_specs: list[dict[str, Any]],
+) -> None:
+    """The old proof and every variant test the finding's own route. Only object ids may change."""
+    from gotiq.tools import absolute_url, target_fit_problem
+
+    old_url = str(old_spec["url"])
+    problem = target_fit_problem(case, hypothesis_id, method=str(old_spec["method"]), url=old_url)
+    if problem:
+        raise HarnessError(f"refused: the old proof {problem} This retest was not sent.")
+    parts = urlsplit(old_url)
+    shape = "/".join(
+        "{id}" if _OBJECT_ID_RE.fullmatch(segment) else segment for segment in parts.path.split("/")
+    )
+    same_route = f"{old_spec['method']} {shape or '/'} on {parts.scheme}://{parts.netloc}"
+    for index, spec in enumerate(variant_specs, 1):
+        url = absolute_url(case, str(spec["url"]))
+        problem = target_fit_problem(case, hypothesis_id, method=str(spec["method"]), url=url)
+        if problem and target_mismatch(same_route, str(spec["method"]), url):
+            raise HarnessError(f"refused: variant {index} {problem} This retest was not sent.")
+
+
 def _execute_spec(
     harness: Any,
     spec: dict[str, Any],
@@ -1455,6 +1499,8 @@ def run_recorded_retest(
                 f"({old_spec['method']} {urlsplit(old_spec['url']).path or '/'}). Variants and the "
                 "normal request must use the same feature. Nothing was sent."
             )
+    if linked:
+        _require_retest_route(case, linked, old_spec, variant_specs)
     old_identity = str(old_spec.get("identity") or identity or "operator")
     normal_identity = str(normal_spec.get("identity") or identity or "operator")
     started = now_iso()

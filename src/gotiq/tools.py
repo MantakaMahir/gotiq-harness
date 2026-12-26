@@ -15,7 +15,6 @@ import hashlib
 import hmac
 import json
 import os
-import posixpath
 import re
 import secrets
 import shlex
@@ -59,6 +58,7 @@ from gotiq.gates import (
     needs_verification,
     scope_authorization,
     scope_rules,
+    target_mismatch,
 )
 from gotiq.oob import OutOfBandListener
 from gotiq.redact import (
@@ -438,47 +438,79 @@ def _has_wide_grant(case: dict[str, Any], scopes: tuple[str, ...]) -> bool:
     return has_wide_grant(case, scopes)
 
 
-def _scope_fit_path(raw_path: str) -> str:
-    """Resolve dot segments and one or two encoding layers for hypothesis fitting."""
-    decoded = raw_path or "/"
-    for _ in range(2):
-        next_decoded = urllib.parse.unquote(decoded)
-        if next_decoded == decoded:
-            break
-        decoded = next_decoded
-    decoded = decoded.replace("\\", "/")
-    normalized = posixpath.normpath(decoded)
-    if not normalized.startswith("/"):
-        normalized = "/" + normalized
-    return normalized.rstrip("/") or "/"
+def absolute_url(case: dict[str, Any], url: str) -> str:
+    """The full address of a URL. A path-only URL goes to the first in-scope origin."""
+    if not url.startswith("/"):
+        return url
+    targets = scope_targets(case)
+    if not targets:
+        raise HarnessError(
+            "No valid HTTP targets in scope. Add an http(s) URL to scope.allow first."
+        )
+    return targets[0].origin + url
 
 
-def _hypothesis_fits_url(target: str, url: str) -> bool:
-    """True when the request path fits the address named by the hypothesis target."""
-    text = str(target or "").strip()
-    if not text:
-        return False
-    parsed_url = urlsplit(url)
-    req_path = _scope_fit_path(parsed_url.path)
-    if "://" in text:
-        try:
-            candidate = urlsplit(text)
-        except ValueError:
-            return False
-        if (
-            candidate.hostname
-            and parsed_url.hostname
-            and candidate.hostname.lower() != parsed_url.hostname.lower()
-        ):
-            return False
-        raw_path = candidate.path or "/"
-    else:
-        match = re.search(r"(/[^\s?#]*)", text)
-        if not match:
-            return False
-        raw_path = match.group(1)
-    wanted = _scope_fit_path(raw_path)
-    return wanted == "/" or req_path == wanted or req_path.startswith(wanted + "/")
+def target_fit_problem(
+    case: dict[str, Any],
+    hypothesis_id: str,
+    *,
+    method: str,
+    url: str,
+    param: str | None = None,
+) -> str:
+    """Why a test request leaves the target of its hypothesis, with the next step, or ""."""
+    raw = case.get("hypotheses")
+    hyps = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    hyp = next((item for item in hyps if str(item.get("id", "")) == hypothesis_id), None)
+    if hyp is None:
+        raise HarnessError(f"no hypothesis {hypothesis_id!r}")
+    targets = scope_targets(case)
+    target = str(hyp.get("target", ""))
+    default_origin = targets[0].origin if targets else ""
+    reason = target_mismatch(target, method, url, default_origin=default_origin, param=param)
+    if not reason:
+        return ""
+    parts = urlsplit(url)
+    place = f"{method.upper()} {parts.path or '/'} on {parts.scheme}://{parts.netloc}"
+    message = (
+        f"{place} does not fit hypothesis {hypothesis_id} target {target!r}: {reason}. "
+        "One approval covers one target. Next step: use the approved target, or add a "
+        f'hypothesis with target "{place}" and ask the user to approve it in their own terminal.'
+    )
+    if _has_wide_grant(case, ("active-tests", "write-tests")):
+        message += (
+            " You can also leave out hypothesis_id, because a scope-wide test grant is recorded."
+        )
+    return message
+
+
+def require_test_approval(
+    harness: Harness,
+    case: dict[str, Any],
+    hypothesis_id: str,
+    *,
+    method: str,
+    url: str,
+    what: str,
+    param: str | None = None,
+) -> None:
+    """Test input needs a scope-wide grant, or an approved hypothesis for exactly this target."""
+    if not hypothesis_id:
+        if _has_wide_grant(case, ("active-tests", "write-tests")):
+            return
+        raise HarnessError(
+            f"refused: {what} and needs an approved hypothesis whose target fits the address, or "
+            "a recorded active-tests grant. Ask the user to approve a hypothesis or run "
+            f"`{_approval_command(harness, 'active-tests')}` in their own terminal."
+        )
+    problem = target_fit_problem(case, hypothesis_id, method=method, url=url, param=param)
+    if problem:
+        raise HarnessError(f"refused: {problem} This test was not sent.")
+    if not is_approved(case, hypothesis_id):
+        raise HarnessError(
+            f"refused: {what} and hypothesis {hypothesis_id} is not approved. Ask the user to "
+            f"run `{_approval_command(harness, hypothesis_id)}` in their own terminal."
+        )
 
 
 class ScopeRefusal(HarnessError):
@@ -1586,7 +1618,13 @@ def _prepare_http_plan(
     log_body_summary: list[str] | None = None,
     extra_scrub_values: list[str] | None = None,
     batch: bool = False,
+    test_target: str = "",
 ) -> HttpPlan:
+    """Check and build one request.
+
+    test_target is set only by the harness-made checks. It is the address the user approved, of
+    which this request is one test, so the request always needs that approval.
+    """
     verb = (method or "GET").strip().upper() if isinstance(method, str) else ""
     if verb not in HTTP_METHODS:
         raise HarnessError(
@@ -1793,30 +1831,27 @@ def _prepare_http_plan(
             )
     request_path = scope_normalize_path(urlsplit(target_url).path) or ""
     test_input = bool(
-        access.traversal
+        test_target
+        or access.traversal
         or _TEST_INPUT_URL.search(urllib.parse.unquote(target_url))
         or _TEST_INPUT_BODY.search(decoded_body_text)
         or (request_path and auto_skip_reason(request_path))
     )
     if test_input:
-        if hyp_id and hyp is not None:
-            if not is_approved(case, hyp_id):
-                approve_cmd = _approval_command(harness, hyp_id)
-                raise HarnessError(
-                    f"refused: this request carries test input and hypothesis {hyp_id} is not "
-                    f"approved. Ask the user to run `{approve_cmd}` in their own terminal."
-                )
-            if not _hypothesis_fits_url(str(hyp.get("target", "")), target_url):
-                raise HarnessError(
-                    f"refused: {target_url} does not fit hypothesis {hyp_id} target "
-                    f"{hyp.get('target')!r}. Use a hypothesis for this address."
-                )
-        elif not _has_wide_grant(case, ("active-tests", "write-tests")):
-            approve_cmd = _approval_command(harness, "active-tests")
-            raise HarnessError(
-                "refused: this request carries test input and needs an approved hypothesis "
-                "whose target fits the address, or a recorded active-tests grant. Ask the "
-                f"user to approve a hypothesis or run `{approve_cmd}` in their own terminal."
+        # A path override header names the route the app really serves, so it must fit too.
+        routes = [test_target or target_url] + [
+            urllib.parse.urljoin(target_url, value)
+            for name, value in clean_headers.items()
+            if name.lower() in PATH_OVERRIDE_HEADERS and name.lower() != "x-forwarded-prefix"
+        ]
+        for route in routes:
+            require_test_approval(
+                harness,
+                case,
+                hyp_id,
+                method=effective_method,
+                url=route,
+                what="this request carries test input",
             )
     if (body is not None or body_base64 is not None) and not any(
         name.lower() == "content-type" for name in clean_headers
@@ -2310,6 +2345,7 @@ def _http_exchange(
     skip_session: bool = False,
     log_body_summary: list[str] | None = None,
     extra_scrub_values: list[str] | None = None,
+    test_target: str = "",
     _session_retry: bool = False,
 ) -> HttpOutcome:
     tls_context = _tls_context(tls_cert) if tls_cert else None
@@ -2366,6 +2402,7 @@ def _http_exchange(
             skip_session=skip_session,
             log_body_summary=log_body_summary,
             extra_scrub_values=extra_scrub_values,
+            test_target=test_target,
         )
         limit = _budget_limit(case)
         usage = case.get("usage")
@@ -2460,6 +2497,7 @@ def _http_exchange(
         identity=identity,
         cookie_jar=cookie_jar,
         tls_cert=tls_cert,
+        test_target=test_target,
         _session_retry=True,
     )
     helped = not expired(second)
@@ -2761,6 +2799,10 @@ def _body_fields_probe(
             "refused: body field probes send write requests and need recorded http-write approval. "
             "Ask the user to approve http-write in their own terminal first."
         )
+    if hypothesis_id:
+        problem = target_fit_problem(case, hypothesis_id, method=method, url=url)
+        if problem:
+            raise HarnessError(f"refused: {problem} This test was not sent.")
     raw_body = body if isinstance(body, str) else None
     if raw_body is None:
         logged_body = request.get("body")
@@ -3305,9 +3347,9 @@ def _websocket(
             ) and not _has_wide_grant(case, ("active-tests", "write-tests")):
                 approve_cmd = _approval_command(harness, "active-tests")
                 raise HarnessError(
-                    "refused: this WebSocket URL carries test input and needs an approved "
-                    "hypothesis or a recorded active-tests grant. Ask the user to run "
-                    f"`{approve_cmd}` in their own terminal."
+                    "refused: this WebSocket URL carries test input and needs a recorded "
+                    "active-tests grant, because a WebSocket call names no hypothesis. Ask the "
+                    f"user to run `{approve_cmd}` in their own terminal."
                 )
             if ws_named:
                 if not auth.session_ready(harness, case, str(identity)):
@@ -6483,7 +6525,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "safety path, then records confirmed, not_confirmed or unclear as engine proof tied "
             "to request ids. Unclear is never safe. Classes: sqli, ssti, path_traversal, timing, "
             "open_redirect, path_bypass, callback. Active test input needs an approved hypothesis "
-            "(pass hypothesis_id) or an active-tests grant; writes need http-write.",
+            "(pass hypothesis_id) or an active-tests grant; writes need http-write. The method, "
+            "address and tested parameter must fit the hypothesis target, or nothing is sent.",
             _object_schema(
                 {
                     "checker": {"type": "string", "enum": list(CHECKER_TOOL_NAMES)},
@@ -6515,8 +6558,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "action calls the issued OOB URL with its own per-run nonce), ai_mcp (JSON-RPC "
             "tools/list returns tools while an unknown-method control does not). Sends a normal "
             "request, an attack and a near-identical control for at least 2 rounds through the "
-            "POST HTTP safety path. Needs active-tests or an approved hypothesis plus http-write "
-            "approval. Unavailable probes send nothing and return unclear. Records confirmed, "
+            "POST HTTP safety path. Needs active-tests or an approved hypothesis whose target is "
+            "this POST address, plus http-write approval. Unavailable probes send nothing and return unclear. Records confirmed, "
             "not_confirmed or unclear as engine proof; model text alone is never proof.",
             _object_schema(
                 {

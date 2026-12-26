@@ -1207,7 +1207,8 @@ def build_server(
         callback. Returns confirmed, not_confirmed or unclear and records it as engine
         proof tied to request ids. Unclear is never safe. Active test input needs an
         approved hypothesis (hypothesis_id) or an active-tests grant; writes need
-        http-write approval. Callback checks use the running gotiq_oob listener."""
+        http-write approval. The method, address and tested parameter must fit the
+        hypothesis target, or nothing is sent. Callback checks use the running gotiq_oob listener."""
         from gotiq.checkers import run_checker
 
         mark_network()

@@ -34,8 +34,9 @@ from gotiq.tools import (
     HttpOutcome,
     ToolOptions,
     _budget_limit,
-    _has_wide_grant,
     _http_exchange,
+    absolute_url,
+    require_test_approval,
 )
 
 VERDICTS = ("confirmed", "not_confirmed", "unclear")
@@ -246,26 +247,15 @@ class _Checker:
             raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
         if self.cookie_jar and self.identity == "none":
             raise HarnessError("refused: a cookie jar cannot be used with identity none")
-        if self.hypothesis_id:
-            raw_hyps = case.get("hypotheses")
-            hyps: list[Any] = raw_hyps if isinstance(raw_hyps, list) else []
-            known = any(
-                isinstance(item, dict) and str(item.get("id", "")) == self.hypothesis_id
-                for item in hyps
-            )
-            if not known:
-                raise HarnessError(f"no hypothesis {self.hypothesis_id!r}")
-            if not is_approved(case, self.hypothesis_id):
-                raise HarnessError(
-                    f"refused: this checker sends test input and hypothesis {self.hypothesis_id} "
-                    "is not approved. Ask the user to approve it in their own terminal."
-                )
-        elif not _has_wide_grant(case, ("active-tests", "write-tests")):
-            raise HarnessError(
-                "refused: this checker sends test input and needs an approved hypothesis whose "
-                "target fits the address, or a recorded active-tests grant. Ask the user to "
-                "approve a hypothesis or run `gotiq approve active-tests ...` in their own terminal."
-            )
+        require_test_approval(
+            self.harness,
+            case,
+            self.hypothesis_id,
+            method=self.method,
+            url=self._absolute(self.url),
+            param=self.param,
+            what="this check sends test input",
+        )
         if (self.method not in READ_ONLY_METHODS or self.has_body) and not is_approved(
             case, "http-write"
         ):
@@ -312,6 +302,7 @@ class _Checker:
                 identity=self.identity,
                 cookie_jar=self.cookie_jar,
                 tls_cert=self.options.tls_cert,
+                test_target=self._absolute(self.url),
             )
         except HarnessError as exc:
             message = str(exc)
@@ -323,16 +314,7 @@ class _Checker:
         return step
 
     def _absolute(self, url: str) -> str:
-        if "://" in url:
-            return url
-        from gotiq.scope import scope_targets
-
-        targets = scope_targets(self.harness.case())
-        if not targets:
-            raise HarnessError(
-                "No valid HTTP targets in scope. Add an http(s) URL to scope.allow first."
-            )
-        return targets[0].origin + url
+        return absolute_url(self.harness.case(), url)
 
     def _url_with(self, value: str, *, encoded: bool = False, safe: str = "") -> str:
         return _with_query_param(

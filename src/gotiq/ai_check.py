@@ -38,7 +38,7 @@ from gotiq.checkers import (
 from gotiq.errors import HarnessError
 from gotiq.gates import is_approved
 from gotiq.oob import OutOfBandListener
-from gotiq.tools import ToolOptions, _budget_limit, _has_wide_grant
+from gotiq.tools import ToolOptions, _budget_limit, require_test_approval
 
 AI_CHECK_NAMES = ("ai_secret", "ai_callback", "ai_tool", "ai_mcp")
 MIN_ROUNDS_AI = MIN_ROUNDS
@@ -215,26 +215,15 @@ class _AIProbe(_Checker):
             raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
         if self.cookie_jar and self.identity == "none":
             raise HarnessError("refused: a cookie jar cannot be used with identity none")
-        if self.hypothesis_id:
-            raw_hyps = case.get("hypotheses")
-            hyps: list[Any] = raw_hyps if isinstance(raw_hyps, list) else []
-            known = any(
-                isinstance(item, dict) and str(item.get("id", "")) == self.hypothesis_id
-                for item in hyps
-            )
-            if not known:
-                raise HarnessError(f"no hypothesis {self.hypothesis_id!r}")
-            if not is_approved(case, self.hypothesis_id):
-                raise HarnessError(
-                    f"refused: this AI probe sends test input and hypothesis {self.hypothesis_id} "
-                    "is not approved. Ask the user to approve it in their own terminal."
-                )
-        elif not _has_wide_grant(case, ("active-tests", "write-tests")):
-            raise HarnessError(
-                "refused: this AI probe sends test input and needs an approved hypothesis whose "
-                "target fits the address, or a recorded active-tests grant. Ask the user to "
-                "approve a hypothesis or run `gotiq approve active-tests ...` in their own terminal."
-            )
+        require_test_approval(
+            self.harness,
+            case,
+            self.hypothesis_id,
+            method=self.method,
+            url=self._absolute(self.url),
+            param="",
+            what="this AI probe sends test input",
+        )
         if not is_approved(case, "http-write"):
             raise HarnessError(
                 "refused: this AI probe sends a state-changing POST request and needs recorded "

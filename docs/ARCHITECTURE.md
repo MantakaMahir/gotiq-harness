@@ -756,6 +756,16 @@ patterns, and stops at 60 matches.
 - a request carrying test syntax, a body or a state-changing path needs an
   approved hypothesis whose target fits the address, or an `active-tests` /
   `write-tests` grant; a plain GET or HEAD with ordinary values stays free;
+- one approval covers one target. `gates.target_mismatch` is the single rule: the
+  same origin, method and path. `/` is only `/`, a child path is another route,
+  a `{name}` part stands for one path segment (never for a state-changing word
+  such as `delete`), and a target without a host means the first in-scope
+  origin. A target that names no web route, such as `src/app.py`, fits no
+  request. `http_request`, `http_replay`, `http_batch`, the body-field probe,
+  every checker and AI probe, recorded retests and proof scripts all use it.
+  Checkers and AI probes check it before the first request and again on every
+  request, and also hold the tested parameter to the query the target names. A
+  refusal sends nothing and names the target to approve instead;
 - path override headers (`X-Original-URL`, `X-Rewrite-URL` and similar) are
   refused while a path scope or deny rule exists;
 - system proxy settings are ignored; only an explicit `--proxy` URL sends HTTP
