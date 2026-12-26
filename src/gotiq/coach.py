@@ -60,6 +60,8 @@ EXAMPLE_COMMANDS: dict[str, str] = {
     "pick.approval": 'gotiq approve H-1 --by "YOUR NAME" --reason "WHY"',
     "pick.recorded_request": "gotiq surface",
     "prove.proven": 'gotiq prove H-1 --proof "WHAT YOU PROVED" --evidence E-1',
+    "prove.verify": 'gotiq verify H-1 --model "YOUR VERIFY MODEL"',
+    "report.verify": 'gotiq verify H-1 --model "YOUR VERIFY MODEL"',
     "prove.evidence": (
         'gotiq evidence add --kind request --summary "WHAT THIS SHOWS" '
         '--reference "REQUEST OR FILE" --hypothesis H-1 --request-id REQ-1 --role attack '

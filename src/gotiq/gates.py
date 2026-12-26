@@ -1462,6 +1462,61 @@ def prove_approval(case: dict[str, Any]) -> CheckResult:
     )
 
 
+def _hyp_has_engine_proof(case: dict[str, Any], hyp: dict[str, Any]) -> bool:
+    """True when a linked recorded evidence item says code decided the conclusion."""
+    by_id = _evidence_by_id(case)
+    for eid in _list(hyp.get("evidence_ids")):
+        item = by_id.get(str(eid))
+        if (
+            isinstance(item, dict)
+            and item.get("decided_by_code") is True
+            and item.get("recorded") is True
+        ):
+            return True
+    return False
+
+
+def needs_verification(case: dict[str, Any], hyp: dict[str, Any]) -> bool:
+    """True when a proven high or critical finding still needs a passing second check."""
+    if _text(hyp.get("status")) != "proven":
+        return False
+    if _effective_severity(case, hyp) not in ("high", "critical"):
+        return False
+    if _hyp_has_engine_proof(case, hyp):
+        return False
+    record = hyp.get("verify")
+    record = record if isinstance(record, dict) else {}
+    return _text(record.get("outcome")) != "reproduced"
+
+
+def _verify_problems(case: dict[str, Any]) -> list[str]:
+    problems: list[str] = []
+    for hyp in _hypotheses(case):
+        if not needs_verification(case, hyp):
+            continue
+        severity = _effective_severity(case, hyp)
+        hid = str(hyp.get("id", "?"))
+        record = hyp.get("verify")
+        record = record if isinstance(record, dict) else {}
+        current = _text(record.get("outcome")) or "not run"
+        problems.append(
+            f"{hid} is rated {severity} and needs a fresh blind second check: run "
+            f"`gotiq verify {hid}` and have it reproduced (current: {current})"
+        )
+    return problems
+
+
+def prove_verify(case: dict[str, Any]) -> CheckResult:
+    problems = _verify_problems(case)
+    if problems:
+        return CheckResult("prove.verify", False, "; ".join(problems))
+    return CheckResult(
+        "prove.verify",
+        True,
+        "High and critical findings passed a fresh blind second check or were decided by code.",
+    )
+
+
 def prove_open_leads(case: dict[str, Any]) -> CheckResult:
     open_ids = [
         str(h.get("id", "?")) for h in _hypotheses(case) if _text(h.get("status")) in ("open", "")
@@ -1636,11 +1691,27 @@ def _secrets_in_findings(case: dict[str, Any]) -> list[str]:
         for eid in _list(hyp.get("evidence_ids")):
             item = evidence.get(str(eid), {})
             if item.get("redacted") is True:  # Other evidence is withheld from the files.
-                texts += [str(item.get("summary") or ""), str(item.get("reference") or "")]
+                texts += [
+                    str(item.get("summary") or ""),
+                    str(item.get("reference") or ""),
+                    str(item.get("file") or ""),
+                    str(item.get("quote") or ""),
+                ]
         found = sorted({name for text in texts for name in find_secret_patterns(text)})
         if found:
             problems.append(f"{hyp.get('id')} looks like it contains a secret ({', '.join(found)})")
     return problems
+
+
+def report_verify(case: dict[str, Any]) -> CheckResult:
+    problems = _verify_problems(case)
+    if problems:
+        return CheckResult("report.verify", False, "; ".join(problems))
+    return CheckResult(
+        "report.verify",
+        True,
+        "High and critical findings passed a fresh blind second check or were decided by code.",
+    )
 
 
 def report_hypothesis(case: dict[str, Any]) -> CheckResult:
@@ -1680,7 +1751,9 @@ def report_evidence(case: dict[str, Any]) -> CheckResult:
             if item.get("redacted") is not True:
                 problems.append(f"{eid} is not marked redacted")
             found = find_secret_patterns(
-                f"{item.get('summary') or ''}\n{item.get('reference') or ''}"
+                "\n".join(
+                    str(item.get(key) or "") for key in ("summary", "reference", "file", "quote")
+                )
             )
             if found:
                 problems.append(f"{eid} still looks like it contains a secret ({', '.join(found)})")
@@ -2324,9 +2397,11 @@ CHECKERS: dict[str, Callable[[dict[str, Any]], CheckResult]] = {
     "prove.evidence": prove_evidence,
     "prove.evidence_summary": prove_evidence_summary,
     "prove.approval": prove_approval,
+    "prove.verify": prove_verify,
     "prove.open_leads": prove_open_leads,
     "report.fields": report_fields,
     "report.hypothesis": report_hypothesis,
+    "report.verify": report_verify,
     "report.evidence": report_evidence,
     "report.private": report_private,
     "report.surface": report_surface,

@@ -263,3 +263,391 @@ def summarize_output(tool: str, output: str, limit: int = MAX_SUMMARY_CHARS) -> 
     if len(body) > budget:
         body = body[: max(0, budget - 3)].rstrip() + "..." if budget > 3 else ""
     return prefix + body
+
+
+# ---- scanner leads ---------------------------------------------------------
+
+SCANNER_TOOLS = ("gitleaks", "osv-scanner", "opengrep")
+_GITLEAKS_FIELD = re.compile(
+    r"^\s*(RuleID|File|Line|Finding|Secret|Entropy|Fingerprint|Commit):\s*(.*)$"
+)
+_GITLEAKS_CLEAN = re.compile(r"no leaks found|leaks found:\s*0\b|no leaks", re.IGNORECASE)
+_OSV_URL = re.compile(r"https?://osv\.dev/(?:vulnerability/)?([A-Za-z0-9._-]+)")
+_OSV_ECOSYSTEMS = {
+    "npm",
+    "pypi",
+    "maven",
+    "go",
+    "crates.io",
+    "rubygems",
+    "nuget",
+    "packagist",
+    "pub",
+    "hex",
+    "swifturl",
+    "github actions",
+    "deb",
+    "alpine",
+}
+_OPENGREP_RULE = re.compile(r"\b(gotiq-[a-z0-9-]+)\b")
+_OPENGREP_LOC = re.compile(
+    r"(?:^|[\s>])((?:/workspace/)?[A-Za-z0-9_./\\-]+\.(?:py|js|jsx|ts|tsx|go|java|rb|php)):(\d+)"
+)
+_OPENGREP_FILE = re.compile(
+    r"^\s*((?:/workspace/)?[A-Za-z0-9_./\\-]+\.(?:py|js|jsx|ts|tsx|go|java|rb|php))\s*$"
+)
+_OPENGREP_CLEAN = re.compile(r"\b0 findings\b|no findings", re.IGNORECASE)
+
+
+def _scanner_lead(tool: str, **fields: object) -> dict[str, object]:
+    lead: dict[str, object] = {
+        "tool": tool,
+        "label": LEAD_LABEL,
+        "file": "",
+        "line": None,
+    }
+    for key, value in fields.items():
+        if value not in (None, ""):
+            lead[key] = value
+    return lead
+
+
+def _gitleaks_leads(text: str) -> list[dict[str, object]]:
+    blocks: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        match = _GITLEAKS_FIELD.match(_ANSI.sub("", raw_line))
+        if not match:
+            continue
+        key, value = match.group(1), match.group(2).strip()
+        if key in ("Finding", "RuleID") and current.get("RuleID"):
+            blocks.append(current)
+            current = {}
+        if key in ("Finding", "Secret"):
+            # Never keep the secret value or the raw finding line in a lead.
+            current.setdefault("_seen", "1")
+            continue
+        current[key] = value
+    if current.get("RuleID") or current.get("File"):
+        blocks.append(current)
+    leads: list[dict[str, object]] = []
+    seen: set[tuple[str, str, int | None]] = set()
+    for block in blocks:
+        rule = block.get("RuleID", "") or "gitleaks"
+        file = _relative_container_path(block.get("File", ""))
+        line_no: int | None = None
+        if block.get("Line", "").isdigit():
+            line_no = int(block["Line"])
+        if not file and line_no is None:
+            continue
+        key = (rule, file, line_no)
+        if key in seen:
+            continue
+        seen.add(key)
+        detail = f"secret candidate rule {rule}"
+        if file:
+            detail += f" at {file}:{line_no if line_no is not None else '?'}"
+        detail += "; value hidden"
+        leads.append(
+            _scanner_lead(
+                "gitleaks",
+                kind="secret",
+                rule=rule,
+                file=file,
+                line=line_no,
+                detail=detail,
+            )
+        )
+    return leads
+
+
+def _relative_container_path(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith("/workspace/"):
+        return text[len("/workspace/") :]
+    return text
+
+
+def _osv_table_leads(text: str) -> list[dict[str, object]]:
+    leads: list[dict[str, object]] = []
+    for raw_line in text.splitlines():
+        line = _ANSI.sub("", raw_line).strip()
+        if "osv.dev/" not in line or "|" not in line:
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        cells = [cell for cell in cells if cell]
+        vuln_id = ""
+        rest: list[str] = []
+        for cell in cells:
+            match = _OSV_URL.search(cell)
+            if match and not vuln_id:
+                vuln_id = match.group(1)
+            elif vuln_id:
+                rest.append(cell)
+        if not vuln_id:
+            continue
+        ecosystem = ""
+        package = ""
+        for index, cell in enumerate(rest):
+            if cell.lower() in _OSV_ECOSYSTEMS:
+                ecosystem = cell
+                if index + 1 < len(rest):
+                    package = rest[index + 1]
+                break
+        if not package:
+            for cell in rest:
+                if not cell.replace(".", "", 1).isdigit() and not _OSV_URL.search(cell):
+                    package = cell
+                    break
+        summary = max(
+            (cell for cell in rest if len(cell) > 12 and not _OSV_URL.search(cell)),
+            key=len,
+            default="",
+        )
+        file_path = next(
+            (cell for cell in rest if cell.endswith((".json", ".lock", ".txt", ".mod", ".sum"))),
+            "",
+        )
+        detail = f"known advisory {vuln_id}"
+        if package:
+            detail += f" in {package}"
+        if ecosystem:
+            detail += f" ({ecosystem})"
+        if summary and summary != package:
+            detail += f": {summary}"
+        leads.append(
+            _scanner_lead(
+                "osv-scanner",
+                kind="dependency",
+                rule=vuln_id,
+                package=package,
+                ecosystem=ecosystem,
+                file=_relative_container_path(file_path),
+                detail=detail[:300],
+            )
+        )
+    return leads
+
+
+def _osv_labeled_leads(text: str) -> list[dict[str, object]]:
+    scanned_file = ""
+    match = re.search(r"Scanned\s+(\S+)", text)
+    if match:
+        scanned_file = _relative_container_path(match.group(1))
+    blocks: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = _ANSI.sub("", raw_line).strip()
+        match = re.match(r"^(Package|Vulnerability|Summary|Fixed versions|Source):\s*(.*)$", line)
+        if not match:
+            continue
+        key, value = match.group(1), match.group(2).strip()
+        if key == "Package" and current:
+            blocks.append(current)
+            current = {}
+        current[key] = value
+    if current:
+        blocks.append(current)
+    leads: list[dict[str, object]] = []
+    for block in blocks:
+        vuln_id = block.get("Vulnerability", "").split()[0] if block.get("Vulnerability") else ""
+        if not vuln_id:
+            continue
+        package = block.get("Package", "")
+        if "@" in package:
+            package = package.rsplit("@", 1)[0]
+        file_path = _relative_container_path(block.get("Source", "") or scanned_file)
+        detail = f"known advisory {vuln_id}"
+        if package:
+            detail += f" in {package}"
+        if block.get("Summary"):
+            detail += f": {block['Summary']}"
+        leads.append(
+            _scanner_lead(
+                "osv-scanner",
+                kind="dependency",
+                rule=vuln_id,
+                package=package,
+                file=file_path,
+                detail=detail[:300],
+            )
+        )
+    return leads
+
+
+def _opengrep_leads(text: str) -> list[dict[str, object]]:
+    leads: list[dict[str, object]] = []
+    seen: set[tuple[str, str, int | None]] = set()
+    current_rule = ""
+    pending_file = ""
+    pending_loc: tuple[str, int] | None = None
+
+    def add(rule: str, file: str, line_no: int | None) -> None:
+        if not rule or (not file and line_no is None):
+            return
+        key = (rule, file, line_no)
+        if key in seen:
+            return
+        seen.add(key)
+        detail = f"risky pattern {rule}"
+        if file:
+            detail += f" at {file}:{line_no if line_no is not None else '?'}"
+        detail += "; verify data flow and runtime effect"
+        leads.append(
+            _scanner_lead(
+                "opengrep",
+                kind="pattern",
+                rule=rule,
+                file=file,
+                line=line_no,
+                detail=detail,
+            )
+        )
+
+    for raw_line in text.splitlines():
+        line = _ANSI.sub("", raw_line)
+        loc_match = _OPENGREP_LOC.search(line)
+        rule_match = _OPENGREP_RULE.search(line)
+        if loc_match:
+            loc_path = _relative_container_path(loc_match.group(1))
+            line_no = int(loc_match.group(2))
+            if rule_match:
+                rule = rule_match.group(1)
+                current_rule = rule
+                add(rule, loc_path, line_no)
+                pending_loc = None
+            else:
+                pending_loc = (loc_path, line_no)
+                if current_rule:
+                    add(current_rule, loc_path, line_no)
+                    pending_loc = None
+            continue
+        if rule_match:
+            rule = rule_match.group(1)
+            current_rule = rule
+            if pending_loc is not None:
+                add(rule, pending_loc[0], pending_loc[1])
+                pending_loc = None
+            elif pending_file:
+                add(rule, pending_file, None)
+                pending_file = ""
+            continue
+        file_match = _OPENGREP_FILE.match(line)
+        if file_match:
+            pending_file = _relative_container_path(file_match.group(1))
+    return leads
+
+
+def parse_scanner_output(tool: str, output: str) -> dict[str, object]:
+    """Turn scanner output into unproven leads with honest clean/offline summaries."""
+    if tool not in SCANNER_TOOLS:
+        raise HarnessError("scanner leads are supported for " + ", ".join(SCANNER_TOOLS))
+    text = _ANSI.sub("", output if isinstance(output, str) else str(output))
+    if tool == "gitleaks":
+        leads = _gitleaks_leads(text)
+        if leads:
+            summary = (
+                f"{LEAD_LABEL}: {len(leads)} gitleaks secret lead(s) recorded; values hidden. "
+                "Leads only, never findings."
+            )
+            if _GITLEAKS_SKIP.search(text):
+                summary += " Results may be incomplete; some files could not be read."
+            return {"leads": leads, "status": "leads", "summary": summary}
+        if _GITLEAKS_SKIP.search(text):
+            return {
+                "leads": [],
+                "status": "incomplete",
+                "summary": (
+                    f"{LEAD_LABEL}: gitleaks results are incomplete; some files could not be "
+                    "read. This is not a clean result."
+                ),
+            }
+        if _GITLEAKS_CLEAN.search(text):
+            return {
+                "leads": [],
+                "status": "clean",
+                "summary": (
+                    f"{LEAD_LABEL}: gitleaks reported no leaks in this scan. "
+                    "Clean is not proof that the project is safe."
+                ),
+            }
+        return {
+            "leads": [],
+            "status": "unknown",
+            "summary": (
+                f"{LEAD_LABEL}: no gitleaks findings were parsed; check the command and exit "
+                "status. This is not a clean result."
+            ),
+        }
+    if tool == "osv-scanner":
+        leads = _osv_table_leads(text) + _osv_labeled_leads(text)
+        deduped: list[dict[str, object]] = []
+        seen: set[tuple[object, object, object]] = set()
+        for lead in leads:
+            key = (lead.get("rule"), lead.get("package"), lead.get("file"))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(lead)
+        if _OSV_DB_ERROR.search(text):
+            return {
+                "leads": deduped,
+                "status": "offline",
+                "summary": (
+                    f"{LEAD_LABEL}: osv-scanner could not use its vulnerability database "
+                    "(offline or database error); results are incomplete and not clean."
+                ),
+            }
+        if deduped:
+            return {
+                "leads": deduped,
+                "status": "leads",
+                "summary": (
+                    f"{LEAD_LABEL}: {len(deduped)} osv-scanner advisory lead(s) recorded; "
+                    "package advisories still need a reachability check. Leads only, never findings."
+                ),
+            }
+        if re.search(r"No issues found|Total 0 packages affected|0 known vulnerabilities", text):
+            return {
+                "leads": [],
+                "status": "clean",
+                "summary": (
+                    f"{LEAD_LABEL}: osv-scanner reported no known vulnerabilities in the "
+                    "scanned packages. Clean for this scan only, not proof."
+                ),
+            }
+        return {
+            "leads": [],
+            "status": "unknown",
+            "summary": (
+                f"{LEAD_LABEL}: no osv-scanner advisories were parsed; check the command and "
+                "exit status. This is not a clean result."
+            ),
+        }
+    leads = _opengrep_leads(text)
+    if leads:
+        return {
+            "leads": leads,
+            "status": "leads",
+            "summary": (
+                f"{LEAD_LABEL}: {len(leads)} opengrep pattern lead(s) recorded; pattern hits "
+                "are where to look, never findings."
+            ),
+        }
+    if _OPENGREP_CLEAN.search(text):
+        return {
+            "leads": [],
+            "status": "clean",
+            "summary": (
+                f"{LEAD_LABEL}: opengrep reported 0 findings for the rules it ran. "
+                "Clean for this scan only, not proof."
+            ),
+        }
+    return {
+        "leads": [],
+        "status": "unknown",
+        "summary": (
+            f"{LEAD_LABEL}: no opengrep findings were parsed; check the command and exit "
+            "status. This is not a clean result."
+        ),
+    }

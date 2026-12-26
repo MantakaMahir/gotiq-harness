@@ -140,6 +140,7 @@
         {"id": "prove.evidence", "label": "Every proven hypothesis has a proof sentence and linked evidence"},
         {"id": "prove.evidence_summary", "label": "Every linked evidence item has a summary"},
         {"id": "prove.approval", "label": "Every proven active or write test has recorded approval"},
+        {"id": "prove.verify", "label": "High and critical findings pass a fresh blind second check"},
         {"id": "prove.open_leads", "label": "No unresolved leads are left open when the case moves on"}
       ],
       "coach": {
@@ -173,6 +174,7 @@
       "gates": [
         {"id": "report.fields", "label": "Title, severity, summary, steps, impact, fix and verification are filled"},
         {"id": "report.hypothesis", "label": "The report points to a proven hypothesis"},
+        {"id": "report.verify", "label": "High and critical findings pass a fresh blind second check"},
         {"id": "report.evidence", "label": "The report links evidence and every item is marked redacted"},
         {"id": "report.private", "label": "The report is private"},
         {"id": "report.surface", "label": "Every read-only endpoint discovered from API docs is tested or explicitly skipped"},

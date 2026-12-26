@@ -911,7 +911,7 @@ def doc_source(kind: str, document_url: str) -> str:
     parts = _split(document_url)
     label = (
         kind
-        if kind in ("robots", "sitemap", "javascript", "graphql", "browser", "crawl")
+        if kind in ("robots", "sitemap", "javascript", "graphql", "browser", "crawl", "source")
         else "openapi"
     )
     return f"{label}:" + ((parts.path if parts else "") or "/")[:MAX_PATH_CHARS]
@@ -1408,7 +1408,9 @@ def match_endpoints(endpoints: list[dict[str, Any]], method: str, url: str) -> l
     origin = _origin(url)
     path = _request_path(parts.path if parts is not None else url)
     candidates = [
-        ep for ep in endpoints if origin is None or _origin(str(ep.get("url", ""))) == origin
+        ep
+        for ep in endpoints
+        if origin is None or _origin(str(ep.get("url", ""))) in (None, origin)
     ]
     exact = [
         ep
@@ -1431,6 +1433,13 @@ def ledger(case: dict[str, Any]) -> list[dict[str, Any]]:
     surface = case.get("surface")
     items = surface.get("endpoints") if isinstance(surface, dict) else None
     return [ep for ep in items if isinstance(ep, dict)] if isinstance(items, list) else []
+
+
+def leads(case: dict[str, Any]) -> list[dict[str, Any]]:
+    """Stored source-pattern and scanner leads. Leads, never proof or findings."""
+    surface = case.get("surface")
+    items = surface.get("leads") if isinstance(surface, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
 def is_covered(endpoint: dict[str, Any]) -> bool:
@@ -1482,6 +1491,7 @@ def summarize(case: dict[str, Any]) -> dict[str, Any]:
     dropped = (
         raw_dropped if isinstance(raw_dropped, int) and not isinstance(raw_dropped, bool) else 0
     )
+    lead_items = leads(case)
     return {
         "total": len(endpoints),
         "tested": tested,
@@ -1491,5 +1501,6 @@ def summarize(case: dict[str, Any]) -> dict[str, Any]:
         "not_reached": not_reached,
         "untested": open_count,
         "dropped": dropped,
+        "leads": len(lead_items),
         "endpoints": endpoints,
     }

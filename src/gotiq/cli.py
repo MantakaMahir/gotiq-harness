@@ -14,7 +14,7 @@ from typing import NoReturn
 from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
-from gotiq.gates import SEVERITIES, is_approved, report_recorded
+from gotiq.gates import SEVERITIES, evaluate_stage, is_approved, report_recorded
 from gotiq.install import HOSTS, install, preflight_host_configs
 from gotiq.loop import SANDBOX_EGRESS_NOTE, run_loop
 from gotiq.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
@@ -295,6 +295,36 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="test account that sent the recorded request, for example alice (requires --request-id)",
     )
+    p.add_argument("--file", default="", help="code evidence file relative to the project root")
+    p.add_argument("--start-line", type=int, default=None, help="first line of the exact quote")
+    p.add_argument("--end-line", type=int, default=None, help="last line of the exact quote")
+    p.add_argument("--quote", default="", help="exact source lines; must match the file")
+
+    p = sub.add_parser(
+        "verify", help="run a fresh blind second check for a proven finding and record the result"
+    )
+    _add_path(p)
+    p.add_argument("hypothesis_id", help="proven hypothesis id, for example H-1")
+    p.add_argument("--provider", choices=PROVIDER_CHOICES, default=None)
+    p.add_argument(
+        "--model",
+        default=None,
+        help="verification model (or set GOTIQ_VERIFY_MODEL; falls back to GOTIQ_MODEL)",
+    )
+    p.add_argument(
+        "--header-env",
+        action="append",
+        default=[],
+        metavar="HEADER=ENV_VAR",
+        help="attach HEADER to in-scope requests, reading its value from ENV_VAR (repeatable)",
+    )
+
+    p = sub.add_parser("source", help="scan local source for routes and risky-call leads")
+    _add_path(p)
+    p.add_argument(
+        "source_path", metavar="path", help="source folder or file relative to the project root"
+    )
+    p.add_argument("--json", action="store_true", help="print the full result as JSON")
 
     can = sub.add_parser("canary", help="manage planted secret canaries")
     can_sub = can.add_subparsers(dest="canary_command", required=True)
@@ -922,6 +952,10 @@ def _cmd_evidence_add(args: argparse.Namespace) -> int:
             request_id=getattr(args, "request_id", ""),
             role=getattr(args, "role", ""),
             account=getattr(args, "account", ""),
+            file=getattr(args, "file", ""),
+            start_line=getattr(args, "start_line", None),
+            end_line=getattr(args, "end_line", None),
+            quote=getattr(args, "quote", ""),
         )
     )
     return EXIT_OK
@@ -979,6 +1013,80 @@ def _cmd_canary(args: argparse.Namespace) -> int:
         )
         return EXIT_OK
     raise HarnessError("canary needs a subcommand: add, list, remove or check")
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    from gotiq import agents
+    from gotiq.tools import ToolOptions
+
+    harness = _harness(args)
+    default_headers, secret_header_names = resolve_header_env(getattr(args, "header_env", []) or [])
+    config: dict = {}
+    try:
+        config = harness.store.load_config()
+    except (HarnessError, OSError):
+        config = {}
+
+    def pick(env_name: str, key: str) -> str:
+        env_value = os.environ.get(env_name, "")
+        if isinstance(env_value, str) and env_value.strip():
+            return env_value.strip()
+        value = config.get(key)
+        return value.strip() if isinstance(value, str) else ""
+
+    explicit_model = args.model or pick("GOTIQ_VERIFY_MODEL", "verify_model")
+    explicit_provider = args.provider or pick("GOTIQ_VERIFY_PROVIDER", "verify_provider")
+    model = (explicit_model or os.environ.get("GOTIQ_MODEL", "")).strip()
+    provider_name = (explicit_provider or os.environ.get("GOTIQ_PROVIDER", "")).strip() or None
+    if not model:
+        raise HarnessError(
+            "verify needs a model: pass --model, or set GOTIQ_VERIFY_MODEL or GOTIQ_MODEL."
+        )
+    provider = resolve_provider(provider=provider_name, model=model)
+    raw_main_model = config.get("model")
+    main_model = (
+        raw_main_model.strip()
+        if isinstance(raw_main_model, str)
+        else os.environ.get("GOTIQ_MODEL", "").strip()
+    )
+    model_source = (
+        "separate"
+        if (main_model and provider.model != main_model)
+        or (not main_model and bool(explicit_model or explicit_provider))
+        else "same"
+    )
+    record = agents.verify_and_record(
+        harness,
+        provider,
+        args.hypothesis_id,
+        base_options=ToolOptions(
+            default_headers=default_headers,
+            secret_header_names=secret_header_names,
+        ),
+        main_model=main_model,
+        model_source=model_source,
+        provider_name=str(getattr(provider, "alias", "") or ""),
+    )
+    print(
+        f"Second check for {args.hypothesis_id}: {record['outcome']} "
+        f"(model {record.get('model') or 'unknown'}, {record.get('model_source')})."
+    )
+    case = harness.case()
+    gate = evaluate_stage({**case, "stage": "prove"}, root=harness.store.root)
+    print(f"Prove gate: {'PASS' if gate.passed else f'BLOCKED ({len(gate.blockers)} blocker(s))'}")
+    return EXIT_OK
+
+
+def _cmd_source(args: argparse.Namespace) -> int:
+    from gotiq import sourcecode
+
+    harness = _harness(args)
+    result = harness.record_source_routes(args.source_path)
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    print(sourcecode.format_source_result(result))
+    return EXIT_OK
 
 
 def _cmd_prove(args: argparse.Namespace) -> int:
@@ -1907,6 +2015,8 @@ def main(argv: list[str] | None = None) -> int:
         "retest": _cmd_retest,
         "import-har": _cmd_import_har,
         "known": _cmd_known,
+        "source": _cmd_source,
+        "verify": _cmd_verify,
         "export": _cmd_export,
         "setup": _cmd_setup,
         "doctor": _cmd_doctor,

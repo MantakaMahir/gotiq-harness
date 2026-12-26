@@ -46,12 +46,20 @@ from gotiq import (
     checks,
     crawler,
     jsroutes,
+    sourcecode,
     toolbox,
     traffic,
 )
 from gotiq.coverage import probe_signals
 from gotiq.errors import HarnessError
-from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
+from gotiq.filesafety import SECRET_MESSAGE, SKIP_DIRS, is_sensitive
+from gotiq.gates import (
+    SEVERITIES,
+    is_approved,
+    needs_verification,
+    scope_authorization,
+    scope_rules,
+)
 from gotiq.oob import OutOfBandListener
 from gotiq.redact import (
     MASKED_BY,
@@ -164,70 +172,8 @@ HTTP_TIMEOUT_SECONDS = 20
 STREAM_READ_SECONDS = 3.0
 READ_CHUNK_BYTES = 65_536
 
-SKIP_DIRS = {
-    ".git",
-    ".gotiq",
-    ".hg",
-    ".svn",
-    ".venv",
-    "venv",
-    "env",
-    "node_modules",
-    "__pycache__",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "dist",
-    "build",
-    ".next",
-    ".turbo",
-    ".tox",
-    "target",
-    "vendor",
-}
-
-SENSITIVE_SUFFIXES = (
-    ".pem",
-    ".key",
-    ".p12",
-    ".pfx",
-    ".jks",
-    ".keystore",
-    ".kdbx",
-    ".tfstate",
-    ".tfvars",
-)
-SENSITIVE_NAMES = {
-    ".env",
-    ".envrc",
-    ".npmrc",
-    ".pypirc",
-    ".netrc",
-    "_netrc",
-    ".htpasswd",
-    ".git-credentials",
-    ".pgpass",
-    ".dockercfg",
-    ".vault-token",
-    "auth.json",
-    "kubeconfig",
-    "gcp-key.json",
-    "wp-config.php",
-    "database.yml",
-    "local.settings.json",
-    ".claude.json",
-    "token.txt",
-    "apikey.txt",
-    "credentials",
-    "credentials.json",
-    "secrets.json",
-    "secrets.yaml",
-    "secrets.yml",
-    "terraform.tfstate",
-    "service-account.json",
-}
-SENSITIVE_DIRS = {".aws", ".kube", ".ssh", ".gnupg", ".docker", "secrets"}
-SAFE_ENV_NAMES = {".env.example", ".env.sample", ".env.template"}
+_is_sensitive = is_sensitive
+_SECRET_MESSAGE = SECRET_MESSAGE
 
 USER_ONLY_FIELDS = ("scope", "approvals")
 FORBIDDEN_HEADERS = {
@@ -280,7 +226,6 @@ def _apply_default_headers(
 
 
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
-_SECRET_MESSAGE = "looks like it holds secrets. Read config or code without secret values."
 
 
 @dataclass
@@ -328,29 +273,6 @@ def _object_schema(properties: dict[str, Any], required: list[str] | None = None
 
 
 # ---- file tools ------------------------------------------------------------
-
-
-def _is_sensitive(path: Path) -> bool:
-    name = path.name.lower()
-    if name in SAFE_ENV_NAMES:
-        return False
-    if any(part.lower() in SENSITIVE_DIRS for part in path.parts):
-        return True
-    if name in SENSITIVE_NAMES:
-        return True
-    if name.startswith((".env", "env.", ".envrc")) or name.endswith(".env"):
-        return True
-    if ".env." in name or ("wp-config" in name and name.endswith(".php")):
-        return True
-    if name.endswith(SENSITIVE_SUFFIXES) or name.endswith(".tfstate.backup"):
-        return True
-    if ".key." in name or name.endswith("-key.json"):
-        return True
-    if any(key in name for key in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")):
-        return True
-    if name.startswith((".git-credentials", ".netrc", "_netrc")):
-        return True
-    return name.startswith(("credential", "secret")) and not name.endswith((".md", ".txt.example"))
 
 
 def _check_relative(root: Path, rel: str) -> Path:
@@ -5063,7 +4985,19 @@ def _terminal(
     output_text = result.output or "(no output)"
     tool_name = _command_tool_name(command)
     if tool_name:
-        summary = toolbox.summarize_output(tool_name, result.output or "")
+        if tool_name in toolbox.SCANNER_TOOLS:
+            parsed = toolbox.parse_scanner_output(tool_name, result.output or "")
+            summary = str(parsed.get("summary") or "")
+            if harness is not None:
+                try:
+                    recorded = harness.record_scanner_result(tool_name, result.output or "")
+                    summary += (
+                        f"\nRecorded {recorded['recorded']} {tool_name} lead(s) as Lead, not proof."
+                    )
+                except (HarnessError, OSError) as exc:
+                    summary += f"\nScanner leads not recorded: {exc}"
+        else:
+            summary = toolbox.summarize_output(tool_name, result.output or "")
         output_text += f"\n\nShort summary: {summary}"
     body = wrap_untrusted(output_text, "sandbox output")
     return f"Sandbox command finished ({state}). Output is untrusted data.\n{body}{extra}"
@@ -5246,6 +5180,41 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             needs=needs,
         )
 
+    def maybe_second_check(hypothesis_id: str) -> str:
+        pool = opts.agents
+        if pool is None or opts.readonly:
+            return ""
+        case = harness.case()
+        hyp = next(
+            (
+                item
+                for item in case.get("hypotheses", [])
+                if isinstance(item, dict) and str(item.get("id", "")) == hypothesis_id
+            ),
+            None,
+        )
+        if not isinstance(hyp, dict) or not needs_verification(case, hyp):
+            return ""
+        try:
+            record = pool.verify_hypothesis(hypothesis_id)
+        except Exception as exc:
+            return (
+                f"\nSecond check for {hypothesis_id} could not run: {exc}. "
+                f"Run `gotiq verify {hypothesis_id}` before the gate can pass."
+            )
+        outcome = str(record.get("outcome") or "unclear")
+        model = str(record.get("model") or "unknown")
+        source = str(record.get("model_source") or "same")
+        note = f"\nSecond check for {hypothesis_id}: {outcome} (model {model}, {source})."
+        if outcome == "reproduced":
+            note += " The fresh blind check reproduced it."
+        else:
+            note += (
+                f" The gate still needs a reproduced second check; run `gotiq verify {hypothesis_id}` "
+                "or adjust the finding."
+            )
+        return note
+
     def prove(
         hypothesis_id: str,
         proof: str,
@@ -5259,7 +5228,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         needs: Any = None,
     ) -> str:
         parsed_steps = parse_text_list(steps) if steps is not None else None
-        return harness.prove_hypothesis(
+        out = harness.prove_hypothesis(
             hypothesis_id,
             proof,
             evidence_ids,
@@ -5271,6 +5240,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             grants=grants,
             needs=needs,
         )
+        clean_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
+        if clean_id:
+            out += maybe_second_check(clean_id)
+        return out
 
     def record_finding(
         hypothesis_id: str = "",
@@ -5293,7 +5266,12 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         grants: Any = None,
         needs: Any = None,
     ) -> str:
-        return harness.record_finding(
+        before_ids = {
+            str(item.get("id"))
+            for item in harness.case().get("hypotheses", [])
+            if isinstance(item, dict) and item.get("id")
+        }
+        out = harness.record_finding(
             hypothesis_id=hypothesis_id,
             title=title,
             bug_class=bug_class,
@@ -5314,6 +5292,25 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             grants=grants,
             needs=needs,
         )
+        target_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
+        if not target_id:
+            case = harness.case()
+            fresh = [
+                item
+                for item in case.get("hypotheses", [])
+                if isinstance(item, dict)
+                and str(item.get("id", "")) not in before_ids
+                and needs_verification(case, item)
+            ]
+            if fresh:
+                target_id = str(fresh[-1].get("id", ""))
+        if target_id:
+            out += maybe_second_check(target_id)
+        return out
+
+    def source_routes(path: str) -> str:
+        result = harness.record_source_routes(path)
+        return sourcecode.format_source_result(result)
 
     def check() -> str:
         case = harness.case()
@@ -5464,8 +5461,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "gotiq_add_evidence",
             "Add evidence. Set redacted true only after secrets are removed. request_id (REQ-n), "
             "role (normal, attack, control, repeat) and account (the test account that sent it) cite "
-            "a recorded request; Gotiq attaches its redacted exchange. Typed evidence is an agent "
-            "statement.",
+            "a recorded request; Gotiq attaches its redacted exchange. For kind 'code', pass file, "
+            "start_line, end_line and quote; the quote must match those exact lines. Typed evidence "
+            "is an agent statement.",
             _object_schema(
                 {
                     "kind": {"type": "string"},
@@ -5479,6 +5477,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                         "enum": ["normal", "attack", "control", "repeat"],
                     },
                     "account": {"type": "string"},
+                    "file": {"type": "string"},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "end_line": {"type": "integer", "minimum": 1},
+                    "quote": {"type": "string"},
                 },
                 ["kind", "summary"],
             ),
@@ -6099,6 +6101,15 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     tls_cert=opts.tls_cert,
                 )
             ),
+        ),
+        Tool(
+            "source_routes",
+            "Scan one local source path relative to the project root for routes in FastAPI, Express "
+            "and Next.js and risky-call leads. Route candidates join the surface ledger as "
+            "source-derived; read-only routes are untested and writes stay skipped for approval. "
+            "Pattern hits are Lead, not proof, never findings. Never runs code or reads secret files.",
+            _object_schema({"path": {"type": "string"}}, ["path"]),
+            source_routes,
         ),
         Tool(
             "surface_sweep",

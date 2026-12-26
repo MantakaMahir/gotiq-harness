@@ -736,6 +736,7 @@ def run_loop(
             base_options=tool_options,
             max_agents=max_agents,
             max_turns=agent_max_turns,
+            main_model=provider.model,
         )
         tool_options.agents = pool
     tools = build_tools(pinned, tool_options)

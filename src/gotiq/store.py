@@ -812,6 +812,22 @@ class Store:
         self._atomic_write(path, text)
         return f"{STATE_DIR}/{RUNS_DIR}/{run_id}/artifacts/{name}"
 
+    def save_verification_transcript(
+        self, case_id: str, verify_id: str, payload: dict[str, Any]
+    ) -> str:
+        """Save a masked second-check transcript under .gotiq/verify/<case>/."""
+        from gotiq.redact import mask_sensitive_text
+
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", case_id):
+            raise HarnessError(f"invalid case id {case_id!r}")
+        if not re.fullmatch(r"V-[0-9]{1,4}", verify_id):
+            raise HarnessError(f"invalid verification id {verify_id!r}")
+        path = self.state_dir / "verify" / case_id / f"{verify_id}.json"
+        self._check_state_symlinks(path)
+        text = json.dumps(payload, indent=2, ensure_ascii=False, default=str) + "\n"
+        self._atomic_write(path, mask_sensitive_text(text))
+        return f"{STATE_DIR}/verify/{case_id}/{verify_id}.json"
+
     def list_run_summaries(self) -> list[dict[str, Any]]:
         if not self.runs_dir.is_dir():
             return []

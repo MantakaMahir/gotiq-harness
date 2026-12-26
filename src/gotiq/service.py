@@ -67,6 +67,7 @@ from gotiq.surface import (
     WRITE_METHODS,
     auto_skip_reason,
     classify_http_result,
+    is_template,
     ledger,
     match_endpoints,
     normalize_path,
@@ -92,6 +93,19 @@ EVIDENCE_ROLES = ("normal", "attack", "control", "repeat")
 ENGINE_VERDICTS = ("confirmed", "not_confirmed", "unclear")
 _CHECKER_NAME = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 _REQUEST_ID_TOKEN = re.compile(r"\bREQ-\d+\b", re.IGNORECASE)
+MAX_CODE_LINES = 200
+MAX_CODE_QUOTE_CHARS = 20_000
+MAX_SURFACE_LEADS = 300
+MAX_SCANNER_RUNS = 20
+SURFACE_LEAD_LABEL = "Lead, not proof"
+VERIFY_OUTCOMES = ("reproduced", "not_reproduced", "unclear")
+VERIFY_FACTS = (
+    "who_controls_input",
+    "what_they_could_already_do",
+    "what_bug_adds",
+    "who_is_hurt",
+    "what_must_be_true_first",
+)
 
 
 def _clip(text: Any, limit: int = 4000) -> str:
@@ -208,6 +222,10 @@ EVIDENCE_ENTRY_FIELDS = {
     "account",
     "hypothesis_id",
     "redacted",
+    "file",
+    "start_line",
+    "end_line",
+    "quote",
 }
 _LIST_BULLET = re.compile(r"^(?:[-*\u2022]+|\(?\d+[.)])\s+")
 
@@ -289,6 +307,73 @@ def _normalize_report_lists(value: dict[str, Any]) -> dict[str, Any]:
 
 def _text_value(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
+
+
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _validate_code_evidence(
+    root: str | Path, file: Any, start_line: Any, end_line: Any, quote: Any
+) -> dict[str, Any]:
+    """Check a code quote against the exact file lines. Only newlines are normalized."""
+    from gotiq.filesafety import resolve_project_file
+
+    if not isinstance(file, str) or not file.strip():
+        raise HarnessError("code evidence needs file, start_line, end_line and quote.")
+    if isinstance(start_line, bool) or not isinstance(start_line, int):
+        raise HarnessError(
+            "code evidence needs a line range: start_line and end_line are required."
+        )
+    if isinstance(end_line, bool) or not isinstance(end_line, int):
+        raise HarnessError(
+            "code evidence needs a line range: start_line and end_line are required."
+        )
+    if start_line < 1 or end_line < start_line:
+        raise HarnessError(
+            "code evidence line range is invalid: start_line must be 1 or more and end_line "
+            "must be at least start_line."
+        )
+    if end_line - start_line + 1 > MAX_CODE_LINES:
+        raise HarnessError(f"code evidence line range is too large (max {MAX_CODE_LINES} lines).")
+    if not isinstance(quote, str) or not quote:
+        raise HarnessError("code evidence needs a non-empty exact quote.")
+    quote_norm = _normalize_newlines(quote)
+    if len(quote_norm) > MAX_CODE_QUOTE_CHARS:
+        raise HarnessError(
+            f"code evidence quote is too large (max {MAX_CODE_QUOTE_CHARS} characters)."
+        )
+    path = resolve_project_file(Path(root), file.strip(), kind="code file")
+    root_path = Path(root).resolve()
+    rel = path.resolve().relative_to(root_path).as_posix()
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise HarnessError(f"could not read {rel}: {exc}") from None
+    if b"\x00" in data[:4096]:
+        raise HarnessError(f"refused: {rel} looks like a binary file")
+    text = _normalize_newlines(data.decode("utf-8", errors="replace"))
+    lines = text.split("\n")
+    if lines and lines[-1] == "" and text.endswith("\n"):
+        lines = lines[:-1]
+    if end_line > len(lines):
+        raise HarnessError(
+            f"code evidence line range {start_line}-{end_line} is past the end of {rel} "
+            f"({len(lines)} lines)."
+        )
+    expected = "\n".join(lines[start_line - 1 : end_line])
+    if expected != quote_norm:
+        raise HarnessError(
+            f"code quote does not match {rel} lines {start_line}-{end_line}. "
+            "Quote the exact text without changing it."
+        )
+    return {
+        "file": rel,
+        "start_line": start_line,
+        "end_line": end_line,
+        "quote": quote_norm,
+        "reference": f"{rel}:{start_line}-{end_line}",
+    }
 
 
 def _optional_finding_metadata(
@@ -1036,6 +1121,10 @@ class Harness:
         role: str = "",
         account: str = "",
         engine_from_harness: bool = False,
+        file: str = "",
+        start_line: int | None = None,
+        end_line: int | None = None,
+        quote: str = "",
     ) -> dict[str, Any]:
         kind_text = self._require_text(kind, "kind")
         if kind_text.lower().startswith("engine_proof") and not engine_from_harness:
@@ -1049,8 +1138,28 @@ class Harness:
         if linked_id:
             # Fail before writing anything when the link points nowhere.
             self._find_hypothesis(case, linked_id)
+        kind_text = self._require_text(kind, "kind")
+        code_fields: dict[str, Any] = {}
+        code_given = bool(file) or start_line is not None or end_line is not None or bool(quote)
+        if kind_text.lower() == "code":
+            code_fields = _validate_code_evidence(
+                self.store.root, file, start_line, end_line, quote
+            )
+            quote_found = sorted(set(find_secret_patterns(code_fields["quote"])))
+            if quote_found:
+                raise HarnessError(
+                    "code quote looks like it contains a secret ("
+                    + ", ".join(quote_found)
+                    + "). Remove the secret value before quoting it."
+                )
+        elif code_given:
+            raise HarnessError(
+                "code evidence fields (file, start_line, end_line, quote) require kind 'code'."
+            )
         summary_text = self._require_text(summary, "summary")
         reference_text = reference.strip() if isinstance(reference, str) else ""
+        if code_fields and not reference_text:
+            reference_text = str(code_fields["reference"])
         found = sorted(
             set(find_secret_patterns(summary_text) + find_secret_patterns(reference_text))
         )
@@ -1089,6 +1198,9 @@ class Harness:
             "recorded": entry is not None,
             "stage": str(case.get("stage", "")),
         }
+        if code_fields:
+            for key in ("file", "start_line", "end_line", "quote"):
+                item[key] = code_fields[key]
         if entry is not None:
             item["request_id"] = requested_id
             item["role"] = role_text or "normal"
@@ -1105,6 +1217,11 @@ class Harness:
             ids = hyp.setdefault("evidence_ids", [])
             if isinstance(ids, list) and added["id"] not in ids:
                 ids.append(added["id"])
+            if code_fields:
+                if not _text_value(hyp.get("file")):
+                    hyp["file"] = code_fields["file"]
+                if hyp.get("line") in (None, ""):
+                    hyp["line"] = code_fields["start_line"]
         self.store.append_audit(case, "add", f"evidence {added['id']}")
         return added
 
@@ -1120,6 +1237,10 @@ class Harness:
         request_id: str = "",
         role: str = "",
         account: str = "",
+        file: str = "",
+        start_line: int | None = None,
+        end_line: int | None = None,
+        quote: str = "",
     ) -> str:
         case = self._editable_case()
         added = self._add_evidence_to(
@@ -1132,6 +1253,10 @@ class Harness:
             request_id=request_id,
             role=role,
             account=account,
+            file=file,
+            start_line=start_line,
+            end_line=end_line,
+            quote=quote,
         )
         return self._edit_result(case, f"Added evidence {added['id']}.")
 
@@ -1753,6 +1878,10 @@ class Harness:
                 request_id=entry.get("request_id", ""),
                 role=entry.get("role", ""),
                 account=entry.get("account", ""),
+                file=entry.get("file", ""),
+                start_line=entry.get("start_line"),
+                end_line=entry.get("end_line"),
+                quote=entry.get("quote", ""),
             )
             added_ids.append(str(item["id"]))
         if added_ids:
@@ -2127,6 +2256,12 @@ class Harness:
                     endpoint_item["params"] = list(dict.fromkeys(params))[:40]
             if found.get("auth_required") is True:
                 endpoint_item["auth_required"] = True
+            if found.get("source_derived") is True:
+                endpoint_item["source_derived"] = True
+                for extra in ("file", "line", "handler", "middleware", "framework"):
+                    value = found.get(extra)
+                    if value not in (None, ""):
+                        endpoint_item[extra] = value
             if found.get("expects_json") is True:
                 endpoint_item["expects_json"] = True
             self.store.add_item(
@@ -2325,6 +2460,269 @@ class Harness:
             "untested": len(untested(case)),
             "dropped": parsed_dropped + cap_dropped,
         }
+
+    @staticmethod
+    def _lead_key(lead: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            str(lead.get("kind") or ""),
+            str(lead.get("tool") or ""),
+            str(lead.get("file") or ""),
+            lead.get("line"),
+            str(lead.get("pattern") or lead.get("rule") or ""),
+            str(lead.get("package") or ""),
+            str(lead.get("detail") or ""),
+        )
+
+    @staticmethod
+    def _surface_lists(case: dict[str, Any]) -> tuple[dict[str, Any], list[Any], list[Any]]:
+        surface = case.get("surface")
+        if not isinstance(surface, dict):
+            surface = {}
+            case["surface"] = surface
+        raw_leads = surface.get("leads")
+        if not isinstance(raw_leads, list):
+            raw_leads = []
+            surface["leads"] = raw_leads
+        raw_runs = surface.get("scanner_runs")
+        if not isinstance(raw_runs, list):
+            raw_runs = []
+            surface["scanner_runs"] = raw_runs
+        return surface, raw_leads, raw_runs
+
+    @_locked
+    def record_source_routes(self, source_path: str) -> dict[str, Any]:
+        """Scan one local source path, add routes to the surface ledger and store leads."""
+        from gotiq.secretscan import mask_secret_matches
+        from gotiq.sourcecode import require_source_path, scan_source_tree
+
+        case = self._editable_case()
+        cleaned = require_source_path(source_path)
+        scan = scan_source_tree(self.store.root, cleaned)
+        source_label = f"source:{scan['source']}"[:MAX_REASON_CHARS]
+        discovered: list[dict[str, Any]] = []
+        for route in scan["routes"]:
+            path = str(route.get("path") or "")
+            discovered.append(
+                {
+                    "method": route.get("method"),
+                    "path": path,
+                    "url": path,
+                    "template": is_template(path),
+                    "source_derived": True,
+                    "file": route.get("file", ""),
+                    "line": route.get("line"),
+                    "handler": route.get("handler", ""),
+                    "middleware": route.get("middleware", ""),
+                    "framework": route.get("framework", ""),
+                }
+            )
+        added, dropped = self._add_endpoints(case, discovered, source_label)
+        _surface, stored_leads, _runs = self._surface_lists(case)
+        known = {self._lead_key(item) for item in stored_leads if isinstance(item, dict)}
+        recorded_leads = 0
+        for raw in scan["leads"]:
+            snippet, _ = mask_secret_matches(str(raw.get("snippet") or ""))
+            lead = {
+                "kind": "source-pattern",
+                "tool": "source-pattern",
+                "pattern": str(raw.get("pattern") or ""),
+                "file": str(raw.get("file") or ""),
+                "line": raw.get("line"),
+                "snippet": snippet[:220],
+                "label": SURFACE_LEAD_LABEL,
+            }
+            key = self._lead_key(lead)
+            if key in known or len(stored_leads) >= MAX_SURFACE_LEADS:
+                continue
+            stored_leads.append(lead)
+            known.add(key)
+            recorded_leads += 1
+        self.store.append_audit(
+            case,
+            "source_scan",
+            f"{scan['source']}: {len(discovered)} route(s), {recorded_leads} lead(s)",
+        )
+        self.store.save_case(case)
+        result_leads = [{**item, "label": SURFACE_LEAD_LABEL} for item in scan["leads"]]
+        return {
+            "source": scan["source"],
+            "files_scanned": scan["files_scanned"],
+            "routes": scan["routes"],
+            "route_count": len(scan["routes"]),
+            "added": added,
+            "dropped": dropped,
+            "leads": result_leads,
+            "leads_recorded": recorded_leads,
+            "untested": len(untested(case)),
+            "truncated": scan["truncated"],
+        }
+
+    @_locked
+    def record_scanner_result(self, tool: str, output: str) -> dict[str, Any]:
+        """Store scanner hits as unproven surface leads and record the run honestly."""
+        from gotiq import toolbox
+        from gotiq.secretscan import mask_secret_matches
+
+        case = self._editable_case()
+        parsed = toolbox.parse_scanner_output(tool, output)
+        status = str(parsed.get("status") or "unknown")
+        summary = str(parsed.get("summary") or "")
+        _surface, stored_leads, runs = self._surface_lists(case)
+        known = {self._lead_key(item) for item in stored_leads if isinstance(item, dict)}
+        recorded = 0
+        stored_now: list[dict[str, Any]] = []
+        raw_leads = parsed.get("leads")
+        lead_items = raw_leads if isinstance(raw_leads, list) else []
+        for raw in lead_items:
+            if not isinstance(raw, dict):
+                continue
+            detail, _ = mask_secret_matches(str(raw.get("detail") or ""))
+            lead = {
+                "kind": "scanner",
+                "tool": tool,
+                "rule": str(raw.get("rule") or ""),
+                "file": str(raw.get("file") or ""),
+                "line": raw.get("line"),
+                "detail": detail[:300],
+                "label": SURFACE_LEAD_LABEL,
+            }
+            for extra in ("package", "ecosystem"):
+                if raw.get(extra):
+                    lead[extra] = str(raw[extra])
+            key = self._lead_key(lead)
+            if key in known:
+                continue
+            if len(stored_leads) >= MAX_SURFACE_LEADS:
+                break
+            stored_leads.append(lead)
+            known.add(key)
+            stored_now.append(lead)
+            recorded += 1
+        runs.append(
+            {
+                "tool": tool,
+                "status": status,
+                "summary": summary[:500],
+                "recorded": recorded,
+                "at": now_iso(),
+            }
+        )
+        if len(runs) > MAX_SCANNER_RUNS:
+            del runs[: len(runs) - MAX_SCANNER_RUNS]
+        self.store.append_audit(case, "scanner_run", f"{tool}: {status} ({recorded} lead(s))")
+        self.store.save_case(case)
+        return {
+            "tool": tool,
+            "status": status,
+            "summary": summary,
+            "recorded": recorded,
+            "leads": stored_now,
+        }
+
+    @_locked
+    def record_verification(
+        self,
+        hypothesis_id: str,
+        *,
+        outcome: str,
+        facts: dict[str, Any] | None = None,
+        attack: str = "",
+        control: str = "",
+        suggested_severity: str = "",
+        severity_reason: str = "",
+        model: str = "",
+        provider: str = "",
+        model_source: str = "same",
+        helper_model: str = "",
+        main_model: str = "",
+        turns: int = 0,
+        tool_calls: int = 0,
+        transcript: dict[str, Any] | None = None,
+        transcript_path: str = "",
+        transcript_sha256: str = "",
+    ) -> dict[str, Any]:
+        """Store the second-check result on a hypothesis, service-managed."""
+        case = self._editable_case()
+        hyp = self._find_hypothesis(case, hypothesis_id)
+        clean_outcome = str(outcome or "").strip().lower()
+        if clean_outcome not in VERIFY_OUTCOMES:
+            raise HarnessError("verification outcome must be one of: " + ", ".join(VERIFY_OUTCOMES))
+        clean_facts: dict[str, str] = {}
+        raw_facts = facts if isinstance(facts, dict) else {}
+        for key in VERIFY_FACTS:
+            value = raw_facts.get(key)
+            text = " ".join(value.split()) if isinstance(value, str) else ""
+            if text:
+                clean_facts[key] = text[:1000]
+        clean_attack = " ".join(attack.split())[:2000] if isinstance(attack, str) else ""
+        clean_control = " ".join(control.split())[:2000] if isinstance(control, str) else ""
+        if clean_outcome == "reproduced" and (
+            len(clean_facts) != len(VERIFY_FACTS)
+            or not clean_attack
+            or not clean_control
+            or clean_attack.lower() == clean_control.lower()
+            or not isinstance(tool_calls, int)
+            or isinstance(tool_calls, bool)
+            or tool_calls < 1
+        ):
+            clean_outcome = "unclear"
+        severity_text = (
+            suggested_severity.strip().lower()
+            if isinstance(suggested_severity, str)
+            and suggested_severity.strip().lower() in SEVERITIES
+            else ""
+        )
+        source_text = "separate" if model_source == "separate" else "same"
+        highest = 0
+        for item in case.get("hypotheses", []):
+            if not isinstance(item, dict):
+                continue
+            existing_record = item.get("verify")
+            if not isinstance(existing_record, dict):
+                continue
+            raw_id = existing_record.get("id")
+            if isinstance(raw_id, str) and raw_id.startswith("V-") and raw_id[2:].isdigit():
+                highest = max(highest, int(raw_id[2:]))
+        verify_id = f"V-{highest + 1}"
+        saved_path = transcript_path
+        saved_sha = transcript_sha256
+        if isinstance(transcript, dict):
+            saved_path = self.store.save_verification_transcript(
+                str(case.get("id", "case")), verify_id, transcript
+            )
+            saved_sha = hashlib.sha256((self.store.root / saved_path).read_bytes()).hexdigest()
+        record: dict[str, Any] = {
+            "id": verify_id,
+            "outcome": clean_outcome,
+            "facts": clean_facts,
+            "attack": clean_attack,
+            "control": clean_control,
+            "suggested_severity": severity_text,
+            "severity_reason": " ".join(severity_reason.split())[:1000]
+            if isinstance(severity_reason, str)
+            else "",
+            "model": model.strip() if isinstance(model, str) else "",
+            "provider": provider.strip() if isinstance(provider, str) else "",
+            "model_source": source_text,
+            "helper_model": (helper_model or model).strip()
+            if isinstance(helper_model or model, str)
+            else "",
+            "main_model": main_model.strip() if isinstance(main_model, str) else "",
+            "turns": turns if isinstance(turns, int) and not isinstance(turns, bool) else 0,
+            "tool_calls": tool_calls
+            if isinstance(tool_calls, int) and not isinstance(tool_calls, bool)
+            else 0,
+            "transcript_path": saved_path,
+            "transcript_sha256": saved_sha,
+            "recorded_at": now_iso(),
+            "blind": True,
+        }
+        hyp["verify"] = record
+        self.store.append_audit(
+            case, "verify_recorded", f"{hyp['id']}: {clean_outcome} ({record['model']})"
+        )
+        self.store.save_case(case)
+        return record
 
     @_locked
     def mark_surface_control(

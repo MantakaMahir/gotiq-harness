@@ -433,11 +433,15 @@ def build_server(
         request_id: str = "",
         role: Literal["", "normal", "attack", "control", "repeat"] = "",
         account: str = "",
+        file: str = "",
+        start_line: int | None = None,
+        end_line: int | None = None,
+        quote: str = "",
     ) -> str:
-        """Add evidence for a finding. Set redacted true only after secrets are removed.
-        Pass request_id (REQ-n), role and optional account to cite a recorded request; Gotiq
-        marks it recorded and attaches the redacted exchange. Typed evidence without a
-        recorded request is labelled as an agent statement, not verified by Gotiq."""
+        """Add evidence. Set redacted true only after secrets are removed. request_id (REQ-n),
+        role and optional account cite a recorded request; Gotiq attaches the redacted exchange.
+        For kind 'code', pass file, start_line, end_line and exact quote. Other evidence is an
+        agent statement."""
         return run(
             lambda: harness.add_evidence(
                 kind=kind,
@@ -448,6 +452,10 @@ def build_server(
                 request_id=request_id,
                 role=role,
                 account=account,
+                file=file,
+                start_line=start_line,
+                end_line=end_line,
+                quote=quote,
             )
         )
 
@@ -469,7 +477,9 @@ def build_server(
         also accept comma or space separated text). Optionally add steps, fix and verification so
         this finding is triage-ready on its own, the same way the primary report is. Set severity
         from what was proven. For high or critical, severity_reason says why it is not one level
-        lower. grants and needs are optional comma-separated power ids (at most 5 each)."""
+        lower. High and critical findings need a passing fresh blind second check (a person runs
+        `gotiq verify H-1`). grants and needs are optional comma-separated power ids (at most 5
+        each)."""
         return run(
             lambda: harness.prove_hypothesis(
                 hypothesis_id,
@@ -507,13 +517,14 @@ def build_server(
         grants: str = "",
         needs: str = "",
     ) -> str:
-        """Record a lead, evidence, proof and report fields in one call. Use existing
+        """Record a finding in one call: a new lead or an update to an existing one with
         hypothesis_id or the lead fields (title, bug_class, target, why, impact, test_plan, risk).
-        evidence entries take the same fields as gotiq_add_evidence; a JSON string of the list is
-        also accepted. proof fields work like gotiq_prove: evidence_ids defaults to new evidence,
-        and steps and evidence_ids accept plain text lines or a JSON list. report sets report
-        fields in the same call. grants and needs are optional comma-separated power ids (at most 5
-        each). Gates, scope, approvals and redaction rules are unchanged."""
+        Evidence entries use gotiq_add_evidence fields; code entries need file, start_line,
+        end_line and exact quote. Proof fields work like gotiq_prove: evidence_ids defaults to new
+        evidence, and steps and evidence_ids accept plain text lines or a JSON list. report sets
+        report fields in the same call. High and critical findings need a passing fresh blind
+        second check (`gotiq verify H-1`). grants and needs are optional comma-separated power ids
+        (at most 5 each). Gates, scope, approvals and redaction rules are unchanged."""
         return run(
             lambda: harness.record_finding(
                 hypothesis_id=hypothesis_id,
@@ -969,11 +980,18 @@ def build_server(
 
     @mcp.tool(annotations=reads)
     def gotiq_surface() -> str:
-        """Show API endpoint coverage as JSON: counts (including reached and dropped)
-        and every endpoint discovered from API docs or traffic with its status
-        (untested, tested, reached or skipped). Write endpoints and GraphQL mutations
-        are listed as skipped, needs approval, and are never auto-probed."""
+        """Show API endpoint coverage as JSON: counts (including reached, dropped and stored
+        leads) and every endpoint from API docs, traffic or source routes with its status.
+        Write endpoints and GraphQL mutations are listed as skipped, needs approval, and are
+        never auto-probed."""
         return run(lambda: _json(harness.surface_summary()))
+
+    @mcp.tool(annotations=records)
+    def gotiq_source_routes(path: str) -> str:
+        """Scan a local source path for FastAPI, Express and Next.js routes and risky-call
+        leads. Routes join the surface ledger as source-derived; hits are Lead, not proof.
+        Skips secret files, VCS folders and symlinks."""
+        return run(lambda: _json(harness.record_source_routes(path)))
 
     @mcp.tool(annotations=records)
     def gotiq_surface_import(document_url: str, text: str) -> str:
@@ -1410,6 +1428,7 @@ def build_server(
                     session=session,
                     timeout=timeout,
                     workdir=workdir,
+                    harness=harness,
                 )
             )
 

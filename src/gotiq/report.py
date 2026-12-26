@@ -712,6 +712,10 @@ def _evidence_rendered(item: dict[str, Any]) -> dict[str, Any]:
         "snapshot_masked": snapshot_masked,
         "masked_by": MASKED_BY if snapshot_masked else "",
         "masked_label": f"masked by {MASKED_BY}" if snapshot_masked else "",
+        "file": _text(item.get("file")) if redacted else "",
+        "start_line": item.get("start_line") if redacted else None,
+        "end_line": item.get("end_line") if redacted else None,
+        "quote": _text(item.get("quote")) if redacted else "",
         "exchange": exchange,
     }
 
@@ -811,9 +815,18 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
         raw_ids = hyp.get("evidence_ids")
         ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
         evidence_items: list[dict[str, Any]] = []
+        code_locations: list[tuple[str, int | None]] = []
         for eid in ids:
             item = by_evidence.get(str(eid)) or {"id": str(eid)}
             evidence_items.append(_evidence_rendered(item))
+            if item.get("file"):
+                start = item.get("start_line")
+                code_locations.append(
+                    (
+                        str(item.get("file")),
+                        start if isinstance(start, int) and not isinstance(start, bool) else None,
+                    )
+                )
 
         raw_steps = _pick_field(report, hyp, is_reported, "steps")
         steps = [str(s) for s in raw_steps] if isinstance(raw_steps, list) else []
@@ -822,6 +835,12 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
         cvss_info = _optional_cvss(_pick_meta(report, hyp, is_reported, "cvss"))
         file_path = _optional_file(_pick_meta(report, hyp, is_reported, "file"))
         line_no = _optional_line(_pick_meta(report, hyp, is_reported, "line"))
+        if (not file_path or line_no is None) and code_locations:
+            fallback_file, fallback_line = code_locations[0]
+            if not file_path:
+                file_path = _optional_file(fallback_file)
+            if line_no is None and fallback_line is not None:
+                line_no = _optional_line(fallback_line)
         fp_info = _compute_fingerprint(case, hyp)
         proof_digest = _proof_hash(hyp.get("proof"))
         known_entry = _match_known(case, fp_info["fingerprint"], proof_digest)
@@ -939,6 +958,25 @@ def _render_evidence_block(item: dict[str, Any], indent: str = "") -> list[str]:
         lines.append(f"{indent}  - {AGENT_STATEMENT_LABEL}")
     if item.get("reference"):
         lines.append(f"{indent}  - Reference: {_md_inline(item['reference'])}")
+    if item.get("quote"):
+        start = item.get("start_line")
+        end = item.get("end_line") or start
+        loc = _text(item.get("file"))
+        if loc and start:
+            loc += f":{start}" + (f"-{end}" if end and end != start else "")
+        if loc:
+            lines.append(f"{indent}  - Exact code quote ({_md_inline(loc)}):")
+        else:
+            lines.append(f"{indent}  - Exact code quote:")
+        quoted_lines = [_mask(part) for part in item["quote"].split("\n")]
+        longest = max(
+            (len(match) for part in quoted_lines for match in re.findall(r"`+", part)), default=0
+        )
+        fence = "`" * max(3, longest + 1)
+        lines.append(f"{indent}  {fence}")
+        for quoted in quoted_lines:
+            lines.append(f"{indent}  {quoted}")
+        lines.append(f"{indent}  {fence}")
     lines += _render_exchange_lines(item.get("exchange"))
     return lines
 
@@ -1233,6 +1271,14 @@ def _evidence_html(item: dict[str, Any]) -> str:
         inner.append(AGENT_STATEMENT_LABEL)
     if item.get("reference"):
         inner.append(f"Reference: {_html_text(item['reference'])}")
+    if item.get("quote"):
+        start = item.get("start_line")
+        end = item.get("end_line") or start
+        loc = _text(item.get("file"))
+        if loc and start:
+            loc += f":{start}" + (f"-{end}" if end and end != start else "")
+        label = f"Exact code quote ({_html_text(loc)})" if loc else "Exact code quote"
+        inner.append(f"{label}<pre>{_html_text(_mask(item['quote']))}</pre>")
     exchange = item.get("exchange")
     if isinstance(exchange, dict):
         exchange = mask_exchange_snapshot(exchange)
