@@ -3,6 +3,12 @@
 All notable changes to Kaiken are recorded here. Versions follow the project's
 own alpha track.
 
+## Unreleased
+
+- When only the Chromium download is missing, the browser tool now says to run
+  `playwright install chromium`. Before, it said to reinstall Kaiken. Thanks to
+  [mobin14012](https://github.com/mobin14012) ([#10](https://github.com/GotiqLab/kaiken/pull/10)).
+
 ## 0.8.0 (alpha) - 2026-12-26
 
 ### New name
