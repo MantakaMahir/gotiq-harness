@@ -241,6 +241,25 @@ def test_browser_missing_playwright_and_out_of_scope_goto(tmp_path, monkeypatch)
         outside.act("snapshot", timeout=5)
 
 
+def test_browser_missing_chromium_only_asks_for_the_download(tmp_path, monkeypatch):
+    state = _install_fake_playwright(monkeypatch)
+    error = "BrowserType.launch: Executable doesn't exist at /tmp/chrome\nRun: playwright install"
+
+    def launch(self, **kwargs):
+        raise RuntimeError(error)
+
+    monkeypatch.setattr(FakeChromium, "launch", launch)
+    session = BrowserSession(tmp_path, IN_SCOPE)
+    with pytest.raises(HarnessError) as caught:
+        session.act("snapshot")
+    message = str(caught.value)
+    assert "Run `playwright install chromium`" in message
+    assert error in message
+    assert BROWSER_INSTALL_HINT not in message
+    assert "github.com/GotiqLab/kaiken" not in message
+    assert state["playwright"].stopped is True
+
+
 OUR_PAGE = object()
 
 

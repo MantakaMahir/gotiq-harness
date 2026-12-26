@@ -365,7 +365,11 @@ class BrowserSession:
             raise
         except Exception as exc:
             self._shut_down()
-            if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
+            if "Executable doesn't exist" in str(exc):
+                raise HarnessError(
+                    f"Chromium is not downloaded. Run `playwright install chromium`. ({exc})"
+                ) from None
+            if "playwright install" in str(exc):
                 raise HarnessError(f"{BROWSER_INSTALL_HINT} ({exc})") from None
             raise HarnessError(f"could not start the browser: {exc}") from None
 
