@@ -8,6 +8,18 @@ own alpha track.
 - When only the Chromium download is missing, the browser tool now says to run
   `playwright install chromium`. Before, it said to reinstall Kaiken. Thanks to
   [mobin14012](https://github.com/mobin14012) ([#10](https://github.com/GotiqLab/kaiken/pull/10)).
+- Kaiken's own loop sends less text each turn and can do more in one turn:
+  - Tool descriptions are about 20% shorter, with every safety rule kept.
+  - The prompt asks the model to send independent calls together, up to 8 a turn.
+  - A long gate warning is shown in full once, then by its first sentence while it
+    is unchanged. `kaiken_check` always shows all of it. Blockers are never shortened.
+  - The missing report fields message shows one call that sets them all. Setting
+    `report` as an object now changes the given fields and keeps the others. `{}`
+    clears it.
+  - `map.assets`, `map.entrypoints` and `map.trust_boundaries` accept plain text,
+    one item per line.
+  - `kaiken_surface_skip` and `kaiken surface --skip` accept up to 25 ids that share
+    one reason. Every id is checked first, so one bad id skips nothing.
 
 ## 0.8.0 (alpha) - 2026-12-26
 
