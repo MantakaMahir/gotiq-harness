@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from gotiq.checkers import run_checker
+from gotiq.checkers import _same_page, run_checker
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence
 from gotiq.oob import OutOfBandListener
@@ -393,9 +393,8 @@ def test_path_bypass_is_not_confirmed_by_a_generic_page(lab, name, guard_childre
 @pytest.mark.parametrize("guard_children", [True, False])
 def test_path_bypass_is_not_confirmed_by_pages_that_change_on_their_own(lab, guard_children):
     def story(path: str, value: str) -> tuple:
-        words = [
-            f"{random.getrandbits(40):x}".translate(DIGITS) for _ in range(random.randint(5, 40))
-        ]
+        # The same layout every time, so only the words tell two of these pages apart.
+        words = [f"{random.getrandbits(40):x}".translate(DIGITS) for _ in range(20)]
         return 200, f"<h1>{words[0]}</h1>" + "".join(f"<p>{word}</p>" for word in words)
 
     app = (
@@ -404,6 +403,14 @@ def test_path_bypass_is_not_confirmed_by_pages_that_change_on_their_own(lab, gua
         else lambda path, value: (403, "forbidden") if path == "/admin" else story(path, value)
     )
     assert lab(app, "path_bypass", "/admin")["verdict"] == "unclear"
+
+
+def test_page_comparison_reads_headings_and_ignores_numbers():
+    page = "<h1>{}</h1><p>Seen {} times</p>"
+    first = page.format("Orders", 41)
+    assert _same_page(first, "/a", page.format("Orders", 7), "/b") is True
+    assert _same_page(first, "/a", page.format("Welcome", 41), "/b") is False
+    assert _same_page(page.format("No /a", 1), "/a", page.format("No /b", 2), "/b") is True
 
 
 def test_generic_page_never_becomes_proof_of_a_high_finding(lab):

@@ -1260,7 +1260,8 @@ def _without_path(body: str, path: str) -> str:
     }
     for name in sorted(names - {""}, key=len, reverse=True):
         value = value.replace(name, PLACEHOLDER)
-    return re.sub(r"\b[0-9a-f]{8,}\b|\d+", "0", value, flags=re.IGNORECASE)
+    # The number in a heading tag such as <h1> is markup, so it stays.
+    return re.sub(r"\b[0-9a-f]{8,}\b|(?<!<h)(?<!</h)\d+", "0", value, flags=re.IGNORECASE)
 
 
 def _alike(first: list[str], second: list[str]) -> bool:
