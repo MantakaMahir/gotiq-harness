@@ -15,11 +15,11 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from gotiq import auth
-from gotiq.coverage import coverage_report
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.tools import _http_replay, _http_request, build_tools
+from kaiken import auth
+from kaiken.coverage import coverage_report
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.tools import _http_replay, _http_request, build_tools
 
 TOTP_SECRET_B32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # RFC 6238 SHA1 test secret
 TOTP_SECRET_RAW = b"12345678901234567890"
@@ -37,7 +37,7 @@ def _totp(secret_raw: bytes, at: float, digits: int = 6, period: int = 30) -> st
 
 
 class _AuthHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqAuthTest/1.0"
+    server_version = "KaikenAuthTest/1.0"
 
     def log_message(self, format, *args):
         return
@@ -354,7 +354,7 @@ def test_login_success_saves_private_session_and_masks_secrets(tmp_path, auth_se
         + "\n"
         + "\n".join(
             path.read_text(encoding="utf-8", errors="replace")
-            for path in (tmp_path / ".gotiq").rglob("*")
+            for path in (tmp_path / ".kaiken").rglob("*")
             if path.is_file()
         )
     )
@@ -363,11 +363,11 @@ def test_login_success_saves_private_session_and_masks_secrets(tmp_path, auth_se
     assert session_token not in blob
     assert CSRF_TOKEN not in blob
     # The saved session lives outside the model-visible case JSON.
-    case_text = (tmp_path / ".gotiq" / "cases").glob("*.json")
+    case_text = (tmp_path / ".kaiken" / "cases").glob("*.json")
     for case_file in case_text:
         text = case_file.read_text(encoding="utf-8")
         assert ALICE_PASSWORD not in text and session_token not in text
-    evidence = tmp_path / ".gotiq" / "evidence"
+    evidence = tmp_path / ".kaiken" / "evidence"
     assert (evidence / "sessions.json").is_file()
     assert (evidence / "cookie-jars.json").is_file()
     if os.name == "posix":

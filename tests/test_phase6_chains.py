@@ -6,11 +6,11 @@ import copy
 
 import pytest
 
-from gotiq import chains
-from gotiq.errors import HarnessError
-from gotiq.gates import evaluate_stage
-from gotiq.report import findings, findings_json, render_report, sarif_report
-from gotiq.service import Harness
+from kaiken import chains
+from kaiken.errors import HarnessError
+from kaiken.gates import evaluate_stage
+from kaiken.report import findings, findings_json, render_report, sarif_report
+from kaiken.service import Harness
 
 
 def _case(hyps=None, evidence=None) -> dict:

@@ -9,14 +9,14 @@ import urllib.request
 
 import pytest
 
-from gotiq.agents import AgentPool
-from gotiq.bounding import bound_output
-from gotiq.errors import HarnessError
-from gotiq.pacing import RequestPacer
-from gotiq.sandbox import CommandResult
-from gotiq.scope import deny_rules, in_scope, scope_targets, url_in_scope
-from gotiq.service import Harness
-from gotiq.tools import (
+from kaiken.agents import AgentPool
+from kaiken.bounding import bound_output
+from kaiken.errors import HarnessError
+from kaiken.pacing import RequestPacer
+from kaiken.sandbox import CommandResult
+from kaiken.scope import deny_rules, in_scope, scope_targets, url_in_scope
+from kaiken.service import Harness
+from kaiken.tools import (
     ToolOptions,
     _http_history,
     _http_replay,
@@ -62,9 +62,9 @@ def test_bound_output_keeps_head_and_tail_with_counts():
 def test_bound_output_mentions_saved_path():
     text = "\n".join("y" * 100 for _ in range(100))
     result = bound_output(
-        text, max_lines=8, max_bytes=800, saved_to=".gotiq/runs/x/tool-output/tool-001.txt"
+        text, max_lines=8, max_bytes=800, saved_to=".kaiken/runs/x/tool-output/tool-001.txt"
     )
-    assert "full output saved to .gotiq/runs/x/tool-output/tool-001.txt" in result.text
+    assert "full output saved to .kaiken/runs/x/tool-output/tool-001.txt" in result.text
 
 
 # ---- scope matching --------------------------------------------------------
@@ -150,7 +150,7 @@ def test_http_request_scope_budget_headers_and_traffic_log(tmp_path, http_server
     assert "Requests used: 1/2" in out
     assert "untrusted data" in out
     assert http_server.records[-1]["headers"]["x-test"] == "yes"
-    assert http_server.records[-1]["headers"]["user-agent"].startswith("gotiq-harness/")
+    assert http_server.records[-1]["headers"]["user-agent"].startswith("kaiken/")
 
     with pytest.raises(HarnessError, match="outside recorded scope"):
         _http_request(h, url="/api/../admin")
@@ -172,7 +172,7 @@ def test_http_request_scope_budget_headers_and_traffic_log(tmp_path, http_server
         _http_request(h, url="/api/orders?id=3")
     assert len(http_server.records) == 2
 
-    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    log_path = tmp_path / ".kaiken" / "evidence" / "http.jsonl"
     lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
     assert len(lines) == 2
     assert lines[0]["request"]["url"].endswith("/api/orders?id=1")
@@ -349,12 +349,12 @@ def test_read_file_pages_lines_and_blocks_secrets(tmp_path):
     assert "AKIAABCDEFGHIJKLMNOP" not in masked_leak
     assert "[redacted:aws_access_key]" in masked_leak
 
-    spill = tmp_path / ".gotiq" / "runs" / "run-1" / "tool-output" / "tool-001.txt"
+    spill = tmp_path / ".kaiken" / "runs" / "run-1" / "tool-output" / "tool-001.txt"
     spill.parent.mkdir(parents=True)
     spill.write_text("full output text\n", encoding="utf-8")
-    assert "full output text" in _read_file(tmp_path, ".gotiq/runs/run-1/tool-output/tool-001.txt")
+    assert "full output text" in _read_file(tmp_path, ".kaiken/runs/run-1/tool-output/tool-001.txt")
     with pytest.raises(HarnessError, match="skipped folder"):
-        _read_file(tmp_path, ".gotiq/runs/run-1/events.jsonl")
+        _read_file(tmp_path, ".kaiken/runs/run-1/events.jsonl")
 
 
 def test_search_files_finds_text_and_skips_secrets(tmp_path):
@@ -441,7 +441,7 @@ def test_http_history_and_replay_with_request_ids(tmp_path, http_server):
     with pytest.raises(HarnessError, match="between 1 and 200"):
         _http_history(h, limit=201)
 
-    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    log_path = tmp_path / ".kaiken" / "evidence" / "http.jsonl"
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write("not json\n")
     assert "2 shown" in _http_history(h)
@@ -482,18 +482,18 @@ def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
         "load_skill",
         "http_history",
         "http_replay",
-        "gotiq_set",
+        "kaiken_set",
     } <= root_names
     assert "spawn_agent" not in root_names
 
     readonly_tools = build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
     readonly_names = {tool.name for tool in readonly_tools}
     assert readonly_names == {
-        "gotiq_status",
-        "gotiq_next",
-        "gotiq_case",
-        "gotiq_check",
-        "gotiq_surface",
+        "kaiken_status",
+        "kaiken_next",
+        "kaiken_case",
+        "kaiken_check",
+        "kaiken_surface",
         "read_file",
         "search_files",
         "http_request",
@@ -515,16 +515,16 @@ def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
         "oob_stop",
     }
     for forbidden in (
-        "gotiq_set",
-        "gotiq_add",
-        "gotiq_add_hypothesis",
-        "gotiq_add_evidence",
-        "gotiq_prove",
-        "gotiq_resolve",
-        "gotiq_approve",
-        "gotiq_advance",
-        "gotiq_close",
-        "gotiq_surface_skip",
+        "kaiken_set",
+        "kaiken_add",
+        "kaiken_add_hypothesis",
+        "kaiken_add_evidence",
+        "kaiken_prove",
+        "kaiken_resolve",
+        "kaiken_approve",
+        "kaiken_advance",
+        "kaiken_close",
+        "kaiken_surface_skip",
         "spawn_agent",
     ):
         assert forbidden not in readonly_names
@@ -664,7 +664,7 @@ def test_terminal_python_and_browser_tool_handlers(tmp_path):
 
 
 def test_http_request_redacts_secret_headers_in_the_traffic_log(tmp_path, http_server):
-    from gotiq.tools import _redact_log_headers
+    from kaiken.tools import _redact_log_headers
 
     h = _harness_with_scope(tmp_path, [f"{http_server.url}/api"], {"max_requests": 2})
     token = "Bearer sk-secret-token-value-123456"
@@ -677,7 +677,7 @@ def test_http_request_redacts_secret_headers_in_the_traffic_log(tmp_path, http_s
     # The real header still went on the wire.
     assert http_server.records[-1]["headers"]["authorization"] == token
 
-    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    log_path = tmp_path / ".kaiken" / "evidence" / "http.jsonl"
     record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])
     logged = record["request"]["headers"]
     assert "sk-secret-token-value-123456" not in json.dumps(record)
@@ -710,7 +710,7 @@ def test_http_request_default_headers_inject_scrub_and_redact(tmp_path, http_ser
     assert "super-secret-token-ZZZ999" not in out
     assert "[redacted]" in out
     # http.jsonl never stores the raw secret and masks the header.
-    log = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
+    log = (tmp_path / ".kaiken" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
     assert "super-secret-token-ZZZ999" not in log
     record = json.loads(log.splitlines()[-1])
     assert record["request"]["headers"]["Authorization"].startswith("Bearer [redacted")
@@ -768,7 +768,7 @@ def test_subagent_reuses_the_root_pacer_instance(tmp_path, monkeypatch):
     # agents.py builds each child ToolOptions from base_options; the pacer must be
     # the same object so the whole run shares one rate limit.
     captured: dict[str, ToolOptions] = {}
-    import gotiq.agents as agents_mod
+    import kaiken.agents as agents_mod
 
     real_build = agents_mod.build_tools
 

@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from gotiq.coach import render_explain, render_next
-from gotiq.errors import HarnessError
-from gotiq.gates import CHECKERS
-from gotiq.playbook import load_playbook, stage_by_id
-from gotiq.report import findings_json, render_report
-from gotiq.service import Harness
+from kaiken.coach import render_explain, render_next
+from kaiken.errors import HarnessError
+from kaiken.gates import CHECKERS
+from kaiken.playbook import load_playbook, stage_by_id
+from kaiken.report import findings_json, render_report
+from kaiken.service import Harness
 
 
 def _map_case(tmp_path) -> Harness:
@@ -51,8 +51,8 @@ def test_playbook_map_stage_has_attacker_and_critical_prompts():
     assert not any("threat" in str(gate.get("id", "")) for gate in all_gates)
     # Skill docs mention the threat model fields too and the two copies match.
     root = Path(__file__).resolve().parents[1]
-    skill = (root / "src" / "gotiq" / "data" / "skill" / "SKILL.md").read_text(encoding="utf-8")
-    other = (root / "skills" / "gotiq" / "SKILL.md").read_text(encoding="utf-8")
+    skill = (root / "src" / "kaiken" / "data" / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    other = (root / "skills" / "kaiken" / "SKILL.md").read_text(encoding="utf-8")
     assert skill == other
     lower = skill.lower()
     assert "attacker" in lower and "critical" in lower and "map.threat_model" in skill
@@ -143,7 +143,7 @@ def test_threat_model_in_report_and_export_and_masked(tmp_path):
     assert payload["threat_model"]["attacker"] == "Insider with order access"
     assert "sk-1234567890abcdefghijklmnop" not in payload["threat_model"]["critical"]
     # Hand-over note built for context compaction includes the threat model too.
-    from gotiq.context import build_handover_note
+    from kaiken.context import build_handover_note
 
     note = build_handover_note(case)
     assert "Threat model:" in note

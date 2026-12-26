@@ -1,4 +1,4 @@
-"""Gotiq's own agent loop: scripted model, real tools, gates and run transcripts."""
+"""Kaiken's own agent loop: scripted model, real tools, gates and run transcripts."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ from itertools import count
 
 import pytest
 
-from gotiq.cli import EXIT_OK, main
-from gotiq.errors import HarnessError, ProviderError
-from gotiq.loop import OPEN_EGRESS_WARNING, SANDBOX_EGRESS_NOTE, SANDBOX_OFF_NOTE, run_loop
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.service import Harness
+from kaiken.cli import EXIT_OK, main
+from kaiken.errors import HarnessError, ProviderError
+from kaiken.loop import OPEN_EGRESS_WARNING, SANDBOX_EGRESS_NOTE, SANDBOX_OFF_NOTE, run_loop
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.service import Harness
 
 
 class ScriptedProvider(Provider):
@@ -97,32 +97,32 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
             text="Mapping the system.",
             tool_calls=[
                 _call(
-                    "gotiq_set",
+                    "kaiken_set",
                     new_id(),
                     field="map.assets",
                     value=json.dumps(["http://127.0.0.1:3000"]),
                 ),
                 _call(
-                    "gotiq_set",
+                    "kaiken_set",
                     new_id(),
                     field="map.entrypoints",
                     value=json.dumps(["GET /account"]),
                 ),
                 _call(
-                    "gotiq_set",
+                    "kaiken_set",
                     new_id(),
                     field="map.trust_boundaries",
                     value=json.dumps(["browser -> api"]),
                 ),
-                _call("gotiq_set", new_id(), field="map.summary", value="A small shop app."),
-                _call("gotiq_advance", new_id()),
+                _call("kaiken_set", new_id(), field="map.summary", value="A small shop app."),
+                _call("kaiken_advance", new_id()),
             ],
         ),
         ModelTurn(
             text="Recording a lead.",
             tool_calls=[
                 _call(
-                    "gotiq_add_hypothesis",
+                    "kaiken_add_hypothesis",
                     new_id(),
                     title="Any user can read any order",
                     bug_class="broken access control",
@@ -133,7 +133,7 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
                     risk="read_only",
                 ),
                 _call(
-                    "gotiq_add_evidence",
+                    "kaiken_add_evidence",
                     new_id(),
                     kind="request",
                     summary="Session 1 received user 3's card number from /account",
@@ -142,28 +142,28 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
                     redacted=True,
                 ),
                 _call(
-                    "gotiq_prove",
+                    "kaiken_prove",
                     new_id(),
                     hypothesis_id="H-1",
                     proof="User 1 can read user 3's card by changing user_id.",
                     evidence_ids=["E-1"],
                 ),
-                _call("gotiq_advance", new_id()),
+                _call("kaiken_advance", new_id()),
             ],
         ),
-        ModelTurn(text="Proof holds.", tool_calls=[_call("gotiq_advance", new_id())]),
+        ModelTurn(text="Proof holds.", tool_calls=[_call("kaiken_advance", new_id())]),
         ModelTurn(
             text="Writing the report.",
             tool_calls=[
-                _call("gotiq_set", new_id(), field="report", value=json.dumps(report)),
-                _call("gotiq_advance", new_id()),
+                _call("kaiken_set", new_id(), field="report", value=json.dumps(report)),
+                _call("kaiken_advance", new_id()),
             ],
         ),
         ModelTurn(
             text="Proposing a fix.",
             tool_calls=[
                 _call(
-                    "gotiq_set",
+                    "kaiken_set",
                     new_id(),
                     field="fix",
                     value=json.dumps(
@@ -173,28 +173,28 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
                         }
                     ),
                 ),
-                _call("gotiq_advance", new_id()),
+                _call("kaiken_advance", new_id()),
             ],
         ),
         ModelTurn(
             text="Verifying the fix.",
             tool_calls=[
                 _call(
-                    "gotiq_add_evidence",
+                    "kaiken_add_evidence",
                     new_id(),
                     kind="response",
                     summary="Repeat request after the fix returns 403",
                     reference="GET /account?user_id=3 -> 403",
                 ),
-                _call("gotiq_set", new_id(), field="retest", value=json.dumps(retest)),
-                _call("gotiq_advance", new_id()),
+                _call("kaiken_set", new_id(), field="retest", value=json.dumps(retest)),
+                _call("kaiken_advance", new_id()),
             ],
         ),
         ModelTurn(
             text="Closing and learning.",
             tool_calls=[
                 _call(
-                    "gotiq_set",
+                    "kaiken_set",
                     new_id(),
                     field="retro",
                     value=json.dumps(
@@ -204,7 +204,7 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
                         }
                     ),
                 ),
-                _call("gotiq_advance", new_id()),
+                _call("kaiken_advance", new_id()),
             ],
         ),
         ModelTurn(text="Case closed with a verified fix. Next: export the report."),
@@ -219,7 +219,7 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
     assert result.stage == "retro"
     assert result.status == "closed"
     assert result.run_id.startswith("run-")
-    assert result.transcript_path == f".gotiq/runs/{result.run_id}/events.jsonl"
+    assert result.transcript_path == f".kaiken/runs/{result.run_id}/events.jsonl"
 
     results = _all_results(provider)
     assert len(results) == 19
@@ -237,14 +237,14 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
 
     tool_names = {tool["name"] for tool in provider.tool_schemas}
     assert (
-        "gotiq_status" in tool_names
-        and "gotiq_case" in tool_names
+        "kaiken_status" in tool_names
+        and "kaiken_case" in tool_names
         and "http_request" in tool_names
         and "read_file" in tool_names
     )
-    assert "gotiq_approve" not in tool_names
+    assert "kaiken_approve" not in tool_names
 
-    run_dir = tmp_path / ".gotiq" / "runs" / result.run_id
+    run_dir = tmp_path / ".kaiken" / "runs" / result.run_id
     summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert summary["status"] == "final"
     assert summary["stage"] == "retro"
@@ -263,7 +263,7 @@ def test_loop_runs_case_from_map_to_closed(tmp_path):
     kinds = {event["event"] for event in events}
     assert {"model_turn", "tool_call", "tool_result", "run_finished"} <= kinds
     assert h.case()["status"] == "closed"
-    assert "Generated by Gotiq" in h.report_markdown()
+    assert "Generated by Kaiken" in h.report_markdown()
 
 
 def test_loop_blocks_scope_and_approval_edits(tmp_path):
@@ -274,38 +274,38 @@ def test_loop_blocks_scope_and_approval_edits(tmp_path):
             ModelTurn(
                 tool_calls=[
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         "c1",
                         field="scope.allow",
                         value=json.dumps(["http://evil.test"]),
                     ),
                     _call(
-                        "gotiq_set", "c2", field="scope.authorization", value="I authorised myself"
+                        "kaiken_set", "c2", field="scope.authorization", value="I authorised myself"
                     ),
                     _call(
-                        "gotiq_set", "c3", field="approvals", value=json.dumps([{"scope": "H-1"}])
+                        "kaiken_set", "c3", field="approvals", value=json.dumps([{"scope": "H-1"}])
                     ),
-                    _call("gotiq_add", "c4", list_field="scope.allow", item='"http://evil.test"'),
+                    _call("kaiken_add", "c4", list_field="scope.allow", item='"http://evil.test"'),
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         "c5",
                         field=" scope.allow",
                         value=json.dumps(["http://evil.test"]),
                     ),
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         "c6",
                         field=".scope.deny",
                         value=json.dumps(["http://nothing.test"]),
                     ),
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         "c7",
                         field="\tscope.budget",
                         value=json.dumps({"max_requests": 999}),
                     ),
                     _call(
-                        "gotiq_add",
+                        "kaiken_add",
                         "c8",
                         list_field=" scope.allow",
                         item='"http://evil.test"',
@@ -329,8 +329,8 @@ def test_loop_blocks_scope_and_approval_edits(tmp_path):
     assert case["scope"]["authorization"] == ""
     assert case["approvals"] == []
     tool_names = {tool["name"] for tool in provider.tool_schemas}
-    assert "gotiq_approve" not in tool_names
-    assert "gotiq_init" not in tool_names
+    assert "kaiken_approve" not in tool_names
+    assert "kaiken_init" not in tool_names
 
 
 def test_loop_malformed_arguments_unknown_tool_and_tool_errors(tmp_path):
@@ -342,7 +342,7 @@ def test_loop_malformed_arguments_unknown_tool_and_tool_errors(tmp_path):
                 tool_calls=[
                     ToolCall(
                         id="bad-json",
-                        name="gotiq_status",
+                        name="kaiken_status",
                         arguments={},
                         parse_error="arguments were not valid JSON (Expecting value)",
                         raw_arguments='{"x"',
@@ -351,7 +351,7 @@ def test_loop_malformed_arguments_unknown_tool_and_tool_errors(tmp_path):
                     ToolCall(id="bad-args", name="read_file", arguments={"nope": 1}),
                     ToolCall(
                         id="missing-hyp",
-                        name="gotiq_prove",
+                        name="kaiken_prove",
                         arguments={"hypothesis_id": "H-9", "proof": "x", "evidence_ids": ["E-1"]},
                     ),
                 ]
@@ -364,13 +364,13 @@ def test_loop_malformed_arguments_unknown_tool_and_tool_errors(tmp_path):
     results = {item.call.id: item for item in _all_results(provider)}
     malformed = results["bad-json"]
     assert malformed.is_error is True
-    assert malformed.output.startswith("ERROR: gotiq_status: the tool call was not executed")
+    assert malformed.output.startswith("ERROR: kaiken_status: the tool call was not executed")
     assert "Re-issue the call" in malformed.output
 
     unknown = results["unknown"]
     assert unknown.is_error is True
     assert "unknown tool 'rm_rf'" in unknown.output
-    assert "Available tools:" in unknown.output and "gotiq_status" in unknown.output
+    assert "Available tools:" in unknown.output and "kaiken_status" in unknown.output
 
     bad_args = results["bad-args"]
     assert bad_args.is_error is True
@@ -383,7 +383,7 @@ def test_loop_malformed_arguments_unknown_tool_and_tool_errors(tmp_path):
     assert result.tool_calls == 3  # the malformed call was never executed
     events = [
         json.loads(line)
-        for line in (tmp_path / ".gotiq" / "runs" / result.run_id / "events.jsonl")
+        for line in (tmp_path / ".kaiken" / "runs" / result.run_id / "events.jsonl")
         .read_text(encoding="utf-8")
         .splitlines()
     ]
@@ -409,7 +409,7 @@ def test_loop_limits_tool_calls_per_turn(tmp_path):
     assert result.tool_calls == 3
     assert result.skipped_calls == 7
     summary = json.loads(
-        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+        (tmp_path / ".kaiken" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
     )
     assert summary["tool_calls"] == 3
     assert summary["skipped_calls"] == 7
@@ -432,26 +432,26 @@ def test_loop_spills_large_tool_output_to_run_folder(tmp_path):
     assert item.is_error is False
     assert "output truncated:" in item.output
     assert (
-        f"full output saved to .gotiq/runs/{result.run_id}/tool-output/tool-001.txt" in item.output
+        f"full output saved to .kaiken/runs/{result.run_id}/tool-output/tool-001.txt" in item.output
     )
     assert "1: L001" in item.output
     assert "L400" in item.output
     assert len(item.output) < 30_000
 
-    saved = tmp_path / ".gotiq" / "runs" / result.run_id / "tool-output" / "tool-001.txt"
+    saved = tmp_path / ".kaiken" / "runs" / result.run_id / "tool-output" / "tool-001.txt"
     saved_text = saved.read_text(encoding="utf-8")
     assert saved_text.startswith("big.txt (lines 1-400 of 400)")
     assert len(saved_text) > 50_000
 
     events = [
         json.loads(line)
-        for line in (tmp_path / ".gotiq" / "runs" / result.run_id / "events.jsonl")
+        for line in (tmp_path / ".kaiken" / "runs" / result.run_id / "events.jsonl")
         .read_text(encoding="utf-8")
         .splitlines()
     ]
     tool_results = [event for event in events if event["event"] == "tool_result"]
     assert (
-        tool_results[0]["saved_output"] == f".gotiq/runs/{result.run_id}/tool-output/tool-001.txt"
+        tool_results[0]["saved_output"] == f".kaiken/runs/{result.run_id}/tool-output/tool-001.txt"
     )
 
 
@@ -470,7 +470,7 @@ def test_loop_http_request_and_evidence_through_tools(tmp_path, http_server):
                     _call("http_request", "c2", url="/api/../admin"),
                     _call("http_request", "c3", url="http://example.com/api/orders"),
                     _call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         "c4",
                         kind="request",
                         summary="User 1 received order 1 from /api/orders",
@@ -492,7 +492,7 @@ def test_loop_http_request_and_evidence_through_tools(tmp_path, http_server):
     assert results["c4"].is_error is False and "Added evidence E-1" in results["c4"].output
     assert len(http_server.records) == 1
     assert h.case()["usage"]["http_requests"] == 1
-    assert (tmp_path / ".gotiq" / "evidence" / "http.jsonl").is_file()
+    assert (tmp_path / ".kaiken" / "evidence" / "http.jsonl").is_file()
     assert result.tool_calls == 4
 
 
@@ -513,7 +513,7 @@ def test_loop_records_provider_failure(tmp_path):
 
 def test_loop_rejects_uninitialized_closed_and_bad_limits(tmp_path):
     provider = ScriptedProvider([])
-    with pytest.raises(HarnessError, match="No Gotiq case"):
+    with pytest.raises(HarnessError, match="No Kaiken case"):
         run_loop(Harness(tmp_path), provider, "")
 
     h = Harness(tmp_path)
@@ -556,7 +556,7 @@ def test_loop_pins_case_and_shows_rules_and_test_plan(tmp_path):
             ModelTurn(
                 tool_calls=[
                     _call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         "c1",
                         kind="request",
                         summary="User 1 got order 2",
@@ -589,7 +589,7 @@ def test_loop_does_not_execute_tool_calls_from_a_truncated_response(tmp_path):
                 stop_reason="max_tokens",
                 tool_calls=[
                     _call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         "c1",
                         kind="log",
                         summary="Should not run",
@@ -612,12 +612,12 @@ def test_cli_run_and_runs_listing(tmp_path, capsys, monkeypatch):
     h = Harness(tmp_path)
     h.init()
     fake = ScriptedProvider([ModelTurn(text="Nothing to do yet.")])
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
     assert main(["run", "--path", str(tmp_path), "Check the case"]) == EXIT_OK
     captured = capsys.readouterr()
     assert captured.out.strip() == "Nothing to do yet."
-    assert "[Gotiq loop] run=run-" in captured.err
-    assert "transcript: .gotiq/runs/" in captured.err
+    assert "[Kaiken loop] run=run-" in captured.err
+    assert "transcript: .kaiken/runs/" in captured.err
     assert "turns=2 tool_calls=0" in captured.err
 
     assert main(["runs", "--path", str(tmp_path)]) == EXIT_OK
@@ -629,12 +629,12 @@ def test_cli_run_and_runs_listing(tmp_path, capsys, monkeypatch):
 
 def test_cli_run_requires_case_and_reports_truncated_output(tmp_path, capsys, monkeypatch):
     assert main(["run", "--path", str(tmp_path), "x"]) == 1
-    assert "No Gotiq case" in capsys.readouterr().err
+    assert "No Kaiken case" in capsys.readouterr().err
 
     h = Harness(tmp_path)
     h.init()
     fake = ScriptedProvider([ModelTurn(text="Cut off", stop_reason="max_tokens")])
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
     assert main(["run", "--path", str(tmp_path), "Short"]) == EXIT_OK
     captured = capsys.readouterr()
     assert "Cut off" in captured.out
@@ -671,7 +671,7 @@ def test_loop_exposes_v02_tools_skills_and_sandbox_modes(tmp_path):
     assert "spawn_agent" not in names
     assert "wait_agent" not in names
     assert "list_agents" not in names
-    assert "gotiq_approve" not in names
+    assert "kaiken_approve" not in names
     system = provider.systems[0]
     assert "autonomous AI security engineer" in system
     assert "spawn_agent" in system
@@ -709,14 +709,14 @@ def test_loop_flags_incomplete_when_the_turn_limit_is_hit(tmp_path):
     h = Harness(tmp_path)
     h.init()
     # The model keeps calling a tool and never stops, so max_turns ends the run.
-    turns = [ModelTurn(tool_calls=[_call("gotiq_status", f"c{i}")]) for i in range(5)]
+    turns = [ModelTurn(tool_calls=[_call("kaiken_status", f"c{i}")]) for i in range(5)]
     provider = ScriptedProvider(turns)
     result = run_loop(h, provider, "Keep going", max_turns=2)
     assert result.incomplete is True
     assert result.turns == 2
     assert "[stopped after 2 model turns]" in result.final_text
     summary = json.loads(
-        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+        (tmp_path / ".kaiken" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
     )
     assert summary["status"] == "max_turns"
 
@@ -745,7 +745,7 @@ def test_loop_sandbox_off_note_and_run_metadata(tmp_path):
     assert "impossible" in SANDBOX_OFF_NOTE
     assert "disabled for this run" not in prompt  # the old misleading wording is gone
 
-    run_dir = tmp_path / ".gotiq" / "runs" / result.run_id
+    run_dir = tmp_path / ".kaiken" / "runs" / result.run_id
     summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert summary["budget"]["max_turns"] == 4
     assert summary["budget"]["max_requests"] == 7
@@ -770,7 +770,7 @@ def test_loop_approach_guides_model_and_is_recorded(tmp_path):
     assert "Approach (chain):" in provider.systems[0]
     assert "exploit-chaining" in provider.systems[0]
     summary = json.loads(
-        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+        (tmp_path / ".kaiken" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
     )
     assert summary["approach"] == "chain"
 
@@ -784,8 +784,8 @@ def test_loop_approach_guides_model_and_is_recorded(tmp_path):
 
 def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):
     # A scan must stop as soon as the report gate passes, before the optional fix and
-    # retest stages, even when the model bundles gotiq_advance with the report or keeps
-    # advancing afterwards. gotiq run (stop_on_report False) keeps its old behaviour.
+    # retest stages, even when the model bundles kaiken_advance with the report or keeps
+    # advancing afterwards. kaiken run (stop_on_report False) keeps its old behaviour.
     h = Harness(tmp_path)
     h.init(name="Shop", track="bounty", mode="pro")
     h.set_field("scope.authorization", "Self-owned test range")
@@ -832,8 +832,8 @@ def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):
             ModelTurn(
                 text="Writing the report.",
                 tool_calls=[
-                    _call("gotiq_set", new_id(), field="report", value=json.dumps(report)),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_set", new_id(), field="report", value=json.dumps(report)),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             # Would keep going into fix and retest; must never run.
@@ -841,12 +841,12 @@ def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):
                 text="Proposing a fix.",
                 tool_calls=[
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         new_id(),
                         field="fix",
                         value=json.dumps({"proposal": "Check ownership.", "owner": "backend"}),
                     ),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
         ]
@@ -860,7 +860,7 @@ def test_scan_loop_stops_once_the_report_is_recorded(tmp_path):
     assert case["stage"] not in ("fix", "retest", "retro")
     assert not (case.get("fix") or {}).get("proposal")
     summary = json.loads(
-        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+        (tmp_path / ".kaiken" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
     )
     assert summary["status"] == "final"
     assert summary["stop_reason"] == "report_recorded"

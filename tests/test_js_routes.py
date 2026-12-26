@@ -12,12 +12,12 @@ from typing import ClassVar
 
 import pytest
 
-from gotiq import jsroutes
-from gotiq.cli import main
-from gotiq.errors import HarnessError
-from gotiq.providers import ModelTurn, Provider, ToolCall
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _http_request, _js_routes, build_tools
+from kaiken import jsroutes
+from kaiken.cli import main
+from kaiken.errors import HarnessError
+from kaiken.providers import ModelTurn, Provider, ToolCall
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _http_request, _js_routes, build_tools
 
 SITE = "https://shop.test"
 
@@ -309,7 +309,7 @@ def test_redirects_fallback_pages_and_large_scripts(spa, monkeypatch):
     assert "redirects to /" in json.loads(_js_routes(h, url="/moved"))["notes"][0]
     result = json.loads(_js_routes(h, scripts=["/gone.js"]))
     assert "is not a script (HTTP 200)" in result["notes"][0]
-    monkeypatch.setattr("gotiq.tools.MAX_SCRIPT_BYTES", 40)
+    monkeypatch.setattr("kaiken.tools.MAX_SCRIPT_BYTES", 40)
     result = json.loads(_js_routes(h, scripts=["/_next/static/chunks/pages/_app-2.js"]))
     assert "Its end was not read" in result["notes"][0]
     assert [item["path"] for item in result["api"]] == ["/api/session"]
@@ -372,26 +372,26 @@ def test_quick_scan_of_a_spa_maps_its_api_before_it_may_close(tmp_path, monkeypa
         steps: ClassVar = [
             ("http_request", {"url": url + "/"}),
             ("js_routes", {}),
-            ("gotiq_close", {"reason": "The page is empty."}),
+            ("kaiken_close", {"reason": "The page is empty."}),
             ("surface_sweep", {}),
             (
-                "gotiq_surface_skip",
+                "kaiken_surface_skip",
                 {"endpoint_id": "EP-1", "reason": "401 without credentials; reached only."},
             ),
             (
-                "gotiq_surface_skip",
+                "kaiken_surface_skip",
                 {"endpoint_id": "EP-2", "reason": "401 without credentials; reached only."},
             ),
             (
-                "gotiq_surface_skip",
+                "kaiken_surface_skip",
                 {"endpoint_id": "EP-3", "reason": "401 without credentials; reached only."},
             ),
             (
-                "gotiq_surface_skip",
+                "kaiken_surface_skip",
                 {"endpoint_id": "EP-4", "reason": "404 for the placeholder id; reached only."},
             ),
             (
-                "gotiq_close",
+                "kaiken_close",
                 {"reason": "Every endpoint was reached or skipped. Leads go to a person."},
             ),
         ]
@@ -415,7 +415,9 @@ def test_quick_scan_of_a_spa_maps_its_api_before_it_may_close(tmp_path, monkeypa
             return self._turn()
 
     model = Model()
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model_=None, **_: model)
+    monkeypatch.setattr(
+        "kaiken.cli.resolve_provider", lambda provider=None, model_=None, **_: model
+    )
     code = main(
         [
             "scan",
@@ -446,7 +448,7 @@ def test_quick_scan_of_a_spa_maps_its_api_before_it_may_close(tmp_path, monkeypa
     case = Harness(tmp_path).case()
     assert case["status"] == "closed" and case["close_reason"].startswith("Every endpoint")
     assert all(ep["status"] == "skipped" for ep in case["surface"]["endpoints"])
-    coverage = next((tmp_path / ".gotiq/runs").glob("*/artifacts/coverage.json"))
+    coverage = next((tmp_path / ".kaiken/runs").glob("*/artifacts/coverage.json"))
     assert json.loads(coverage.read_text(encoding="utf-8"))["surface"]["untested"] == 0
 
 

@@ -1,18 +1,31 @@
 # Changelog
 
-All notable changes to Gotiq are recorded here. Versions follow the project's
+All notable changes to Kaiken are recorded here. Versions follow the project's
 own alpha track.
 
 ## 0.8.0 (not released yet)
 
+### New name
+
+- Gotiq is now Kaiken, by Gotiq Labs. The package, the command, the MCP server and
+  its tools, the skill, the `KAIKEN_*` settings and the `.kaiken/` case folder all
+  use the new name. There is no `gotiq` command any more.
+- To move a project: rename `.gotiq/` to `.kaiken/`, change the line in
+  `.gitignore`, run `kaiken install` again and delete the old `gotiq` entry from the
+  MCP config. Kaiken stops and says so when it finds an old case folder. Agents
+  still cannot read the old folder.
+- Proof scripts saved in an old case keep the old folder name in their path. Save them
+  again before a retest.
+- Entries for 0.7.0 and older keep the old name, because those versions use it.
+
 ### Proof, retest and second check
 
-- New MCP tool `gotiq_verify`: a coding agent can pass the second check of a high
+- New MCP tool `kaiken_verify`: a coding agent can pass the second check of a high
   or critical finding with a fresh subagent, without its own model key.
-- A second check counts only when Gotiq's traffic log shows that it repeated the
+- A second check counts only when Kaiken's traffic log shows that it repeated the
   finding with its own attack and control requests. The report shows the result
   and who ran the check.
-- Reports say "fixed" only for a retest that Gotiq ran for the reported finding.
+- Reports say "fixed" only for a retest that Kaiken ran for the reported finding.
   Rate limits, server errors, an expired login or a changed proof script give
   `unclear`, not "fixed".
 - A finding that only read data is no longer refused because its text describes
@@ -24,8 +37,8 @@ own alpha track.
 
 ### Coding agents
 
-- `gotiq install opencode` now pins the MCP handshake. On a busy machine a slow
-  start could leave OpenCode without any Gotiq tools. Run the install again to
+- `kaiken install opencode` now pins the MCP handshake. On a busy machine a slow
+  start could leave OpenCode without any Kaiken tools. Run the install again to
   update an existing project.
 
 ### Knowledge packs
@@ -38,10 +51,10 @@ own alpha track.
   `observability-stacks` and `desktop-apps`. `web-edge-cases` was split into
   `argument-and-parser-edge-cases` and `query-language-injection`, with weak
   password checks moved into `authentication-jwt`.
-- Every pack has a short "With Gotiq" section naming current tools, a ready call
+- Every pack has a short "With Kaiken" section naming current tools, a ready call
   and the approval rule (`http-write` for writes or bodies, hypothesis approval
   for active tests, never self-approve).
-- Pack claims now match the sandbox image and Gotiq tools. Rewritten packs remove
+- Pack claims now match the sandbox image and Kaiken tools. Rewritten packs remove
   absent tools, state listener and egress limits, and fix the smuggling proof
   rule, regression test direction, cloud metadata and GCS facts, scan mode
   wording, host and path override wording, prototype pollution sink wording and
@@ -60,7 +73,7 @@ own alpha track.
   pauses or pages that change on their own. `path_bypass` compares the answer with
   random missing paths, and `ai_tool` always needs its per-run nonce.
 - Sandbox network access is limited to recorded scope. The container runs with
-  no network of its own, and a relay in the Gotiq process checks scope before it
+  no network of its own, and a relay in the Kaiken process checks scope before it
   opens each connection. DNS, other hosts, other ports, the host machine, the
   local network and cloud metadata addresses are not reachable. Shell and Python
   traffic needs the `shell-network` approval, and each relayed connection counts
@@ -76,14 +89,14 @@ own alpha track.
   approval, the same as `http_request`. Before this, a form post in the browser
   skipped it. Browser actions on a closed case or a spent time budget are refused
   before they run, including a snapshot of an already open page.
-- An agent can no longer approve its own tests. `gotiq approve` needs an
-  interactive terminal and a typed confirmation, and MCP `gotiq_approve` returns
+- An agent can no longer approve its own tests. `kaiken approve` needs an
+  interactive terminal and a typed confirmation, and MCP `kaiken_approve` returns
   the command for the user instead of recording an approval. The confirmation is
   tied to the exact test and scope that were shown.
 - Over MCP, scope cannot be widened after the scope stage. A case made by
-  `gotiq_new_case` starts with its copied scope locked, a session pinned to a
+  `kaiken_new_case` starts with its copied scope locked, a session pinned to a
   case past the scope stage starts locked, and the lock is stored with the case
-  so a restart does not reopen it. The first case from `gotiq_init` can still set
+  so a restart does not reopen it. The first case from `kaiken_init` can still set
   its scope, and adding deny entries or rules still works. A network tool called
   before the scope is usable (missing authorization, rules, an allow target or a
   request budget) is refused without storing the scope lock, so setup edits still
@@ -98,8 +111,8 @@ own alpha track.
   control request that both got answers, fit the finding target, differ as
   requests (redacted identity headers are compared by keyed hash) and have
   different answers; otherwise the proof gate refuses the report. Typed evidence
-  stays labelled `agent statement, not verified by Gotiq`, and recorded evidence
-  says `recorded by Gotiq, conclusion by the agent` unless code decided the
+  stays labelled `agent statement, not verified by Kaiken`, and recorded evidence
+  says `recorded by Kaiken, conclusion by the agent` unless code decided the
   result. Findings about changed data also need recorded 2xx reads of the
   affected record before and after the write, each naming the test account that
   sent it, showing a real change with no other write in between; without that
@@ -108,11 +121,11 @@ own alpha track.
 - File reads and search results mask secret matches and skip secret-like files.
   Out-of-band callbacks are bounded and redact sensitive headers, redirects are
   not followed, and `install` and `setup` write a fresh MCP entry under `-I`
-  isolation, warn when `.gotiq/` is not ignored, and leave a differing skill
+  isolation, warn when `.kaiken/` is not ignored, and leave a differing skill
   file untouched with a warning unless `--force` is passed.
 - Evidence snapshots mask values of sensitive field names in JSON, form and
   header data before clipping, keeping the field name, length and first two
-  characters. Snapshots are labelled `masked by Gotiq`, separately from the
+  characters. Snapshots are labelled `masked by Kaiken`, separately from the
   agent's redaction mark. Reports, exports and saved case files mask snapshots,
   including raw snapshots, free-text findings and traffic log records written
   by older versions. Keyed digests keep masked values comparable for proof
@@ -123,7 +136,7 @@ own alpha track.
   fields always mask; identity fields keep booleans, numbers, short role names
   and test-user names, and field names match whole words so proof values stay
   readable and `user_agent` is not treated as a user field.
-- Planted canary values are now redacted in every tool result and every `.gotiq`
+- Planted canary values are now redacted in every tool result and every `.kaiken`
   file, including browser text, dialogs and console messages, WebSocket messages,
   sandbox output, callbacks and HAR imports. Before this only HTTP answers were
   covered. `canary check` also removes values from older logs, stored bodies, run
@@ -137,7 +150,7 @@ own alpha track.
   JSON and HTML-escaped forms and short passwords. More secret field names, such as
   `pass`, `pin` and `credential`, must now use `env`.
 - An expired named-user session is also found when the target only redirects to its
-  login page. Gotiq logs in once and retries once. A plain 403 stays a refusal, and
+  login page. Kaiken logs in once and retries once. A plain 403 stays a refusal, and
   automatic logins pause when they do not help, so they cannot loop.
 - The access matrix holds its user cap when `users` is left out, skips a logout named
   in a query, body or header, renews expired sessions within its request cap, and
@@ -153,14 +166,14 @@ own alpha track.
   additions measure 35 tools / 26,172 chars -> 41 tools / 33,087 chars (+6,915,
   +26.4%), with instructions unchanged at 668 chars (total 26,840 -> 33,755).
   New capabilities that already had a grouped home were added as parameters to
-  `gotiq_http_request` and `gotiq_http_replay` (`body_base64`, `cookie_jar`,
-  replay identity default), `gotiq_browser` (`dialog`), `gotiq_oob` (reply
-  fields) and `gotiq_surface_import` (GraphQL docs). Six tools were added
+  `kaiken_http_request` and `kaiken_http_replay` (`body_base64`, `cookie_jar`,
+  replay identity default), `kaiken_browser` (`dialog`), `kaiken_oob` (reply
+  fields) and `kaiken_surface_import` (GraphQL docs). Six tools were added
   because they are separate capabilities with distinct side effects and safe
-  defaults: `gotiq_http_body` (read-only stored body), `gotiq_http_batch`
-  (network, needs active-tests or write-tests), `gotiq_websocket` (network),
-  `gotiq_http_cookies` (local jar state), `gotiq_crawl` (network crawl) and
-  `gotiq_traffic_checks` (passive, read-only). Grouping them into an existing
+  defaults: `kaiken_http_body` (read-only stored body), `kaiken_http_batch`
+  (network, needs active-tests or write-tests), `kaiken_websocket` (network),
+  `kaiken_http_cookies` (local jar state), `kaiken_crawl` (network crawl) and
+  `kaiken_traffic_checks` (passive, read-only). Grouping them into an existing
   tool would blur those side effects and approval rules. Own-loop tools are 38
   (41 with subagents, 43 with stop_agent and message_agent); the read-only
   subagent belt is 24. The Phase 6 additions (proof scripts, harness retest, HAR
@@ -180,14 +193,14 @@ own alpha track.
   message_agent), and the gate list grows to 33 checks with prove.verify and
   report.verify. The second-check tool measures 53 tools / 47,838 chars ->
   54 tools / 50,134 chars (+2,296, +4.8%).
-- MCP server exposes 41 tools (was 35). New tools `gotiq_http_body`,
-  `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_crawl`
-  and `gotiq_traffic_checks`. `gotiq_http_request` and `gotiq_http_replay`
+- MCP server exposes 41 tools (was 35). New tools `kaiken_http_body`,
+  `kaiken_http_batch`, `kaiken_websocket`, `kaiken_http_cookies`, `kaiken_crawl`
+  and `kaiken_traffic_checks`. `kaiken_http_request` and `kaiken_http_replay`
   accept `body_base64` and `cookie_jar`; replay now defaults to reusing the
-  recorded identity and cookie jar. `gotiq_browser` takes `dialog` and reports
+  recorded identity and cookie jar. `kaiken_browser` takes `dialog` and reports
   masked dialogs, console messages, page errors and page-load requests.
-  `gotiq_oob` takes validated custom reply fields, and `gotiq_surface_import`
-  accepts GraphQL introspection JSON or SDL. `gotiq mcp --tls-cert PATH` passes
+  `kaiken_oob` takes validated custom reply fields, and `kaiken_surface_import`
+  accepts GraphQL introspection JSON or SDL. `kaiken mcp --tls-cert PATH` passes
   one certificate to the HTTPS tools and browser manager, and helper options
   receive the same `tls_cert`. Open WebSocket sessions close on case switch and
   server cleanup.
@@ -202,23 +215,23 @@ own alpha track.
 - OOB callbacks accept custom status, content type and bounded body or a
   validated redirect `Location` per listener or per token; the default stays
   `200 text/plain ok`, loopback binding and `--oob-network` rules are unchanged.
-- `crawl_site` (MCP `gotiq_crawl`) crawls same-origin pages through the HTTP
+- `crawl_site` (MCP `kaiken_crawl`) crawls same-origin pages through the HTTP
   rules, records read-only candidates and reports write forms as found, needs
   approval without submitting them. `traffic_checks` (MCP
-  `gotiq_traffic_checks`) runs seven passive checks over recorded answers,
+  `kaiken_traffic_checks`) runs seven passive checks over recorded answers,
   sends nothing, spends no budget and labels every result `Lead, not proof`.
   GraphQL documents parsed from the surface import path record queries untested
   and mutations skipped for approval, never auto-probed.
-- MCP `gotiq_prove` accepts plain text `steps` and `evidence_ids`; MCP
-  `gotiq_set` accepts plain text list fields and native JSON values; MCP
-  `gotiq_record_finding` accepts plain text list fields where the service does.
+- MCP `kaiken_prove` accepts plain text `steps` and `evidence_ids`; MCP
+  `kaiken_set` accepts plain text list fields and native JSON values; MCP
+  `kaiken_record_finding` accepts plain text list fields where the service does.
 - Reports list every approval and how it was given.
-- `gotiq mcp --lab-approvals` lets an agent record approvals in a local lab. They
+- `kaiken mcp --lab-approvals` lets an agent record approvals in a local lab. They
   are marked as not verified by a person.
 - Sandbox command results for the ten toolbox commands include a short
   `Lead, not proof` summary of the useful output lines, both in the own loop and
   over MCP.
-- `js_routes` (MCP: `gotiq_js_routes`) reads a page's JavaScript and lists the API
+- `js_routes` (MCP: `kaiken_js_routes`) reads a page's JavaScript and lists the API
   paths, routes, other API hosts and source maps it names. It follows lazy chunks
   from Next.js, webpack and Vite builds under the normal scope, budget and logging
   rules. GET paths that clearly belong to the site join the surface ledger.
@@ -226,14 +239,14 @@ own alpha track.
   skipped automatically as state-changing. Path segments and `operationId`
   values keep the wide action list, while a `summary` is judged by its leading
   verb only so ordinary read descriptions are still swept.
-- `gotiq run` and `gotiq scan` check target spelling, provider key, model and
+- `kaiken run` and `kaiken scan` check target spelling, provider key, model and
   target answer before Docker or a model call, and each failure says what to fix.
 - `evals/soak.py`: several processes share one case while some get killed, then
   every confirmed write is checked. It runs weekly in CI on Linux and Windows. The
   test suite now runs on Windows in CI too.
 - HTTP responses that are an almost empty page with scripts point the agent to
   `js_routes`.
-- `gotiq prove` takes `--severity` and `--severity-reason` (also in `gotiq_prove`).
+- `kaiken prove` takes `--severity` and `--severity-reason` (also in `kaiken_prove`).
   The new `report.severity` gate warns when a high or critical finding has no reason.
   Reports and `findings.json` show the reason.
 - `stack_lab`: an evaluation target that looks like a Next.js and Supabase app.
@@ -243,12 +256,12 @@ own alpha track.
 - A release workflow builds the packages twice and compares them, writes
   `SHA256SUMS` and a CycloneDX SBOM, and signs GitHub attestations. A version tag
   opens a draft release. `docs/RELEASING.md` explains how to verify a download.
-- `--open-egress` on `gotiq run` and `gotiq scan` gives the sandbox a normal
+- `--open-egress` on `kaiken run` and `kaiken scan` gives the sandbox a normal
   network for recon that needs one.
 - Browser output lists what was blocked. `run.json` has a `network` summary with
   sandbox connections and blocked browser requests.
 - The sandbox image includes nuclei templates, because sandbox commands can no
-  longer download them. `gotiq sandbox status` says when the image needs a
+  longer download them. `kaiken sandbox status` says when the image needs a
   rebuild.
 - CI proves both limits in a real container and a real Chromium.
 
@@ -288,7 +301,7 @@ own alpha track.
   early stop stays possible.
 - Retest accepts `outcome: not_run` with a `reason` and no `poc_passed` or
   `property_passed` answers, shows it as not run in the report, and after the
-  report stage Gotiq tells the agent it can close honestly when there is no fix
+  report stage Kaiken tells the agent it can close honestly when there is no fix
   to retest.
 - Hypothesis targets are checked when set: `GET /path on http://host:port` and
   other normal forms are accepted, while two routes in one target are refused
@@ -297,7 +310,7 @@ own alpha track.
 - Sandbox image version 5 makes the ten toolbox commands work in the real
   container: nmap runs as a plain connect-scan wrapper without file capabilities
   under `no-new-privileges`, the default nuclei command scans a small bundled
-  offline template set in `/opt/gotiq/nuclei-templates`, gitleaks runs verbose
+  offline template set in `/opt/kaiken/nuclei-templates`, gitleaks runs verbose
   so findings are readable, the SQLMap example sends the range's `X-User` header
   and tests the parameter, and osv-scanner uses a seeded offline PyPI database.
   The summary helper handles silent ffuf hits, SQLMap results and network errors
@@ -306,7 +319,7 @@ own alpha track.
   scope's reachable endpoints change, so approving after an earlier offline
   sandbox command takes effect on the next command, and revoking removes the
   relay at once.
-- Gate approval blockers and `gotiq next` examples use the usable command form
+- Gate approval blockers and `kaiken next` examples use the usable command form
   and include `--path` for the project, so copy-paste works from another folder.
 - Copilot no longer counts a legacy `.mcp.json` entry without `type: "stdio"` as
   configured; installing Copilot upgrades the shared entry for both hosts.
@@ -349,7 +362,7 @@ own alpha track.
   Repeated identical calls return the old answer with a note, and no progress on
   a route tells the agent to switch. Pacing waits on HTTP 429, halves the rate,
   recovers slowly and stops after two refused credentialed logins.
-- `gotiq run --resume` restores the request interval, records the auth header
+- `kaiken run --resume` restores the request interval, records the auth header
   names it used (values are never saved) and refuses until the same
   `--header-env` logins are supplied. Finishing a run edits only
   `usage.turns` under the case lock and stops helpers first.
@@ -374,9 +387,9 @@ own alpha track.
   runbook, bundled skill and `--help` document the old and new codes. Exit code 0
   for a scan means the scan completed with a recorded report or a case closed
   with a reason and at least one answered request; an unfinished scan stays 3.
-- `gotiq runs` prints a multiline task on one line. `init`, `setup` and `install`
+- `kaiken runs` prints a multiline task on one line. `init`, `setup` and `install`
   refuse a `--path` folder that does not exist instead of creating it. Case edit
-  commands refuse to run without a case and leave no `.gotiq/` lock behind.
+  commands refuse to run without a case and leave no `.kaiken/` lock behind.
   `doctor --path` on a missing folder fails and names it. `install` checks host
   configs before creating a case, so a broken config leaves no half-made project.
 - A second practice range on the same port errors clearly instead of sharing the
@@ -386,7 +399,7 @@ own alpha track.
   and docs state current counts, exit codes, fixed field references, SARIF
   limits and CI jobs honestly. Added `CODE_OF_CONDUCT.md`, `CODEOWNERS` and
   `.github/dependabot.yml`. The weekly sandbox-image workflow builds with
-  `gotiq sandbox build` against a pinned base digest and runs all ten tool
+  `kaiken sandbox build` against a pinned base digest and runs all ten tool
   examples; the test suite runs on Linux, Windows and macOS. Fixed stale pack
   counts, old model example names, scanner wording and the security report
   channel.

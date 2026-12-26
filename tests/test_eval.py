@@ -12,8 +12,8 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.eval import aggregate_runs, load_oracle, score_findings
+from kaiken.errors import HarnessError
+from kaiken.eval import aggregate_runs, load_oracle, score_findings
 
 _EVALS = Path(__file__).resolve().parent.parent / "evals"
 _MANIFESTS = _EVALS / "targets"

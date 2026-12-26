@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import gotiq.providers as providers
-from gotiq.context import (
+import kaiken.providers as providers
+from kaiken.context import (
     build_handover_note,
     compact_openai_messages,
     merge_summary,
 )
-from gotiq.providers import OpenAIProvider
-from gotiq.service import Harness
+from kaiken.providers import OpenAIProvider
+from kaiken.service import Harness
 
 
 def _case(tmp_path) -> dict[str, Any]:

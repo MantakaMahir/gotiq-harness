@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something in Gotiq does not work as described
+about: Something in Kaiken does not work as described
 title: ""
 labels: bug
 ---
@@ -19,7 +19,7 @@ A clear description of the bug.
 
 ## Environment
 
-- Gotiq version (`gotiq --version`):
+- Kaiken version (`kaiken --version`):
 - Python version:
 - OS:
 - Host agent (Claude Code, Cursor, scan, own loop, ...):
@@ -27,4 +27,4 @@ A clear description of the bug.
 
 ## Logs or output
 
-Paste the relevant terminal output or `.gotiq/runs/<run>/` detail. Remove any secrets, tokens and customer data first.
+Paste the relevant terminal output or `.kaiken/runs/<run>/` detail. Remove any secrets, tokens and customer data first.

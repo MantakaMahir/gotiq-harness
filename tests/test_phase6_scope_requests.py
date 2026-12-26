@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from gotiq.cli import main
-from gotiq.coach import case_brief, render_next, render_status
-from gotiq.errors import HarnessError
-from gotiq.loop import _open_work_lines
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, build_tools
+from kaiken.cli import main
+from kaiken.coach import case_brief, render_next, render_status
+from kaiken.errors import HarnessError
+from kaiken.loop import _open_work_lines
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, build_tools
 
 
 def _ready(tmp_path, *, stage: str = "scope") -> Harness:
@@ -157,15 +157,15 @@ def test_request_scope_mcp_tool_exists_and_cannot_answer(tmp_path):
 
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     async def list_names():
         async with Client(build_server(tmp_path)) as client:
             return {tool.name for tool in (await client.list_tools()).tools}
 
     names = asyncio.run(list_names())
-    assert "gotiq_request_scope" in names
-    assert "gotiq_answer_scope_request" not in names
+    assert "kaiken_request_scope" in names
+    assert "kaiken_answer_scope_request" not in names
     assert not any("answer_scope" in name for name in names)
 
 

@@ -7,11 +7,11 @@ import json
 
 import pytest
 
-from gotiq import __version__
-from gotiq.cli import EXIT_OK, main
-from gotiq.coverage import coverage_report, export_coverage
-from gotiq.report import export_content
-from gotiq.service import Harness
+from kaiken import __version__
+from kaiken.cli import EXIT_OK, main
+from kaiken.coverage import coverage_report, export_coverage
+from kaiken.report import export_content
+from kaiken.service import Harness
 
 
 def _endpoint(ep_id: str, status: str, **extra) -> dict:
@@ -286,7 +286,7 @@ def test_mcp_surface_coverage_and_skip_tools(tmp_path):
     pytest.importorskip("mcp")
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     async def call(client, name, arguments=None):
         result = await client.call_tool(name, arguments or {})
@@ -296,15 +296,15 @@ def test_mcp_surface_coverage_and_skip_tools(tmp_path):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
             tools = {tool.name for tool in (await client.list_tools()).tools}
-            assert {"gotiq_surface", "gotiq_surface_skip", "gotiq_coverage"} <= tools
-            assert (await call(client, "gotiq_surface"))[0] is True  # no case yet
-            assert (await call(client, "gotiq_init", {"name": "Coverage Bridge"}))[0] is False
+            assert {"kaiken_surface", "kaiken_surface_skip", "kaiken_coverage"} <= tools
+            assert (await call(client, "kaiken_surface"))[0] is True  # no case yet
+            assert (await call(client, "kaiken_init", {"name": "Coverage Bridge"}))[0] is False
 
-            is_error, text = await call(client, "gotiq_surface")
+            is_error, text = await call(client, "kaiken_surface")
             assert is_error is False
             assert json.loads(text)["total"] == 0
 
-            is_error, text = await call(client, "gotiq_coverage")
+            is_error, text = await call(client, "kaiken_coverage")
             assert is_error is False
             data = json.loads(text)
             assert data["surface"]["total"] == 0
@@ -312,7 +312,7 @@ def test_mcp_surface_coverage_and_skip_tools(tmp_path):
 
             is_error, text = await call(
                 client,
-                "gotiq_surface_skip",
+                "kaiken_surface_skip",
                 {"endpoint_id": "EP-404", "reason": "no such endpoint"},
             )
             assert is_error is True

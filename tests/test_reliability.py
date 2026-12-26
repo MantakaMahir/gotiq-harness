@@ -13,14 +13,14 @@ from pathlib import Path
 
 import pytest
 
-from gotiq import store as store_module
-from gotiq.errors import HarnessError
-from gotiq.loop import run_loop
-from gotiq.providers import ModelTurn, Provider, ToolCall
-from gotiq.resume import build_resume_brief
-from gotiq.service import Harness
-from gotiq.store import append_jsonl, read_jsonl
-from gotiq.tools import _http_history, _http_replay, _http_request, _search_files
+from kaiken import store as store_module
+from kaiken.errors import HarnessError
+from kaiken.loop import run_loop
+from kaiken.providers import ModelTurn, Provider, ToolCall
+from kaiken.resume import build_resume_brief
+from kaiken.service import Harness
+from kaiken.store import append_jsonl, read_jsonl
+from kaiken.tools import _http_history, _http_replay, _http_request, _search_files
 
 SOAK = Path(__file__).resolve().parent.parent / "evals" / "soak.py"
 
@@ -186,7 +186,7 @@ class Scripted(Provider):
 
 def _note(i):
     args = {"kind": "note", "summary": f"observation {i}"}
-    return ModelTurn(tool_calls=[ToolCall(f"c{i}", "gotiq_add_evidence", args)])
+    return ModelTurn(tool_calls=[ToolCall(f"c{i}", "kaiken_add_evidence", args)])
 
 
 def test_an_interrupted_run_keeps_its_work_and_resumes(tmp_path):
@@ -240,7 +240,7 @@ def test_a_large_case_stays_usable(tmp_path):
     run_loop(h, provider, "Look", allow_agents=False, sandbox_enabled=False, browser_enabled=False)
     # The first message must fit a model's context however large the case gets.
     assert len(provider.first_message) < 60_000
-    assert "- ... and 940 more. Use gotiq_case to read them." in provider.first_message
+    assert "- ... and 940 more. Use kaiken_case to read them." in provider.first_message
     assert "Allow: http://127.0.0.1:9" in provider.first_message
 
 
@@ -274,7 +274,7 @@ def test_project_folders_with_unusual_names(tmp_path, name, http_server):
     assert again.case()["evidence"][0]["summary"] == "ok"
     assert "REQ-1" in _http_history(again)
     done = subprocess.run(
-        [sys.executable, "-m", "gotiq", "status", "--path", str(root)],
+        [sys.executable, "-m", "kaiken", "status", "--path", str(root)],
         capture_output=True,
         timeout=60,
     )

@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from gotiq import doctor, setup
-from gotiq.cli import build_parser, main
-from gotiq.errors import HarnessError
-from gotiq.gates import CHECKERS
-from gotiq.install import HOST_NAMES, HOSTS, configured_hosts, host_configured, install_host
-from gotiq.service import Harness
-from gotiq.setup import gotiq_command, setup_project
+from kaiken import doctor, setup
+from kaiken.cli import build_parser, main
+from kaiken.errors import HarnessError
+from kaiken.gates import CHECKERS
+from kaiken.install import HOST_NAMES, HOSTS, configured_hosts, host_configured, install_host
+from kaiken.service import Harness
+from kaiken.setup import kaiken_command, setup_project
 
 # --- doctor: Docker contexts -------------------------------------------------
 
@@ -153,7 +153,7 @@ def test_doctor_skips_docker_probe_when_docker_host_env_is_set_for_local_context
 
 
 def test_setup_without_host_markers_lists_concrete_hosts_and_usable_command(tmp_path, monkeypatch):
-    monkeypatch.setattr(setup, "gotiq_command", lambda: "uv run gotiq")
+    monkeypatch.setattr(setup, "kaiken_command", lambda: "uv run kaiken")
     monkeypatch.setattr(setup, "detect_host_commands", lambda: [])
 
     result = setup_project(tmp_path, host="auto")
@@ -162,50 +162,50 @@ def test_setup_without_host_markers_lists_concrete_hosts_and_usable_command(tmp_
     assert result.hosts == []
     joined = "\n".join([*result.actions, *result.next_steps])
     assert "<" not in joined
-    assert "uv run gotiq install all" in joined
-    assert "uv run gotiq doctor" in joined
-    assert "uv run gotiq scan" in joined
+    assert "uv run kaiken install all" in joined
+    assert "uv run kaiken doctor" in joined
+    assert "uv run kaiken scan" in joined
     no_host = next(line for line in result.actions if "No coding-agent host" in line)
     for host in HOSTS:
         assert host in no_host
-    assert "uv run gotiq install claude" in no_host
-    assert "uv run gotiq" in result.next_steps[0]
-    leftovers = joined.replace("uv run gotiq", "")
-    assert "`gotiq " not in leftovers
+    assert "uv run kaiken install claude" in no_host
+    assert "uv run kaiken" in result.next_steps[0]
+    leftovers = joined.replace("uv run kaiken", "")
+    assert "`kaiken " not in leftovers
 
 
 def test_setup_suggests_installed_agent_commands(tmp_path, monkeypatch):
-    monkeypatch.setattr(setup, "gotiq_command", lambda: "gotiq")
+    monkeypatch.setattr(setup, "kaiken_command", lambda: "kaiken")
     monkeypatch.setattr(setup, "detect_host_commands", lambda: ["codex", "opencode"])
 
     result = setup_project(tmp_path, host="auto")
 
     joined = "\n".join([*result.actions, *result.next_steps])
-    assert "gotiq install codex" in joined
+    assert "kaiken install codex" in joined
     assert "codex" in result.next_steps[0]
     assert "opencode" in joined
     assert "<" not in joined
 
 
-def test_gotiq_command_prefers_uv_run_under_uv(monkeypatch):
+def test_kaiken_command_prefers_uv_run_under_uv(monkeypatch):
     monkeypatch.setenv("UV", "1")
     monkeypatch.setattr(setup.shutil, "which", lambda name: f"/bin/{name}")
-    assert setup.gotiq_command() == "uv run gotiq"
+    assert setup.kaiken_command() == "uv run kaiken"
 
 
-def test_gotiq_command_uses_path_binary_outside_uv(monkeypatch):
+def test_kaiken_command_uses_path_binary_outside_uv(monkeypatch):
     monkeypatch.delenv("UV", raising=False)
     monkeypatch.delenv("UV_RUN_RECURSION_DEPTH", raising=False)
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
     monkeypatch.setattr(
         setup.shutil,
         "which",
-        lambda name: "/usr/local/bin/gotiq" if name == "gotiq" else None,
+        lambda name: "/usr/local/bin/kaiken" if name == "kaiken" else None,
     )
-    assert setup.gotiq_command() == "gotiq"
+    assert setup.kaiken_command() == "kaiken"
 
 
-def test_gotiq_command_falls_back_to_uv_or_module(monkeypatch):
+def test_kaiken_command_falls_back_to_uv_or_module(monkeypatch):
     monkeypatch.delenv("UV", raising=False)
     monkeypatch.delenv("UV_RUN_RECURSION_DEPTH", raising=False)
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)
@@ -214,12 +214,12 @@ def test_gotiq_command_falls_back_to_uv_or_module(monkeypatch):
         "which",
         lambda name: "/usr/local/bin/uv" if name == "uv" else None,
     )
-    assert setup.gotiq_command() == "uv run gotiq"
+    assert setup.kaiken_command() == "uv run kaiken"
 
     monkeypatch.setattr(setup.shutil, "which", lambda name: None)
-    fallback = setup.gotiq_command()
-    assert fallback.endswith("-m gotiq")
-    assert "gotiq" in fallback
+    fallback = setup.kaiken_command()
+    assert fallback.endswith("-m kaiken")
+    assert "kaiken" in fallback
 
 
 # --- next: example commands per blocker and set --help -----------------------
@@ -242,7 +242,7 @@ def test_next_prints_example_command_for_each_scope_blocker(tmp_path):
 
     tries = _try_lines(text)
     assert len(tries) == 4
-    prefix = gotiq_command()
+    prefix = kaiken_command()
     parser = build_parser()
     for cmd in tries:
         tokens = shlex.split(cmd)
@@ -294,10 +294,10 @@ def test_next_prints_example_commands_for_map_and_pick_stages(tmp_path):
 
 
 def test_every_gate_check_has_a_parseable_example_command():
-    from gotiq.coach import example_command
+    from kaiken.coach import example_command
 
     parser = build_parser()
-    prefix = shlex.split(gotiq_command())
+    prefix = shlex.split(kaiken_command())
     for check_id in CHECKERS:
         command = example_command(check_id, path=str(Path.cwd()))
         assert command, check_id
@@ -313,7 +313,7 @@ def test_every_gate_check_has_a_parseable_example_command():
 def test_next_examples_are_static_placeholders_and_read_only(tmp_path):
     h = Harness(tmp_path)
     h.init(name="Case title marker")
-    case_file = next((tmp_path / ".gotiq" / "cases").glob("*.json"))
+    case_file = next((tmp_path / ".kaiken" / "cases").glob("*.json"))
     before = case_file.read_bytes()
 
     text = h.next_text()
@@ -362,11 +362,11 @@ def test_set_help_lists_editable_fields_and_value_forms(capsys):
 
 def _mcp_entry(root: Path) -> dict:
     data = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
-    return data["mcpServers"]["gotiq"]
+    return data["mcpServers"]["kaiken"]
 
 
 def _expected_command(root: Path) -> list[str]:
-    return [sys.executable, "-I", "-m", "gotiq", "mcp", str(root.resolve())]
+    return [sys.executable, "-I", "-m", "kaiken", "mcp", str(root.resolve())]
 
 
 def test_claude_install_writes_one_entry_both_hosts_accept(tmp_path):
@@ -421,8 +421,8 @@ def test_install_all_cli_lists_both_hosts_and_keeps_one_entry(tmp_path, capsys):
     entry = _mcp_entry(tmp_path)
     expected = _expected_command(tmp_path)
     assert entry == {"type": "stdio", "command": expected[0], "args": expected[1:]}
-    assert "Claude Code: MCP server gotiq written to .mcp.json" in out
-    assert "GitHub Copilot: MCP server gotiq written to .mcp.json (type stdio)" in out
+    assert "Claude Code: MCP server kaiken written to .mcp.json" in out
+    assert "GitHub Copilot: MCP server kaiken written to .mcp.json (type stdio)" in out
     hosts = configured_hosts(tmp_path)
     assert "claude" in hosts and "copilot" in hosts
     host = doctor._check_hosts(tmp_path)
@@ -441,7 +441,7 @@ def test_shared_mcp_install_drops_unknown_keys_keeps_other_entries(tmp_path):
             {
                 "mcpServers": {
                     "other": {"command": "x"},
-                    "gotiq": {
+                    "kaiken": {
                         "command": "old",
                         "args": ["mcp"],
                         "type": "http",
@@ -460,11 +460,11 @@ def test_shared_mcp_install_drops_unknown_keys_keeps_other_entries(tmp_path):
     data = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
     assert data["theme"] == "dark"
     assert "other" in data["mcpServers"]
-    entry = data["mcpServers"]["gotiq"]
+    entry = data["mcpServers"]["kaiken"]
     assert set(entry) == {"type", "command", "args"}
     assert entry["type"] == "stdio"
     assert entry["command"] == sys.executable
-    assert entry["args"] == ["-I", "-m", "gotiq", "mcp", str(tmp_path.resolve())]
+    assert entry["args"] == ["-I", "-m", "kaiken", "mcp", str(tmp_path.resolve())]
     first = (tmp_path / ".mcp.json").read_bytes()
     install_host(tmp_path, "copilot")
     assert (tmp_path / ".mcp.json").read_bytes() == first
@@ -484,13 +484,13 @@ def test_shared_mcp_invalid_json_is_untouched_and_setup_preflights_it(tmp_path):
 
     with pytest.raises(HarnessError, match="not valid JSON"):
         setup_project(tmp_path, host="copilot")
-    assert not (tmp_path / ".gotiq").exists()
+    assert not (tmp_path / ".kaiken").exists()
     assert (tmp_path / ".mcp.json").read_text(encoding="utf-8") == bad
 
 
 def test_existing_shared_entry_without_type_counts_for_claude_only(tmp_path):
     (tmp_path / ".mcp.json").write_text(
-        json.dumps({"mcpServers": {"gotiq": {"command": "gotiq", "args": ["mcp", "."]}}}),
+        json.dumps({"mcpServers": {"kaiken": {"command": "kaiken", "args": ["mcp", "."]}}}),
         encoding="utf-8",
     )
 
@@ -506,7 +506,7 @@ def _host_server_command(project: Path, host: str) -> tuple[str, list[str]]:
     """Read the generated host config in its documented format and return its command."""
     if host == "claude":
         data = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
-        entry = data["mcpServers"]["gotiq"]
+        entry = data["mcpServers"]["kaiken"]
         assert entry.get("type", "stdio") == "stdio"
         command, args = entry["command"], entry["args"]
         assert isinstance(command, str)
@@ -516,14 +516,14 @@ def _host_server_command(project: Path, host: str) -> tuple[str, list[str]]:
         import tomllib
 
         data = tomllib.loads((project / ".codex" / "config.toml").read_text(encoding="utf-8"))
-        entry = data["mcp_servers"]["gotiq"]
+        entry = data["mcp_servers"]["kaiken"]
         command, args = entry["command"], entry["args"]
         assert isinstance(command, str)
         assert isinstance(args, list) and all(isinstance(arg, str) for arg in args)
         return command, args
     if host == "opencode":
         data = json.loads((project / "opencode.json").read_text(encoding="utf-8"))
-        entry = data["mcp"]["servers"]["gotiq"]
+        entry = data["mcp"]["servers"]["kaiken"]
         assert entry["type"] == "local"
         command_list = entry["command"]
         assert isinstance(command_list, list) and command_list
@@ -544,27 +544,27 @@ async def _run_full_mcp_case(
     client, base_url: str, project: Path | None = None
 ) -> tuple[str, dict]:
     names = {tool.name for tool in (await client.list_tools()).tools}
-    assert "gotiq_init" in names
-    await _mcp_call(client, "gotiq_init", {"name": "Host config case"})
+    assert "kaiken_init" in names
+    await _mcp_call(client, "kaiken_init", {"name": "Host config case"})
     for field, value in (
         ("scope.authorization", "Self-owned local test range"),
         ("scope.allow", json.dumps([base_url])),
         ("scope.budget", json.dumps({"max_requests": 40, "max_minutes": 10})),
         ("scope.rules", json.dumps(["Read-only tests on the local range"])),
     ):
-        await _mcp_call(client, "gotiq_set", {"field": field, "value": value})
-    await _mcp_call(client, "gotiq_advance")
+        await _mcp_call(client, "kaiken_set", {"field": field, "value": value})
+    await _mcp_call(client, "kaiken_advance")
     for field, value in (
         ("map.assets", json.dumps([base_url, "orders API"])),
         ("map.entrypoints", json.dumps(["GET /api/orders/{id}"])),
         ("map.trust_boundaries", json.dumps(["client -> orders API"])),
         ("map.summary", "A small orders API on the local range."),
     ):
-        await _mcp_call(client, "gotiq_set", {"field": field, "value": value})
-    await _mcp_call(client, "gotiq_advance")
+        await _mcp_call(client, "kaiken_set", {"field": field, "value": value})
+    await _mcp_call(client, "kaiken_advance")
     await _mcp_call(
         client,
-        "gotiq_add_hypothesis",
+        "kaiken_add_hypothesis",
         {
             "title": "Any user can read another user's order",
             "bug_class": "broken access control",
@@ -576,15 +576,15 @@ async def _run_full_mcp_case(
             "severity": "high",
         },
     )
-    await _mcp_call(client, "gotiq_advance")
+    await _mcp_call(client, "kaiken_advance")
     await _mcp_call(
         client,
-        "gotiq_http_request",
+        "kaiken_http_request",
         {"url": "/api/orders/2", "headers": {"X-User": "1"}},
     )
     await _mcp_call(
         client,
-        "gotiq_add_evidence",
+        "kaiken_add_evidence",
         {
             "kind": "request",
             "summary": "User 1 reading order 2 gets bob's order (bob owns order 2).",
@@ -597,12 +597,12 @@ async def _run_full_mcp_case(
     )
     await _mcp_call(
         client,
-        "gotiq_http_request",
+        "kaiken_http_request",
         {"url": "/api/orders/1", "headers": {"X-User": "1"}},
     )
     await _mcp_call(
         client,
-        "gotiq_add_evidence",
+        "kaiken_add_evidence",
         {
             "kind": "request",
             "summary": "Control: user 1 reading their own order 1 gets alice's order.",
@@ -615,7 +615,7 @@ async def _run_full_mcp_case(
     )
     await _mcp_call(
         client,
-        "gotiq_prove",
+        "kaiken_prove",
         {
             "hypothesis_id": "H-1",
             "proof": "User 1 read order 2 owned by bob by changing the id, with no ownership check.",
@@ -631,7 +631,7 @@ async def _run_full_mcp_case(
         },
     )
     if project is not None:
-        # A person runs `gotiq verify H-1` in their terminal before the gate passes.
+        # A person runs `kaiken verify H-1` in their terminal before the gate passes.
         Harness(project).record_verification(
             "H-1",
             outcome="reproduced",
@@ -648,10 +648,10 @@ async def _run_full_mcp_case(
             tool_calls=2,
             turns=2,
         )
-    await _mcp_call(client, "gotiq_advance")
+    await _mcp_call(client, "kaiken_advance")
     await _mcp_call(
         client,
-        "gotiq_set",
+        "kaiken_set",
         {
             "field": "report",
             "value": json.dumps(
@@ -673,8 +673,8 @@ async def _run_full_mcp_case(
             ),
         },
     )
-    report = await _mcp_call(client, "gotiq_report")
-    check = json.loads(await _mcp_call(client, "gotiq_check"))
+    report = await _mcp_call(client, "kaiken_report")
+    check = json.loads(await _mcp_call(client, "kaiken_check"))
     return report, check
 
 
@@ -684,16 +684,16 @@ def test_host_config_starts_mcp_and_runs_full_case(tmp_path, host, monkeypatch):
     from mcp import Client
     from mcp.client.stdio import StdioServerParameters
 
-    from gotiq.range import make_range_server
+    from kaiken.range import make_range_server
 
-    monkeypatch.delenv("GOTIQ_BIN", raising=False)
+    monkeypatch.delenv("KAIKEN_BIN", raising=False)
     project = tmp_path / f"project-{host}"
     project.mkdir()
     install_host(project, host)
 
     command, args = _host_server_command(project, host)
     assert command == sys.executable
-    assert args[:3] == ["-I", "-m", "gotiq"]
+    assert args[:3] == ["-I", "-m", "kaiken"]
     assert args[-2:] == ["mcp", str(project.resolve())]
 
     with make_range_server(mode="vulnerable") as server:
@@ -719,7 +719,7 @@ def test_host_configured_copilot_needs_stdio_type_and_install_upgrades_legacy_en
             {
                 "mcpServers": {
                     "other": {"command": "x", "args": []},
-                    "gotiq": {"command": "gotiq", "args": ["mcp", "."]},
+                    "kaiken": {"command": "kaiken", "args": ["mcp", "."]},
                 }
             }
         ),
@@ -733,6 +733,6 @@ def test_host_configured_copilot_needs_stdio_type_and_install_upgrades_legacy_en
     assert host_configured(tmp_path, "claude")
     assert host_configured(tmp_path, "copilot")
     data = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
-    assert set(data["mcpServers"]["gotiq"]) == {"type", "command", "args"}
-    assert data["mcpServers"]["gotiq"]["type"] == "stdio"
+    assert set(data["mcpServers"]["kaiken"]) == {"type", "command", "args"}
+    assert data["mcpServers"]["kaiken"]["type"] == "stdio"
     assert "other" in data["mcpServers"]

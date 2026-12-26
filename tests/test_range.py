@@ -1,4 +1,4 @@
-"""Tests for the intentionally vulnerable local range (src/gotiq/range.py).
+"""Tests for the intentionally vulnerable local range (src/kaiken/range.py).
 
 Each of the five holes is shown exploitable in ``vulnerable`` mode and blocked
 in ``fixed`` mode. SSRF and the business-logic flaw also assert the shallow
@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
-from gotiq.range import (
+from kaiken.range import (
     FAKE_DEBUG_SECRET,
     FAKE_INTERNAL_SECRET,
     VALID_SESSION_TOKEN,
@@ -103,7 +103,7 @@ def test_root_links_openapi_docs_describing_the_surface(range_server: MakeServer
     status, root = _get(f"{server.url}/")
     assert status == 200
     # The root keeps its fields and advertises the docs so a scanner is not left guessing.
-    assert root["service"] == "gotiq vulnerable range"
+    assert root["service"] == "kaiken vulnerable range"
     assert root["mode"] == "vulnerable"
     assert root["docs"] == "/openapi.json"
 
@@ -393,7 +393,7 @@ def test_main_flushes_startup_url_before_blocking() -> None:
     # main() prints the banner then blocks forever. On a redirected (pipe)
     # stdout the URL must be flushed, or this read would hang until terminate.
     proc = subprocess.Popen(
-        [sys.executable, "-m", "gotiq.range", "--port", "0"],
+        [sys.executable, "-m", "kaiken.range", "--port", "0"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

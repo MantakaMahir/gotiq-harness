@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping Gotiq. Keep changes small, tested and in the same plain
+Thanks for helping Kaiken. Keep changes small, tested and in the same plain
 voice as the rest of the repo.
 
 ## Setup
@@ -19,18 +19,18 @@ CI runs `uv sync --extra mcp` and the test suite on Linux (Python 3.11, 3.12
 and 3.13), Windows (3.12) and macOS (3.12), without browser binaries; the
 browser tests use a fake Playwright module. A separate CI job runs the scope
 boundary tests in a real container and a real browser. The weekly `Sandbox
-image` workflow builds the real sandbox image with `gotiq sandbox build` and
+image` workflow builds the real sandbox image with `kaiken sandbox build` and
 runs the Docker sandbox tests plus all ten sandbox tool example commands; it
 never publishes an image. The `Soak` workflow runs the share-and-kill test
-weekly. Run the Docker and browser checks locally with `GOTIQ_DOCKER_TESTS=1`
-and `GOTIQ_BROWSER_TESTS=1` after changing `egress.py`, `_relay.py`,
+weekly. Run the Docker and browser checks locally with `KAIKEN_DOCKER_TESTS=1`
+and `KAIKEN_BROWSER_TESTS=1` after changing `egress.py`, `_relay.py`,
 `sandbox.py` or `browser.py`. After changing `store.py` or the traffic log,
 also run `uv run python evals/soak.py --minutes 5`. Run the CLI from source:
 
 ```bash
-uv run gotiq init --track engineer --mode guided
-uv run gotiq next
-uv run gotiq skills list
+uv run kaiken init --track engineer --mode guided
+uv run kaiken next
+uv run kaiken skills list
 ```
 
 Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
@@ -38,15 +38,15 @@ Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
 ## Ground rules
 
 - The core package stays standard library only. The `mcp` and `browser` extras
-  are optional, and importing `gotiq` must not require either. Import Playwright
+  are optional, and importing `kaiken` must not require either. Import Playwright
   lazily inside the browser session, never at module import time.
 - Gates and safety rules live in code, not only in prompts or docs. A rule that
   matters gets a checker, a tool check or a test.
 - Never report or store secrets in tests, fixtures, docs or issues.
 - Keep every reported claim backed by evidence. If you add a number to the docs
   (counts, limits, test totals), verify it.
-- Findings in `.gotiq/` are private. Do not commit that folder.
-- No telemetry, no hidden network calls. `gotiq run` and `gotiq scan` only talk
+- Findings in `.kaiken/` are private. Do not commit that folder.
+- No telemetry, no hidden network calls. `kaiken run` and `kaiken scan` only talk
   to the provider the user chose and the targets the user put in scope; tests
   use a local mock server and fake sandbox or browser backends.
 
@@ -54,40 +54,40 @@ Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
 
 | Path | What is there |
 |---|---|
-| `src/gotiq/store.py` | `.gotiq/` layout, case CRUD, reserved fields, atomic private writes, run records, child logs, artifacts |
-| `src/gotiq/data/playbook.json` | stages, checklists, coaching, gate ids |
-| `src/gotiq/gates.py` | one checker per gate id, approval scope matching |
-| `src/gotiq/service.py` | `Harness` facade used by CLI, MCP and the own loop |
-| `src/gotiq/tools.py` | own-loop tools and their policies |
-| `src/gotiq/surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, endpoint matching and surface summary |
-| `src/gotiq/trafficdiff.py` | recorded exchange comparison for `http_diff` |
-| `src/gotiq/oob.py` | local out-of-band callback listener |
-| `src/gotiq/coverage.py` | coverage report for `coverage.json` and MCP `gotiq_coverage` |
-| `src/gotiq/secretscan.py` | shared secret-pattern checks |
-| `src/gotiq/providers.py` | Anthropic and OpenAI-compatible adapters, aliases, malformed-call repair, retries, fork |
-| `src/gotiq/loop.py` | own agent loop, run recorder and manager lifecycle |
-| `src/gotiq/scope.py` | URL and endpoint scope matching, live scope policy |
-| `src/gotiq/egress.py`, `src/gotiq/_relay.py` | scope-checked sandbox relay and browser proxy |
-| `src/gotiq/sandbox.py` | Docker sandbox lifecycle and command execution |
-| `src/gotiq/browser.py` | optional Playwright browser with scope checks |
-| `src/gotiq/skills.py` | built-in knowledge pack loader and index |
-| `src/gotiq/agents.py` | read-only subagent pool |
-| `src/gotiq/scan.py` | autonomous scan planning, case setup and thresholds |
-| `src/gotiq/report.py` | Markdown, JSON, CSV, SARIF and coverage exports |
-| `src/gotiq/mcp_server.py` | MCP server |
-| `src/gotiq/install.py` | skill and project-scoped MCP config writers |
-| `src/gotiq/data/skill/SKILL.md` | host skill copied by `gotiq install` |
-| `skills/gotiq/SKILL.md` | repo copy for `npx skills add GotiqLab/kaiken`; must match package data |
-| `src/gotiq/data/skills/<slug>/SKILL.md` | built-in security knowledge packs |
-| `src/gotiq/data/sandbox/Dockerfile` | bundled Kali sandbox image |
+| `src/kaiken/store.py` | `.kaiken/` layout, case CRUD, reserved fields, atomic private writes, run records, child logs, artifacts |
+| `src/kaiken/data/playbook.json` | stages, checklists, coaching, gate ids |
+| `src/kaiken/gates.py` | one checker per gate id, approval scope matching |
+| `src/kaiken/service.py` | `Harness` facade used by CLI, MCP and the own loop |
+| `src/kaiken/tools.py` | own-loop tools and their policies |
+| `src/kaiken/surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, endpoint matching and surface summary |
+| `src/kaiken/trafficdiff.py` | recorded exchange comparison for `http_diff` |
+| `src/kaiken/oob.py` | local out-of-band callback listener |
+| `src/kaiken/coverage.py` | coverage report for `coverage.json` and MCP `kaiken_coverage` |
+| `src/kaiken/secretscan.py` | shared secret-pattern checks |
+| `src/kaiken/providers.py` | Anthropic and OpenAI-compatible adapters, aliases, malformed-call repair, retries, fork |
+| `src/kaiken/loop.py` | own agent loop, run recorder and manager lifecycle |
+| `src/kaiken/scope.py` | URL and endpoint scope matching, live scope policy |
+| `src/kaiken/egress.py`, `src/kaiken/_relay.py` | scope-checked sandbox relay and browser proxy |
+| `src/kaiken/sandbox.py` | Docker sandbox lifecycle and command execution |
+| `src/kaiken/browser.py` | optional Playwright browser with scope checks |
+| `src/kaiken/skills.py` | built-in knowledge pack loader and index |
+| `src/kaiken/agents.py` | read-only subagent pool |
+| `src/kaiken/scan.py` | autonomous scan planning, case setup and thresholds |
+| `src/kaiken/report.py` | Markdown, JSON, CSV, SARIF and coverage exports |
+| `src/kaiken/mcp_server.py` | MCP server |
+| `src/kaiken/install.py` | skill and project-scoped MCP config writers |
+| `src/kaiken/data/skill/SKILL.md` | host skill copied by `kaiken install` |
+| `skills/kaiken/SKILL.md` | repo copy for `npx skills add GotiqLab/kaiken`; must match package data |
+| `src/kaiken/data/skills/<slug>/SKILL.md` | built-in security knowledge packs |
+| `src/kaiken/data/sandbox/Dockerfile` | bundled Kali sandbox image |
 | `tests/` | pytest suite, including local HTTP, model and fake sandbox/browser fixtures |
 
 ## Adding or changing a gate
 
-1. Add the gate entry to the stage in `src/gotiq/data/playbook.json` with a
+1. Add the gate entry to the stage in `src/kaiken/data/playbook.json` with a
    unique `id` and a short `label` for checklists and the stage table.
 2. Implement `def your_gate(case: dict[str, Any]) -> CheckResult` in
-   `src/gotiq/gates.py` and register it in `CHECKERS`. The checker supplies the
+   `src/kaiken/gates.py` and register it in `CHECKERS`. The checker supplies the
    `message` and `level` (`block` or `warn`) through `CheckResult`.
 3. Keep checkers pure: read only from `case`, no I/O.
 4. Write the message so the model or person knows the next action, not only
@@ -108,10 +108,10 @@ Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
   end of the run.
 - Browser tools must check every request against the recorded scope in the
   route handler and label page text untrusted.
-- Run artifacts go under `.gotiq/runs/<run-id>/` through `Store` and
+- Run artifacts go under `.kaiken/runs/<run-id>/` through `Store` and
   `RunRecorder`; do not add another log location.
-- Keep both skill copies identical: edit `src/gotiq/data/skill/SKILL.md`, then
-  copy it to `skills/gotiq/SKILL.md`. A test fails if they drift.
+- Keep both skill copies identical: edit `src/kaiken/data/skill/SKILL.md`, then
+  copy it to `skills/kaiken/SKILL.md`. A test fails if they drift.
 
 ## Changing host install
 

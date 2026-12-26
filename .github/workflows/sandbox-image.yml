@@ -4,16 +4,16 @@ on:
   push:
     branches: [main]
     paths:
-      - "src/gotiq/data/sandbox/**"
-      - "src/gotiq/sandbox.py"
-      - "src/gotiq/toolbox.py"
+      - "src/kaiken/data/sandbox/**"
+      - "src/kaiken/sandbox.py"
+      - "src/kaiken/toolbox.py"
       - "tests/test_sandbox_docker.py"
       - ".github/workflows/sandbox-image.yml"
   pull_request:
     paths:
-      - "src/gotiq/data/sandbox/**"
-      - "src/gotiq/sandbox.py"
-      - "src/gotiq/toolbox.py"
+      - "src/kaiken/data/sandbox/**"
+      - "src/kaiken/sandbox.py"
+      - "src/kaiken/toolbox.py"
       - "tests/test_sandbox_docker.py"
       - ".github/workflows/sandbox-image.yml"
   schedule:
@@ -33,13 +33,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --extra all --python 3.12
-      - name: Build the real sandbox image with Gotiq
-        run: uv run gotiq sandbox build
+      - name: Build the real sandbox image with Kaiken
+        run: uv run kaiken sandbox build
       - name: Check the sandbox image is present
-        run: uv run gotiq sandbox status
+        run: uv run kaiken sandbox status
       - name: Run Docker sandbox tests and ten tool examples against the real image
         run: uv run pytest tests/test_sandbox_docker.py
         env:
-          GOTIQ_DOCKER_TESTS: "1"
-          GOTIQ_DOCKER_IMAGE: gotiq-sandbox:latest
-          GOTIQ_REAL_IMAGE_EXAMPLES: "1"
+          KAIKEN_DOCKER_TESTS: "1"
+          KAIKEN_DOCKER_IMAGE: kaiken-sandbox:latest
+          KAIKEN_REAL_IMAGE_EXAMPLES: "1"

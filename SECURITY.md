@@ -1,6 +1,6 @@
 # Security policy
 
-Gotiq is a security harness. Problems in Gotiq itself matter, especially:
+Kaiken is a security harness. Problems in Kaiken itself matter, especially:
 
 - a way for the own loop, subagent or scan setup to edit scope, record
   approvals it was not given or bypass a gate;
@@ -36,7 +36,7 @@ own or have written permission to test.
 
 ## Scope
 
-In scope: the `gotiq` package, CLI, MCP server, installers and own loop in this
+In scope: the `kaiken` package, CLI, MCP server, installers and own loop in this
 repository.
 
 Out of scope: targets a user puts in scope for their own testing; third-party
@@ -52,10 +52,10 @@ disclosure.
 
 ## Design limits worth knowing
 
-Gotiq is a workflow harness with an optional Docker sandbox for its own loop. It
+Kaiken is a workflow harness with an optional Docker sandbox for its own loop. It
 can send HTTP requests to targets the user put in scope, run sandboxed shell and
 Python commands, and drive a headless browser when the `[browser]` extra is
-installed. Host agents bring their own tools, which Gotiq does not control.
+installed. Host agents bring their own tools, which Kaiken does not control.
 
 The Docker sandbox is a container, not a virtual machine. It mounts the project
 read-only by default, passes no host environment, applies memory, CPU and PID
@@ -66,7 +66,7 @@ protect against a container or kernel escape.
 
 The container starts with `--network none`. In-scope hosts and ports are offered
 on its loopback interface by a relay. The other end of that relay runs in the
-Gotiq process and checks recorded scope before it opens each connection, so code
+Kaiken process and checks recorded scope before it opens each connection, so code
 inside the container cannot widen it. The relay checks host and port only: a
 sandbox command can request any path or method on an in-scope host, and its
 traffic does not count toward the request budget. `--open-egress` gives the
@@ -74,31 +74,31 @@ container a normal network. Use it only where the network itself is isolated.
 
 The browser checks the URL and method of every request, redirect hop, WebSocket
 and service worker fetch against recorded scope. Chromium has no direct network
-path: a loopback proxy in the Gotiq process checks each connection again, and
+path: a loopback proxy in the Kaiken process checks each connection again, and
 WebRTC cannot send UDP around it. State-changing methods need the `http-write`
 approval. Popups are reported and not opened. `about:`, `data:` and `blob:` URLs
 are allowed for normal page operation. One limit remains: when a service worker
 follows an HTTPS redirect, only the host and port are checked, not the path. The
 browser runs on the host as the current user, not in the sandbox.
 
-Approvals need a person at a terminal. `gotiq approve` shows the test and the
+Approvals need a person at a terminal. `kaiken approve` shows the test and the
 scope, asks the person to type the scope value back and refuses scripts and
-agent shells that have no interactive terminal. The MCP tool `gotiq_approve`
+agent shells that have no interactive terminal. The MCP tool `kaiken_approve`
 only returns that command. Approvals for a hypothesis are fingerprinted, so
 editing the hypothesis voids them. Scope-wide `active-tests` and `write-tests`
-grants come only from `gotiq scan` flags or `gotiq approve`. Over MCP, scope
+grants come only from `kaiken scan` flags or `kaiken approve`. Over MCP, scope
 cannot be widened after the scope stage. The own loop has no approve tool and
 cannot edit scope.
 
-This stops an agent from approving its own tests through Gotiq. It does not stop
+This stops an agent from approving its own tests through Kaiken. It does not stop
 a program that already runs as your user from faking a terminal, starting a scan
-with `--allow-active`, or editing files in `.gotiq/`. If you do not trust the
+with `--allow-active`, or editing files in `.kaiken/`. If you do not trust the
 agent with your user account, run it under another account or in a container.
-`gotiq mcp --lab-approvals` turns the human step off for local labs. Those
+`kaiken mcp --lab-approvals` turns the human step off for local labs. Those
 approvals are marked as not verified by a person. Subagents have a read-only tool belt but can still send scoped HTTP
 requests and use the shared sandbox subject to its mount mode.
 
-A `.gotiq/` folder cloned from another repo is untrusted input. Gotiq refuses
+A `.kaiken/` folder cloned from another repo is untrusted input. Kaiken refuses
 symlinks and junctions, skips corrupt case files and never executes case text,
 but case fields still reach the model through the brief and tool output. Check
 scope, rules and approvals before running a cloned case.

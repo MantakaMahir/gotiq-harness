@@ -9,8 +9,8 @@ from typing import ClassVar
 
 import pytest
 
-from gotiq import sandbox as sb
-from gotiq.errors import HarnessError
+from kaiken import sandbox as sb
+from kaiken.errors import HarnessError
 
 
 class FakeDocker:
@@ -66,11 +66,11 @@ def test_docker_sandbox_starts_once_and_runs_shell(tmp_path, monkeypatch):
     assert "no-new-privileges" in run_args
     assert "512" in run_args
     assert f"{tmp_path.resolve()}:/workspace:ro" in run_args
-    assert run_args[-3:] == ["gotiq-sandbox:latest", "sleep", "infinity"]
+    assert run_args[-3:] == ["kaiken-sandbox:latest", "sleep", "infinity"]
     # No policy means nothing is in scope, so the container has no network at all.
     assert run_args[run_args.index("--network") + 1] == "none"
     # No host environment variables are passed into the container.
-    assert not any(arg.startswith("GOTIQ") or arg.startswith("ANTHROPIC") for arg in run_args)
+    assert not any(arg.startswith("KAIKEN") or arg.startswith("ANTHROPIC") for arg in run_args)
 
     full, input_text, timeout = docker.execs[0]
     assert full[:3] == ["docker", "exec", "-i"]
@@ -78,10 +78,10 @@ def test_docker_sandbox_starts_once_and_runs_shell(tmp_path, monkeypatch):
     start = full.index("timeout")
     assert full[start : start + 6] == ["timeout", "-s", "KILL", "30", "sh", "-c"]
     script = full[start + 6]
-    assert "CWD_FILE=/tmp/gotiq-cwd-s1" in script
+    assert "CWD_FILE=/tmp/kaiken-cwd-s1" in script
     assert "cd /workspace" in script
     assert "echo hello" in script
-    assert "__gotiq_rc=$?" in script
+    assert "__kaiken_rc=$?" in script
     assert input_text is None
     assert timeout == 40.0
 
@@ -218,7 +218,7 @@ def test_sandbox_manager_lazy_start_ready_and_close(tmp_path, monkeypatch):
             self.writable = writable
             self.image = image or sb.DEFAULT_IMAGE
             self.options = options
-            self.container_name = "gotiq-sandbox-fake"
+            self.container_name = "kaiken-sandbox-fake"
             events.append("new")
 
         def start(self):
@@ -276,7 +276,7 @@ def test_outdated_bundled_image_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(sb, "_call", inspect)
     monkeypatch.setattr(sb, "docker_available", lambda: (True, "Docker 29.8.2"))
     assert sb.image_is_outdated(sb.DEFAULT_IMAGE) is True
-    assert "gotiq sandbox build" in sb.SandboxManager(tmp_path).ensure_ready()
+    assert "kaiken sandbox build" in sb.SandboxManager(tmp_path).ensure_ready()
     label["value"] = sb.IMAGE_VERSION
     assert sb.image_is_outdated(sb.DEFAULT_IMAGE) is False
     label["value"] = ""

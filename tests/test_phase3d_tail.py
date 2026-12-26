@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.gates import (
+from kaiken.errors import HarnessError
+from kaiken.gates import (
     _request_fits_target,
     map_recorded_request,
     pick_recorded_request,
@@ -18,9 +18,9 @@ from gotiq.gates import (
     retest_consistency,
     retest_fields,
 )
-from gotiq.report import render_report
-from gotiq.service import Harness
-from gotiq.tools import _http_request
+from kaiken.report import render_report
+from kaiken.service import Harness
+from kaiken.tools import _http_request
 
 
 class _DocsHandler(BaseHTTPRequestHandler):
@@ -259,7 +259,7 @@ def test_recorded_surface_fills_assets_and_entrypoints(tmp_path):
 
 
 def test_map_playbook_and_skill_tell_agent_to_read_the_app_first():
-    from gotiq.playbook import stage_by_id
+    from kaiken.playbook import stage_by_id
 
     map_stage = stage_by_id("map")
     text = json.dumps(map_stage).lower()
@@ -267,7 +267,7 @@ def test_map_playbook_and_skill_tell_agent_to_read_the_app_first():
     assert "crawl" in text
     assert "scripts" in text
     root = Path(__file__).resolve().parents[1]
-    skill = (root / "skills" / "gotiq" / "SKILL.md").read_text(encoding="utf-8").lower()
+    skill = (root / "skills" / "kaiken" / "SKILL.md").read_text(encoding="utf-8").lower()
     assert "api docs" in skill and "scripts" in skill and "crawl" in skill
 
 
@@ -353,7 +353,7 @@ def test_not_run_exports_show_not_run_instead_of_raw_flag():
     import csv
     import io
 
-    from gotiq.report import export_content
+    from kaiken.report import export_content
 
     case = {
         "id": "case-retest-export",
@@ -416,11 +416,11 @@ def test_report_stage_tells_agent_it_can_close_without_a_fix(tmp_path):
     assert h.case()["stage"] == "report"
     text = h.next_text()
     assert "no fix to retest" in text.lower()
-    assert "gotiq close" in text.lower()
+    assert "kaiken close" in text.lower()
     h.advance()  # report -> fix
     text2 = h.next_text()
     assert "no fix to retest" in text2.lower()
-    assert "gotiq close" in text2.lower()
+    assert "kaiken close" in text2.lower()
 
 
 # ---- 3d.7 done-when: scripted run on the range ---------------------------
@@ -431,7 +431,7 @@ class _ScriptedProvider:
 
 
 def _scripted_provider(turns):
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken.providers import ModelTurn, Provider
 
     class ProviderImpl(Provider):
         def __init__(self):
@@ -455,11 +455,11 @@ def _scripted_provider(turns):
 def test_scripted_range_run_tries_every_endpoint_with_target_heavy_calls(tmp_path):
     from itertools import count
 
-    from gotiq.gates import report_recorded
-    from gotiq.loop import run_loop
-    from gotiq.providers import ModelTurn, ToolCall
-    from gotiq.range import make_range_server
-    from gotiq.surface import ledger, untested
+    from kaiken.gates import report_recorded
+    from kaiken.loop import run_loop
+    from kaiken.providers import ModelTurn, ToolCall
+    from kaiken.range import make_range_server
+    from kaiken.surface import ledger, untested
 
     counter = count(1)
 
@@ -483,24 +483,24 @@ def test_scripted_range_run_tries_every_endpoint_with_target_heavy_calls(tmp_pat
             "private": True,
         }
         turns = [
-            ModelTurn(text="Start.", tool_calls=[call("gotiq_advance")]),
+            ModelTurn(text="Start.", tool_calls=[call("kaiken_advance")]),
             ModelTurn(
                 text="Read the API docs and map.",
                 tool_calls=[
                     call("http_request", url=f"{server.url}/openapi.json"),
                     call(
-                        "gotiq_set",
+                        "kaiken_set",
                         field="map.trust_boundaries",
                         value=json.dumps(["client to API"]),
                     ),
-                    call("gotiq_advance"),
+                    call("kaiken_advance"),
                 ],
             ),
             ModelTurn(
                 text="Pick a lead.",
                 tool_calls=[
                     call(
-                        "gotiq_add_hypothesis",
+                        "kaiken_add_hypothesis",
                         title="Any user can read another user's order",
                         bug_class="broken access control",
                         target=f"GET /api/orders/2 on {server.url}",
@@ -510,7 +510,7 @@ def test_scripted_range_run_tries_every_endpoint_with_target_heavy_calls(tmp_pat
                         risk="read_only",
                         severity="medium",
                     ),
-                    call("gotiq_advance"),
+                    call("kaiken_advance"),
                 ],
             ),
             ModelTurn(
@@ -525,7 +525,7 @@ def test_scripted_range_run_tries_every_endpoint_with_target_heavy_calls(tmp_pat
                         url=f"{server.url}/fetch?url={server.url}/internal/secret",
                     ),
                     call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         kind="request",
                         summary="User 1 got order 2 owned by bob.",
                         reference="GET /api/orders/2 with X-User: 1 -> 200",
@@ -533,7 +533,7 @@ def test_scripted_range_run_tries_every_endpoint_with_target_heavy_calls(tmp_pat
                         redacted=True,
                     ),
                     call(
-                        "gotiq_prove",
+                        "kaiken_prove",
                         hypothesis_id="H-1",
                         proof="User 1 reads order 2 owned by bob by changing the id.",
                         evidence_ids=["E-1"],
@@ -543,13 +543,13 @@ def test_scripted_range_run_tries_every_endpoint_with_target_heavy_calls(tmp_pat
                         severity="medium",
                         severity_reason="Cross-user order data.",
                     ),
-                    call("gotiq_advance"),
+                    call("kaiken_advance"),
                 ],
             ),
             ModelTurn(
                 text="Write the report.",
                 tool_calls=[
-                    call("gotiq_set", field="report", value=json.dumps(report)),
+                    call("kaiken_set", field="report", value=json.dumps(report)),
                     call("http_request", url=f"{server.url}/"),
                 ],
             ),

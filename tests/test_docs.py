@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-import gotiq
-from gotiq.gates import CHECKERS
-from gotiq.service import Harness
-from gotiq.skills import list_skills
-from gotiq.tools import build_tools
+import kaiken
+from kaiken.gates import CHECKERS
+from kaiken.service import Harness
+from kaiken.skills import list_skills
+from kaiken.tools import build_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,7 +37,7 @@ def test_own_loop_tool_count(tmp_path):
 
 def test_mcp_tool_count(tmp_path):
     pytest.importorskip("mcp")
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     tools = asyncio.run(build_server(tmp_path).list_tools())
     names = {tool.name for tool in getattr(tools, "tools", tools)}
@@ -45,15 +45,15 @@ def test_mcp_tool_count(tmp_path):
     assert _stated("docs/ARCHITECTURE.md", r"MCP server with (\d+) tools") == len(names)
     assert _stated("docs/VISION.md", r"through (\d+) MCP tools") == len(names)
     # The skill a host agent reads must name every tool it can call.
-    skill = _read("skills/gotiq/SKILL.md")
+    skill = _read("skills/kaiken/SKILL.md")
     assert {name for name in names if f"`{name}" not in skill} == set()
 
 
 def test_gate_skill_pack_and_version_facts():
     assert _stated("docs/PLAN.md", r"playbook with (\d+) gate checks") == len(CHECKERS)
     assert _stated("docs/VISION.md", r"(\d+) built-in skill packs") == len(list_skills())
-    assert f'version = "{gotiq.__version__}"' in _read("pyproject.toml")
-    assert _read("skills/gotiq/SKILL.md") == _read("src/gotiq/data/skill/SKILL.md")
+    assert f'version = "{kaiken.__version__}"' in _read("pyproject.toml")
+    assert _read("skills/kaiken/SKILL.md") == _read("src/kaiken/data/skill/SKILL.md")
 
 
 def test_relative_links_in_docs_resolve():

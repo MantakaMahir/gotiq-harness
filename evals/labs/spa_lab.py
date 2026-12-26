@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SPA evaluation lab: a single-page-app shell with a hidden read-only API.
 
-Stdlib only, loopback only, fake secrets only. It mirrors the kind of app the Gotiq
+Stdlib only, loopback only, fake secrets only. It mirrors the kind of app the Kaiken
 VPS evaluation used: an almost-empty HTML shell at ``/`` that loads ``/assets/app.js``,
 which names the real backend routes. Three intentional read-only bugs:
 
@@ -58,7 +58,7 @@ document.getElementById('app').textContent = 'Shop ready.';
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = "GotiqSpaLab/1.0"
+    server_version = "KaikenSpaLab/1.0"
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -120,7 +120,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Gotiq SPA evaluation lab (loopback only).")
+    parser = argparse.ArgumentParser(description="Kaiken SPA evaluation lab (loopback only).")
     parser.add_argument("--host", default="127.0.0.1", help="host to bind (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=18777, help="port to bind (default 18777)")
     args = parser.parse_args(argv)

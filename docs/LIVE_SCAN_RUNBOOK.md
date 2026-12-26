@@ -2,13 +2,13 @@
 
 Last updated: 2026-12-24.
 
-A short, repeatable runbook for one authorized live web-app scan with Gotiq.
+A short, repeatable runbook for one authorized live web-app scan with Kaiken.
 Only test what you are authorized to test.
 
 `$eng` is your private engagement folder outside this repo. Create it empty, for
 example `./engagement`. Set `$provider` and `$model` to the provider and model
 the client approved. Keep API keys in the environment for the terminal, never in
-commands, files or chat. Never commit `.gotiq/`.
+commands, files or chat. Never commit `.kaiken/`.
 
 ## 1. Safety first: sandbox egress
 
@@ -35,7 +35,7 @@ Run before you touch the target:
 ```
 uv run pytest
 uv run pytest tests/test_e2e_scan.py -q
-uv run gotiq doctor --path $eng
+uv run kaiken doctor --path $eng
 ```
 
 The browser tool needs Chromium once: `uv run playwright install chromium`.
@@ -43,14 +43,14 @@ The browser tool needs Chromium once: `uv run playwright install chromium`.
 Confirm any optional flag exists before you rely on it:
 
 ```
-uv run gotiq scan --help
-uv run gotiq run --help
+uv run kaiken scan --help
+uv run kaiken run --help
 ```
 
 A `doctor` warning about Docker or the browser does not block a `--no-sandbox`
 scan. Fix only the failures it reports.
 
-Before Docker is touched or a model turn is spent, `gotiq scan` checks target
+Before Docker is touched or a model turn is spent, `kaiken scan` checks target
 spelling, the provider key and model, and sends one short GET to each HTTP target
 to confirm it answers. Each failure says what to change. `--no-sandbox` does not
 skip these checks.
@@ -60,16 +60,16 @@ with `--header-env HEADER=ENV_VAR` (repeatable). Resolve the value into the
 environment just before the scan, for example:
 
 ```
-export GOTIQ_AUTH="Bearer <token>"
-uv run gotiq scan --target https://staging.example.test \
-  --authorized-by "Your Name" --header-env "Authorization=GOTIQ_AUTH"
+export KAIKEN_AUTH="Bearer <token>"
+uv run kaiken scan --target https://staging.example.test \
+  --authorized-by "Your Name" --header-env "Authorization=KAIKEN_AUTH"
 ```
 
 The header is attached only to in-scope requests; a denied or out-of-scope
 request never receives it. The value never lands in the case file, scope, rules,
 plan, events, traffic log, or stdout/stderr, and the agent is told only the
 header name, never its value. Do not put the token on the command line itself.
-`gotiq run` accepts the same flag and saves only the header names in `run.json`;
+`kaiken run` accepts the same flag and saves only the header names in `run.json`;
 resuming requires supplying the same `--header-env` logins again.
 
 ## 3. Authorization and scope
@@ -131,7 +131,7 @@ Replace the placeholders. Join into one command for your shell. The POSIX `\`
 line continuation is shown; PowerShell uses a backtick.
 
 ```
-uv run gotiq scan --path $eng \
+uv run kaiken scan --path $eng \
   --target https://app.example.com \
   --authorized-by "Authorizer name" \
   --authorization "Signed authorization on file; scope sheet in the engagement folder." \
@@ -162,44 +162,44 @@ interrupt the scan does not write its artifact folder, so export the case
 afterward:
 
 ```
-uv run gotiq export --path $eng --out ./report-after-stop.md
+uv run kaiken export --path $eng --out ./report-after-stop.md
 ```
 
 ## 8. Review before anyone else sees it
 
 ```
-uv run gotiq runs    --path $eng
-uv run gotiq status  --path $eng
-uv run gotiq case    --path $eng
-uv run gotiq surface --path $eng
+uv run kaiken runs    --path $eng
+uv run kaiken status  --path $eng
+uv run kaiken case    --path $eng
+uv run kaiken surface --path $eng
 ```
 
 - **DRAFT banner.** If `report.md` starts with a DRAFT banner, the report gate
   did not pass. Treat it as an internal working note. Do not send it.
 - **Each finding.** Confirm the proof sentence, hypothesis, severity and linked
   evidence. A finding without a reproducible proof stays out of the report.
-  Typed evidence is labelled `agent statement, not verified by Gotiq`; high and
+  Typed evidence is labelled `agent statement, not verified by Kaiken`; high and
   critical findings need a recorded attack request and a distinct recorded
   control request, both with answers, fitting the finding target, differing as
   requests and with different answers. Recorded evidence says `recorded by
-  Gotiq, conclusion by the agent` unless code decided the result. Fixed findings
+  Kaiken, conclusion by the agent` unless code decided the result. Fixed findings
   export as fixed.
 - **Redaction.** Evidence is unredacted until marked otherwise. `http.jsonl`
   masks common secret headers, but bodies and custom headers may hold tokens,
   cookies or personal data. Only the case owner marks evidence redacted. Share
-  the reviewed report only, not the raw `.gotiq` folder. Every export masks
+  the reviewed report only, not the raw `.kaiken` folder. Every export masks
   secret matches and CSV cells that look like formulas are quoted.
-- **Surface coverage.** `gotiq surface` and `coverage.json` list the read-only
+- **Surface coverage.** `kaiken surface` and `coverage.json` list the read-only
   API endpoints found in API docs, `robots.txt`, sitemaps and the site's
   JavaScript. Untested and reached-but-not-tested endpoints block the report
   gate, and dropped endpoints are counted. The report and coverage also show how
   many were skipped automatically as state-changing; read those skip reasons.
   The scan sweeps them with `surface_sweep` (or
-  `gotiq_surface_sweep` over MCP); replay a request id for any endpoint whose
+  `kaiken_surface_sweep` over MCP); replay a request id for any endpoint whose
   line shows sensitive field names, and confirm each finding has its own
   hypothesis and proof. When the request budget is spent, mark every remaining
-  endpoint `not_reached` in one call: `gotiq surface --skip rest --reason
-  "request budget spent"` (or `gotiq_surface_skip("rest", ...)`); the report and
+  endpoint `not_reached` in one call: `kaiken surface --skip rest --reason
+  "request budget spent"` (or `kaiken_surface_skip("rest", ...)`); the report and
   coverage show the count and reason. Read every skip reason and confirm it is
   honest; a tested endpoint is not automatically a safe one.
 - **Coverage honesty.** Keep the "not checked" list from the report. Do not
@@ -210,7 +210,7 @@ uv run gotiq surface --path $eng
 Continue an interrupted run on the same case:
 
 ```
-uv run gotiq run --path $eng --resume <run-id> --no-sandbox --max-turns 40 --provider $provider --model $model
+uv run kaiken run --path $eng --resume <run-id> --no-sandbox --max-turns 40 --provider $provider --model $model
 ```
 
 `--resume` also accepts `last`. The prior interval is restored from `run.json`;
@@ -218,7 +218,7 @@ if the original run used `--header-env`, pass the same logins again or resume
 refuses before the model starts. Then write the final report:
 
 ```
-uv run gotiq export --path $eng --out ./report-final.md
+uv run kaiken export --path $eng --out ./report-final.md
 ```
 
 ## 10. Exit codes

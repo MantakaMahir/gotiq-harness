@@ -1,5 +1,5 @@
 [project]
-name = "gotiq"
+name = "kaiken"
 version = "0.8.0"
 description = "Autonomous, gated security testing for any AI agent: sandboxed recon and exploitation with proof, reports and verified fixes."
 readme = "README.md"
@@ -43,7 +43,7 @@ Source = "https://github.com/GotiqLab/kaiken"
 Issues = "https://github.com/GotiqLab/kaiken/issues"
 
 [project.scripts]
-gotiq = "gotiq.cli:main"
+kaiken = "kaiken.cli:main"
 
 [project.optional-dependencies]
 mcp = [
@@ -62,7 +62,7 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/gotiq"]
+packages = ["src/kaiken"]
 
 [dependency-groups]
 dev = [

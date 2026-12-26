@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.skills import list_skills, skill_index, skill_text
+from kaiken.errors import HarnessError
+from kaiken.skills import list_skills, skill_index, skill_text
 
 EXPECTED = {
     "access-control-idor",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from gotiq.surface import auto_skip_reason
+from kaiken.surface import auto_skip_reason
 
 READ_DESCRIPTIONS = [
     "List orders created by the user",

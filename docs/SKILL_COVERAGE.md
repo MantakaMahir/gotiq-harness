@@ -2,9 +2,9 @@
 
 Last updated: 2026-12-26.
 
-Gotiq has 56 built-in skill packs. During the methodology review we read the public Strix skills, the Shannon prompt set and the
+Kaiken has 56 built-in skill packs. During the methodology review we read the public Strix skills, the Shannon prompt set and the
 PentestGPT Supervisor/Executor design in the local evaluation checkouts. This
-file maps those source topics to the Gotiq pack that carries the method. The
+file maps those source topics to the Kaiken pack that carries the method. The
 `fix-verification` pack is adapted from Strix. See
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -14,7 +14,7 @@ in the workflow.
 
 ## Strix skill topics
 
-| Strix source | Gotiq pack(s) |
+| Strix source | Kaiken pack(s) |
 |---|---|
 | `analysis/counterevidence.md` | `counterevidence-and-severity` |
 | `analysis/fix_verification.md` | `fix-verification` |
@@ -99,7 +99,7 @@ The Strix `README.md` is an index and maps to no single pack.
 
 ## Shannon prompt topics
 
-| Shannon prompt area | Gotiq pack(s) |
+| Shannon prompt area | Kaiken pack(s) |
 |---|---|
 | `pre-recon-code.txt`, `recon.txt`, `task-formation-*.txt` | `source-audit-playbook`, `recon-and-attack-surface` |
 | `vuln-auth.txt` | `authentication-jwt`, `session-mfa-ato` |
@@ -119,7 +119,7 @@ The Strix `README.md` is an index and maps to no single pack.
 
 ## PentestGPT design topics
 
-| PentestGPT module or prompt contract | Gotiq pack(s) |
+| PentestGPT module or prompt contract | Kaiken pack(s) |
 |---|---|
 | Supervisor / Executor split, one evidence-backed task at a time | `planner-executor-discipline` |
 | Plan validation, leases, retries, completion evidence | `planner-executor-discipline`, `source-audit-playbook` |
@@ -128,14 +128,14 @@ The Strix `README.md` is an index and maps to no single pack.
 
 ## Agent and MCP security packs
 
-| Gotiq pack | Focus | Primary sources |
+| Kaiken pack | Focus | Primary sources |
 |---|---|---|
 | `ai-agent-security` | Prompt injection, indirect injection through untrusted content, tool misuse and exfiltration, over-permissioned tools, approval and sandbox bypass | OWASP Top 10 for LLM Applications; OWASP Agentic AI Threats and Mitigations; OWASP Top 10 for Agentic Applications 2026 |
 | `mcp-servers` | Tool poisoning, token passthrough, tools changing after approval, config swaps, tool name clashes, MCP supply chain | MCP Security Best Practices; MCP Authorization and Tools specifications; OWASP MCP Top 10 |
 
 ## Topic packs
 
-| Gotiq pack | Focus | Primary sources |
+| Kaiken pack | Focus | Primary sources |
 |---|---|---|
 | `clickjacking` | Frame embedding, `X-Frame-Options`, CSP `frame-ancestors`, overlay click proof | OWASP Clickjacking Defense Cheat Sheet; MDN X-Frame-Options; W3C CSP3 |
 | `passkeys` | WebAuthn registration and assertions, challenge, origin and RP ID binding, sign count, recovery | W3C WebAuthn Level 2; FIDO Alliance passkeys; OWASP Authentication Cheat Sheet |

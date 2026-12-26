@@ -11,15 +11,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq.coach import case_brief
-from gotiq.errors import HarnessError
-from gotiq.gates import CHECKERS, evaluate_stage, report_recorded, report_surface
-from gotiq.loop import SYSTEM_PROMPT, run_loop
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.report import findings_json, render_report
-from gotiq.scan import build_scan_plan, plan_task
-from gotiq.service import Harness
-from gotiq.surface import (
+from kaiken.coach import case_brief
+from kaiken.errors import HarnessError
+from kaiken.gates import CHECKERS, evaluate_stage, report_recorded, report_surface
+from kaiken.loop import SYSTEM_PROMPT, run_loop
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.report import findings_json, render_report
+from kaiken.scan import build_scan_plan, plan_task
+from kaiken.service import Harness
+from kaiken.surface import (
     MAX_ENDPOINTS,
     auto_skip_reason,
     doc_source,
@@ -31,7 +31,7 @@ from gotiq.surface import (
     spec_source,
     summarize,
 )
-from gotiq.tools import (
+from kaiken.tools import (
     MAX_SURFACE_DOC_BYTES,
     MAX_SWEEP_ENDPOINTS,
     ToolOptions,
@@ -527,7 +527,7 @@ def test_gate_lists_untested_endpoints_and_truncates(tmp_path):
     message = report_surface(h.case()).message
     assert "EP-1 GET /p0" in message and "EP-12 GET /p11" in message
     assert "EP-13" not in message and "... and 3 more" in message
-    assert "gotiq_surface_skip" in message and "{...}" in message
+    assert "kaiken_surface_skip" in message and "{...}" in message
 
     case = {**h.case(), "stage": "report"}
     assert "report.surface" in CHECKERS
@@ -561,7 +561,7 @@ def test_brief_report_and_json_show_coverage(tmp_path):
 def test_prompts_state_the_coverage_rule():
     task = plan_task(build_scan_plan(targets=[ORIGIN], authorized_by="Lab owner"))
     for text in (SYSTEM_PROMPT, task):
-        assert "gotiq_surface" in text and "gotiq_surface_skip" in text
+        assert "kaiken_surface" in text and "kaiken_surface_skip" in text
         assert "surface_sweep" in text
 
 
@@ -734,7 +734,7 @@ def test_a_ledger_failure_still_returns_the_response(tmp_path, api, monkeypatch)
     h = _harness(tmp_path, api.url)
 
     def fail(**kwargs):
-        raise HarnessError("timed out waiting for the Gotiq case lock")
+        raise HarnessError("timed out waiting for the Kaiken case lock")
 
     monkeypatch.setattr(h, "record_surface", fail)
     out = _http_request(h, url="/users/v1")
@@ -760,7 +760,7 @@ def test_surface_sweep_probes_in_one_batch_and_reports_signals(tmp_path, api):
     assert "Sensitive field names are hints, not findings." in out
     assert "name1" not in out  # values never leave the HTTP log
     assert "/createdb" not in api.server.requests
-    real_paths = [p for p in api.server.requests if ".gotiq-control-" not in p]
+    real_paths = [p for p in api.server.requests if ".kaiken-control-" not in p]
     assert sorted(real_paths) == ["/users/v1", "/users/v1/1", "/users/v1/_debug"]
     assert len(api.server.requests) == 5  # each 200 hit also asked a random sibling path
     endpoints = _endpoints(h)
@@ -779,7 +779,7 @@ def test_surface_sweep_probes_in_one_batch_and_reports_signals(tmp_path, api):
     assert report_surface(h.case()).ok
     assert (
         _surface_sweep(h)
-        == "No untested read-only API endpoints. Use gotiq_surface for the ledger."
+        == "No untested read-only API endpoints. Use kaiken_surface for the ledger."
     )
 
 
@@ -821,18 +821,18 @@ def test_surface_tools_and_the_readonly_belt(tmp_path, api):
         tool.name: tool
         for tool in build_tools(h, ToolOptions(readonly=True, include_agent_tools=False))
     }
-    assert "gotiq_surface" in readonly and "gotiq_surface_skip" not in readonly
+    assert "kaiken_surface" in readonly and "kaiken_surface_skip" not in readonly
     assert "surface_sweep" in root and "surface_sweep" in readonly
 
     # Discovery by a read-only subagent lands in the shared ledger.
     readonly["http_request"].handler(url="/openapi.json")
-    shown = json.loads(root["gotiq_surface"].handler())
+    shown = json.loads(root["kaiken_surface"].handler())
     assert (shown["total"], shown["skipped"], shown["untested"]) == (6, 3, 3)
 
     for ep in shown["endpoints"]:
         if ep["status"] == "untested":
             assert not report_surface(h.case()).ok
-            root["gotiq_surface_skip"].handler(endpoint_id=ep["id"], reason="Out of time")
+            root["kaiken_surface_skip"].handler(endpoint_id=ep["id"], reason="Out of time")
     assert report_surface(h.case()).ok
 
 
@@ -889,11 +889,11 @@ def test_scan_does_not_stop_until_every_endpoint_is_covered(tmp_path, api):
         [
             turn("http_request", url="/openapi.json"),
             turn("http_request", url="/users/v1"),
-            turn("gotiq_set", field="report", value=json.dumps(report)),  # too early
-            turn("gotiq_surface"),
+            turn("kaiken_set", field="report", value=json.dumps(report)),  # too early
+            turn("kaiken_surface"),
             turn("http_request", url="/users/v1/_debug"),
-            turn("gotiq_surface_skip", endpoint_id="EP-4", reason="Covered by _debug output"),
-            turn("gotiq_close", reason="This turn must never run."),
+            turn("kaiken_surface_skip", endpoint_id="EP-4", reason="Covered by _debug output"),
+            turn("kaiken_close", reason="This turn must never run."),
         ]
     )
     result = run_loop(

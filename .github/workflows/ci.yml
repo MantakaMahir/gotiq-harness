@@ -48,8 +48,8 @@ jobs:
       - run: uv run playwright install --with-deps chromium
       - run: uv run pytest tests/test_sandbox_docker.py tests/test_browser_real.py
         env:
-          GOTIQ_DOCKER_TESTS: "1"
-          GOTIQ_BROWSER_TESTS: "1"
+          KAIKEN_DOCKER_TESTS: "1"
+          KAIKEN_BROWSER_TESTS: "1"
 
   wheel:
     runs-on: ubuntu-latest
@@ -63,10 +63,10 @@ jobs:
       - name: Install wheel and smoke test the CLI
         run: |
           uv venv /tmp/smoke --python 3.12
-          uv pip install --python /tmp/smoke/bin/python dist/gotiq-*.whl
-          /tmp/smoke/bin/gotiq --version
-          /tmp/smoke/bin/gotiq skills list > /dev/null
-          /tmp/smoke/bin/gotiq scan --help > /dev/null
+          uv pip install --python /tmp/smoke/bin/python dist/kaiken-*.whl
+          /tmp/smoke/bin/kaiken --version
+          /tmp/smoke/bin/kaiken skills list > /dev/null
+          /tmp/smoke/bin/kaiken scan --help > /dev/null
           mkdir -p /tmp/smoke-project
-          /tmp/smoke/bin/gotiq init --path /tmp/smoke-project --name "Smoke"
-          /tmp/smoke/bin/gotiq next --path /tmp/smoke-project > /dev/null
+          /tmp/smoke/bin/kaiken init --path /tmp/smoke-project --name "Smoke"
+          /tmp/smoke/bin/kaiken next --path /tmp/smoke-project > /dev/null

@@ -19,77 +19,77 @@ pytest.importorskip("mcp")
 
 from mcp import Client
 
-from gotiq import browser as browser_module
-from gotiq import oob as oob_module
-from gotiq import sandbox as sandbox_module
-from gotiq import skills as skills_module
-from gotiq.cli import _cmd_mcp, build_parser
-from gotiq.errors import HarnessError
-from gotiq.gates import prove_evidence
-from gotiq.mcp_server import INSTRUCTIONS, build_server
-from gotiq.scope import ScopePolicy, ShellNetworkPolicy
-from gotiq.service import Harness
+from kaiken import browser as browser_module
+from kaiken import oob as oob_module
+from kaiken import sandbox as sandbox_module
+from kaiken import skills as skills_module
+from kaiken.cli import _cmd_mcp, build_parser
+from kaiken.errors import HarnessError
+from kaiken.gates import prove_evidence
+from kaiken.mcp_server import INSTRUCTIONS, build_server
+from kaiken.scope import ScopePolicy, ShellNetworkPolicy
+from kaiken.service import Harness
 
 # Ignore any system proxy: loopback tests must stay local.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 EXISTING_TOOLS = {
-    "gotiq_init",
-    "gotiq_status",
-    "gotiq_next",
-    "gotiq_case",
-    "gotiq_explain",
-    "gotiq_set",
-    "gotiq_add",
-    "gotiq_add_hypothesis",
-    "gotiq_add_evidence",
-    "gotiq_prove",
-    "gotiq_resolve",
-    "gotiq_verify",
-    "gotiq_list_cases",
-    "gotiq_new_case",
-    "gotiq_use_case",
-    "gotiq_approve",
-    "gotiq_check",
-    "gotiq_advance",
-    "gotiq_close",
-    "gotiq_report",
-    "gotiq_http_request",
-    "gotiq_http_replay",
-    "gotiq_http_history",
-    "gotiq_http_diff",
-    "gotiq_surface",
-    "gotiq_surface_import",
-    "gotiq_surface_sweep",
-    "gotiq_js_routes",
-    "gotiq_surface_skip",
-    "gotiq_surface_test",
-    "gotiq_coverage",
+    "kaiken_init",
+    "kaiken_status",
+    "kaiken_next",
+    "kaiken_case",
+    "kaiken_explain",
+    "kaiken_set",
+    "kaiken_add",
+    "kaiken_add_hypothesis",
+    "kaiken_add_evidence",
+    "kaiken_prove",
+    "kaiken_resolve",
+    "kaiken_verify",
+    "kaiken_list_cases",
+    "kaiken_new_case",
+    "kaiken_use_case",
+    "kaiken_approve",
+    "kaiken_check",
+    "kaiken_advance",
+    "kaiken_close",
+    "kaiken_report",
+    "kaiken_http_request",
+    "kaiken_http_replay",
+    "kaiken_http_history",
+    "kaiken_http_diff",
+    "kaiken_surface",
+    "kaiken_surface_import",
+    "kaiken_surface_sweep",
+    "kaiken_js_routes",
+    "kaiken_surface_skip",
+    "kaiken_surface_test",
+    "kaiken_coverage",
 }
 NEW_TOOLS = {
-    "gotiq_browser",
-    "gotiq_oob",
-    "gotiq_sandbox",
-    "gotiq_skill",
-    "gotiq_record_finding",
-    "gotiq_http_body",
-    "gotiq_http_batch",
-    "gotiq_websocket",
-    "gotiq_http_cookies",
-    "gotiq_crawl",
-    "gotiq_traffic_checks",
-    "gotiq_proof_script",
-    "gotiq_retest",
-    "gotiq_import_har",
-    "gotiq_http_login",
-    "gotiq_access_matrix",
-    "gotiq_checker",
-    "gotiq_canary",
-    "gotiq_ai_check",
-    "gotiq_record_created",
-    "gotiq_body_fields",
-    "gotiq_request_scope",
-    "gotiq_source_routes",
+    "kaiken_browser",
+    "kaiken_oob",
+    "kaiken_sandbox",
+    "kaiken_skill",
+    "kaiken_record_finding",
+    "kaiken_http_body",
+    "kaiken_http_batch",
+    "kaiken_websocket",
+    "kaiken_http_cookies",
+    "kaiken_crawl",
+    "kaiken_traffic_checks",
+    "kaiken_proof_script",
+    "kaiken_retest",
+    "kaiken_import_har",
+    "kaiken_http_login",
+    "kaiken_access_matrix",
+    "kaiken_checker",
+    "kaiken_canary",
+    "kaiken_ai_check",
+    "kaiken_record_created",
+    "kaiken_body_fields",
+    "kaiken_request_scope",
+    "kaiken_source_routes",
 }
 
 
@@ -100,7 +100,7 @@ async def _call(client, name: str, arguments: dict | None = None) -> tuple[bool,
 
 
 async def _init(client, name: str = "MCP toolbox") -> str:
-    is_error, text = await _call(client, "gotiq_init", {"name": name})
+    is_error, text = await _call(client, "kaiken_init", {"name": name})
     assert is_error is False, text
     return json.loads(text)["case_id"]
 
@@ -123,7 +123,7 @@ async def _set_scope(
         ("scope.rules", json.dumps(rules or ["read-only payloads only"])),
     ]
     for field, value in fields:
-        is_error, text = await _call(client, "gotiq_set", {"field": field, "value": value})
+        is_error, text = await _call(client, "kaiken_set", {"field": field, "value": value})
         assert is_error is False, text
 
 
@@ -166,7 +166,7 @@ def test_mcp_browser_action_uses_manager_and_live_scope_policy(tmp_path, monkeyp
 
             is_error, text = await _call(
                 client,
-                "gotiq_browser",
+                "kaiken_browser",
                 {"action": "goto", "url": "http://127.0.0.1:3000/login", "timeout": 500},
             )
             assert is_error is False, text
@@ -187,7 +187,7 @@ def test_mcp_browser_action_uses_manager_and_live_scope_policy(tmp_path, monkeyp
                 )
             ]
             assert isinstance(session.policy, ScopePolicy)
-            assert session.artifacts_dir == tmp_path / ".gotiq"
+            assert session.artifacts_dir == tmp_path / ".kaiken"
             assert session.policy.allows_url("http://127.0.0.1:3000/login") is True
             assert session.policy.allows_url("http://evil.test/") is False
             assert session.policy.allows_method("GET") is True
@@ -203,12 +203,12 @@ def test_mcp_browser_action_uses_manager_and_live_scope_policy(tmp_path, monkeyp
             assert Harness(tmp_path).case()["scope_locked"] is True
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "scope.allow", "value": '["http://evil.test"]'},
             )
             assert is_error is True and "scope is fixed" in text
 
-            is_error, text = await _call(client, "gotiq_browser", {"action": "fly"})
+            is_error, text = await _call(client, "kaiken_browser", {"action": "fly"})
             assert is_error is True
 
     asyncio.run(scenario())
@@ -224,21 +224,21 @@ def test_mcp_browser_refuses_out_of_scope_closed_case_and_time_budget(tmp_path, 
             await _init(client)
             await _set_scope(client, ["http://127.0.0.1:3000"])
             is_error, text = await _call(
-                client, "gotiq_browser", {"action": "goto", "url": "http://evil.test/"}
+                client, "kaiken_browser", {"action": "goto", "url": "http://evil.test/"}
             )
             assert is_error is True and "outside recorded scope" in text
 
             is_error, text = await _call(
-                client, "gotiq_browser", {"action": "goto", "url": "ftp://127.0.0.1:3000/"}
+                client, "kaiken_browser", {"action": "goto", "url": "ftp://127.0.0.1:3000/"}
             )
             assert is_error is True and "http(s) url" in text
 
             Harness(tmp_path).close("Case done.")
-            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            is_error, text = await _call(client, "kaiken_browser", {"action": "snapshot"})
             assert is_error is True and "case is closed" in text
             is_error, text = await _call(
                 client,
-                "gotiq_browser",
+                "kaiken_browser",
                 {"action": "goto", "url": "http://127.0.0.1:3000/login"},
             )
             assert is_error is True and "case is closed" in text
@@ -258,7 +258,7 @@ def test_mcp_browser_refuses_out_of_scope_closed_case_and_time_budget(tmp_path, 
             h.store.save_case(case)
             is_error, text = await _call(
                 client,
-                "gotiq_browser",
+                "kaiken_browser",
                 {"action": "goto", "url": "http://127.0.0.1:3000/login"},
             )
             assert is_error is True and "time budget reached" in text
@@ -270,38 +270,38 @@ def test_mcp_network_call_before_scope_setup_does_not_lock_scope(tmp_path):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
             await _init(client)
-            is_error, _text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            is_error, _text = await _call(client, "kaiken_http_request", {"url": "/x"})
             assert is_error is True
             assert Harness(tmp_path).case().get("scope_locked") is not True
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "scope.authorization", "value": "Self-owned local lab"},
             )
             assert is_error is False, text
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "scope.allow", "value": '["http://127.0.0.1:3000"]'},
             )
             assert is_error is False, text
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "scope.rules", "value": '["read-only payloads only"]'},
             )
             assert is_error is False, text
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/x"})
             assert is_error is True and "scope.budget.max_requests" in text
             assert Harness(tmp_path).case().get("scope_locked") is not True
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "scope.budget", "value": '{"max_requests": 10}'},
             )
             assert is_error is False, text
             is_error, _text = await _call(
-                client, "gotiq_http_request", {"url": "http://evil.test/"}
+                client, "kaiken_http_request", {"url": "http://evil.test/"}
             )
             assert is_error is True
             assert Harness(tmp_path).case().get("scope_locked") is True
@@ -315,7 +315,7 @@ def test_mcp_browser_reports_missing_playwright(tmp_path, monkeypatch):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
             await _init(client)
-            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            is_error, text = await _call(client, "kaiken_browser", {"action": "snapshot"})
             assert is_error is True
             assert "Browser tool needs Playwright" in text
             assert "playwright install chromium" in text
@@ -332,16 +332,16 @@ def test_mcp_browser_closes_on_case_switch_and_server_close(tmp_path, monkeypatc
         async with Client(server) as client:
             await _init(client, "First")
             await _set_scope(client, ["http://127.0.0.1:3000"])
-            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            is_error, text = await _call(client, "kaiken_browser", {"action": "snapshot"})
             assert is_error is False, text
             first = _FakeBrowserSession.created[0]
             assert first.closed is False
 
-            is_error, text = await _call(client, "gotiq_new_case", {"title": "Second"})
+            is_error, text = await _call(client, "kaiken_new_case", {"title": "Second"})
             assert is_error is False, text
             assert first.closed is True
 
-            is_error, text = await _call(client, "gotiq_browser", {"action": "snapshot"})
+            is_error, text = await _call(client, "kaiken_browser", {"action": "snapshot"})
             assert is_error is False, text
             assert len(_FakeBrowserSession.created) == 2
             second = _FakeBrowserSession.created[1]
@@ -360,7 +360,7 @@ def test_mcp_oob_loopback_start_new_url_poll_stop(tmp_path):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
             await _init(client)
-            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "start"})
             assert is_error is False, text
             started = json.loads(text)
             assert started["running"] is True
@@ -368,11 +368,11 @@ def test_mcp_oob_loopback_start_new_url_poll_stop(tmp_path):
             assert started["port"] > 0
             assert started["base_url"] == f"http://127.0.0.1:{started['port']}"
 
-            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "start"})
             assert is_error is True and "already running" in text
 
             is_error, text = await _call(
-                client, "gotiq_oob", {"action": "new_url", "label": "blind-ssrf"}
+                client, "kaiken_oob", {"action": "new_url", "label": "blind-ssrf"}
             )
             assert is_error is False, text
             issued = json.loads(text)
@@ -383,7 +383,7 @@ def test_mcp_oob_loopback_start_new_url_poll_stop(tmp_path):
             with _OPENER.open(issued["url"] + "?probe=1", timeout=5) as response:
                 assert response.status == 200
 
-            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "since_id": 0})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "poll", "since_id": 0})
             assert is_error is False, text
             polled = json.loads(text)
             assert len(polled["callbacks"]) == 1
@@ -393,21 +393,21 @@ def test_mcp_oob_loopback_start_new_url_poll_stop(tmp_path):
             assert callback["query"] == "probe=1"
             assert polled["next_since"] == 1
 
-            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "since_id": 1})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "poll", "since_id": 1})
             assert is_error is False and json.loads(text)["callbacks"] == []
-            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "token": "nope"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "poll", "token": "nope"})
             assert is_error is False and json.loads(text)["callbacks"] == []
 
-            is_error, text = await _call(client, "gotiq_oob", {"action": "stop"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "stop"})
             assert is_error is False
             assert json.loads(text)["running"] is False
             with pytest.raises(OSError):
                 socket.create_connection(("127.0.0.1", started["port"]), timeout=1).close()
 
             # Callbacks stay readable after stop.
-            is_error, text = await _call(client, "gotiq_oob", {"action": "poll", "since_id": 0})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "poll", "since_id": 0})
             assert is_error is False and len(json.loads(text)["callbacks"]) == 1
-            is_error, text = await _call(client, "gotiq_oob", {"action": "new_url"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "new_url"})
             assert is_error is True and "not running" in text
 
     asyncio.run(scenario())
@@ -430,7 +430,7 @@ def test_mcp_oob_listener_stops_when_client_closes(tmp_path):
 
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "start"})
             assert is_error is False, text
             port_holder["port"] = json.loads(text)["port"]
         _wait_port_released(port_holder["port"])
@@ -443,7 +443,7 @@ def test_mcp_cleanup_hook_stops_running_listener_directly(tmp_path):
 
     async def scenario() -> None:
         async with Client(server) as client:
-            is_error, text = await _call(client, "gotiq_oob", {"action": "start"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "start"})
             assert is_error is False, text
             port = json.loads(text)["port"]
             server.cleanup()
@@ -458,7 +458,7 @@ def test_mcp_oob_non_loopback_needs_server_flag(tmp_path, monkeypatch):
         async with Client(build_server(tmp_path)) as client:
             is_error, text = await _call(
                 client,
-                "gotiq_oob",
+                "kaiken_oob",
                 {
                     "action": "start",
                     "bind_host": "0.0.0.0",
@@ -467,7 +467,7 @@ def test_mcp_oob_non_loopback_needs_server_flag(tmp_path, monkeypatch):
             )
             assert is_error is True and "--oob-network" in text
             is_error, text = await _call(
-                client, "gotiq_oob", {"action": "start", "bind_host": "0.0.0.0"}
+                client, "kaiken_oob", {"action": "start", "bind_host": "0.0.0.0"}
             )
             assert is_error is True and "needs public_url" in text
 
@@ -484,7 +484,7 @@ def test_mcp_oob_non_loopback_needs_server_flag(tmp_path, monkeypatch):
         async with Client(build_server(tmp_path, oob_network=True)) as client:
             is_error, text = await _call(
                 client,
-                "gotiq_oob",
+                "kaiken_oob",
                 {
                     "action": "start",
                     "bind_host": "0.0.0.0",
@@ -497,7 +497,7 @@ def test_mcp_oob_non_loopback_needs_server_flag(tmp_path, monkeypatch):
             assert "--oob-network" not in text
 
             is_error, text = await _call(
-                client, "gotiq_oob", {"action": "start", "bind_host": "0.0.0.0"}
+                client, "kaiken_oob", {"action": "start", "bind_host": "0.0.0.0"}
             )
             assert is_error is True and "needs public_url" in text
 
@@ -559,7 +559,7 @@ def test_mcp_sandbox_runs_through_manager_with_shell_network_policy(tmp_path, mo
             await _set_scope(client, ["http://127.0.0.1:3000"], budget=2)
             is_error, text = await _call(
                 client,
-                "gotiq_sandbox",
+                "kaiken_sandbox",
                 {
                     "command": "nmap -sT -p 3000 127.0.0.1",
                     "session": "recon",
@@ -598,11 +598,11 @@ def test_mcp_sandbox_runs_through_manager_with_shell_network_policy(tmp_path, mo
             assert policy.consume() is True
             assert policy.consume() is False
 
-            is_error, text = await _call(client, "gotiq_new_case", {"title": "Fresh case"})
+            is_error, text = await _call(client, "kaiken_new_case", {"title": "Fresh case"})
             assert is_error is False, text
             assert manager.closed is True
 
-            is_error, text = await _call(client, "gotiq_sandbox", {"command": "ls"})
+            is_error, text = await _call(client, "kaiken_sandbox", {"command": "ls"})
             assert is_error is False, text
             assert len(instances) == 2
             second = instances[1]
@@ -629,7 +629,7 @@ def test_mcp_sandbox_reports_missing_docker_and_never_runs_on_host(tmp_path, mon
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
             await _init(client)
-            is_error, text = await _call(client, "gotiq_sandbox", {"command": "id"})
+            is_error, text = await _call(client, "kaiken_sandbox", {"command": "id"})
             assert is_error is True
             assert "Docker sandbox is unavailable: docker command not found on PATH" in text
             assert "Start Docker" in text
@@ -652,7 +652,7 @@ def test_mcp_sandbox_validates_command_timeout_session_and_workdir(tmp_path, arg
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
             await _init(client)
-            is_error, text = await _call(client, "gotiq_sandbox", arguments)
+            is_error, text = await _call(client, "kaiken_sandbox", arguments)
             assert is_error is True and message in text
 
     asyncio.run(scenario())
@@ -661,7 +661,7 @@ def test_mcp_sandbox_validates_command_timeout_session_and_workdir(tmp_path, arg
 def test_mcp_sandbox_tool_description_mentions_tools_guide_and_leads(tmp_path):
     async def scenario() -> None:
         items = await _tools(build_server(tmp_path))
-        sandbox_tool = next(tool for tool in items if tool.name == "gotiq_sandbox")
+        sandbox_tool = next(tool for tool in items if tool.name == "kaiken_sandbox")
         description = sandbox_tool.description.lower()
         for name in (
             "nmap",
@@ -676,7 +676,7 @@ def test_mcp_sandbox_tool_description_mentions_tools_guide_and_leads(tmp_path):
             "jq",
         ):
             assert name in description, name
-        assert "gotiq_skill" in description
+        assert "kaiken_skill" in description
         assert "leads" in description and "proof" in description
 
     asyncio.run(scenario())
@@ -689,7 +689,7 @@ def test_mcp_skill_returns_guide_and_pack_index_and_loads_one_pack(tmp_path):
     async def scenario() -> None:
         server = build_server(tmp_path)
         async with Client(server) as client:
-            is_error, text = await _call(client, "gotiq_skill")
+            is_error, text = await _call(client, "kaiken_skill")
             assert is_error is False, text
             assert "Which tool, when" in text
             assert "nmap" in text and "ffuf" in text and "jq" in text
@@ -697,20 +697,20 @@ def test_mcp_skill_returns_guide_and_pack_index_and_loads_one_pack(tmp_path):
             for pack in packs:
                 assert pack.name in text, pack.name
 
-            is_error, text = await _call(client, "gotiq_skill", {"name": "access-control-idor"})
+            is_error, text = await _call(client, "kaiken_skill", {"name": "access-control-idor"})
             assert is_error is False, text
             assert text == skills_module.skill_text("access-control-idor")
 
-            is_error, text = await _call(client, "gotiq_skill", {"name": "not-a-pack"})
+            is_error, text = await _call(client, "kaiken_skill", {"name": "not-a-pack"})
             assert is_error is True
             assert "no skill named 'not-a-pack'" in text
             assert "access-control-idor" in text
 
-            is_error, text = await _call(client, "gotiq_skill", {"name": "../secret"})
+            is_error, text = await _call(client, "kaiken_skill", {"name": "../secret"})
             assert is_error is True and "skill name must" in text
 
         items = await _tools(server)
-        skill_tool = next(tool for tool in items if tool.name == "gotiq_skill")
+        skill_tool = next(tool for tool in items if tool.name == "kaiken_skill")
         assert skill_tool.annotations is not None
         assert skill_tool.annotations.read_only_hint is True
 
@@ -724,7 +724,7 @@ def test_mcp_record_finding_records_lead_evidence_proof_report_in_one_call(tmp_p
             await _set_scope(client, ["http://127.0.0.1:3000"])
             is_error, text = await _call(
                 client,
-                "gotiq_record_finding",
+                "kaiken_record_finding",
                 {
                     "title": "Debug route leaks config",
                     "bug_class": "information disclosure",
@@ -767,7 +767,7 @@ def test_mcp_record_finding_records_lead_evidence_proof_report_in_one_call(tmp_p
             assert "Added evidence E-1, E-2" in text
             assert "Marked H-1 as proven" in text
 
-            is_error, case_text = await _call(client, "gotiq_case")
+            is_error, case_text = await _call(client, "kaiken_case")
             assert is_error is False
             case = json.loads(case_text)
             hyp = case["hypotheses"][0]
@@ -784,7 +784,7 @@ def test_mcp_record_finding_records_lead_evidence_proof_report_in_one_call(tmp_p
             # evidence as a JSON string still reaches the service unchanged.
             is_error, text = await _call(
                 client,
-                "gotiq_record_finding",
+                "kaiken_record_finding",
                 {
                     "hypothesis_id": "H-1",
                     "evidence": json.dumps(
@@ -793,13 +793,13 @@ def test_mcp_record_finding_records_lead_evidence_proof_report_in_one_call(tmp_p
                 },
             )
             assert is_error is False, text
-            case = json.loads((await _call(client, "gotiq_case"))[1])
+            case = json.loads((await _call(client, "kaiken_case"))[1])
             assert [item["id"] for item in case["evidence"]] == ["E-1", "E-2", "E-3"]
 
             # Reserved fields stay locked.
             is_error, text = await _call(
                 client,
-                "gotiq_record_finding",
+                "kaiken_record_finding",
                 {"hypothesis_id": "H-1", "report": {"stage": "closed"}},
             )
             assert is_error is True and "managed by the harness" in text
@@ -807,7 +807,7 @@ def test_mcp_record_finding_records_lead_evidence_proof_report_in_one_call(tmp_p
             # High severity still needs recorded attack and control requests.
             is_error, text = await _call(
                 client,
-                "gotiq_record_finding",
+                "kaiken_record_finding",
                 {
                     "title": "High finding with typed evidence only",
                     "bug_class": "broken access control",
@@ -824,7 +824,7 @@ def test_mcp_record_finding_records_lead_evidence_proof_report_in_one_call(tmp_p
                 },
             )
             assert is_error is False, text
-            case = json.loads((await _call(client, "gotiq_case"))[1])
+            case = json.loads((await _call(client, "kaiken_case"))[1])
             check = prove_evidence(case)
             assert check.ok is False
             assert "recorded attack request" in check.message
@@ -841,7 +841,7 @@ def test_mcp_record_finding_refuses_closed_case(tmp_path):
         async with Client(build_server(tmp_path)) as client:
             is_error, text = await _call(
                 client,
-                "gotiq_record_finding",
+                "kaiken_record_finding",
                 {
                     "title": "Late lead",
                     "bug_class": "x",
@@ -877,7 +877,7 @@ def test_mcp_prove_and_set_accept_plain_text_and_native_list_values(tmp_path):
         async with Client(build_server(tmp_path)) as client:
             is_error, text = await _call(
                 client,
-                "gotiq_prove",
+                "kaiken_prove",
                 {
                     "hypothesis_id": "H-1",
                     "proof": "Proof text.",
@@ -888,24 +888,24 @@ def test_mcp_prove_and_set_accept_plain_text_and_native_list_values(tmp_path):
                 },
             )
             assert is_error is False, text
-            case = json.loads((await _call(client, "gotiq_case"))[1])
+            case = json.loads((await _call(client, "kaiken_case"))[1])
             hyp = case["hypotheses"][0]
             assert hyp["evidence_ids"] == ["E-1"]
             assert hyp["steps"] == ["One", "Two"]
 
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "report.steps", "value": "1. First\n- Second"},
             )
             assert is_error is False, text
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "report.evidence_ids", "value": ["E-1"]},
             )
             assert is_error is False, text
-            report = json.loads((await _call(client, "gotiq_case"))[1])["report"]
+            report = json.loads((await _call(client, "kaiken_case"))[1])["report"]
             assert report["steps"] == ["First", "Second"]
             assert report["evidence_ids"] == ["E-1"]
 
@@ -978,18 +978,18 @@ def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
             for scope in ("http-write", "active-tests"):
                 is_error, text = await _call(
                     client,
-                    "gotiq_approve",
+                    "kaiken_approve",
                     {"scope": scope, "reason": "Local lab test", "approved_by": "Owner"},
                 )
                 assert is_error is False, text
 
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/data"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/data"})
             assert is_error is False, text
             assert "REQ-1" in text and "secret" in text
 
             is_error, text = await _call(
                 client,
-                "gotiq_http_body",
+                "kaiken_http_body",
                 {"request_id": "REQ-1", "pattern": "secret"},
             )
             assert is_error is False, text
@@ -998,7 +998,7 @@ def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
             payload = base64.b64encode(b"hello-b64").decode("ascii")
             is_error, text = await _call(
                 client,
-                "gotiq_http_request",
+                "kaiken_http_request",
                 {
                     "url": "/echo",
                     "method": "POST",
@@ -1009,24 +1009,24 @@ def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
             assert is_error is False, text
             assert ("POST", "/echo", b"hello-b64") in seen
 
-            is_error, text = await _call(client, "gotiq_http_replay", {"request_id": "REQ-2"})
+            is_error, text = await _call(client, "kaiken_http_replay", {"request_id": "REQ-2"})
             assert is_error is True and "body_base64" in text
             is_error, text = await _call(
                 client,
-                "gotiq_http_replay",
+                "kaiken_http_replay",
                 {"request_id": "REQ-2", "body_base64": payload},
             )
             assert is_error is False, text
             assert text.count("echo:hello-b64") >= 1
 
-            is_error, text = await _call(client, "gotiq_http_cookies", {"action": "list"})
+            is_error, text = await _call(client, "kaiken_http_cookies", {"action": "list"})
             assert is_error is False, text
             assert "lab" in text
             assert "hello-b64" not in text
 
             is_error, text = await _call(
                 client,
-                "gotiq_http_batch",
+                "kaiken_http_batch",
                 {"requests": [{"url": "/data"}, {"url": "/data?page=2"}]},
             )
             assert is_error is False, text
@@ -1034,20 +1034,20 @@ def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
 
             is_error, text = await _call(
                 client,
-                "gotiq_websocket",
+                "kaiken_websocket",
                 {"action": "connect", "url": "ws://evil.test/socket"},
             )
             assert is_error is True
             is_error, text = await _call(
                 client,
-                "gotiq_websocket",
+                "kaiken_websocket",
                 {"action": "close", "session": "missing"},
             )
             assert is_error is False and "already closed" in text
 
             is_error, text = await _call(
                 client,
-                "gotiq_crawl",
+                "kaiken_crawl",
                 {"url": "/", "max_pages": 2, "max_depth": 0},
             )
             assert is_error is False, text
@@ -1058,14 +1058,14 @@ def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
             assert all(not (method == "POST" and path == "/login") for method, path, _ in seen)
 
             before = len(seen)
-            is_error, text = await _call(client, "gotiq_traffic_checks", {"limit": 10})
+            is_error, text = await _call(client, "kaiken_traffic_checks", {"limit": 10})
             assert is_error is False, text
             assert "Lead, not proof" in text
             assert len(seen) == before
 
             is_error, text = await _call(
                 client,
-                "gotiq_oob",
+                "kaiken_oob",
                 {
                     "action": "start",
                     "reply_status": 302,
@@ -1074,7 +1074,7 @@ def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
             )
             assert is_error is False, text
             started = json.loads(text)
-            is_error, text = await _call(client, "gotiq_oob", {"action": "new_url"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "new_url"})
             assert is_error is False, text
             issued = json.loads(text)
             parts = urlsplit(issued["url"])
@@ -1087,12 +1087,12 @@ def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
                 assert response.read() == b""
             finally:
                 conn.close()
-            is_error, text = await _call(client, "gotiq_oob", {"action": "stop"})
+            is_error, text = await _call(client, "kaiken_oob", {"action": "stop"})
             assert is_error is False
             # Invalid reply values are refused before binding.
             is_error, text = await _call(
                 client,
-                "gotiq_oob",
+                "kaiken_oob",
                 {"action": "start", "reply_status": 200, "reply_location": "/x"},
             )
             assert is_error is True
@@ -1112,7 +1112,7 @@ def test_mcp_tls_cert_reaches_http_tools_and_can_be_configured(tmp_path):
         async with Client(build_server(tmp_path, tls_cert=str(missing))) as client:
             await _init(client)
             await _set_scope(client, ["http://127.0.0.1:3000"])
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/x"})
             assert is_error is True
             assert "TLS certificate file not found" in text
             assert Harness(tmp_path).case()["usage"].get("http_requests", 0) == 0
@@ -1128,7 +1128,7 @@ def test_mcp_tool_surface_is_54_with_grouped_toolbox(tmp_path):
         assert names == EXISTING_TOOLS | NEW_TOOLS
         by_name = {tool.name: tool for tool in items}
 
-        oob_schema = by_name["gotiq_oob"].input_schema
+        oob_schema = by_name["kaiken_oob"].input_schema
         assert set(oob_schema["properties"]) >= {
             "action",
             "bind_host",
@@ -1146,7 +1146,7 @@ def test_mcp_tool_surface_is_54_with_grouped_toolbox(tmp_path):
         for action in ("start", "new_url", "poll", "stop"):
             assert action in oob_dump
 
-        browser_schema = by_name["gotiq_browser"].input_schema
+        browser_schema = by_name["kaiken_browser"].input_schema
         assert set(browser_schema["properties"]) >= {
             "action",
             "url",
@@ -1156,23 +1156,23 @@ def test_mcp_tool_surface_is_54_with_grouped_toolbox(tmp_path):
             "timeout",
             "dialog",
         }
-        http_schema = by_name["gotiq_http_request"].input_schema
+        http_schema = by_name["kaiken_http_request"].input_schema
         assert {"body_base64", "cookie_jar"} <= set(http_schema["properties"])
-        replay_schema = by_name["gotiq_http_replay"].input_schema
+        replay_schema = by_name["kaiken_http_replay"].input_schema
         assert {"body_base64", "cookie_jar", "identity"} <= set(replay_schema["properties"])
         assert replay_schema["properties"]["identity"].get("default") == ""
-        js_routes_schema = by_name["gotiq_js_routes"].input_schema
+        js_routes_schema = by_name["kaiken_js_routes"].input_schema
         assert "identity" in js_routes_schema["properties"]
-        surface_desc = by_name["gotiq_surface"].description.lower()
+        surface_desc = by_name["kaiken_surface"].description.lower()
         assert "skipped" in surface_desc and "mutation" in surface_desc
-        assert "GraphQL" in by_name["gotiq_surface_import"].description
+        assert "GraphQL" in by_name["kaiken_surface_import"].description
         for name in (
-            "gotiq_http_body",
-            "gotiq_http_batch",
-            "gotiq_websocket",
-            "gotiq_http_cookies",
-            "gotiq_crawl",
-            "gotiq_traffic_checks",
+            "kaiken_http_body",
+            "kaiken_http_batch",
+            "kaiken_websocket",
+            "kaiken_http_cookies",
+            "kaiken_crawl",
+            "kaiken_traffic_checks",
         ):
             assert name in names
         browser_dump = json.dumps(browser_schema)
@@ -1192,11 +1192,11 @@ def test_mcp_tool_surface_is_54_with_grouped_toolbox(tmp_path):
         ):
             assert action in browser_dump
 
-        sandbox_schema = by_name["gotiq_sandbox"].input_schema
+        sandbox_schema = by_name["kaiken_sandbox"].input_schema
         assert set(sandbox_schema["properties"]) >= {"command", "session", "timeout", "workdir"}
-        skill_schema = by_name["gotiq_skill"].input_schema
+        skill_schema = by_name["kaiken_skill"].input_schema
         assert "name" in skill_schema["properties"]
-        finding_schema = by_name["gotiq_record_finding"].input_schema
+        finding_schema = by_name["kaiken_record_finding"].input_schema
         for prop in (
             "hypothesis_id",
             "title",
@@ -1303,7 +1303,7 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
         return FakeServer()
 
     monkeypatch.setenv("AUTH_TOKEN", "Bearer secret-value")
-    monkeypatch.setattr("gotiq.mcp_server.build_server", fake_build_server)
+    monkeypatch.setattr("kaiken.mcp_server.build_server", fake_build_server)
     with pytest.raises(RuntimeError, match="server stopped"):
         _cmd_mcp(enabled_args)
     assert calls["ran"] is True
@@ -1323,7 +1323,7 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
 def test_mcp_shared_options_pass_header_env_proxy_pacer_and_js_routes_identity(
     tmp_path, monkeypatch
 ):
-    from gotiq import tools as tools_module
+    from kaiken import tools as tools_module
 
     captured: dict = {}
 
@@ -1349,10 +1349,10 @@ def test_mcp_shared_options_pass_header_env_proxy_pacer_and_js_routes_identity(
         async with Client(server) as client:
             await _init(client)
             await _set_scope(client, ["http://127.0.0.1:3000"])
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/x"})
             assert is_error is False, text
             is_error, text = await _call(
-                client, "gotiq_js_routes", {"url": "/", "identity": "none"}
+                client, "kaiken_js_routes", {"url": "/", "identity": "none"}
             )
             assert is_error is False, text
 

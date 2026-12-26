@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.trafficdiff import (
+from kaiken.errors import HarnessError
+from kaiken.trafficdiff import (
     body_equal,
     changed_json_fields,
     credentials_class,

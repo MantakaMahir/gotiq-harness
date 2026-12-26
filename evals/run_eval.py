@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run the Gotiq evaluation harness against one or more targets and score the findings.
+"""Run the Kaiken evaluation harness against one or more targets and score the findings.
 
-Stdlib only (plus gotiq, which must be importable). For the local process labs
+Stdlib only (plus kaiken, which must be importable). For the local process labs
 (``range``, ``spa_lab``, ``stack_lab`` and ``clean_app``) the runner starts the server
 on loopback, waits for it, runs the scans and stops it again, even on failure. For the
 Docker labs (``vampi``, ``juice_shop``) it assumes the container is already up (see
@@ -16,8 +16,8 @@ Examples:
 
 The clean app has no bugs; any finding reported on it is junk and lowers the score.
 ``--baseline`` runs the same model and provider with one plain read-only fetch tool
-and no Gotiq, using the same per-mode budget as Gotiq's SCAN_MODES (turns, requests,
-minutes), so the same scorer can compare it with Gotiq on the same target.
+and no Kaiken, using the same per-mode budget as Kaiken's SCAN_MODES (turns, requests,
+minutes), so the same scorer can compare it with Kaiken on the same target.
 ``--max-turns``, ``--max-requests`` and ``--max-minutes`` override the caps for every
 selected mode in both runners. Passing ``--input-cost-per-million`` and
 ``--output-cost-per-million`` adds a cost estimate and cost per confirmed (matched)
@@ -42,19 +42,19 @@ _HERE = Path(__file__).resolve().parent
 _TARGETS_DIR = _HERE / "targets"
 _LABS_DIR = _HERE / "labs"
 
-# Ensure gotiq and the eval helpers are importable when run straight from a checkout.
+# Ensure kaiken and the eval helpers are importable when run straight from a checkout.
 sys.path.insert(0, str(_HERE.parent / "src"))
 sys.path.insert(0, str(_HERE))
 
-from gotiq import __version__  # noqa: E402
-from gotiq.eval import (  # noqa: E402
+from kaiken import __version__  # noqa: E402
+from kaiken.eval import (  # noqa: E402
     aggregate_runs,
     load_oracle,
     score_findings,
     total_tokens,
     usage_cost,
 )
-from gotiq.scan import SCAN_MODES  # noqa: E402
+from kaiken.scan import SCAN_MODES  # noqa: E402
 
 KNOWN_TARGETS = ("range", "spa_lab", "stack_lab", "clean_app", "vampi", "juice_shop")
 # Targets the runner starts itself; the others must already be running.
@@ -74,7 +74,7 @@ DEFAULT_PROMPT = (
 
 def _lab_command(target: str, python: str, port: int) -> list[str]:
     if target == "range":
-        return [python, "-m", "gotiq.range", "--port", str(port)]
+        return [python, "-m", "kaiken.range", "--port", str(port)]
     if target in ("spa_lab", "stack_lab", "clean_app"):
         script = "clean_lab.py" if target == "clean_app" else f"{target}.py"
         return [python, str(_LABS_DIR / script), "--port", str(port)]
@@ -127,7 +127,7 @@ def stop_lab(proc: subprocess.Popen[bytes]) -> None:
 
 
 def _find_artifacts(workspace: Path) -> tuple[Path | None, Path | None]:
-    runs = workspace / ".gotiq" / "runs"
+    runs = workspace / ".kaiken" / "runs"
     if not runs.is_dir():
         return None, None
     run_dirs = sorted(p for p in runs.iterdir() if p.is_dir())
@@ -242,14 +242,14 @@ def run_one(
     cmd = [
         args.python,
         "-m",
-        "gotiq",
+        "kaiken",
         "scan",
         "--path",
         str(workspace),
         "--target",
         url,
         "--authorized-by",
-        "Gotiq eval harness",
+        "Kaiken eval harness",
         "--authorization",
         "Local eval lab only; read-only.",
         "--rules",
@@ -316,10 +316,10 @@ def run_baseline_one(
     args: argparse.Namespace,
     mode: str | None = None,
 ) -> dict[str, Any]:
-    """Run the same model without Gotiq (plain fetch tool) and score the result."""
+    """Run the same model without Kaiken (plain fetch tool) and score the result."""
     import baseline  # evals/baseline.py, on sys.path through _HERE
 
-    from gotiq.providers import resolve_provider
+    from kaiken.providers import resolve_provider
 
     workspace.mkdir(parents=True, exist_ok=True)
     scan_mode = mode or args.scan_mode
@@ -376,7 +376,7 @@ def _run_target(target: str, args: argparse.Namespace, out: Path) -> dict[str, A
             for n in range(1, args.runs + 1):
                 folder = f"{target}-r{n}" if len(modes) == 1 else f"{target}-{mode}-r{n}"
                 ws = out / "runs" / folder
-                runner = "baseline" if args.baseline else "gotiq"
+                runner = "baseline" if args.baseline else "kaiken"
                 print(f"[eval] {target} {mode} run {n}/{args.runs} ({runner}) -> {ws}")
                 if args.baseline:
                     runs.append(run_baseline_one(target, url, oracle, ws, args, mode))
@@ -391,7 +391,7 @@ def _run_target(target: str, args: argparse.Namespace, out: Path) -> dict[str, A
             "name": oracle.get("name"),
             "url": url,
             "clean": oracle.get("clean") is True,
-            "runner": "baseline-no-gotiq" if args.baseline else "gotiq",
+            "runner": "baseline-no-kaiken" if args.baseline else "kaiken",
             "modes": modes,
             "expected": [
                 {"id": e.get("id"), "title": e.get("title"), "severity": e.get("severity")}
@@ -421,9 +421,9 @@ def _metric_mean(agg: dict[str, Any], name: str, spec: str = "") -> str:
 def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.Namespace) -> None:
     modes = _selected_modes(args)
     metadata = {
-        "tool": "gotiq",
+        "tool": "kaiken",
         "version": __version__,
-        "runner": "baseline-no-gotiq" if args.baseline else "gotiq",
+        "runner": "baseline-no-kaiken" if args.baseline else "kaiken",
         "model": args.model,
         "provider": args.provider,
         "scan_mode": args.scan_mode,
@@ -440,7 +440,7 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         encoding="utf-8",
     )
 
-    runner = "model without Gotiq (baseline)" if args.baseline else "Gotiq"
+    runner = "model without Kaiken (baseline)" if args.baseline else "Kaiken"
     budget_text = "; ".join(
         f"{mode}: turns={budget['max_turns']} requests={budget['max_requests']} "
         f"minutes={budget['max_minutes']}"
@@ -448,9 +448,9 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         for budget in (metadata["budgets"][mode],)
     )
     lines = [
-        "# Gotiq evaluation summary",
+        "# Kaiken evaluation summary",
         "",
-        f"- Tool: gotiq {__version__}",
+        f"- Tool: kaiken {__version__}",
         f"- Runner: {runner}",
         f"- Model: {args.model} (provider {args.provider})",
         f"- Modes: {', '.join(modes)}, runs per target: {args.runs}",
@@ -520,7 +520,7 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run and score Gotiq evaluations.")
+    parser = argparse.ArgumentParser(description="Run and score Kaiken evaluations.")
     parser.add_argument(
         "--targets",
         nargs="+",
@@ -528,7 +528,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="target ids to run, or 'all' (" + ", ".join(KNOWN_TARGETS) + ")",
     )
     parser.add_argument("--runs", type=int, default=1, help="runs per target (default 1)")
-    parser.add_argument("--provider", default="openai-compatible", help="gotiq provider alias")
+    parser.add_argument("--provider", default="openai-compatible", help="kaiken provider alias")
     parser.add_argument("--model", default="gpt-6-luna", help="model name")
     parser.add_argument("--out", default="evals/results/latest", help="output directory")
     parser.add_argument(
@@ -549,7 +549,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--baseline",
         action="store_true",
-        help="run the same model with one plain fetch tool and no Gotiq",
+        help="run the same model with one plain fetch tool and no Kaiken",
     )
     parser.add_argument(
         "--input-cost-per-million",
@@ -572,7 +572,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-minutes", type=int, default=None, help="override the per-mode time cap in minutes"
     )
-    parser.add_argument("--python", default=sys.executable, help="python to run gotiq with")
+    parser.add_argument("--python", default=sys.executable, help="python to run kaiken with")
     parser.add_argument("--instruction", default="", help="override the scan instruction prompt")
     parser.add_argument(
         "--fail-on", default="high", help="severity that makes a scan exit 2 (default high)"

@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from gotiq import toolbox
-from gotiq.errors import HarnessError
-from gotiq.skills import list_skills, skill_text
+from kaiken import toolbox
+from kaiken.errors import HarnessError
+from kaiken.skills import list_skills, skill_text
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCKERFILE = ROOT / "src" / "gotiq" / "data" / "sandbox" / "Dockerfile"
-MAIN_SKILL = ROOT / "src" / "gotiq" / "data" / "skill" / "SKILL.md"
-SKILL_COPY = ROOT / "skills" / "gotiq" / "SKILL.md"
+DOCKERFILE = ROOT / "src" / "kaiken" / "data" / "sandbox" / "Dockerfile"
+MAIN_SKILL = ROOT / "src" / "kaiken" / "data" / "skill" / "SKILL.md"
+SKILL_COPY = ROOT / "skills" / "kaiken" / "SKILL.md"
 
 TOOL_NAMES = [
     "nmap",
@@ -116,7 +116,7 @@ NOISY_SAMPLES = {
         "Other addresses for 127.0.0.1 (not scanned): 127.0.0.1\n"
         + "".join(f"DEBUG noise line {i} ignore this row\n" for i in range(40))
         + "PORT     STATE SERVICE VERSION\n"
-        "8765/tcp open  http    Gotiq local range\n"
+        "8765/tcp open  http    Kaiken local range\n"
         "Service Info: OS: Linux; CPE: cpe:/o:linux:linux_kernel\n"
     ),
     "ffuf": (
@@ -153,7 +153,7 @@ NOISY_SAMPLES = {
             f"noise line {i} -------------------------------------------------------------------\n"
             for i in range(30)
         )
-        + "http://127.0.0.1:8765 [200] [Gotiq range] [application/json]\n"
+        + "http://127.0.0.1:8765 [200] [Kaiken range] [application/json]\n"
     ),
     "katana": (
         "".join(f"[INF] noise crawler status {i}\n" for i in range(40)) + "http://127.0.0.1:8765/\n"
@@ -179,7 +179,7 @@ NOISY_SAMPLES = {
     ),
     "opengrep": (
         "".join(f"Scanning noise progress row {i}\n" for i in range(40)) + "  > app/handler.py:12\n"
-        "    gotiq-python-eval: Review eval call for untrusted input.\n"
+        "    kaiken-python-eval: Review eval call for untrusted input.\n"
         "Ran 5 rules on 42 files: 1 finding.\n"
     ),
     "jq": (
@@ -199,7 +199,7 @@ KEY_LINES = {
     "katana": "/api/orders/1",
     "gitleaks": "RuleID",
     "osv-scanner": "GHSA-xxxx-yyyy-zzzz",
-    "opengrep": "gotiq-python-eval",
+    "opengrep": "kaiken-python-eval",
     "jq": "/api/orders/{id}",
 }
 
@@ -346,7 +346,7 @@ def test_summary_handles_real_tool_output_lines():
         "sqlmap": "[19:24:07] [CRITICAL] not authorized, try to provide right HTTP authentication type and valid credentials (401).\n",
         "gitleaks": "Finding:     token = 'REDACTED\nRuleID:      github-pat\nFile:        /tmp/gl/leak.txt\nLine:        1\n7:24PM WRN leaks found: 1\n",
         "osv-scanner": "Error running vulnmatch/osvdev enricher: dial tcp: lookup api.osv.dev: network is unreachable\nTotal 0 packages affected by 0 known vulnerabilities (0 Critical, 0 High, 0 Medium, 0 Low, 0 Unknown) from 0 ecosystems.\n",
-        "opengrep": "/workspace/vuln.py\n\n  warn  opt.gotiq.rules.gotiq-python-eval\n  Review eval call for untrusted input.\n",
+        "opengrep": "/workspace/vuln.py\n\n  warn  opt.kaiken.rules.kaiken-python-eval\n  Review eval call for untrusted input.\n",
     }
     expected = {
         "ffuf": "api/debug/config",
@@ -364,9 +364,9 @@ def test_summary_handles_real_tool_output_lines():
 def test_sandbox_tool_output_adds_short_lead_summary(monkeypatch):
     from types import SimpleNamespace
 
-    from gotiq import tools as tools_module
-    from gotiq.sandbox import CommandResult
-    from gotiq.tools import ToolOptions, _terminal
+    from kaiken import tools as tools_module
+    from kaiken.sandbox import CommandResult
+    from kaiken.tools import ToolOptions, _terminal
 
     nmap_fake = SimpleNamespace(
         run_shell=lambda command, **kw: CommandResult(

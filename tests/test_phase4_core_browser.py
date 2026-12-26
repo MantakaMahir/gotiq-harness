@@ -8,8 +8,8 @@ from urllib.request import ProxyHandler, build_opener
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.oob import MAX_REPLY_BODY_BYTES, OutOfBandListener
+from kaiken.errors import HarnessError
+from kaiken.oob import MAX_REPLY_BODY_BYTES, OutOfBandListener
 
 _OPENER = build_opener(ProxyHandler({}))
 
@@ -127,7 +127,7 @@ def test_oob_reply_validation_rejects_bad_input():
 
 
 def test_oob_tool_custom_reply_and_redirect(tmp_path):
-    from gotiq.tools import ToolOptions, _oob_new_url, _oob_poll, _oob_start, _oob_stop
+    from kaiken.tools import ToolOptions, _oob_new_url, _oob_poll, _oob_start, _oob_stop
 
     opts = ToolOptions()
     started = json.loads(
@@ -373,7 +373,7 @@ class FakeRoute:
 
 
 def test_browser_reports_dialogs_console_and_page_errors_masked(tmp_path, monkeypatch):
-    from gotiq.browser import BrowserSession
+    from kaiken.browser import BrowserSession
 
     state = _install_fake_playwright(monkeypatch)
     session = BrowserSession(tmp_path, FakePolicy("http://in.test/"))
@@ -443,7 +443,7 @@ def test_browser_reports_dialogs_console_and_page_errors_masked(tmp_path, monkey
 
 
 def test_browser_event_output_is_bounded(tmp_path, monkeypatch):
-    from gotiq.browser import BrowserSession
+    from kaiken.browser import BrowserSession
 
     state = _install_fake_playwright(monkeypatch)
     session = BrowserSession(tmp_path, FakePolicy("http://in.test/"))
@@ -463,7 +463,7 @@ def test_browser_event_output_is_bounded(tmp_path, monkeypatch):
 
 
 def test_browser_element_list_puts_controls_first_and_counts_omissions(tmp_path, monkeypatch):
-    from gotiq.browser import BrowserSession
+    from kaiken.browser import BrowserSession
 
     state = _install_fake_playwright(monkeypatch)
     session = BrowserSession(tmp_path, FakePolicy("http://in.test/"))
@@ -512,7 +512,7 @@ def test_browser_element_list_puts_controls_first_and_counts_omissions(tmp_path,
 
 
 def _browser_harness(tmp_path):
-    from gotiq.service import Harness
+    from kaiken.service import Harness
 
     h = Harness(tmp_path)
     h.init(name="Browser wiring")
@@ -524,8 +524,8 @@ def _browser_harness(tmp_path):
 
 
 def test_browser_reaches_active_oob_listener_only(tmp_path, monkeypatch):
-    from gotiq.browser import BrowserSession
-    from gotiq.scope import ScopePolicy
+    from kaiken.browser import BrowserSession
+    from kaiken.scope import ScopePolicy
 
     _install_fake_playwright(monkeypatch)
     h = _browser_harness(tmp_path)
@@ -560,8 +560,8 @@ def test_browser_reaches_active_oob_listener_only(tmp_path, monkeypatch):
 
 
 def test_browser_oob_callback_blocked_when_case_closed(tmp_path, monkeypatch):
-    from gotiq.browser import BrowserSession
-    from gotiq.scope import ScopePolicy
+    from kaiken.browser import BrowserSession
+    from kaiken.scope import ScopePolicy
 
     _install_fake_playwright(monkeypatch)
     h = _browser_harness(tmp_path)
@@ -582,9 +582,9 @@ def test_browser_oob_callback_blocked_when_case_closed(tmp_path, monkeypatch):
 
 
 def test_browser_page_load_requests_are_listed_and_fed_to_surface_read_only(tmp_path, monkeypatch):
-    from gotiq.browser import BrowserSession
-    from gotiq.scope import ScopePolicy
-    from gotiq.surface import untested
+    from kaiken.browser import BrowserSession
+    from kaiken.scope import ScopePolicy
+    from kaiken.surface import untested
 
     state = _install_fake_playwright(monkeypatch)
     h = _browser_harness(tmp_path)
@@ -611,7 +611,7 @@ def test_browser_page_load_requests_are_listed_and_fed_to_surface_read_only(tmp_
     assert "/api/orders" in out
     assert "expand=items" in out or "/api/orders" in out
     assert "static" in out.lower() and "/static/app.js" in out
-    assert "evil.test" not in out.split("Blocked by Gotiq")[0] or "evil.test" in out
+    assert "evil.test" not in out.split("Blocked by Kaiken")[0] or "evil.test" in out
     endpoints = untested(h.case())
     added = {(ep["method"], ep["path"]) for ep in endpoints}
     assert ("GET", "/api/orders") in added
@@ -662,7 +662,7 @@ def _log_entry(
 
 
 def _checks(entries, **kwargs):
-    from gotiq.checks import format_checks, run_checks
+    from kaiken.checks import format_checks, run_checks
 
     leads = run_checks(entries, **kwargs)
     return leads, format_checks(entries, **kwargs)
@@ -798,9 +798,9 @@ def test_checks_source_maps_secrets_headers_methods_and_auth_routes():
 
 
 def test_checks_output_is_bounded_and_passive_tool_does_not_spend_or_mark(tmp_path):
-    from gotiq.checks import format_checks
-    from gotiq.service import Harness
-    from gotiq.tools import _append_http_log, _traffic_checks
+    from kaiken.checks import format_checks
+    from kaiken.service import Harness
+    from kaiken.tools import _append_http_log, _traffic_checks
 
     many = [
         _log_entry(
@@ -829,7 +829,7 @@ def test_checks_output_is_bounded_and_passive_tool_does_not_spend_or_mark(tmp_pa
             {
                 **entry,
                 "case": case_id,
-                "masked_by": "Gotiq",
+                "masked_by": "Kaiken",
             },
         )
     before = h.case()
@@ -852,8 +852,8 @@ def test_checks_on_real_recorded_traffic_find_body_secrets_and_tail_source_map(t
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    from gotiq.service import Harness
-    from gotiq.tools import _http_request, _traffic_checks
+    from kaiken.service import Harness
+    from kaiken.tools import _http_request, _traffic_checks
 
     secret_value = "AKIAABCDEFGHIJKLMNOP"
     jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"
@@ -903,8 +903,8 @@ def test_response_header_values_with_secret_patterns_are_masked(tmp_path):
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    from gotiq.service import Harness
-    from gotiq.tools import _http_request
+    from kaiken.service import Harness
+    from kaiken.tools import _http_request
 
     secret_value = "AKIAABCDEFGHIJKLMNOP"
     note = "password=secretpass123"
@@ -951,8 +951,8 @@ def test_crawl_site_skips_out_of_scope_links_and_keeps_going(tmp_path):
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    from gotiq.service import Harness
-    from gotiq.tools import _crawl_site
+    from kaiken.service import Harness
+    from kaiken.tools import _crawl_site
 
     pages = {
         "/app": (
@@ -1007,8 +1007,8 @@ def test_crawl_site_does_not_label_a_test_input_refusal_as_out_of_scope(tmp_path
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    from gotiq.service import Harness
-    from gotiq.tools import _crawl_site
+    from kaiken.service import Harness
+    from kaiken.tools import _crawl_site
 
     page = '<a href="/app/x?q=%3Cscript%3E">probe</a>'
 
@@ -1101,8 +1101,8 @@ def _crawl_server():
 
 
 def test_crawl_site_fetches_through_http_rules_and_tracks_write_forms(tmp_path):
-    from gotiq.service import Harness
-    from gotiq.tools import _crawl_site
+    from kaiken.service import Harness
+    from kaiken.tools import _crawl_site
 
     server, base, thread = _crawl_server()
     try:
@@ -1143,8 +1143,8 @@ def test_crawl_site_fetches_through_http_rules_and_tracks_write_forms(tmp_path):
 
 
 def test_crawl_site_stops_when_budget_is_spent(tmp_path, monkeypatch):
-    from gotiq import tools as tools_module
-    from gotiq.service import Harness
+    from kaiken import tools as tools_module
+    from kaiken.service import Harness
 
     server, base, thread = _crawl_server()
     try:
@@ -1166,8 +1166,8 @@ def test_crawl_site_stops_when_budget_is_spent(tmp_path, monkeypatch):
 
 
 def test_graphql_import_through_surface_sweep_is_never_auto_probed(tmp_path):
-    from gotiq.service import Harness
-    from gotiq.tools import _surface_sweep, record_surface_document
+    from kaiken.service import Harness
+    from kaiken.tools import _surface_sweep, record_surface_document
 
     server, base, thread = _crawl_server()
     try:
@@ -1202,12 +1202,12 @@ def test_graphql_import_through_surface_sweep_is_never_auto_probed(tmp_path):
 
 
 def test_helper_tool_options_and_browser_child_keep_tls_cert(tmp_path, monkeypatch):
-    import gotiq.agents as agents_module
-    from gotiq import providers
-    from gotiq.agents import AgentPool
-    from gotiq.browser import BrowserManager
-    from gotiq.service import Harness
-    from gotiq.tools import ToolOptions
+    import kaiken.agents as agents_module
+    from kaiken import providers
+    from kaiken.agents import AgentPool
+    from kaiken.browser import BrowserManager
+    from kaiken.service import Harness
+    from kaiken.tools import ToolOptions
 
     manager = BrowserManager(tmp_path / "root", FakePolicy(), tls_cert="root-cert.pem")
     child_manager = manager.child()

@@ -19,9 +19,9 @@ payload that stopped working a fixed vulnerability. People learning security
 get little coaching from a bare chat box. Professionals repeat the same case
 bookkeeping in every session and lose it when they switch tools.
 
-Gotiq addresses the method, not the model: one private case, eight gated stages,
+Kaiken addresses the method, not the model: one private case, eight gated stages,
 safe tools, and a bridge that lets Claude Code, OpenCode, Codex, Cursor, Gemini
-CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
+CLI, GitHub Copilot, Windsurf and Kaiken's own loop drive the same record.
 
 ## Who it is for
 
@@ -31,7 +31,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   fix and a property-based retest.
 - **Bug bounty testers and lab users:** bounty track ends with a private report
   and a reusable lesson; fix and retest are optional.
-- **Autonomous runs:** `gotiq scan` sets up a fresh authorised case and lets the
+- **Autonomous runs:** `kaiken scan` sets up a fresh authorised case and lets the
   own loop work it with a Docker sandbox, optional browser, skill packs and
   read-only helpers.
 - **Host agents:** the skill and MCP server give any MCP-capable host the method
@@ -58,12 +58,12 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 
 ## What v0.1 shipped
 
-- Pure-stdlib Python package `gotiq` with a `gotiq` CLI.
+- Pure-stdlib Python package `kaiken` with a `kaiken` CLI.
 - 8-stage playbook with 33 gate checks in code, two tracks, two modes.
-- Private case store under `.gotiq/` with atomic writes, cross-thread and
+- Private case store under `.kaiken/` with atomic writes, cross-thread and
   cross-process edit locks, audit trail, symlink and junction refusal, corrupt
   case skipping and reserved harness fields.
-- MCP server with 19 tools including `gotiq_case`; harness errors returned as
+- MCP server with 19 tools including `kaiken_case`; harness errors returned as
   `ToolError` with exact blockers; case listing, creation and switching.
 - Host installers for Claude Code, OpenCode and Codex.
 - Own agent loop with Anthropic Messages and OpenAI Chat Completions adapters:
@@ -78,7 +78,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 
 ## What v0.2 adds
 
-- **Autonomous scan:** `gotiq scan` creates a fresh bounty/pro case from
+- **Autonomous scan:** `kaiken scan` creates a fresh bounty/pro case from
   targets, `--authorized-by`, budgets, deny rules and rules of engagement, then
   runs the own loop. Modes `quick`, `standard` and `deep` set turns, request
   and time budgets. Exit codes were 0 clean, 1 error, 2 finding at or above
@@ -89,7 +89,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   from the bundled Dockerfile. Read-only project mount by default, writable
   only with `--workspace-write`, no host environment, memory/CPU/PID limits,
   `no-new-privileges`, persistent shell working directory per session, removed
-  at the end of the run. `gotiq sandbox status|build` checks or builds the
+  at the end of the run. `kaiken sandbox status|build` checks or builds the
   image. `--no-sandbox` skips Docker. Shell and Python traffic needs the
   `shell-network` approval, counts against the request budget, and can only
   connect to hosts and ports in recorded scope unless `--open-egress` is passed.
@@ -98,8 +98,8 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   blocked, and all browser traffic goes through a scope-checking local proxy.
   Snapshots, clicks, forms, keys, waits, evaluate, screenshots, history and
   scroll. Screenshots stay under the run folder.
-- **Skill packs:** 12 original knowledge packs under `src/gotiq/data/skills/`
-  loaded by the own-loop `load_skill` tool; listed with `gotiq skills`.
+- **Skill packs:** 12 original knowledge packs under `src/kaiken/data/skills/`
+  loaded by the own-loop `load_skill` tool; listed with `kaiken skills`.
 - **Read-only subagents:** `spawn_agent`, `wait_agent` and `list_agents`. Up to
   8 children per run, 12 turns each, 4 tool calls per child turn, up to 5 skill
   packs each. Children share the case, sandbox and browser, cannot edit the
@@ -109,32 +109,32 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   a request with changes under the same scope, budget, approval and logging
   checks.
 - **Scope-wide scan grants:** `active-tests` and `write-tests` approvals recorded
-  only by `gotiq scan --allow-active` / `--allow-write`; `write-tests` covers
+  only by `kaiken scan --allow-active` / `--allow-write`; `write-tests` covers
   active and write risks and also records `http-write`.
 - **Exports:** Markdown report, findings JSON, CSV and SARIF 2.1.0 through
-  `gotiq export`, the `Harness.export` API and scan artifacts.
+  `kaiken export`, the `Harness.export` API and scan artifacts.
 - **More providers:** `openai-compatible`, `openrouter` and `ollama` aliases,
-  provider-prefixed model ids, shared `GOTIQ_API_KEY` fallback and `fork()` for
+  provider-prefixed model ids, shared `KAIKEN_API_KEY` fallback and `fork()` for
   subagents.
 - **More hosts:** installers for Cursor, Gemini CLI, GitHub Copilot, Windsurf
   and the universal `.agents/skills` folder, plus a repo-level
-  `skills/gotiq/SKILL.md` for `npx skills add GotiqLab/kaiken`.
+  `skills/kaiken/SKILL.md` for `npx skills add GotiqLab/kaiken`.
 - 114 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
 
 ## What v0.3 adds
 
-- **One-command setup:** `gotiq setup` creates the first case and connects every
+- **One-command setup:** `kaiken setup` creates the first case and connects every
   coding agent it detects, reusing the safe installer. It is idempotent, keeps an
   existing case and host config untouched, and `--dry-run` shows the plan and
   writes nothing.
-- **Offline doctor:** `gotiq doctor` is a read-only, offline health check. It
-  reports the interpreter, the case, whether `.gotiq/` is git-ignored, and
+- **Offline doctor:** `kaiken doctor` is a read-only, offline health check. It
+  reports the interpreter, the case, whether `.kaiken/` is git-ignored, and
   whether a provider key, the MCP extra, Docker, the sandbox image and the
   browser are present. It reports only whether a provider variable is set, never
   its value. `--json` for CI.
 - **Run metrics:** each run records `duration_seconds`, `findings_proven` and
   `requests_used` in `run.json`, plus `provider` and `resumed_from` where they
-  apply. `gotiq runs` shows `dur=<n>s` for recorded durations.
+  apply. `kaiken runs` shows `dur=<n>s` for recorded durations.
 - **Context compaction:** long own-loop runs shorten old tool results first to
   fit the context window so turns stay, drop the oldest turn groups only when
   needed, and add a fresh case brief after each trim. The case file stays the
@@ -142,13 +142,13 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 - **Wall-clock time budget:** the own loop stops when the minute budget elapses,
   not only when turns or requests run out, and records a budget stop in
   `run.json`.
-- **Resume:** `gotiq run --resume last` (or a run id) rebuilds a brief from a
+- **Resume:** `kaiken run --resume last` (or a run id) rebuilds a brief from a
   recorded run and continues on the same case.
 - **Request pacing:** `--min-interval-ms N` on `run` and `scan` spaces HTTP
   requests by at least N milliseconds (0 to 10000), shared across subagents.
   Pacing waits as asked on HTTP 429, halves the rate, recovers slowly and stops
   after two refused credentialed logins on a login-like path.
-- **Local vulnerable range:** `python -m gotiq.range` serves five known holes
+- **Local vulnerable range:** `python -m kaiken.range` serves five known holes
   (IDOR, auth bypass, SSRF, a business-logic flaw and information disclosure) on
   loopback only, with `vulnerable`, `fixed` and `weak` modes, and never makes an
   outbound call. An end-to-end test scans it from an authorised scope, proves a
@@ -158,7 +158,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 
 ## What v0.4 shipped
 
-- **Header injection from env:** `gotiq scan --header-env HEADER=ENV_VAR`
+- **Header injection from env:** `kaiken scan --header-env HEADER=ENV_VAR`
   attaches an auth header to in-scope requests without writing its value to the
   case, logs or output.
 - **Richer findings:** optional `report.coverage` (rendered as "Coverage and
@@ -182,7 +182,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   actions such as `createdb` or `deleteUser` are skipped automatically with a
   reason. The `report.surface` gate blocks the report and the deterministic scan
   stop until every endpoint is tested or skipped with a written reason.
-  Surfaces: `gotiq surface`, `gotiq_surface` / `gotiq_surface_skip` own-loop
+  Surfaces: `kaiken surface`, `kaiken_surface` / `kaiken_surface_skip` own-loop
   tools and MCP tools.
 - **Traffic diff:** `http_diff` compares two recorded exchanges from different
   sessions or identities and reports status/body changes, changed JSON fields,
@@ -192,7 +192,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   tokens, redacted sensitive headers, bounded callbacks). The loop stops the
   listener in its cleanup block.
 - **Coverage export:** `coverage.json` in scan artifacts,
-  `gotiq export --format coverage`, `gotiq_coverage` MCP tool.
+  `kaiken export --format coverage`, `kaiken_coverage` MCP tool.
 - **Two more skill packs:** `api-surface-testing` and
   `counterevidence-and-severity` (14 total).
 - **Counts:** 27 gates, 31 own-loop tools plus 3 subagent tools (15-tool
@@ -208,14 +208,14 @@ This version closes the gaps from the production-readiness list (issue #8).
 - **Scoped sandbox network:** sandbox commands reach only the hosts and ports in recorded
   scope and need the `shell-network` approval. The browser checks redirects, workers and
   WebSockets too.
-- **Approvals by a person:** `gotiq approve` needs a terminal and a typed confirmation.
+- **Approvals by a person:** `kaiken approve` needs a terminal and a typed confirmation.
   An agent over MCP cannot record an approval or widen scope after the scope stage. A new
   MCP case starts with its copied scope locked, a session pinned past the scope stage
   starts locked, and the lock is stored with the case so a restart keeps it.
 - **Grounded proof:** unknown request IDs are refused, recorded evidence keeps a redacted
   request/response snapshot, and high or critical findings need recorded attack and
   control requests that got answers, fit the target, differ as requests and have
-  different answers. Recorded evidence says `recorded by Gotiq, conclusion by the agent`
+  different answers. Recorded evidence says `recorded by Kaiken, conclusion by the agent`
   unless code decided the result.
 - **JavaScript routes:** `js_routes` lists what a front end calls and feeds the ledger.
 - **Surface accuracy:** a `summary` is judged by its leading verb only, while path
@@ -239,10 +239,10 @@ This version closes the gaps from the production-readiness list (issue #8).
 
 ## What v0.7.0 adds
 
-- **Two testing approaches plus hybrid:** `gotiq scan --approach tool` runs a
+- **Two testing approaches plus hybrid:** `kaiken scan --approach tool` runs a
   faster tool-first style around compact sweeps and probes; `--approach chain`
   runs model-led prompt chaining with `exploit-chaining`; `--approach hybrid`
-  (default) combines both. `gotiq run` accepts the same flag. Every run records
+  (default) combines both. `kaiken run` accepts the same flag. Every run records
   its approach in `run.json` and the `run_started` event.
 - **Complete skill library:** 44 built-in packs (was 29). The 15 new packs cover
   cloud providers, Kubernetes and containers, framework deep dives, identity
@@ -268,7 +268,7 @@ This version closes the gaps from the production-readiness list (issue #8).
 ## What v0.6.0 adds
 
 - **Compact surface sweep:** `surface_sweep` (own loop) and
-  `gotiq_surface_sweep` (MCP) probe every untested read-only endpoint in one
+  `kaiken_surface_sweep` (MCP) probe every untested read-only endpoint in one
   logged batch, up to 25 per call. Each line has request id, status, size,
   content type, record count and sensitive field names, never values; full
   bodies stay in the traffic log for `http_replay`. This removes one model turn
@@ -295,24 +295,24 @@ This version closes the gaps from the production-readiness list (issue #8).
 
 ## What v0.5.1 adds
 
-- **Host-agent HTTP tools:** MCP `gotiq_http_request`, `gotiq_http_replay`,
-  `gotiq_http_history` and `gotiq_http_diff` expose the same scope, deny,
+- **Host-agent HTTP tools:** MCP `kaiken_http_request`, `kaiken_http_replay`,
+  `kaiken_http_history` and `kaiken_http_diff` expose the same scope, deny,
   budget, approval, redaction, traffic-log and surface-tracking engine as the
   own loop. Host agents no longer need to bypass the harness for HTTP traffic.
-- **Host-agent surface tools:** MCP `gotiq_surface_import(document_url, text)`
+- **Host-agent surface tools:** MCP `kaiken_surface_import(document_url, text)`
   records endpoints from API doc, `robots.txt` or sitemap text fetched with the
-  agent's own tools, and `gotiq_surface_test(endpoint_id, reference)` marks an
+  agent's own tools, and `kaiken_surface_test(endpoint_id, reference)` marks an
   endpoint tested with a short secret-checked reference stored as
-  `test_reference`. Both are agent attestations; `gotiq_http_request` remains
+  `test_reference`. Both are agent attestations; `kaiken_http_request` remains
   the verifiable path.
-- **CLI surface skip:** `gotiq surface --skip EP-1 --reason "..."`. When the
-  request budget is spent, `gotiq surface --skip rest --reason "..."` marks all
+- **CLI surface skip:** `kaiken surface --skip EP-1 --reason "..."`. When the
+  request budget is spent, `kaiken surface --skip rest --reason "..."` marks all
   remaining endpoints `not_reached`. The ledger view shows `reference=` for
   manually tested endpoints.
 - **Counts:** MCP exposes 28 tools (was 22). Own-loop and subagent counts are
   unchanged. Test suite 549 tests.
 
-## What Gotiq is not
+## What Kaiken is not
 
 - Not a scanner engine bundle on the host. The host package does not ship SAST,
   dependency or network scanning engines; the optional Docker sandbox image
@@ -360,7 +360,7 @@ range, the end-to-end scan test and the doctor git-ignore check. Still open:
   marks as fixed? The local range should include at least one weak patch.
 - Which tool output bounds keep runs within context while preserving proof
   details?
-- How often do host agents skip calling `gotiq_approve` unless the MCP tool
+- How often do host agents skip calling `kaiken_approve` unless the MCP tool
   error makes the requirement explicit?
 - How much does a read-only helper pool improve scan coverage per model turn
   compared with a single loop?

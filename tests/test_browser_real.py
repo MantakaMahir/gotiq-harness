@@ -2,7 +2,7 @@
 
 Off by default, because the suite must run without Playwright. CI runs it:
 
-    GOTIQ_BROWSER_TESTS=1 uv run --extra browser pytest tests/test_browser_real.py
+    KAIKEN_BROWSER_TESTS=1 uv run --extra browser pytest tests/test_browser_real.py
 """
 
 from __future__ import annotations
@@ -16,14 +16,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from gotiq.browser import BrowserSession
-from gotiq.errors import HarnessError
-from gotiq.scope import ScopePolicy
-from gotiq.service import Harness
+from kaiken.browser import BrowserSession
+from kaiken.errors import HarnessError
+from kaiken.scope import ScopePolicy
+from kaiken.service import Harness
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("GOTIQ_BROWSER_TESTS") != "1",
-    reason="set GOTIQ_BROWSER_TESTS=1 to use a real browser",
+    os.environ.get("KAIKEN_BROWSER_TESTS") != "1",
+    reason="set KAIKEN_BROWSER_TESTS=1 to use a real browser",
 )
 
 SERVICE_WORKER = """
@@ -144,7 +144,7 @@ def test_in_scope_traffic_works(page, lab):
 def test_redirects_out_of_scope_are_stopped(page, lab, target):
     _, inside, outside, _ = lab
     url = outside.url + "/x" if target == "outside" else inside.url + "/denied"
-    with pytest.raises(HarnessError, match="Blocked by Gotiq, not sent") as caught:
+    with pytest.raises(HarnessError, match="Blocked by Kaiken, not sent") as caught:
         page.act("goto", url=f"{inside.url}/to?{url}")
     assert url in str(caught.value)
     page.act("goto", url=inside.url + "/start")

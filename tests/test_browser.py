@@ -9,9 +9,9 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from gotiq import browser as browser_module
-from gotiq.browser import BROWSER_INSTALL_HINT, BrowserManager, BrowserSession
-from gotiq.errors import HarnessError
+from kaiken import browser as browser_module
+from kaiken.browser import BROWSER_INSTALL_HINT, BrowserManager, BrowserSession
+from kaiken.errors import HarnessError
 
 
 class Policy:
@@ -344,9 +344,9 @@ def test_browser_checks_every_redirect_hop(tmp_path, monkeypatch):
     assert hop("http://in.test/transfer", "POST") == refused
 
     out = session.act("snapshot")
-    assert "Blocked by Gotiq, not sent:\n- GET http://evil.test/ (outside" in out
+    assert "Blocked by Kaiken, not sent:\n- GET http://evil.test/ (outside" in out
     # Each refusal is reported once.
-    assert "Blocked by Gotiq" not in session.act("snapshot")
+    assert "Blocked by Kaiken" not in session.act("snapshot")
     for i in range(30):
         hop(f"http://evil.test/{i}")
     assert "- and 20 more" in session.act("snapshot")
@@ -367,7 +367,7 @@ def test_browser_is_shared_safely_between_agent_threads(tmp_path, monkeypatch):
     page = state["context"].page
     assert len(page.calls) == 8
     # Playwright raises when a second thread touches its objects.
-    assert page.threads == {"gotiq-browser"}
+    assert page.threads == {"kaiken-browser"}
     session.close()
 
 
@@ -498,7 +498,7 @@ def test_browser_manager_lazy_and_disabled(tmp_path, monkeypatch):
         def close(self):
             self.closed = True
 
-    monkeypatch.setattr("gotiq.browser.BrowserSession", FakeSession)
+    monkeypatch.setattr("kaiken.browser.BrowserSession", FakeSession)
     manager = BrowserManager(tmp_path / "shots", IN_SCOPE)
     assert manager.describe() == {"enabled": True, "blocked": []}
     first = manager.get()

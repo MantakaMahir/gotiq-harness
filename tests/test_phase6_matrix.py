@@ -13,10 +13,10 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from gotiq import auth, authmatrix
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.tools import _http_request, build_tools
+from kaiken import auth, authmatrix
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.tools import _http_request, build_tools
 
 ALICE_PASSWORD = "alice-matrix-SECRET-123"
 BOB_PASSWORD = "bob-matrix-SECRET-456"
@@ -35,7 +35,7 @@ def _totp(secret_raw: bytes, at: float, digits: int = 6, period: int = 30) -> st
 
 
 class _MatrixHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqMatrixTest/1.0"
+    server_version = "KaikenMatrixTest/1.0"
 
     def log_message(self, format, *args):
         return

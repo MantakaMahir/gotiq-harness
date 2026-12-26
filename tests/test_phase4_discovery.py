@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq import crawler, jsroutes
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.surface import (
+from kaiken import crawler, jsroutes
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.surface import (
     auto_skip_reason,
     doc_source,
     parse_graphql,
@@ -19,7 +19,7 @@ from gotiq.surface import (
     parse_openapi_full,
     summarize,
 )
-from gotiq.tools import record_surface_document
+from kaiken.tools import record_surface_document
 
 SITE = "https://shop.test"
 JS = f"{SITE}/assets/app.js"

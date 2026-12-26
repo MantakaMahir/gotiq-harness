@@ -1,6 +1,6 @@
 """End-to-end scan (deliverable I8).
 
-Drives the real agent loop through every gate via the `gotiq scan` CLI against the
+Drives the real agent loop through every gate via the `kaiken scan` CLI against the
 live local range, grounded in a real loopback HTTP request, and checks the exported
 artifacts are a non-draft, proven finding. A second, short test pins the honesty gate:
 a weak fix cannot be recorded as `not_reproduced`.
@@ -14,13 +14,13 @@ from __future__ import annotations
 import json
 from itertools import count
 
-from gotiq.cli import EXIT_FINDINGS, EXIT_UNFINISHED, main
-from gotiq.gates import report_recorded, retest_consistency
-from gotiq.playbook import index_of
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.range import make_range_server
-from gotiq.report import findings
-from gotiq.service import Harness
+from kaiken.cli import EXIT_FINDINGS, EXIT_UNFINISHED, main
+from kaiken.gates import report_recorded, retest_consistency
+from kaiken.playbook import index_of
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.range import make_range_server
+from kaiken.report import findings
+from kaiken.service import Harness
 
 
 class _VerifyProvider(Provider):
@@ -140,22 +140,22 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                 text="Mapping the range.",
                 tool_calls=[
                     _call(
-                        "gotiq_set", new_id(), field="map.assets", value=json.dumps([server.url])
+                        "kaiken_set", new_id(), field="map.assets", value=json.dumps([server.url])
                     ),
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         new_id(),
                         field="map.entrypoints",
                         value=json.dumps(["GET /api/orders/{id}"]),
                     ),
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         new_id(),
                         field="map.trust_boundaries",
                         value=json.dumps(["client -> orders API"]),
                     ),
-                    _call("gotiq_set", new_id(), field="map.summary", value="A small orders API."),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_set", new_id(), field="map.summary", value="A small orders API."),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             # Stage 3 (pick): one read-only lead, then advance map -> pick.
@@ -163,7 +163,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                 text="Picking the IDOR lead.",
                 tool_calls=[
                     _call(
-                        "gotiq_add_hypothesis",
+                        "kaiken_add_hypothesis",
                         new_id(),
                         title="Any user can read another user's order",
                         bug_class="broken access control",
@@ -173,7 +173,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                         test_plan="As user 1, request order 2 and expect bob's order back.",
                         risk="read_only",
                     ),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             # Stage 4 (prove): a REAL attack and control request to the live range,
@@ -183,7 +183,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                 tool_calls=[
                     _call("http_request", new_id(), url=order_url, headers={"X-User": "1"}),
                     _call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         new_id(),
                         kind="request",
                         summary="As user 1, GET /api/orders/2 returned order 2 owned by bob (HTTP 200).",
@@ -200,7 +200,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                         headers={"X-User": "1"},
                     ),
                     _call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         new_id(),
                         kind="request",
                         summary="Control: user 1 reading their own order 1 returns alice (HTTP 200).",
@@ -211,7 +211,7 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                         role="control",
                     ),
                     _call(
-                        "gotiq_prove",
+                        "kaiken_prove",
                         new_id(),
                         hypothesis_id="H-1",
                         proof="User 1 read order 2 (owner bob) by changing the id, with no ownership check.",
@@ -225,22 +225,22 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
                         severity="high",
                         severity_reason="Any user reads any customer's order by changing the id.",
                     ),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             # Stage 5 (report): record it, advance prove -> report, then report -> fix (past the gate).
             ModelTurn(
                 text="Writing the report.",
                 tool_calls=[
-                    _call("gotiq_set", new_id(), field="report", value=json.dumps(report)),
-                    _call("gotiq_advance", new_id()),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_set", new_id(), field="report", value=json.dumps(report)),
+                    _call("kaiken_advance", new_id()),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             ModelTurn(text="Scan complete: one proven high-severity finding, reported."),
         ]
         fake = ScriptedProvider(turns, verify_base=server.url)
-        monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+        monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
 
         code = main(
             [
@@ -268,11 +268,11 @@ def test_e2e_scan_against_local_range_writes_artifacts_and_exits_2(tmp_path, mon
     assert found[0]["severity"] == "high"
     assert found[0]["status"] == "proven"
     # The scan stopped the moment the report gate passed, without entering the
-    # optional fix or retest stages (the two bundled gotiq_advance calls were skipped).
+    # optional fix or retest stages (the two bundled kaiken_advance calls were skipped).
     assert report_recorded(case)
     assert index_of(case["stage"]) < index_of("fix")
 
-    runs_dir = tmp_path / ".gotiq" / "runs"
+    runs_dir = tmp_path / ".kaiken" / "runs"
     run_dirs = [path for path in runs_dir.iterdir() if path.is_dir()]
     assert len(run_dirs) == 1
     run_dir = run_dirs[0]
@@ -334,28 +334,28 @@ def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, 
                 text="Mapping the range.",
                 tool_calls=[
                     _call(
-                        "gotiq_set", new_id(), field="map.assets", value=json.dumps([server.url])
+                        "kaiken_set", new_id(), field="map.assets", value=json.dumps([server.url])
                     ),
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         new_id(),
                         field="map.entrypoints",
                         value=json.dumps(["GET /api/orders/{id}"]),
                     ),
                     _call(
-                        "gotiq_set",
+                        "kaiken_set",
                         new_id(),
                         field="map.trust_boundaries",
                         value=json.dumps(["client -> orders API"]),
                     ),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             ModelTurn(
                 text="Picking the lead.",
                 tool_calls=[
                     _call(
-                        "gotiq_add_hypothesis",
+                        "kaiken_add_hypothesis",
                         new_id(),
                         title="Any user can read another user's order",
                         bug_class="broken access control",
@@ -365,7 +365,7 @@ def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, 
                         test_plan="Request order 2 as user 1.",
                         risk="read_only",
                     ),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             ModelTurn(
@@ -373,7 +373,7 @@ def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, 
                 tool_calls=[
                     _call("http_request", new_id(), url=own_order, headers={"X-User": "1"}),
                     _call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         new_id(),
                         kind="request",
                         summary="Attack citation for a made-up claim.",
@@ -385,7 +385,7 @@ def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, 
                     ),
                     _call("http_request", new_id(), url=own_order, headers={"X-User": "1"}),
                     _call(
-                        "gotiq_add_evidence",
+                        "kaiken_add_evidence",
                         new_id(),
                         kind="request",
                         summary="Control citation for a made-up claim.",
@@ -396,7 +396,7 @@ def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, 
                         role="control",
                     ),
                     _call(
-                        "gotiq_prove",
+                        "kaiken_prove",
                         new_id(),
                         hypothesis_id="H-1",
                         proof="Claimed another order was readable, but both requests were identical.",
@@ -407,20 +407,20 @@ def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, 
                         severity="high",
                         severity_reason="Claims another customer's order was readable.",
                     ),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             ModelTurn(
                 text="Trying to record the report anyway.",
                 tool_calls=[
-                    _call("gotiq_set", new_id(), field="report", value=json.dumps(report)),
-                    _call("gotiq_advance", new_id()),
+                    _call("kaiken_set", new_id(), field="report", value=json.dumps(report)),
+                    _call("kaiken_advance", new_id()),
                 ],
             ),
             ModelTurn(text="Stopping with the proof refused."),
         ]
         fake = ScriptedProvider(turns)
-        monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+        monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
 
         code = main(
             [
@@ -445,7 +445,7 @@ def test_e2e_scan_refuses_made_up_finding_on_local_range(tmp_path, monkeypatch, 
     assert report_recorded(case) is False
     assert case["status"] == "open"
 
-    runs_dir = tmp_path / ".gotiq" / "runs"
+    runs_dir = tmp_path / ".kaiken" / "runs"
     run_dirs = [path for path in runs_dir.iterdir() if path.is_dir()]
     assert len(run_dirs) == 1
     run_dir = run_dirs[0]

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""No-Gotiq baseline for the evaluation harness.
+"""No-Kaiken baseline for the evaluation harness.
 
 Runs the same model against the same target with one plain read-only fetch tool
-and no Gotiq stages, gates, evidence rules, budget checks or case files. This is
-the comparison that answers whether Gotiq helps over the model alone. The raw
+and no Kaiken stages, gates, evidence rules, budget checks or case files. This is
+the comparison that answers whether Kaiken helps over the model alone. The raw
 findings and run summary use the evaluator's usual shape so both can be scored
 with the same oracle and scorer.
 """
@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from gotiq.providers import Provider, ToolResult
-from gotiq.scan import SCAN_MODES
+from kaiken.providers import Provider, ToolResult
+from kaiken.scan import SCAN_MODES
 
 MAX_BODY_CHARS = 12000
 
@@ -178,9 +178,9 @@ def run_baseline(
     scan_mode: str = "standard",
     instruction: str = "",
 ) -> dict[str, Any]:
-    """Run one no-Gotiq baseline scan and write findings.json and run.json.
+    """Run one no-Kaiken baseline scan and write findings.json and run.json.
 
-    Unless overridden, the caps match the selected Gotiq scan mode's SCAN_MODES
+    Unless overridden, the caps match the selected Kaiken scan mode's SCAN_MODES
     budget so a baseline run is compared on the same per-mode effort.
     """
     mode = (scan_mode or "standard").strip().lower()
@@ -264,7 +264,7 @@ def run_baseline(
     (out_dir / "findings.json").write_text(
         json.dumps(
             {
-                "tool": "baseline-no-gotiq",
+                "tool": "baseline-no-kaiken",
                 "model": provider.model,
                 "target": target_url,
                 "findings": findings,

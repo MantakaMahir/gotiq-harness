@@ -6,11 +6,11 @@ import json
 
 import pytest
 
-from gotiq import sandbox as sb
-from gotiq.errors import HarnessError
-from gotiq.gates import prove_evidence
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _http_batch, _http_request, build_tools
+from kaiken import sandbox as sb
+from kaiken.errors import HarnessError
+from kaiken.gates import prove_evidence
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _http_batch, _http_request, build_tools
 
 
 def _scoped(tmp_path, allow: list[str], budget: int = 10) -> Harness:
@@ -302,7 +302,7 @@ def test_prove_steps_and_tool_accept_plain_text_and_json_lists(tmp_path):
     h2.add_hypothesis(**_lead())
     h2.add_evidence(kind="log", summary="Typed evidence.", hypothesis_id="H-1", redacted=True)
     tools = {tool.name: tool for tool in build_tools(h2)}
-    tool = tools["gotiq_prove"]
+    tool = tools["kaiken_prove"]
     assert tool.parameters["properties"]["steps"]["type"] == "string"
     tool.handler(
         hypothesis_id="H-1",
@@ -343,11 +343,11 @@ def test_unknown_field_and_list_value_errors_give_next_step(tmp_path):
         h.set_field("scope.allow", "http://app.test")
     message = str(exc.value)
     assert "JSON list" in message
-    assert "gotiq add scope.allow" in message
+    assert "kaiken add scope.allow" in message
 
     with pytest.raises(HarnessError, match="must be a list") as exc:
         h.set_field("map.assets", "http://app.test")
-    assert "gotiq add map.assets" in str(exc.value)
+    assert "kaiken add map.assets" in str(exc.value)
 
 
 def test_budget_dot_paths_parse_numbers_and_reject_bad_values(tmp_path):
@@ -374,19 +374,19 @@ def test_refusal_messages_give_a_working_approve_command(tmp_path, http_server):
     with pytest.raises(HarnessError, match="needs recorded approval") as exc:
         _http_request(h, url="/api/orders", hypothesis_id="H-1")
     text = str(exc.value)
-    assert "gotiq approve H-1 --path " in text
+    assert "kaiken approve H-1 --path " in text
     assert '--by "YOUR NAME" --reason "WHY"' in text
 
     with pytest.raises(HarnessError, match="state-changing here") as exc:
         _http_request(h, url="/api/orders", method="POST", body="x")
     text = str(exc.value)
-    assert "gotiq approve http-write --path " in text
+    assert "kaiken approve http-write --path " in text
     assert '--by "YOUR NAME" --reason "WHY"' in text
 
     with pytest.raises(HarnessError, match="carries test input") as exc:
         _http_request(h, url="/api/orders?id=1'")
     text = str(exc.value)
-    assert "gotiq approve active-tests --path " in text
+    assert "kaiken approve active-tests --path " in text
     assert '--by "YOUR NAME" --reason "WHY"' in text
 
 
@@ -412,7 +412,7 @@ def test_refusals_say_that_ordinary_reads_need_no_approval(tmp_path, http_server
 
 def test_sandbox_image_version_is_six_and_note_is_general():
     assert sb.IMAGE_VERSION == "6"
-    assert "gotiq sandbox build" in sb.OUTDATED_NOTE
+    assert "kaiken sandbox build" in sb.OUTDATED_NOTE
     assert "tools" in sb.OUTDATED_NOTE or "image" in sb.OUTDATED_NOTE
 
 

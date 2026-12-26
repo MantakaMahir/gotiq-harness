@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from gotiq import sourcecode, toolbox
-from gotiq.cli import EXIT_ERROR, EXIT_OK, main
-from gotiq.errors import HarnessError
-from gotiq.report import findings, findings_json, render_html, render_report, sarif_report
-from gotiq.service import Harness
+from kaiken import sourcecode, toolbox
+from kaiken.cli import EXIT_ERROR, EXIT_OK, main
+from kaiken.errors import HarnessError
+from kaiken.report import findings, findings_json, render_html, render_report, sarif_report
+from kaiken.service import Harness
 
 
 def _harness(tmp_path, base: str = "http://127.0.0.1:9") -> Harness:
@@ -454,7 +454,7 @@ OSV_TABLE = (
 OPENGREP_OUTPUT = (
     "/workspace/app/handler.py\n"
     "  > app/handler.py:12\n"
-    "    gotiq-python-eval: Review eval call for untrusted input.\n"
+    "    kaiken-python-eval: Review eval call for untrusted input.\n"
     "Ran 5 rules on 42 files: 1 finding.\n"
 )
 
@@ -481,7 +481,7 @@ def test_scanner_readers_turn_hits_into_leads_and_keep_secrets_out():
     og = toolbox.parse_scanner_output("opengrep", OPENGREP_OUTPUT)
     assert og["status"] == "leads"
     assert og["leads"][0]["tool"] == "opengrep"
-    assert og["leads"][0]["rule"] == "gotiq-python-eval"
+    assert og["leads"][0]["rule"] == "kaiken-python-eval"
     assert og["leads"][0]["file"] == "app/handler.py"
     assert og["leads"][0]["line"] == 12
 
@@ -538,9 +538,9 @@ def test_scanner_hits_are_recorded_as_surface_leads_never_findings(tmp_path):
 def test_terminal_records_scanner_output_as_leads(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from gotiq import tools as tools_module
-    from gotiq.sandbox import CommandResult
-    from gotiq.tools import ToolOptions, _terminal
+    from kaiken import tools as tools_module
+    from kaiken.sandbox import CommandResult
+    from kaiken.tools import ToolOptions, _terminal
 
     h = _harness(tmp_path)
     fake = SimpleNamespace(

@@ -11,13 +11,13 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, build_tools
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, build_tools
 
 
 class _ProbeHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqProbeLab/1.0"
+    server_version = "KaikenProbeLab/1.0"
 
     def log_message(self, format, *args):
         return
@@ -204,5 +204,5 @@ def test_probe_and_oob_tools_are_in_readonly_belt(tmp_path):
     assert "http_diff" in readonly
     for name in ("oob_start", "oob_new_url", "oob_poll", "oob_stop"):
         assert name in readonly
-    assert "gotiq_set" not in readonly
+    assert "kaiken_set" not in readonly
     assert "spawn_agent" not in readonly

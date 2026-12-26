@@ -2,9 +2,9 @@
 
 Off by default, because the suite must run without Docker. CI runs it on Linux:
 
-    GOTIQ_DOCKER_TESTS=1 uv run pytest tests/test_sandbox_docker.py
+    KAIKEN_DOCKER_TESTS=1 uv run pytest tests/test_sandbox_docker.py
 
-GOTIQ_DOCKER_IMAGE picks the image (default python:3.12-slim, which is small).
+KAIKEN_DOCKER_IMAGE picks the image (default python:3.12-slim, which is small).
 """
 
 from __future__ import annotations
@@ -17,12 +17,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from gotiq.sandbox import DockerSandbox
-from gotiq.scope import ScopePolicy
-from gotiq.service import Harness
+from kaiken.sandbox import DockerSandbox
+from kaiken.scope import ScopePolicy
+from kaiken.service import Harness
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("GOTIQ_DOCKER_TESTS") != "1", reason="set GOTIQ_DOCKER_TESTS=1 to use Docker"
+    os.environ.get("KAIKEN_DOCKER_TESTS") != "1", reason="set KAIKEN_DOCKER_TESTS=1 to use Docker"
 )
 
 FETCH = """
@@ -73,7 +73,7 @@ def lab(tmp_path_factory):
     harness.set_field("scope.allow", scope)
     sandbox = DockerSandbox(
         root,
-        image=os.environ.get("GOTIQ_DOCKER_IMAGE", "python:3.12-slim"),
+        image=os.environ.get("KAIKEN_DOCKER_IMAGE", "python:3.12-slim"),
         policy=ScopePolicy(harness),
     )
     sandbox.start()
@@ -114,14 +114,14 @@ def test_container_has_only_loopback_and_pinned_names(lab):
 
 
 @pytest.mark.skipif(
-    os.environ.get("GOTIQ_REAL_IMAGE_EXAMPLES") != "1",
-    reason="set GOTIQ_REAL_IMAGE_EXAMPLES=1 to run all tool examples on the real image",
+    os.environ.get("KAIKEN_REAL_IMAGE_EXAMPLES") != "1",
+    reason="set KAIKEN_REAL_IMAGE_EXAMPLES=1 to run all tool examples on the real image",
 )
 def test_all_ten_example_commands_run_on_real_image(tmp_path):
     import json
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    from gotiq import toolbox
+    from kaiken import toolbox
 
     class ExampleHandler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -161,7 +161,7 @@ def test_all_ten_example_commands_run_on_real_image(tmp_path):
         harness.set_field("scope.allow", [url])
         sandbox = DockerSandbox(
             root,
-            image=os.environ.get("GOTIQ_DOCKER_IMAGE", "gotiq-sandbox:latest"),
+            image=os.environ.get("KAIKEN_DOCKER_IMAGE", "kaiken-sandbox:latest"),
             policy=ScopePolicy(harness),
         )
         sandbox.start()

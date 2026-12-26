@@ -20,8 +20,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from gotiq import checkers
-from gotiq.checkers import (
+from kaiken import checkers
+from kaiken.checkers import (
     CHECKERS,
     _holds_any_number,
     _page_problem,
@@ -29,11 +29,11 @@ from gotiq.checkers import (
     _Step,
     run_checker,
 )
-from gotiq.errors import HarnessError
-from gotiq.gates import prove_evidence
-from gotiq.oob import OutOfBandListener
-from gotiq.service import Harness
-from gotiq.tools import HttpOutcome, ToolOptions
+from kaiken.errors import HarnessError
+from kaiken.gates import prove_evidence
+from kaiken.oob import OutOfBandListener
+from kaiken.service import Harness
+from kaiken.tools import HttpOutcome, ToolOptions
 
 PASSWD = "root:x:0:0:root:/root:/bin/bash\n"
 # app(path, value) -> (status, body) or (status, body, headers)
@@ -231,7 +231,7 @@ def test_ssti_is_not_confirmed_by_a_page_full_of_numbers(lab):
 
 def test_ssti_decoys_ignore_digits_inside_the_real_product(monkeypatch):
     # 100 * 123 = 12300 is part of 612300, which is the answer itself and no other number.
-    monkeypatch.setattr("gotiq.checkers._random_factors", lambda: (100, 123))
+    monkeypatch.setattr("kaiken.checkers._random_factors", lambda: (100, 123))
     assert _holds_any_number("Hello 612300", 612300) is False
     assert _holds_any_number("Hello 612300, order 12300", 612300) is True
 

@@ -11,15 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from gotiq import egress, gates, traffic
-from gotiq.browser import BrowserSession
-from gotiq.cli import main as cli_main
-from gotiq.errors import HarnessError
-from gotiq.redact import MASKED_BY
-from gotiq.scope import ScopePolicy, ShellNetworkPolicy
-from gotiq.service import Harness
-from gotiq.store import read_jsonl
-from gotiq.tools import _http_diff, _http_history, _http_replay, _http_request
+from kaiken import egress, gates, traffic
+from kaiken.browser import BrowserSession
+from kaiken.cli import main as cli_main
+from kaiken.errors import HarnessError
+from kaiken.redact import MASKED_BY
+from kaiken.scope import ScopePolicy, ShellNetworkPolicy
+from kaiken.service import Harness
+from kaiken.store import read_jsonl
+from kaiken.tools import _http_diff, _http_history, _http_replay, _http_request
 
 
 def _case(tmp_path: Path, allow: list[str], *, budget: int = 20) -> Harness:

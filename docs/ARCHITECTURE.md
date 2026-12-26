@@ -1,17 +1,17 @@
 # Architecture
 
-Gotiq has one job: keep a security case honest while any agent works on it. The
+Kaiken has one job: keep a security case honest while any agent works on it. The
 case, the method and the rules live in one place. Host agents, the CLI, the
-autonomous scan command and Gotiq's own loop all go through the same service.
+autonomous scan command and Kaiken's own loop all go through the same service.
 
 ```
 Claude Code / OpenCode / Codex / Cursor ──MCP──┐
 Gemini CLI / Copilot / other MCP clients ──────┤
-gotiq CLI ─────────────────────────────────────┼──> gotiq.service.Harness
-gotiq scan ──> scan.py (fresh case + scope) ───┤          |
-gotiq run ──> loop.py ──tools──┐               │          ├── playbook.json (8 stages)
+kaiken CLI ─────────────────────────────────────┼──> kaiken.service.Harness
+kaiken scan ──> scan.py (fresh case + scope) ───┤          |
+kaiken run ──> loop.py ──tools──┐               │          ├── playbook.json (8 stages)
                  │             ├─sandbox.py ────┤          ├── gates.py (pass or block)
-                 │             ├─browser.py ────┤          └── store.py (.gotiq/)
+                 │             ├─browser.py ────┤          └── store.py (.kaiken/)
                  │             └─agents.py ─────┘
                  └── providers.py (Anthropic, OpenAI-compatible, OpenRouter, Ollama)
 ```
@@ -20,27 +20,27 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 
 | Module | Job |
 |---|---|
-| `store.py` | Reads and writes `.gotiq/`: config, cases, HTTP traffic log, runs, child logs, run artifacts. Atomic private writes, edit lock, symlink checks, corrupt-case skipping and reserved fields. |
+| `store.py` | Reads and writes `.kaiken/`: config, cases, HTTP traffic log, runs, child logs, run artifacts. Atomic private writes, edit lock, symlink checks, corrupt-case skipping and reserved fields. |
 | `playbook.py` + `data/playbook.json` | The 8 stages, checklists, coaching and gate ids. Data, not code. |
 | `gates.py` | One pure checker function per gate id. Decides pass, blocker or warning from the case alone. |
 | `coach.py` | Plain-text status, next-step checklist, stage explanations and the shared `case_brief` used by the loop and subagents. |
 | `report.py` | Renders the Markdown, self-contained print-ready HTML, findings JSON, CSV, SARIF 2.1.0 and coverage exports. Escapes target-derived text, validates CWE and CVSS v3.1 metadata and computes CVSS scores, builds the clear client header and the honest proof-strength and limits block, and marks drafts before the report gate passes. |
-| `chains.py` | Fixed power list, fixed power-to-power edge table and shortest-path search over proven findings only. Unproven links grant nothing. A failed chain step closes its power until new evidence reopens it, but never a power another finding has proven. A finding that needs several others joins their chains. Feeds `gotiq next` and the report chains section. |
+| `chains.py` | Fixed power list, fixed power-to-power edge table and shortest-path search over proven findings only. Unproven links grant nothing. A failed chain step closes its power until new evidence reopens it, but never a power another finding has proven. A finding that needs several others joins their chains. Feeds `kaiken next` and the report chains section. |
 | `fingerprint.py` | Deterministic finding fingerprints from normalized class, host, route and parameter with explicit gaps, proof hashes, proof-quality comparison for duplicate upgrades, sibling-route hints and known-issue matching. |
 | `coverage.py` | Coverage report over the case: API surface counts, route facts and applicable bug classes, harness-saw versus agent-says route matrix by user, least-tested hints, hypotheses, known versus new findings, evidence, report coverage notes and completeness. |
 | `created.py` | Objects the test created: reads the new object's own URL from a created reply and decides whether a write goes to that exact object (same origin, path and query). Pure helpers. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
-| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
+| `cli.py` | The `kaiken` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
 | `mcp_server.py` | MCP server with 54 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
 | `tools.py` | The own-loop tool belt and its safety policies: file reads, search, HTTP requests, traffic history, replay and diff, HAR import, proof scripts, retest, OOB listener tools, surface ledger tools, harness edits, sandbox, browser, skills, subagents. |
 | `traffic.py` | One unified traffic log format for `via=http`, `browser`, `shell` and `har`, shared `REQ-n` id allocation, browser and shell recorders, HAR parsing with size and entry caps, masking and scope annotation. |
-| `proof.py` | Proof scripts stored under `.gotiq/proofs`, run twice with a fresh random marker, engine proof evidence creation, and harness-run script or recorded-request retests with run records. |
+| `proof.py` | Proof scripts stored under `.kaiken/proofs`, run twice with a fresh random marker, engine proof evidence creation, and harness-run script or recorded-request retests with run records. |
 | `checkers.py` | Code-decided vulnerability checkers for SQL injection, template injection, path traversal, timing, open redirect, path-shape bypass and callbacks. Each sends normal, harness-random attack and near-identical control requests for repeated rounds through the HTTP safety path and records engine proof. |
-| `canaries.py` | Hash-only planted secret canary store (`.gotiq/canaries.json`), bounded scanning, constant-time hash compare, redaction of every tool result and state write, cleanup of older files, and engine proof tied to the request id when the target returned a value the tester had not sent. |
+| `canaries.py` | Hash-only planted secret canary store (`.kaiken/canaries.json`), bounded scanning, constant-time hash compare, redaction of every tool result and state write, cleanup of older files, and engine proof tied to the request id when the target returned a value the tester had not sent. |
 | `ai_check.py` | Real AI feature and MCP probes: planted canary return, OOB callback, tool-side nonce callback and JSON-RPC `tools/list` against an unknown-method control, with normal, attack and control rounds and engine proof. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
@@ -49,8 +49,8 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries, `fork()`, model fallback with rest periods and per-call usage tracking. |
 | `costs.py` | Money cap from the editable price file, per-call cost counting from usage (helpers stop at 90 percent of the cap) and model-per-role settings. Unknown-priced models are reported as unknown and refused when a cap is set. |
 | `roe.py` | Rules of engagement: test-hour windows with fixed UTC offsets, a shared per-minute request limiter and forbidden technique classes or words. One check used by HTTP, shell/Python, browser and shell relay paths. |
-| `marker.py` | Optional client-name header (`scope.marker`, off by default): validates the header name and attaches a random per-project token from `.gotiq/config.json` to HTTP, browser and sandbox paths. Never a fixed install id and never a secret. |
-| `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
+| `marker.py` | Optional client-name header (`scope.marker`, off by default): validates the header name and attaches a random per-project token from `.kaiken/config.json` to HTTP, browser and sandbox paths. Never a fixed install id and never a secret. |
+| `loop.py` | Kaiken's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
 | `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, shortens old tool results first so turns stay, drops the oldest turn groups only when needed, and notes that earlier results were shortened. Pure, no mutation. |
 | `resume.py` | Resume a recorded run: resolve the run id (or `last`), check it belongs to this project and is not closed, and build a bounded text brief from the recorded state. Never switches the active case. |
 | `pacing.py` | `RequestPacer`: a shared adaptive minimum-interval limiter for outgoing HTTP requests. It honours `Retry-After` on 429, halves the rate, recovers slowly after successful answers and stops further requests for 30 minutes after two refused credentialed logins on a login-like path. Interval 0 never sleeps until the server asks. |
@@ -71,10 +71,10 @@ neither is imported at package import time.
 
 ## Store layout
 
-Everything for a project sits under `.gotiq/`:
+Everything for a project sits under `.kaiken/`:
 
 ```
-.gotiq/
+.kaiken/
   config.json                 active case, last track and mode
   cases/<case-id>.json        one complete case record
   evidence/http.jsonl         unified traffic log: via http, browser, shell or har, with REQ-n ids
@@ -91,12 +91,12 @@ Everything for a project sits under `.gotiq/`:
 
 Case files and exported reports are written atomically with a unique temp name,
 run events are appended privately, and on POSIX files are created with mode
-`0600` and `.gotiq/` folders with `0700`. Text is cleaned of lone surrogates
-before JSON is written. `.gotiq/` is in this repo's `.gitignore`; customer
+`0600` and `.kaiken/` folders with `0700`. Text is cleaned of lone surrogates
+before JSON is written. `.kaiken/` is in this repo's `.gitignore`; customer
 projects should ignore it too because cases hold private findings.
 
 Every case mutation takes an edit lock: a process-wide `RLock` plus a file lock
-on `.gotiq/.lock` (`msvcrt` on Windows, `fcntl` on POSIX). Two tools, threads or
+on `.kaiken/.lock` (`msvcrt` on Windows, `fcntl` on POSIX). Two tools, threads or
 processes adding evidence at the same time cannot overwrite each other. State
 paths are checked for symlinks and junctions before reads and writes. Case
 files that are not valid JSON objects are skipped and listed with
@@ -110,7 +110,7 @@ Evidence is added with `add_evidence`; the only field-level edit is
 added through `Harness.approve`, which requires `approved_by`. Per-hypothesis
 approvals record a fingerprint of the hypothesis fields they cover.
 
-The JSON store is not a trust boundary for a hostile `.gotiq/` folder cloned
+The JSON store is not a trust boundary for a hostile `.kaiken/` folder cloned
 from somewhere else. A case can contain arbitrary text that reaches a model
 through the brief or tool output. Read scope, rules and approvals before
 running a cloned case, the same way you would review a project script.
@@ -126,25 +126,25 @@ same rules, but the rules do not depend on the model following them:
 
 - **Own loop:** `tools.py` removes `scope` and `approvals` from the agent's
   reach and has no approve tool. `Harness` also blocks reserved fields, so even
-  a generic `gotiq_set` cannot write them. Subagents get an even smaller
+  a generic `kaiken_set` cannot write them. Subagents get an even smaller
   read-only tool belt.
 - **MCP:** tools wrap the same `Harness` calls. A `HarnessError` becomes an MCP
   `ToolError`, so the model sees `is_error=True` with the exact blockers or
   hint. It never sees a generic crash. Each MCP session pins one case after the
   first request or scope-stage exit, refuses scope edits except adding deny rules
-  or rules, copies the current scope into a new case, and refuses `gotiq_use_case`
+  or rules, copies the current scope into a new case, and refuses `kaiken_use_case`
   when the target case has a wider allow scope, looser deny rules or rules, a
   higher or missing budget cap, or a write grant or an `active-tests` grant the
-  session does not already hold. A case made by `gotiq_new_case` starts with its
+  session does not already hold. A case made by `kaiken_new_case` starts with its
   copied scope locked, a session pinned to a case past the scope stage starts
   locked, and the lock is stored on the case (`scope_locked`) so a restart does
-  not reopen it. A first case from `gotiq_init` can still set its scope.
+  not reopen it. A first case from `kaiken_init` can still set its scope.
 - **CLI:** the same checks apply to a person at a terminal. After the scope
   stage, changing `scope.allow`, `scope.budget` or `scope.authorization`, or
   removing a deny rule, needs an interactive terminal and a typed `CONFIRM`.
 
 Approvals are a human decision. `approved_by` is required everywhere, and the own
-loop cannot record one. MCP `gotiq_approve` returns the command a person must
+loop cannot record one. MCP `kaiken_approve` returns the command a person must
 run. The CLI command needs an interactive terminal and a typed confirmation. It
 hashes the text it showed (hypothesis fields, scope, rules), and
 `Harness.approve` refuses when that hash no longer matches, so an agent cannot
@@ -156,7 +156,7 @@ An approval for `H-1` stores a SHA-256 fingerprint of `id`, `title`,
 fields change, the approval no longer counts and must be asked again. `fix`
 and `http-write` approvals have no hypothesis to bind.
 
-`gotiq scan` can record two scope-wide grants from the command line:
+`kaiken scan` can record two scope-wide grants from the command line:
 `active-tests` for `--allow-active` and `write-tests` plus `http-write` for
 `--allow-write`. `is_approved` accepts `active-tests` or `write-tests` for an
 `active` hypothesis and only `write-tests` for a `write` hypothesis. These
@@ -170,7 +170,7 @@ through the report stage to pass (skipped optional stages are honoured; warnings
 do not block), not only the report fields. Evidence is either recorded (the
 harness matched a `request_id` in this case's traffic log and attached a
 redacted exchange snapshot) or typed (`recorded: false`, labelled `agent
-statement, not verified by Gotiq` in every export). The report gates scan the
+statement, not verified by Kaiken` in every export). The report gates scan the
 text and evidence of every proven finding for secret patterns, require cited
 evidence to belong to the reported hypothesis, and require every proven finding
 to have steps, fix and verification. `prove.evidence` refuses evidence linked to
@@ -187,7 +187,7 @@ keeps identity proof values such as booleans, numbers, short role names and
 test-user names, matches field names as whole words, and covers full
 private-key blocks, XML elements, HTML inputs and JSON inside JSON strings;
 secret fields always mask. Reports and exports label recorded evidence
-`recorded by Gotiq, conclusion by the agent` unless code decided the result.
+`recorded by Kaiken, conclusion by the agent` unless code decided the result.
 Evidence added after the report stage (for example during a retest) is exempt
 from the report's evidence completeness check. `report.surface` requires every
 read-only endpoint in the API surface ledger to be tested or skipped with a
@@ -225,7 +225,7 @@ report rating for the reported hypothesis) and reason; the report header is
 rated by the worst finding and `findings()` orders the data the same way for
 JSON, CSV and SARIF. The Markdown, HTML and JSON header shows the target URL or
 name, created and updated dates, authorisation text, who authorised it
-(`scope.authorized_by`, shown as `Authorised by`), Gotiq version and a plain
+(`scope.authorized_by`, shown as `Authorised by`), Kaiken version and a plain
 state (`draft`, `complete`, `closed` or `fixed and verified`, the last only when
 every proven finding is fixed); raw stage and status wording is secondary and
 shown for drafts only.
@@ -237,9 +237,9 @@ block text cannot start a setext heading or code fence, and C0 control and bidi
 characters are removed. Secret masking runs before escaping and is preserved in
 every format. Every
 Markdown and HTML report includes a `Proof strength and limits` block: it states
-each finding's proof strength (`recorded by Gotiq, conclusion by code`,
-`recorded by Gotiq, conclusion by the agent`, or `agent statement, not verified
-by Gotiq`) and whether recorded attack and control requests are linked for
+each finding's proof strength (`recorded by Kaiken, conclusion by code`,
+`recorded by Kaiken, conclusion by the agent`, or `agent statement, not verified
+by Kaiken`) and whether recorded attack and control requests are linked for
 traffic comparison, then lists what was not tested from coverage notes and the
 API surface ledger, including skipped and reached-but-not-tested endpoints. JSON
 exports carry `proof_strength`, `not_tested`, `created_at`, `updated_at` and
@@ -251,13 +251,13 @@ Optional `cwe`, `cvss`, `file` and `line` fields live on the report object or a
 hypothesis. `service.py` validates them on edit and `gates.py` rejects malformed
 values at the report gate without changing existing gates. CWE ids must match
 `CWE-<positive number>` and are never invented; CVSS must be a complete CVSS
-v3.1 base vector parsed in code, with score and rating computed by Gotiq and
+v3.1 base vector parsed in code, with score and rating computed by Kaiken and
 agent-supplied score or rating fields refused; a line needs a real file. On edit
-and at the report gate (when the project root is known) Gotiq verifies that the
+and at the report gate (when the project root is known) Kaiken verifies that the
 file exists in the project and the line is inside it, and findings never pair a
 file from one record with a line from another. SARIF
 2.1.0 uses fixed rule ids based on CWE (`CWE-79`) or a deterministic sanitized
-`gotiq-` bug-class id, with `shortDescription`, `fullDescription`, `helpUri`,
+`kaiken-` bug-class id, with `shortDescription`, `fullDescription`, `helpUri`,
 `help`, `properties.tags`, and `properties.security-severity` from the computed
 CVSS score when known. Results carry `partialFingerprints`. A result includes
 `physicalLocation` with `artifactLocation.uri` and `region.startLine` only when
@@ -270,7 +270,7 @@ All formats carry the tool version, schema version, generated timestamp, target
 and `draft` flag; fixed findings export as `fixed` and SARIF marks them
 `baselineState: absent` with a suppression. Secret matches are masked in every
 export, unredacted evidence summaries are withheld, and CSV cells starting with
-a formula character are prefixed with a quote. `gotiq export` accepts `md`,
+a formula character are prefixed with a quote. `kaiken export` accepts `md`,
 `html`, `json`, `sarif`, `csv` and `coverage`, infers the format from `.md`,
 `.html`, `.json`, `.sarif`, `.csv` or `.coverage`, and refuses unknown file
 extensions with a clear message.
@@ -278,13 +278,13 @@ extensions with a clear message.
 Findings JSON and SARIF carry a deterministic fingerprint built from the
 normalized bug class, host, route and parameter. Missing parts are listed in
 `fingerprint_gaps` instead of being guessed, and SARIF
-`partialFingerprints["gotiqFinding/v1"]` matches the finding `fingerprint`.
+`partialFingerprints["kaikenFinding/v1"]` matches the finding `fingerprint`.
 Recording a proven finding with the same fingerprint as an existing proven
 finding merges the stronger proof into the existing finding and drops the
 duplicate instead of adding a second finding. The earlier evidence stays cited
 on the finding, oldest first, and is listed in `carried_evidence_ids`: gates and
 the second check judge only the evidence of the current proof. Each confirmed finding also adds a
-`Check sibling routes` hint to prove output and `gotiq next`, naming tracked
+`Check sibling routes` hint to prove output and `kaiken next`, naming tracked
 routes that share a path segment.
 
 The route coverage matrix maps fixed route facts (id parameters, URL or file
@@ -317,13 +317,13 @@ them (or `operator`, `none`, `custom`) and cannot differ from the named user the
 log recorded. The ledger keeps up to 25 requests per endpoint and drops plain
 traffic first, so a real test is not pushed out. POST, PUT, PATCH and DELETE
 traffic joins the surface ledger so write routes are covered too. Least-tested
-pairs flow into `gotiq surface`, `gotiq next`, `gotiq export --format coverage`
+pairs flow into `kaiken surface`, `kaiken next`, `kaiken export --format coverage`
 and the MCP coverage tool.
 
-Known issues live in `.gotiq/known_issues.json` with entries holding the
+Known issues live in `.kaiken/known_issues.json` with entries holding the
 fingerprint, normalized parts, gaps, proof hash, title, bug class, target,
-note and timestamp. `gotiq known list`, `gotiq known add --finding H-1` and
-`gotiq known import --file path.json` manage the file. New cases load the
+note and timestamp. `kaiken known list`, `kaiken known add --finding H-1` and
+`kaiken known import --file path.json` manage the file. New cases load the
 entries, and findings matching both the fingerprint and stored proof hash are
 labelled known or expected in findings data, Markdown, HTML and SARIF and
 counted separately from new findings. A different proof for the same
@@ -346,7 +346,7 @@ the browser manager and the sandbox manager are closed, removing the container.
 
 Root run options:
 
-- `max_turns` (default 20 for `gotiq run`; set by scan mode for `gotiq scan`)
+- `max_turns` (default 20 for `kaiken run`; set by scan mode for `kaiken scan`)
 - `sandbox_enabled` (`--no-sandbox` turns it off)
 - `workspace_write` (`--workspace-write` mounts the project read-write)
 - `open_egress` (`--open-egress` gives the sandbox a normal network; needs the `shell-network` approval) and the `shell-network` approval that also gates scoped shell/Python traffic and counts each connection toward the request budget
@@ -354,10 +354,10 @@ Root run options:
 - `allow_agents`, `max_agents`, `agent_max_turns`
 - `max_minutes` (time budget; the run stops with status `budget` and stop reason `time_budget`)
 - `min_interval_ms` (`--min-interval-ms`; request pacing, 0 means no delay)
-- `max_context_chars`, `keep_recent_turns` (context compaction; also `GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`)
+- `max_context_chars`, `keep_recent_turns` (context compaction; also `KAIKEN_MAX_CONTEXT_CHARS` and `KAIKEN_KEEP_RECENT_TURNS`)
 - `max_cost` (`--max-cost`; the run stops with status `budget` and stop reason `cost_budget` before the next call once the spend has reached the cap, so the last call can go a little over it; helpers stop at 90 percent)
-- `helper_model`, `fallback_models` (`--helper-model`, `--fallback-model`; also `.gotiq/models.json`)
-- `resumed_from` (set by `gotiq run --resume`)
+- `helper_model`, `fallback_models` (`--helper-model`, `--fallback-model`; also `.kaiken/models.json`)
+- `resumed_from` (set by `kaiken run --resume`)
 
 Fixed bounds:
 
@@ -402,15 +402,15 @@ the first user message says earlier tool results were shortened and the case
 file is the source of truth; after each trim the adapter also injects a fresh
 case brief and recent request id list. The budget defaults to 160,000 chars with
 the newest 6 turns kept; override per run or through
-`GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`. Each pass appends a
+`KAIKEN_MAX_CONTEXT_CHARS` and `KAIKEN_KEEP_RECENT_TURNS`. Each pass appends a
 `context_compacted` event and `run.json` carries a `compaction` summary.
 
 Cost and model settings:
 
 The own loop counts cost per model call from the usage counts the provider
 returns. Prices come from an optional user-edited file. The first readable one
-wins: `GOTIQ_PRICES_FILE`, the project's `.gotiq/prices.json`, then the user
-config (`~/.config/gotiq/prices.json`):
+wins: `KAIKEN_PRICES_FILE`, the project's `.kaiken/prices.json`, then the user
+config (`~/.config/kaiken/prices.json`):
 
 ```json
 {"models": {"model-name": {"input_per_million": 1.5, "output_per_million": 6.0}}}
@@ -422,11 +422,11 @@ when `--max-cost` is set the loop refuses before any model call instead of
 guessing. With a cap, the root stops at the cap and helper roles (subagents)
 stop at 90 percent so the root keeps room to finish the report. The run stops
 with status `budget` and stop reason `cost_budget` before the next call. Model
-per role and fallbacks come from an optional `.gotiq/models.json` (or
-`~/.config/gotiq/models.json`, `GOTIQ_MODELS_FILE`):
+per role and fallbacks come from an optional `.kaiken/models.json` (or
+`~/.config/kaiken/models.json`, `KAIKEN_MODELS_FILE`):
 `{"helper_model": "...", "fallbacks": ["..."], "rest_minutes": 5}`,
 overridden by `--helper-model` and `--fallback-model`. The root model comes from
-`--model` or `GOTIQ_MODEL`; a `root_model` key in the file is read by the loader
+`--model` or `KAIKEN_MODEL`; a `root_model` key in the file is read by the loader
 but does not override an explicitly chosen root model. When the active model
 fails with a provider error it is rested for the configured minutes and the
 next model in the chain is tried, keeping the conversation history for another
@@ -449,12 +449,12 @@ Run metrics:
 `run.json` records three metrics for later scoring: `duration_seconds` (from
 `started_at` to `finished_at`), `findings_proven` (hypotheses with status
 `proven` at run end) and `requests_used` (the case's `http_requests` count at run
-end). `gotiq runs` prints the duration when present and still reads older
+end). `kaiken runs` prints the duration when present and still reads older
 summaries that lack these fields.
 
 ## Resume
 
-`gotiq run --resume RUN_ID|last` continues a recorded run. Resume continues from
+`kaiken run --resume RUN_ID|last` continues a recorded run. Resume continues from
 recorded state, not hidden model memory. `resume.py` resolves the run (the newest
 run folder by id for `last`, even when its summary is missing), checks the run
 belongs to this project and its case is not closed, then builds a bounded text
@@ -464,8 +464,8 @@ be resumed. The brief holds the original task, the prior stage and status, the
 last assistant message, recent tool calls, the live budget and gate status, and
 instructions to continue the same case. The resumed run is a fresh loop over the
 same pinned case and records `resumed_from` in `run.json`. Its model and provider
-are chosen in order: command-line flags, then the environment (`GOTIQ_MODEL` and
-`GOTIQ_PROVIDER`), then the prior run's recorded model and provider. The case
+are chosen in order: command-line flags, then the environment (`KAIKEN_MODEL` and
+`KAIKEN_PROVIDER`), then the prior run's recorded model and provider. The case
 time budget is re-checked first, so a spent or invalid budget refuses before any
 provider call. The prior interval is restored from `run.json`; recorded auth
 header names must be supplied again with `--header-env` before the run resumes.
@@ -485,7 +485,7 @@ reports clearly when it already finished. A child runs its own provider from
 24-tool belt: harness read tools, file tools, HTTP tools (including body, batch,
 history, replay, diff and WebSocket), `js_routes`, `crawl_site`,
 `traffic_checks`, `surface_sweep`, the `oob_*` callback tools, browser,
-`load_skill` and `gotiq_surface`. It has no shell or Python tool. It
+`load_skill` and `kaiken_surface`. It has no shell or Python tool. It
 cannot edit the case, approve, advance, close, change scope or approvals, or
 spawn or control another child. Each child gets its own browser manager and
 session from `BrowserManager.child()` with the same scope policy, artifacts
@@ -500,7 +500,7 @@ ending appends three honest closing sections when the helper did not include
 them: what is false or not proven, what changed, and what is next. Child events
 (`agent_started`, `agent_turn`, `agent_tool_result`, `agent_message_queued`,
 `agent_message_delivered`, `agent_message_rejected`, `agent_stop_requested`,
-`agent_finished`) append to `.gotiq/runs/<run-id>/agents/agent-<n>.jsonl`.
+`agent_finished`) append to `.kaiken/runs/<run-id>/agents/agent-<n>.jsonl`.
 Child errors are captured as status `error` with the exception text; hitting
 the turn cap is status `max_turns`; a root stop or run end is status `stopped`.
 The run summary stores a snapshot of the children under `agents` when any
@@ -512,10 +512,10 @@ cleanly inside the child thread.
 
 `SandboxManager` starts at most one `DockerSandbox` per run, lazily on first
 use, and closes it at the end. `ensure_ready()` checks Docker and the image
-without starting a container; `gotiq scan` checks target spelling, the provider
+without starting a container; `kaiken scan` checks target spelling, the provider
 key and model, and that each HTTP target answers before it calls `ensure_ready`
-or creates the case. The default image is `gotiq-sandbox:latest`, built from
-`data/sandbox/Dockerfile` when missing. `GOTIQ_SANDBOX_IMAGE` overrides the
+or creates the case. The default image is `kaiken-sandbox:latest`, built from
+`data/sandbox/Dockerfile` when missing. `KAIKEN_SANDBOX_IMAGE` overrides the
 image name; a missing custom image is not built automatically.
 
 `docker run` args: detached, `--rm`, unique name, `--init`, `--memory 2g`,
@@ -529,7 +529,7 @@ commands (`nmap`, `sqlmap`, `ffuf`, `nuclei`, `httpx`, `katana`, `gitleaks`,
 
 Commands run with `docker exec -i <container> timeout -s KILL <seconds> sh -c
 <script>`. The script keeps a per-session working directory file
-`/tmp/gotiq-cwd-<session>`, changes into it when present, runs the command,
+`/tmp/kaiken-cwd-<session>`, changes into it when present, runs the command,
 saves `pwd` and exits with the command status. `python_exec` runs `python3 -`
 with the script on stdin. Timeouts are 1 to 600 seconds. Exit codes 124 and 137
 are reported as timed out. Output is capped in the middle at 200,000 chars.
@@ -551,7 +551,7 @@ Actions: `goto`, `snapshot`, `click`, `fill`, `press`, `wait`, `evaluate`,
 `screenshot`, `back`, `forward`, `reload`, `scroll`. Page text and
 interactive-element summaries are capped and labelled untrusted data.
 Evaluation results are capped at 8,000 chars. Screenshots are written under
-`.gotiq/runs/<run-id>/browser/shot-NNN.png`. Browser timeouts are 100 to 60,000
+`.kaiken/runs/<run-id>/browser/shot-NNN.png`. Browser timeouts are 100 to 60,000
 ms (wait up to 30,000 ms).
 
 ## Skill packs
@@ -587,7 +587,7 @@ LDAP and XPath, header injection, PHP and ASP.NET, argument and parser edge
 cases and query-language injection. The `fix-verification` pack is adapted from
 Strix, as listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Host
 agents that cannot call `load_skill` can read a pack with
-`gotiq skills show NAME`.
+`kaiken skills show NAME`.
 
 ## Scan
 
@@ -608,14 +608,14 @@ non-empty), `scope.budget` and `scope.rules` through `Harness`, and records the
 requested scope-wide approvals with the authorising person's name. The CLI then
 runs the own loop with the plan's turn cap and flags. After the loop it writes
 `report.md`, `findings.json`, `findings.sarif` and `coverage.json` as run
-artifacts under `.gotiq/runs/<run-id>/artifacts/` and returns exit code 2 when a
+artifacts under `.kaiken/runs/<run-id>/artifacts/` and returns exit code 2 when a
 proven finding reaches `--fail-on`. Exit code 3 means the scan is unfinished:
 the target did not answer preflight, the report gate was not recorded, the case
 was not closed with a reason, or no HTTP request got an answer from the target.
 Usage and argument errors return exit code 64, separate from finding code 2
 (earlier builds returned 2 for both). `init`, `setup` and `install` refuse a
 folder that does not exist; commands that edit a case fail before taking the
-edit lock when no case exists, so no `.gotiq/` directory or lock file is left
+edit lock when no case exists, so no `.kaiken/` directory or lock file is left
 behind. `install` preflights every host config before creating a case. The
 deterministic stop rule runs
 after each turn: once the report gate is recorded (including `report.surface`)
@@ -641,7 +641,7 @@ still works. Every planted secret is obviously fake. The root (`GET /`) links a
 concise OpenAPI description at `/openapi.json` that documents the endpoints and
 their parameters and headers, so a scanner finds the surface without guessing; it
 reveals no secret values and changes no hole. Run it with
-`python -m gotiq.range --port N [--mode vulnerable|fixed|weak]`; tests start it
+`python -m kaiken.range --port N [--mode vulnerable|fixed|weak]`; tests start it
 through `make_range_server(port, mode)`.
 
 ## Tool boundaries
@@ -652,8 +652,8 @@ refuses secret-like names (`.env`, `.envrc`, `.git-credentials`, `.pgpass`,
 `.dockercfg`, `.aws`, `.kube`, `.ssh`, `terraform.tfstate`, `.tfvars`,
 service-account files, keys, credentials) except safe examples such as
 `.env.example`. It also refuses files whose text matches a known secret pattern.
-It pages by `start_line` and `max_lines`. The one `.gotiq/` path it may read is
-a saved own-loop spill file under `.gotiq/runs/<run-id>/tool-output/*.txt`, so
+It pages by `start_line` and `max_lines`. The one `.kaiken/` path it may read is
+a saved own-loop spill file under `.kaiken/runs/<run-id>/tool-output/*.txt`, so
 the model can read output that was too large for its history. Case files,
 approvals and traffic logs stay blocked.
 
@@ -684,11 +684,11 @@ patterns, and stops at 60 matches.
   are unchanged. After the scope stage, changing `scope.roe` needs the terminal
   confirmation;
 - optional client-name header in `scope.marker`, off by default: `true` or
-  `{"enabled": true, "header": "X-Gotiq-Client"}`. The header value is a
-  random per-project token `gotiq-<12 hex>` generated on first use in
-  `.gotiq/config.json`, not a fixed install id. It is attached to every HTTP
+  `{"enabled": true, "header": "X-Kaiken-Client"}`. The header value is a
+  random per-project token `kaiken-<12 hex>` generated on first use in
+  `.kaiken/config.json`, not a fixed install id. It is attached to every HTTP
   request (single and batch), the browser context (`extra_http_headers`) and
-  the sandbox container as `GOTIQ_CLIENT_HEADER` and `GOTIQ_CLIENT_VALUE` so
+  the sandbox container as `KAIKEN_CLIENT_HEADER` and `KAIKEN_CLIENT_VALUE` so
   shell tools can send it. Header names that change routing, client identity
   (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Origin`, `Referer` and similar),
   credentials or framing are refused. The marker replaces a request header with
@@ -731,9 +731,9 @@ patterns, and stops at 60 matches.
   a size cap; unsupported encodings such as `br` say so clearly. Binary
   responses show content type, byte count, SHA-256 and printable strings.
   Full masked bodies up to 4,000,000 chars are stored under
-  `.gotiq/evidence/bodies/` for `http_body`; the 50,000 char log body stays
+  `.kaiken/evidence/bodies/` for `http_body`; the 50,000 char log body stays
   truncated and the output points to `http_body`;
-- cookie jars live per case in `.gotiq/evidence/cookie-jars.json` with values
+- cookie jars live per case in `.kaiken/evidence/cookie-jars.json` with values
   encrypted and authenticated under the project redact key. `Set-Cookie` is
   parsed by name and sent back only to matching hosts and paths; values are
   never shown, `http_cookies` lists only masked lengths, and identity `none`
@@ -784,7 +784,7 @@ patterns, and stops at 60 matches.
   seconds, the partial body is kept and logged, and the body is read in bounded
   chunks;
 - a simple `User-Agent` is added, and request and response are appended to the
-  unified traffic log `.gotiq/evidence/http.jsonl` with an id `REQ-<n>` and
+  unified traffic log `.kaiken/evidence/http.jsonl` with an id `REQ-<n>` and
   `via=http`. Browser-observed requests enter the same log with `via=browser`;
   sandbox relay events enter with `via=shell` and only the fields the relay can
   see honestly: method, URL, masked headers and status for plain HTTP, and
@@ -802,7 +802,7 @@ patterns, and stops at 60 matches.
   answer`. If the log write fails, the tool says so instead of claiming it was
   logged;
 - secret headers are masked with their length, and a short keyed HMAC digest
-  from the per-project `.gotiq/redact.key` is stored next to the mask so
+  from the per-project `.kaiken/redact.key` is stored next to the mask so
   `http_diff` can tell equal-length secrets apart without storing either one.
 
 `http_history` reads the traffic log (skipping corrupt lines), filters by text
@@ -837,11 +837,11 @@ reflected values so an echoed input does not look like a change. Recorded
 requests that carry a redacted header placeholder are refused unless a default
 header supplies the value.
 
-Proof scripts are saved under `.gotiq/proofs/<case-id>-P-n.py` with only metadata
+Proof scripts are saved under `.kaiken/proofs/<case-id>-P-n.py` with only metadata
 in the reserved `proofs` case list; the script body is capped at 64 KiB and a
 case holds at most 50 scripts. The harness runs a script twice in the sandbox
-with a fresh random marker in the environment (`GOTIQ_MARKER`, plus
-`GOTIQ_MODE`, `GOTIQ_CONTROL` and `GOTIQ_VARIANT`). Attack mode must exit 0 and
+with a fresh random marker in the environment (`KAIKEN_MARKER`, plus
+`KAIKEN_MODE`, `KAIKEN_CONTROL` and `KAIKEN_VARIANT`). Attack mode must exit 0 and
 print the marker; control mode must exit 0 and must not print it. A crash or
 timeout is `unclear`; a control marker is `failed`; a missing attack marker is
 `failed`; missing traffic or the same request in both runs is `unclear`. Both
@@ -862,14 +862,14 @@ compared, so those runs are `unclear` too.
 
 High and critical findings that code did not decide need a second check
 (`prove.verify`, `report.verify`). It can run in the own loop, with
-`gotiq verify H-1 --model MODEL`, or through `gotiq_verify` in a coding agent.
+`kaiken verify H-1 --model MODEL`, or through `kaiken_verify` in a coding agent.
 `start` returns a brief with the target and the recorded exchanges but without
 title, claim, impact or proof text. `finish` takes the answer. In every path
-Gotiq decides from its own traffic log: `reproduced` needs a fresh attack and
+Kaiken decides from its own traffic log: `reproduced` needs a fresh attack and
 control request, sent since the check started, that fit the target and got
 different answers. The checker cannot write, so for a finding about a write it
 must read the same record again, and the report says the change was not repeated.
-A check goes out of date when the target or all of the evidence changes. Gotiq
+A check goes out of date when the target or all of the evidence changes. Kaiken
 cannot confirm that a coding agent used a separate subagent, so the report says
 `independence not checked` for that path.
 
@@ -880,7 +880,7 @@ callback headers, caps stored callbacks and is stopped in the loop `finally`
 block.
 
 `_track_surface` runs after each completed `http_request` or `http_replay`
-response, including MCP `gotiq_http_request` and `gotiq_http_replay`. It parses
+response, including MCP `kaiken_http_request` and `kaiken_http_replay`. It parses
 OpenAPI/Swagger JSON, `robots.txt` or sitemap XML depending on the path and
 content, filters discovered endpoints through the current scope and deny rules
 so an unreachable path can never block the report, and records the request id,
@@ -888,7 +888,7 @@ status class, HTTP status, identity and whether JSON was expected. Only a valid
 2xx answer marks the endpoint `tested`; refused, missing, rate-limited,
 HTML-fallback, 5xx and failed answers mark it `reached` with `status_class`
 (`2xx`, `4xx`, `5xx`, `failed`). Reached endpoints still block the report gate
-and `gotiq_close`. Specs over 1 MB are refused; specs over 300 tracked endpoints
+and `kaiken_close`. Specs over 1 MB are refused; specs over 300 tracked endpoints
 count the extras as dropped and show that count in the tool result, report and
 gate; YAML specs and other-origin server URLs return a clear reason. A direct
 `record_surface` call without a status keeps the legacy tested behaviour.
@@ -897,14 +897,14 @@ Automatic skip rules use the wide action list for path segments and
 descriptions still enter the sweep. `summarize` reports `auto_skipped`, the
 count skipped as state-changing; the report, coach brief, CLI and MCP surface
 output show it.
-`gotiq_surface` shows the ledger and `gotiq_surface_skip` records a written
+`kaiken_surface` shows the ledger and `kaiken_surface_skip` records a written
 reason for an endpoint that cannot be tested safely. When the request budget is
 spent, one call with endpoint id `rest` (or `remaining`, `all`, `*`) marks every
 untested endpoint `not_reached`; the gate, report and coverage show the count and
 reason. Sitemap `<loc>` extraction uses literal string search, not a
 backtracking regular expression.
 
-`js_routes` (own loop) and `gotiq_js_routes` (MCP) read a page and up to 25 of
+`js_routes` (own loop) and `kaiken_js_routes` (MCP) read a page and up to 25 of
 its scripts. Each download goes through `_http_exchange` with a larger read
 limit (2 MB) and costs one budget request. `jsroutes.py` finds string and
 template literals that look like routes, joins paths built with `+` or
@@ -918,7 +918,7 @@ URL on another host, only `fetch()` paths join. Those hosts are reported and
 never contacted. The tool is in the 24-tool read-only subagent belt with the
 same scope, budget, approval, secret masking and untrusted-data rules.
 
-`surface_sweep` (own loop) and `gotiq_surface_sweep` (MCP) probe untested
+`surface_sweep` (own loop) and `kaiken_surface_sweep` (MCP) probe untested
 read-only ledger endpoints in one call, capped at 25 per call. Each endpoint
 goes through `_http_exchange` with a benign `1` substituted for every
 `{placeholder}` segment, so scope, deny rules, budget, approvals, pacing,
@@ -959,15 +959,15 @@ When `totp_secret_env` is set without a `totp: true` field, the generated code i
 sent in `totp_field`. TOTP codes use stdlib HMAC-SHA1 and RFC 6238 with a base32
 secret read from that environment variable.
 
-`http_login` (MCP `gotiq_http_login`) runs one user's recipe through
+`http_login` (MCP `kaiken_http_login`) runs one user's recipe through
 `_http_exchange`: GET the login page, collect hidden inputs when `hidden_fields`
 is true, then POST a form body (`application/x-www-form-urlencoded`) or JSON
 body. Scope, deny rules, budget, pacing, redaction, traffic logging and the
 recorded `http-write` approval all apply, because the login POST is
 state-changing. The traffic log records field names with values masked. On
 success the session cookies are saved in the encrypted jar named `user-<name>`
-inside `.gotiq/evidence/cookie-jars.json`, reusing the existing cookie jar
-helpers, and secret-free metadata is written to `.gotiq/evidence/sessions.json`
+inside `.kaiken/evidence/cookie-jars.json`, reusing the existing cookie jar
+helpers, and secret-free metadata is written to `.kaiken/evidence/sessions.json`
 with `_atomic_write` (mode 0600 on POSIX) after a symlink check. Neither file
 is inside the model-visible case JSON. A failed login returns only the user,
 the failed step and a short reason: a missing or refused password is `password`,
@@ -986,7 +986,7 @@ masked everywhere. A shorter one is masked only where it stands alone as a whole
 value, not inside a word, path, host name or id. A value of one or two
 characters, or one that equals a username, role or common field name, is masked
 only as the value of a password-like field. The answer to the login POST is
-stricter, because any echo there is the secret that was just sent. In Gotiq's own
+stricter, because any echo there is the secret that was just sent. In Kaiken's own
 notes an ordinary short word such as `test` stays, unless it is written as a
 value. Success checks and session checks read the unmasked answer in memory.
 
@@ -999,7 +999,7 @@ Replaying a request as someone else drops the recorded login and the headers tha
 name the first user. Calling a named-user tool without a saved session logs in
 first.
 
-Gotiq logs in once more and retries the request once when an answer shows an
+Kaiken logs in once more and retries the request once when an answer shows an
 expired session. The signs are a 401 or 440, a 403 that asks for a login, and for
 read-only requests a redirect to the login page, a page that shows the recipe's
 login form, or an HTML page without the configured `body_contains` or `selector`
@@ -1017,7 +1017,7 @@ says which session looks expired. The access matrix records each request under
 the identity that sent it, and the coverage report lists configured users and
 used identities.
 
-`access_matrix` (MCP `gotiq_access_matrix`) takes recorded request ids that
+`access_matrix` (MCP `kaiken_access_matrix`) takes recorded request ids that
 belong to one named owner, optional `owner`, optional `users` and an optional
 unique random `marker` planted in the owner's private data. It checks the whole
 plan before sending anything: every route and login URL must be in recorded
@@ -1056,28 +1056,28 @@ with kind `access-matrix` and status `lead`, saying it is a lead and not proof:
 the agent still has to show the data is private. The tool returns a compact
 table without private bodies, secrets or cookies.
 
-The MCP server exposes the same HTTP engine through `gotiq_http_request`,
-`gotiq_http_replay`, `gotiq_http_body`, `gotiq_http_history`, `gotiq_http_diff`,
-`gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_http_login`
-and `gotiq_access_matrix`, including the
+The MCP server exposes the same HTTP engine through `kaiken_http_request`,
+`kaiken_http_replay`, `kaiken_http_body`, `kaiken_http_history`, `kaiken_http_diff`,
+`kaiken_http_batch`, `kaiken_websocket`, `kaiken_http_cookies`, `kaiken_http_login`
+and `kaiken_access_matrix`, including the
 `identity` selector, `body_base64`, `cookie_jar` and `request_id`/`role` fields
-on `gotiq_add_evidence`. Replay defaults to an empty identity so it reuses the
+on `kaiken_add_evidence`. Replay defaults to an empty identity so it reuses the
 recorded identity and cookie jar unless overridden. They call the own-loop
 functions directly, so scope, deny rules, budget, approvals, identity,
 secret-header redaction, traffic logging and surface tracking all apply to
-host-agent traffic. `gotiq_http_batch` needs an `active-tests` or `write-tests`
-grant and reserves budget atomically. `gotiq_websocket` keeps named sessions in
+host-agent traffic. `kaiken_http_batch` needs an `active-tests` or `write-tests`
+grant and reserves budget atomically. `kaiken_websocket` keeps named sessions in
 the shared options dict and closes them on case switch and cleanup.
-`gotiq_http_cookies` lists masked jars or clears a named jar without sending
+`kaiken_http_cookies` lists masked jars or clears a named jar without sending
 traffic. For host agents that must use their own HTTP client,
-`gotiq_surface_import(document_url, text)` parses supplied OpenAPI/Swagger JSON,
+`kaiken_surface_import(document_url, text)` parses supplied OpenAPI/Swagger JSON,
 GraphQL introspection JSON or SDL schema, `robots.txt` or sitemap XML text with
 the same parser, scope filter, auto-skip rules, caps, dropped count and dedupe.
 GraphQL queries enter as untested read-only candidates; mutations are recorded
 as skipped with the `http-write approval` reason and are never auto-probed.
-`gotiq_surface_test(endpoint_id, reference)` marks an endpoint tested with a
+`kaiken_surface_test(endpoint_id, reference)` marks an endpoint tested with a
 short secret-checked reference stored as `test_reference`. These MCP records
-and typed evidence are agent attestations; Gotiq cannot verify a request it did
+and typed evidence are agent attestations; Kaiken cannot verify a request it did
 not send, and exports label typed evidence accordingly.
 
 A browser action reports dialogs (dismissed by default, or accepted with
@@ -1104,24 +1104,24 @@ methods. It sends nothing, spends no budget, changes no state and labels every
 result `Lead, not proof`. Secret values and cookie values are masked.
 
 The MCP server exposes the own-loop toolbox through grouped tools, with one
-server lifecycle that closes them cleanly. `gotiq_browser` wraps
+server lifecycle that closes them cleanly. `kaiken_browser` wraps
 `BrowserManager` with a live `ScopePolicy` bound to the pinned case, so recorded
 scope, deny rules, `http-write` approval, closed-case and time-budget checks
 match the own loop. It accepts `dialog` (`dismiss` default or `accept`), reports
 masked dialogs, console output, page errors and observed page-load requests,
 feeds same-origin read-only API-like requests to the surface ledger, and closes
 the old browser when the pinned case changes and on server cleanup.
-`gotiq_oob` groups `start`, `new_url`, `poll` and `stop` for the out-of-band
-listener; it stays on loopback unless a person starts `gotiq mcp --oob-network`,
+`kaiken_oob` groups `start`, `new_url`, `poll` and `stop` for the out-of-band
+listener; it stays on loopback unless a person starts `kaiken mcp --oob-network`,
 and a non-loopback bind also needs `public_url`. Its `reply_status`,
 `reply_content_type`, `reply_body` and `reply_location` params configure a
 validated custom reply or redirect per listener or per token while the default
-stays `200 text/plain ok`. `gotiq_crawl` wraps `_crawl_site`, so every page goes
+stays `200 text/plain ok`. `kaiken_crawl` wraps `_crawl_site`, so every page goes
 through `_http_exchange` with scope, budget, approval, pacing and logging rules
 and write forms are recorded as found, needs approval without ever being
-submitted. `gotiq_traffic_checks` wraps the passive checks over recorded
-traffic; it sends nothing and marks nothing. `gotiq_checker` wraps
-`checkers.run_checker` and `gotiq_ai_check` wraps `ai_check.run_ai_check`: both
+submitted. `kaiken_traffic_checks` wraps the passive checks over recorded
+traffic; it sends nothing and marks nothing. `kaiken_checker` wraps
+`checkers.run_checker` and `kaiken_ai_check` wraps `ai_check.run_ai_check`: both
 send normal, attack and control requests for at least two rounds through the HTTP
 safety path, keep the same scope, budget, approval and logging rules, return
 `confirmed`, `not_confirmed` or `unclear`, and record engine proof tied to request
@@ -1149,25 +1149,25 @@ same way:
   per-run nonce, and a custom template without `{nonce}` is refused.
 - `ai_mcp`: the answer must be JSON-RPC 2.0 with named tools.
 
-`gotiq_canary` wraps `canary_tool`; its add action returns only the owner
-command, and the private `.gotiq/canaries.json` file stores hashes and metadata
-only. See "Planted canaries" below. `gotiq_import_har` wraps the same
-offline HAR importer as the own-loop tool. `gotiq_proof_script` and
-`gotiq_retest` wrap the same proof stores and retest runs as the own-loop tools,
+`kaiken_canary` wraps `canary_tool`; its add action returns only the owner
+command, and the private `.kaiken/canaries.json` file stores hashes and metadata
+only. See "Planted canaries" below. `kaiken_import_har` wraps the same
+offline HAR importer as the own-loop tool. `kaiken_proof_script` and
+`kaiken_retest` wrap the same proof stores and retest runs as the own-loop tools,
 using the shared sandbox manager with `ShellNetworkPolicy` for execution and the
-scope-checked HTTP path for recorded-request retests. `gotiq_sandbox` runs a shell command
+scope-checked HTTP path for recorded-request retests. `kaiken_sandbox` runs a shell command
 through `SandboxManager` with a read-only project mount, no host environment,
 `ShellNetworkPolicy` and `open_egress=False`: there is no network until a person
 records `shell-network`, then scope and budget apply through the policy, and the
 container is removed at shutdown or case switch. Docker being missing returns
 the existing sandbox error and the command never runs on the host.
-`gotiq_record_finding` wraps `Harness.record_finding`. `gotiq_skill` is
+`kaiken_record_finding` wraps `Harness.record_finding`. `kaiken_skill` is
 read-only: an empty name returns the "Which tool, when" guide and the index of
-all 56 packs, and a name returns that pack text. `gotiq_prove` and `gotiq_set`
+all 56 packs, and a name returns that pack text. `kaiken_prove` and `kaiken_set`
 accept plain text list fields where the service supports them. The server
-lifespan and `gotiq mcp`'s try/finally call the cleanup hook, which closes the
+lifespan and `kaiken mcp`'s try/finally call the cleanup hook, which closes the
 browser, removes the sandbox container, closes WebSocket sessions and stops the
-listener. `gotiq mcp --tls-cert PATH` passes one PEM or DER certificate to the
+listener. `kaiken mcp --tls-cert PATH` passes one PEM or DER certificate to the
 shared tool options and browser manager so HTTPS tools trust it and Chromium pins
 its SPKI hash; helpers receive the same `tls_cert` through their tool options.
 `--header-env HEADER=ENV_VAR`, `--proxy URL` and `--min-interval-ms N` fill the
@@ -1205,7 +1205,7 @@ A match is engine proof only when the target gave us the value:
 - A screenshot is not kept when the page text, a frame or a form field shows a
   planted value.
 
-`canary check` also cleans `.gotiq` files written by older versions. The traffic
+`canary check` also cleans `.kaiken` files written by older versions. The traffic
 log goes first, under the case lock and in one atomic replace, and each match is
 saved in its record as `canary_hits`. Request ids and proofs stay valid, and a
 stopped run can be started again. Run logs are overwritten in place with text of
@@ -1216,49 +1216,49 @@ listed in the result.
 
 `install.py` supports Claude Code, OpenCode, Codex, Cursor, Gemini CLI, GitHub
 Copilot, Windsurf and a universal `.agents/skills` target. For each host it
-writes the skill file from package data and merges a `gotiq` entry into the
+writes the skill file from package data and merges a `kaiken` entry into the
 host's project config where a format is known:
 
-- Claude Code: `.mcp.json` `mcpServers.gotiq`
-- OpenCode: `opencode.json` `mcp.servers.gotiq` (`type: "local"`, command array,
+- Claude Code: `.mcp.json` `mcpServers.kaiken`
+- OpenCode: `opencode.json` `mcp.servers.kaiken` (`type: "local"`, command array,
   `protocol: "legacy"` so a slow start cannot fail OpenCode's protocol probe)
-- Codex: `.codex/config.toml` `[mcp_servers.gotiq]` (project scope, trusted
+- Codex: `.codex/config.toml` `[mcp_servers.kaiken]` (project scope, trusted
   projects only)
-- Cursor: `.cursor/mcp.json` `mcpServers.gotiq`
-- Gemini CLI: `.gemini/settings.json` `mcpServers.gotiq`
-- GitHub Copilot: `.mcp.json` `mcpServers.gotiq` with `type: "stdio"`
+- Cursor: `.cursor/mcp.json` `mcpServers.kaiken`
+- Gemini CLI: `.gemini/settings.json` `mcpServers.kaiken`
+- GitHub Copilot: `.mcp.json` `mcpServers.kaiken` with `type: "stdio"`
 - Windsurf and universal: skill only, with a note to add the server in the
   client; Windsurf project MCP config paths vary.
 
-Other servers and unrelated config keys are kept, but the `gotiq` entry is
+Other servers and unrelated config keys are kept, but the `kaiken` entry is
 always written fresh: unknown keys already on it (for example `env` or
 `PYTHONPATH`) are dropped, so a hostile project config cannot inject them. Invalid
-JSON or TOML is refused and left untouched. An existing Codex `gotiq` table is
+JSON or TOML is refused and left untouched. An existing Codex `kaiken` table is
 replaced with a fresh one so a moved project updates its path and drops extra
 keys, and the new TOML is parsed with `tomllib` before writing. Files are
 written with a temp file and replace. Symlinked or junctioned folders and files
 inside the project are refused. If an `opencode.jsonc` exists without an
-`opencode.json`, Gotiq prints the snippet instead of editing a comment-bearing
+`opencode.json`, Kaiken prints the snippet instead of editing a comment-bearing
 file. An existing `SKILL.md` that differs is left unchanged with a loud warning;
 `--force` replaces it. In a git project without a `.gitignore` covering
-`.gotiq/`, setup, install, init and new print one warning and offer the line.
+`.kaiken/`, setup, install, init and new print one warning and offer the line.
 
-The MCP command uses `GOTIQ_BIN` if set, otherwise
-`sys.executable -I -m gotiq` from the environment that ran `install`. `-I` keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`. That keeps
-the host config tied to the same install, avoids picking up a stale `gotiq`
+The MCP command uses `KAIKEN_BIN` if set, otherwise
+`sys.executable -I -m kaiken` from the environment that ran `install`. `-I` keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`. That keeps
+the host config tied to the same install, avoids picking up a stale `kaiken`
 binary from `PATH`, and stops a hostile project folder from shadowing the
-`gotiq` or `mcp` modules. The generated host configs start `gotiq mcp <project>`
+`kaiken` or `mcp` modules. The generated host configs start `kaiken mcp <project>`
 with no extra flag. `--lab-approvals`, `--oob-network`, `--tls-cert PATH`,
 `--header-env`, `--proxy` and `--min-interval-ms`
 are opt-in operator flags and are not needed for a default startup.
 
-The repo also keeps a copy of the skill at `skills/gotiq/SKILL.md` for the
+The repo also keeps a copy of the skill at `skills/kaiken/SKILL.md` for the
 skills CLI (`npx skills add GotiqLab/kaiken`). A test checks it stays
 identical to `data/skill/SKILL.md`.
 
 ## Influences
 
-Gotiq is built with lessons from public agent projects:
+Kaiken is built with lessons from public agent projects:
 
 - **Strix** (`usestrix/strix`): bounding oversized tool results with head and
   tail plus a saved path, marking and repairing malformed OpenAI tool-call
@@ -1271,11 +1271,11 @@ Gotiq is built with lessons from public agent projects:
   requery after format errors.
 - **ARTEX** (`baarai/artex`): the API surface coverage ledger idea, identity
   diffing, and a local out-of-band callback listener. All of it runs under
-  Gotiq's scope, budget, approval, redaction and logging rules.
+  Kaiken's scope, budget, approval, redaction and logging rules.
 - **MCP Python SDK**: tool annotations and `ToolError` as the way to return a
   deliberate `is_error=True` result with a useful message.
 
-Most of this is Gotiq's own code for a stdlib-only harness with a much smaller
+Most of this is Kaiken's own code for a stdlib-only harness with a much smaller
 surface. A few files adapt code or text from Strix. They are listed with
 their licence in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -1290,11 +1290,11 @@ Three paths reach a target, and each one checks recorded scope in code:
 | Sandbox commands | host and port for every connection | `SandboxEgress` in `egress.py` |
 
 The sandbox container runs with `--network none`, so it has only a loopback
-interface. For each in-scope endpoint Gotiq picks an address the container can
+interface. For each in-scope endpoint Kaiken picks an address the container can
 connect to. A host name gets its own `127.77.x.y` address in `/etc/hosts`, and an
 IP address is added to the loopback interface. A small Python process inside the
 container listens there and carries each connection over `docker exec` standard
-input and output. The other end is in the Gotiq process on the host. It treats
+input and output. The other end is in the Kaiken process on the host. It treats
 every frame as hostile, checks the live case, resolves the name itself and only
 then dials. If the relay cannot start, the sandbox does not start.
 
@@ -1313,7 +1313,7 @@ replaces the file in one step. A killed process leaves the old file or the new o
 never half of one. The request budget is counted under the same lock before a
 request is sent, so parallel requests cannot pass it.
 
-- On Windows a file that another process has open cannot be replaced. Gotiq waits
+- On Windows a file that another process has open cannot be replaced. Kaiken waits
   up to 10 seconds for it.
 - JSON Lines files are split on `\n` only. A half-written last line from a killed
   process is ended before the next record is added.
@@ -1322,7 +1322,7 @@ request is sent, so parallel requests cannot pass it.
   and rules are never shortened.
 
 `evals/soak.py` checks this. Worker processes edit one case, send requests to a
-local server and get killed at random. Each worker notes a write only after Gotiq
+local server and get killed at random. Each worker notes a write only after Kaiken
 confirmed it. At the end every noted write must exist, ids must be unique and the
 budget must hold. A short version is in the normal test suite, and
 `.github/workflows/soak.yml` runs 20 minutes a week on Linux and Windows.
@@ -1338,7 +1338,7 @@ hardware will differ:
 | List traffic, 4,000 records (76 MB log) | 197 ms |
 
 There is no rotation: the traffic log grows for the life of a project. Put
-`.gotiq/` on a local disk. File locks on network drives are not tested.
+`.kaiken/` on a local disk. File locks on network drives are not tested.
 
 ## Known limits
 
@@ -1378,25 +1378,25 @@ There is no rotation: the traffic log grows for the life of a project. Put
   context from the first run is not restored; the resumed model sees only the
   recorded brief.
 - The terminal check stops scripts and normal agent shells. A program that runs as
-  the same user can still fake a terminal, run `gotiq scan --allow-active` or edit
-  `.gotiq/` files. Names given with `--by` and `--authorized-by` are not verified.
-- A cloned `.gotiq/` case is untrusted input. Symlink checks and corrupt-file
+  the same user can still fake a terminal, run `kaiken scan --allow-active` or edit
+  `.kaiken/` files. Names given with `--by` and `--authorized-by` are not verified.
+- A cloned `.kaiken/` case is untrusted input. Symlink checks and corrupt-file
   skipping limit accidents, not a crafted case file.
 - `scope.deny` free-text entries with spaces that are not a URL, path, host or
   wildcard host are recorded for people and not enforced by `http_request` or
   browser routes; other unparseable entries are refused when set.
 - Sandbox command output and browser page text can contain instructions. The
   prompt labels them untrusted data, but prompt injection remains a model risk.
-- `gotiq doctor` skips the Docker probe when `DOCKER_HOST` or `DOCKER_CONTEXT`
+- `kaiken doctor` skips the Docker probe when `DOCKER_HOST` or `DOCKER_CONTEXT`
   is set, or when the selected Docker CLI context is not a local socket (for
   example a remote TCP or SSH context), so it stays offline. It probes Docker
   when the selected context is the default, Docker Desktop's local
   `desktop-linux` or `desktop-windows`, or another context whose metadata names
   a local unix, npipe or fd socket. The skip is reported as a warning, which
   never blocks a `--no-sandbox` scan.
-- The `gotiq doctor` git-hygiene check recognizes `.gotiq` ignore and negation
-  forms, including the `/*` wildcard spellings (`.gotiq`, `.gotiq/`, `/.gotiq`,
-  `.gotiq/*` and their `!` negations). An unusual spelling may read as not
+- The `kaiken doctor` git-hygiene check recognizes `.kaiken` ignore and negation
+  forms, including the `/*` wildcard spellings (`.kaiken`, `.kaiken/`, `/.kaiken`,
+  `.kaiken/*` and their `!` negations). An unusual spelling may read as not
   ignored.
 - `js_routes` reads text and does not run JavaScript. It misses paths that are
   built at run time, for example from a list of parts or a decoded string. Use the
@@ -1407,10 +1407,10 @@ There is no rotation: the traffic log grows for the life of a project. Put
   `js_routes` (it does not run JavaScript and misses paths built at run time);
   YAML specs, HTML forms and hidden endpoints are not parsed. A `robots.txt`
   Disallow prefix is a candidate, not proof of a route.
-- MCP `gotiq_surface_import` and `gotiq_surface_test` are written attestations
-  from the host agent. Gotiq parses the supplied text and filters by scope, but
+- MCP `kaiken_surface_import` and `kaiken_surface_test` are written attestations
+  from the host agent. Kaiken parses the supplied text and filters by scope, but
   it cannot verify a request the agent sent with its own HTTP tool. Use
-  `gotiq_http_request` when verification by the harness matters.
+  `kaiken_http_request` when verification by the harness matters.
 - The OOB listener binds loopback by default. A public URL works only when the
   target can reach it, and a missing callback does not prove an input is safe.
   Callback headers and queries are untrusted data.

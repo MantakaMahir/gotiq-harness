@@ -7,10 +7,10 @@ import sys
 
 import pytest
 
-from gotiq.cli import main
-from gotiq.errors import HarnessError
-from gotiq.gates import is_approved
-from gotiq.service import Harness
+from kaiken.cli import main
+from kaiken.errors import HarnessError
+from kaiken.gates import is_approved
+from kaiken.service import Harness
 
 LEAD = {
     "title": "Order price can go negative",
@@ -85,7 +85,7 @@ def test_any_other_answer_records_nothing(h, terminal, capsys, answer):
 
 @pytest.mark.parametrize("stdin", [subprocess.PIPE, subprocess.DEVNULL])
 def test_a_script_or_agent_shell_cannot_approve(h, stdin):
-    command = [sys.executable, "-m", "gotiq", "approve", "H-1", "--path", str(h.store.root)]
+    command = [sys.executable, "-m", "kaiken", "approve", "H-1", "--path", str(h.store.root)]
     done = subprocess.run(
         [*command, "--by", "Owner", "--reason", "Lab"],
         text=True,

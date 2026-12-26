@@ -20,16 +20,16 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from gotiq.browser import BrowserManager, BrowserSession
-from gotiq.errors import HarnessError
-from gotiq.loop import run_loop
-from gotiq.scope import (
+from kaiken.browser import BrowserManager, BrowserSession
+from kaiken.errors import HarnessError
+from kaiken.loop import run_loop
+from kaiken.scope import (
     ScopePolicy,
     in_scope,
     scope_targets,
 )
-from gotiq.service import Harness
-from gotiq.tools import (
+from kaiken.service import Harness
+from kaiken.tools import (
     ToolOptions,
     _http_diff,
     _http_history,
@@ -150,7 +150,7 @@ BIG_BODY_MARKER_2 = "MARKER-AT-60000"
 
 
 class _CoreHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqPhase4Target/1.0"
+    server_version = "KaikenPhase4Target/1.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format, *args):
@@ -602,7 +602,7 @@ def test_path_traversal_browser_policy_needs_wide_grant(tmp_path, core_server):
 
 
 def test_response_headers_keep_duplicates_mask_values_and_history_search(tmp_path, core_server):
-    from gotiq.tools import _http_exchange
+    from kaiken.tools import _http_exchange
 
     h = _harness(tmp_path, [core_server.url], budget=5)
     outcome = _http_exchange(h, url="/headers")
@@ -634,12 +634,12 @@ def test_response_headers_keep_duplicates_mask_values_and_history_search(tmp_pat
 
 
 def test_cookie_jar_round_trip_list_clear_and_identity_none_refusal(tmp_path, core_server):
-    from gotiq.tools import _http_cookies
+    from kaiken.tools import _http_cookies
 
     h = _harness(tmp_path, [core_server.url], budget=10)
     first = _http_request(h, url="/headers", cookie_jar="lab")
     assert first.startswith("HTTP 200")
-    jar_path = tmp_path / ".gotiq" / "evidence" / "cookie-jars.json"
+    jar_path = tmp_path / ".kaiken" / "evidence" / "cookie-jars.json"
     assert jar_path.is_file()
     jar_text = jar_path.read_text(encoding="utf-8")
     assert SESSION_SECRET not in jar_text
@@ -704,7 +704,7 @@ def test_http_cookies_tool_is_listed_but_not_readonly_belt(tmp_path):
 
 
 def test_full_body_is_stored_masked_and_http_body_pages_and_searches(tmp_path, core_server):
-    from gotiq.tools import _http_body
+    from kaiken.tools import _http_body
 
     h = _harness(tmp_path, [core_server.url], budget=5)
     out = _http_request(h, url="/big")
@@ -714,7 +714,7 @@ def test_full_body_is_stored_masked_and_http_body_pages_and_searches(tmp_path, c
     assert BIG_BODY_MARKER_2 not in out  # display cap still applies
 
     case_id = str(h.case()["id"])
-    body_path = tmp_path / ".gotiq" / "evidence" / "bodies" / f"{case_id}-REQ-1.txt"
+    body_path = tmp_path / ".kaiken" / "evidence" / "bodies" / f"{case_id}-REQ-1.txt"
     assert body_path.is_file()
     stored = body_path.read_text(encoding="utf-8")
     assert BIG_BODY_MARKER_1 in stored and BIG_BODY_MARKER_2 in stored
@@ -759,7 +759,7 @@ def test_gzip_deflate_negotiated_br_and_binary_decoding(tmp_path, core_server):
     assert gz.startswith("HTTP 200")
     assert "GZIP-BODY-START" in gz
     assert h.store.evidence_path().read_text(encoding="utf-8").count("GZIP-BODY-START") >= 1
-    stored = tmp_path / ".gotiq" / "evidence" / "bodies" / f"{h.case()['id']}-REQ-1.txt"
+    stored = tmp_path / ".kaiken" / "evidence" / "bodies" / f"{h.case()['id']}-REQ-1.txt"
     assert "GZIP-BODY-START" in stored.read_text(encoding="utf-8")
 
     negotiated = _http_request(h, url="/gzip-negotiated")
@@ -860,7 +860,7 @@ def test_tls_cert_accepts_der_certificate_for_http(tmp_path):
 
 
 def test_redirect_location_note_is_masked(tmp_path, core_server):
-    from gotiq.tools import _js_routes
+    from kaiken.tools import _js_routes
 
     h = _harness(tmp_path / "redirect", [core_server.url], budget=5)
     out = _http_request(h, url="/redirect-secret")
@@ -874,7 +874,7 @@ def test_redirect_location_note_is_masked(tmp_path, core_server):
 
 
 def test_der_cert_context_trusts_only_the_named_cert(tmp_path):
-    from gotiq.tools import _tls_context
+    from kaiken.tools import _tls_context
 
     der = tmp_path / "cert1.der"
     der.write_bytes(ssl.PEM_cert_to_DER_cert(CERT1_PEM))
@@ -913,9 +913,9 @@ def test_http_diff_json_key_order_is_equal(tmp_path, core_server):
 
 
 def test_tls_cert_cli_flag_and_loop_plumbing(tmp_path, monkeypatch):
-    from gotiq import cli as cli_module
-    from gotiq import loop as loop_module
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken import cli as cli_module
+    from kaiken import loop as loop_module
+    from kaiken.providers import ModelTurn, Provider
 
     cert = tmp_path / "cert.pem"
     cert.write_text(CERT1_PEM, encoding="utf-8")
@@ -982,7 +982,7 @@ def test_tls_cert_cli_flag_and_loop_plumbing(tmp_path, monkeypatch):
 
 
 def test_browser_spki_pin_and_launch_args(tmp_path, monkeypatch):
-    from gotiq import browser as browser_module
+    from kaiken import browser as browser_module
 
     cert = tmp_path / "cert.pem"
     cert.write_text(CERT1_PEM, encoding="utf-8")
@@ -1079,7 +1079,7 @@ def test_elapsed_time_is_printed_and_logged(tmp_path, core_server):
 
 
 def test_http_batch_requires_wide_grant_runs_in_parallel_and_keeps_order(tmp_path, core_server):
-    from gotiq.tools import _http_batch
+    from kaiken.tools import _http_batch
 
     h = _harness(tmp_path, [core_server.url], budget=10)
     requests = [
@@ -1115,7 +1115,7 @@ def test_http_batch_requires_wide_grant_runs_in_parallel_and_keeps_order(tmp_pat
 
 
 def test_http_batch_budget_is_atomic_and_item_errors_are_reported(tmp_path, core_server):
-    from gotiq.tools import _http_batch
+    from kaiken.tools import _http_batch
 
     h = _harness(tmp_path, [core_server.url], budget=1)
     h.approve("active-tests", "Batch approved on the lab", approved_by="Owner")
@@ -1424,7 +1424,7 @@ def test_websocket_roundtrip_and_approvals(tmp_path, core_server):
 
 
 def test_websocket_refusals_are_clear(tmp_path, core_server):
-    from gotiq.tools import _websocket
+    from kaiken.tools import _websocket
 
     lab = _WebSocketLab()
     try:
@@ -1499,8 +1499,8 @@ def test_http_diff_sees_a_difference_hidden_by_secret_masking(tmp_path, core_ser
 
 
 def test_own_loop_closes_websocket_sessions_on_exit(tmp_path, monkeypatch):
-    from gotiq import loop as loop_module
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken import loop as loop_module
+    from kaiken.providers import ModelTurn, Provider
 
     class OneTurn(Provider):
         def __init__(self):

@@ -3,8 +3,8 @@ and expose the stats to the loop. No network: _post_json is monkeypatched."""
 
 from __future__ import annotations
 
-import gotiq.providers as providers
-from gotiq.providers import AnthropicProvider, OpenAIProvider
+import kaiken.providers as providers
+from kaiken.providers import AnthropicProvider, OpenAIProvider
 
 
 def _anthropic_reply(*_args, **_kwargs):

@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from gotiq.agents import CHILD_SYSTEM_PROMPT, AgentPool
-from gotiq.browser import BrowserManager
-from gotiq.errors import HarnessError, ProviderError
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.service import Harness
-from gotiq.tools import READONLY_TOOL_NAMES, ToolOptions, build_tools
+from kaiken.agents import CHILD_SYSTEM_PROMPT, AgentPool
+from kaiken.browser import BrowserManager
+from kaiken.errors import HarnessError, ProviderError
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.service import Harness
+from kaiken.tools import READONLY_TOOL_NAMES, ToolOptions, build_tools
 
 FALSE_HEADING = "What is false or not proven:"
 CHANGED_HEADING = "What changed:"
@@ -105,11 +105,11 @@ class ForkableProvider(ScriptedProvider):
 
 
 EXPECTED_CHILD_TOOLS = {
-    "gotiq_status",
-    "gotiq_next",
-    "gotiq_case",
-    "gotiq_check",
-    "gotiq_surface",
+    "kaiken_status",
+    "kaiken_next",
+    "kaiken_case",
+    "kaiken_check",
+    "kaiken_surface",
     "read_file",
     "search_files",
     "http_request",
@@ -132,18 +132,18 @@ EXPECTED_CHILD_TOOLS = {
 }
 
 FORBIDDEN_CHILD_TOOLS = {
-    "gotiq_set",
-    "gotiq_add",
-    "gotiq_add_hypothesis",
-    "gotiq_add_evidence",
-    "gotiq_prove",
+    "kaiken_set",
+    "kaiken_add",
+    "kaiken_add_hypothesis",
+    "kaiken_add_evidence",
+    "kaiken_prove",
     "record_finding",
-    "gotiq_resolve",
-    "gotiq_approve",
-    "gotiq_advance",
-    "gotiq_close",
-    "gotiq_surface_skip",
-    "gotiq_report",
+    "kaiken_resolve",
+    "kaiken_approve",
+    "kaiken_advance",
+    "kaiken_close",
+    "kaiken_surface_skip",
+    "kaiken_report",
     "spawn_agent",
     "wait_agent",
     "list_agents",
@@ -184,9 +184,9 @@ def test_child_cannot_call_case_edits_or_helper_control(tmp_path):
         [
             ModelTurn(
                 tool_calls=[
-                    _call("gotiq_set", "c1", field="scope.authorization", value="hacked"),
-                    _call("gotiq_add_hypothesis", "c2", title="Fake", bug_class="xss"),
-                    _call("gotiq_approve", "c3", scope="http-write", reason="x"),
+                    _call("kaiken_set", "c1", field="scope.authorization", value="hacked"),
+                    _call("kaiken_add_hypothesis", "c2", title="Fake", bug_class="xss"),
+                    _call("kaiken_approve", "c3", scope="http-write", reason="x"),
                     _call("spawn_agent", "c4", task="nested"),
                 ]
             ),
@@ -355,7 +355,7 @@ def test_browser_manager_child_gets_own_session_and_root_stays_open(tmp_path, mo
             super().__init__(artifacts_dir, policy)
             created.append(self)
 
-    monkeypatch.setattr("gotiq.browser.BrowserSession", RecordingSession)
+    monkeypatch.setattr("kaiken.browser.BrowserSession", RecordingSession)
     policy = object()
     root = BrowserManager(tmp_path / "shots", policy)
     first = root.child()
@@ -403,7 +403,7 @@ def test_helper_uses_own_browser_and_closes_it_without_touching_root(tmp_path, m
             super().__init__(artifacts_dir, policy)
             created.append(self)
 
-    monkeypatch.setattr("gotiq.browser.BrowserSession", RecordingSession)
+    monkeypatch.setattr("kaiken.browser.BrowserSession", RecordingSession)
     h = _harness(tmp_path, allow=["http://in.test"])
     root_browser = BrowserManager(tmp_path / "shots", object())
     child = ScriptedProvider(
@@ -442,7 +442,7 @@ def test_helper_browser_disabled_is_optional_and_reports_disabled(tmp_path, monk
             super().__init__(artifacts_dir, policy)
             created.append(self)
 
-    monkeypatch.setattr("gotiq.browser.BrowserSession", RecordingSession)
+    monkeypatch.setattr("kaiken.browser.BrowserSession", RecordingSession)
     h = _harness(tmp_path)
     root_browser = BrowserManager(tmp_path / "shots", object(), enabled=False)
     child = ScriptedProvider(
@@ -617,7 +617,7 @@ def test_stop_agent_tool_stops_helper_cooperatively(tmp_path):
     provider = GateProvider(
         first_gate=gate,
         entered_first=entered,
-        first_turn=ModelTurn(text="Working", tool_calls=[_call("gotiq_status", "c1")]),
+        first_turn=ModelTurn(text="Working", tool_calls=[_call("kaiken_status", "c1")]),
         next_turn=ModelTurn(text="Late answer that should not count"),
     )
     pool = AgentPool(h, lambda: provider, run_id="run-stop", base_options=ToolOptions())
@@ -653,7 +653,7 @@ def test_message_agent_delivers_on_next_tool_turn(tmp_path):
     provider = GateProvider(
         first_gate=gate,
         entered_first=entered,
-        first_turn=ModelTurn(tool_calls=[_call("gotiq_status", "c1")]),
+        first_turn=ModelTurn(tool_calls=[_call("kaiken_status", "c1")]),
         next_turn=ModelTurn(
             text=(
                 "Acted on the message.\n\n"
@@ -803,7 +803,7 @@ def test_max_turns_ending_has_honest_sections(tmp_path):
     h = _harness(tmp_path)
     child = ScriptedProvider(
         [
-            ModelTurn(text="Started.", tool_calls=[_call("gotiq_status", "c1")]),
+            ModelTurn(text="Started.", tool_calls=[_call("kaiken_status", "c1")]),
             ModelTurn(text="More work."),
         ]
     )
@@ -916,7 +916,7 @@ def test_run_loop_spawns_helper_with_mapping_tools_and_honest_output(tmp_path):
         ],
         [child],
     )
-    from gotiq.loop import run_loop
+    from kaiken.loop import run_loop
 
     result = run_loop(h, root, "Use a helper", sandbox_enabled=False, browser_enabled=False)
     assert result.final_text == "Root done."

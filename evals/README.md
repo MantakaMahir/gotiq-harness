@@ -1,15 +1,15 @@
-# Gotiq evaluations
+# Kaiken evaluations
 
-Reproducible scoring of `gotiq scan` against known targets.
+Reproducible scoring of `kaiken scan` against known targets.
 
 - `run_eval.py` runs scans and scores them. `--all-modes` runs quick, standard and deep;
-  `--baseline` runs the same model and provider with one plain fetch tool and no Gotiq,
-  using the same per-mode budgets as Gotiq (`quick`: 40 turns/100 requests/15 min,
+  `--baseline` runs the same model and provider with one plain fetch tool and no Kaiken,
+  using the same per-mode budgets as Kaiken (`quick`: 40 turns/100 requests/15 min,
   `standard`: 120/300/60, `deep`: 300/800/240; `--max-turns`, `--max-requests` and
   `--max-minutes` override all selected modes consistently). The cost flags add cost and
   cost per confirmed bug. Live runs need your own model provider key. `python
   evals/run_eval.py --help`.
-- `baseline.py` is the no-Gotiq comparison runner (same model and provider, one read-only
+- `baseline.py` is the no-Kaiken comparison runner (same model and provider, one read-only
   fetch tool on the target origin, off-origin redirects refused).
 - `targets/` holds the oracle manifests (expected read-only findings per target).
 - `labs/spa_lab.py` is a stdlib SPA lab (loopback, fake secrets).

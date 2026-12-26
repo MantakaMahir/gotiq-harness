@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from gotiq.pacing import RequestPacer
+from kaiken.pacing import RequestPacer
 
 
 def test_zero_interval_never_sleeps():
@@ -123,7 +123,7 @@ def test_late_wake_does_not_compress_the_next_interval(monkeypatch):
             self.sleeps += 1
 
     fake = OvershootTime()
-    monkeypatch.setattr("gotiq.pacing.time", fake)
+    monkeypatch.setattr("kaiken.pacing.time", fake)
     pacer = RequestPacer(100)
     stamps: list[float] = []
     for _ in range(3):

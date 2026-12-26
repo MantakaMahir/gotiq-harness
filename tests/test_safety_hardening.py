@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-import gotiq.doctor as doctor
-from gotiq.errors import HarnessError
-from gotiq.oob import OutOfBandListener
-from gotiq.secretscan import find_secret_patterns
-from gotiq.service import Harness
-from gotiq.tools import _is_sensitive, _read_file, _search_files
+import kaiken.doctor as doctor
+from kaiken.errors import HarnessError
+from kaiken.oob import OutOfBandListener
+from kaiken.secretscan import find_secret_patterns
+from kaiken.service import Harness
+from kaiken.tools import _is_sensitive, _read_file, _search_files
 
 
 def _case(tmp_path, allow, deny=None, budget=None, rules=None):
@@ -35,11 +35,11 @@ def _case(tmp_path, allow, deny=None, budget=None, rules=None):
 
 
 def test_browser_and_doctor_hints_use_github_install():
-    from gotiq.browser import BROWSER_INSTALL_HINT
+    from kaiken.browser import BROWSER_INSTALL_HINT
 
     assert "github.com/GotiqLab/kaiken" in BROWSER_INSTALL_HINT
-    assert "pip install gotiq" not in BROWSER_INSTALL_HINT
-    assert "pip install 'gotiq" not in BROWSER_INSTALL_HINT
+    assert "pip install kaiken" not in BROWSER_INSTALL_HINT
+    assert "pip install 'kaiken" not in BROWSER_INSTALL_HINT
     seen = {}
 
     def no_playwright(name):

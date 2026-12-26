@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 
-from gotiq.agents import CHILD_SYSTEM_PROMPT, AgentPool
-from gotiq.loop import APPROACH_PROMPTS, SYSTEM_PROMPT, run_loop, system_prompt_for
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.scan import build_scan_plan, plan_task
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions
+from kaiken.agents import CHILD_SYSTEM_PROMPT, AgentPool
+from kaiken.loop import APPROACH_PROMPTS, SYSTEM_PROMPT, run_loop, system_prompt_for
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.scan import build_scan_plan, plan_task
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions
 
 # Character counts of the fixed prompt text before Phase 4A (branch p4a-loop
 # at 5e124bc). The test keeps these numbers so a later edit cannot quietly grow
@@ -66,17 +66,17 @@ def test_loop_drops_empty_argument_names_and_keeps_real_errors(tmp_path):
                 tool_calls=[
                     ToolCall(
                         id="advance-junk",
-                        name="gotiq_advance",
+                        name="kaiken_advance",
                         arguments={"": "junk", "   ": "more junk"},
                     ),
                     ToolCall(
                         id="wrong-key",
-                        name="gotiq_status",
+                        name="kaiken_status",
                         arguments={"not_a_real_argument": "x"},
                     ),
                     ToolCall(
                         id="malformed",
-                        name="gotiq_status",
+                        name="kaiken_status",
                         arguments={"": "junk"},
                         parse_error="arguments were not valid JSON (Expecting value)",
                         raw_arguments='{"',
@@ -93,14 +93,14 @@ def test_loop_drops_empty_argument_names_and_keeps_real_errors(tmp_path):
     assert "Advanced to Map the system" in results["advance-junk"].output
     assert h.case()["stage"] == "map"
     assert results["wrong-key"].is_error is True
-    assert "invalid arguments for gotiq_status" in results["wrong-key"].output
+    assert "invalid arguments for kaiken_status" in results["wrong-key"].output
     assert results["malformed"].is_error is True
     assert "the tool call was not executed" in results["malformed"].output
     assert result.tool_calls == 2  # malformed call was never executed
 
     events = [
         json.loads(line)
-        for line in (tmp_path / ".gotiq" / "runs" / result.run_id / "events.jsonl")
+        for line in (tmp_path / ".kaiken" / "runs" / result.run_id / "events.jsonl")
         .read_text(encoding="utf-8")
         .splitlines()
     ]
@@ -115,10 +115,10 @@ def test_subagent_drops_empty_argument_names_and_keeps_real_errors(tmp_path):
         [
             ModelTurn(
                 tool_calls=[
-                    ToolCall(id="status-junk", name="gotiq_status", arguments={"": "junk"}),
+                    ToolCall(id="status-junk", name="kaiken_status", arguments={"": "junk"}),
                     ToolCall(
                         id="status-wrong",
-                        name="gotiq_status",
+                        name="kaiken_status",
                         arguments={"bogus": "x"},
                     ),
                 ]
@@ -135,7 +135,7 @@ def test_subagent_drops_empty_argument_names_and_keeps_real_errors(tmp_path):
     assert results[0].is_error is False
     assert '"stage": "scope"' in results[0].output
     assert results[1].is_error is True
-    assert "invalid arguments for gotiq_status" in results[1].output
+    assert "invalid arguments for kaiken_status" in results[1].output
 
 
 def test_fixed_prompt_text_is_meaningfully_shorter():
@@ -185,7 +185,7 @@ def test_prompts_keep_safety_rules_and_compact_finding_guidance():
         "Never test a host, URL or path outside recorded scope",
         "You cannot change scope or approvals",
         "Do not approve your own risky tests",
-        "Call gotiq_advance only when the gate passes",
+        "Call kaiken_advance only when the gate passes",
         "Never try to skip a required stage",
         "Read-only by default",
         "Never change, delete or corrupt target data without the user's recorded approval",
@@ -200,8 +200,8 @@ def test_prompts_keep_safety_rules_and_compact_finding_guidance():
         "Mark evidence redacted true only after you removed secrets",
         "Keep reports private",
         "Retest rule: not_reproduced requires poc_passed false and property_passed true",
-        "gotiq_surface",
-        "gotiq_surface_skip",
+        "kaiken_surface",
+        "kaiken_surface_skip",
         "surface_sweep",
         "spawn_agent",
         "http_history",
@@ -231,7 +231,7 @@ def test_prompts_keep_safety_rules_and_compact_finding_guidance():
         "Fix and retest are optional stages",
         "Never send traffic to an out-of-scope host",
         "Never probe a GET path that clearly changes state",
-        "call gotiq_surface for the ledger and then surface_sweep",
+        "call kaiken_surface for the ledger and then surface_sweep",
     ):
         assert phrase in _flat(task), phrase
 

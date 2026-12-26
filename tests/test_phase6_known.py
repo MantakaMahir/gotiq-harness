@@ -7,19 +7,19 @@ import json
 
 import pytest
 
-from gotiq.cli import EXIT_ERROR, EXIT_OK, main
-from gotiq.coverage import coverage_report
-from gotiq.errors import HarnessError
-from gotiq.fingerprint import (
+from kaiken.cli import EXIT_ERROR, EXIT_OK, main
+from kaiken.coverage import coverage_report
+from kaiken.errors import HarnessError
+from kaiken.fingerprint import (
     finding_fingerprint,
     match_known,
     normalize_host,
     normalize_path,
     proof_hash,
 )
-from gotiq.gates import evaluate_stage, needs_verification
-from gotiq.report import findings, findings_json, render_html, render_report, sarif_report
-from gotiq.service import Harness
+from kaiken.gates import evaluate_stage, needs_verification
+from kaiken.report import findings, findings_json, render_html, render_report, sarif_report
+from kaiken.service import Harness
 
 TARGET = "https://shop.example.test"
 
@@ -168,7 +168,7 @@ def test_findings_json_and_sarif_share_the_same_fingerprint(tmp_path):
 
     sarif = json.loads(sarif_report(case))
     result = sarif["runs"][0]["results"][0]
-    assert result["partialFingerprints"]["gotiqFinding/v1"] == item["fingerprint"]
+    assert result["partialFingerprints"]["kaikenFinding/v1"] == item["fingerprint"]
     props = result["properties"]
     assert props["fingerprint"] == item["fingerprint"]
     assert props["fingerprint_parts"] == item["fingerprint_parts"]
@@ -350,7 +350,7 @@ def test_known_issues_cli_add_list_import_and_new_case_labels(tmp_path, capsys):
         == EXIT_OK
     )
     capsys.readouterr()
-    known_path = project / ".gotiq" / "known_issues.json"
+    known_path = project / ".kaiken" / "known_issues.json"
     assert known_path.is_file()
     payload = json.loads(known_path.read_text(encoding="utf-8"))
     assert payload["version"] == 1

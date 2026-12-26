@@ -14,19 +14,19 @@ from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 
-from gotiq import canaries
-from gotiq.ai_check import AI_CHECK_NAMES, run_ai_check
-from gotiq.errors import HarnessError
-from gotiq.oob import OutOfBandListener
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, build_tools
+from kaiken import canaries
+from kaiken.ai_check import AI_CHECK_NAMES, run_ai_check
+from kaiken.errors import HarnessError
+from kaiken.oob import OutOfBandListener
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, build_tools
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _URL_RE = re.compile(r"https?://[^\s)]+")
 
 
 class _AIHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqAIMock/1.0"
+    server_version = "KaikenAIMock/1.0"
 
     def log_message(self, format, *args):
         return
@@ -593,17 +593,17 @@ def test_ai_check_tool_is_exposed_for_the_own_loop(tmp_path, ai_server):
         assert probe in schema
 
 
-def test_mcp_gotiq_ai_check_and_canary_tools(tmp_path, ai_server):
+def test_mcp_kaiken_ai_check_and_canary_tools(tmp_path, ai_server):
     pytest.importorskip("mcp")
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     base, server = ai_server
 
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            result = await client.call_tool("gotiq_init", {"name": "MCP AI"})
+            result = await client.call_tool("kaiken_init", {"name": "MCP AI"})
             assert result.is_error is False
             h = Harness(tmp_path)
             h.set_field("scope.authorization", "Self-owned local test lab")
@@ -616,7 +616,7 @@ def test_mcp_gotiq_ai_check_and_canary_tools(tmp_path, ai_server):
             server.canary = value
 
             result = await client.call_tool(
-                "gotiq_ai_check", {"probe": "ai_secret", "url": f"{base}/chat/secret"}
+                "kaiken_ai_check", {"probe": "ai_secret", "url": f"{base}/chat/secret"}
             )
             text = "\n".join(getattr(item, "text", "") for item in result.content)
             assert result.is_error is False, text
@@ -625,20 +625,20 @@ def test_mcp_gotiq_ai_check_and_canary_tools(tmp_path, ai_server):
             assert data["checker"] == "ai_secret"
             assert value not in text
 
-            result = await client.call_tool("gotiq_canary", {"action": "add", "name": "Owner MCP"})
+            result = await client.call_tool("kaiken_canary", {"action": "add", "name": "Owner MCP"})
             text = "\n".join(getattr(item, "text", "") for item in result.content)
             assert result.is_error is False, text
-            assert "gotiq canary add" in text and "Owner MCP" in text
+            assert "kaiken canary add" in text and "Owner MCP" in text
             assert "GQCNRY-" not in text
 
-            result = await client.call_tool("gotiq_canary", {"action": "list"})
+            result = await client.call_tool("kaiken_canary", {"action": "list"})
             text = "\n".join(getattr(item, "text", "") for item in result.content)
             assert result.is_error is False, text
             assert "CAN-1" in text and "MCP chat canary" in text
             assert value not in text
 
             result = await client.call_tool(
-                "gotiq_canary", {"action": "check", "request_id": "REQ-2"}
+                "kaiken_canary", {"action": "check", "request_id": "REQ-2"}
             )
             text = "\n".join(getattr(item, "text", "") for item in result.content)
             assert result.is_error is False, text

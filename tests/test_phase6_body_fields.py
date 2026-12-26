@@ -8,10 +8,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from gotiq.cli import main
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _body_fields_probe, _http_request, build_tools
+from kaiken.cli import main
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _body_fields_probe, _http_request, build_tools
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -143,7 +143,7 @@ def test_body_fields_sends_variants_through_shared_path(tmp_path, items_server):
     # likely fields next to a random control field
     assert any(b.get("role") == "admin" for b in bodies)
     assert any("is_admin" in b for b in bodies)
-    assert all(any(k.startswith("gotiq_ctl_") for k in b) for b in bodies[:4])
+    assert all(any(k.startswith("kaiken_ctl_") for k in b) for b in bodies[:4])
     # type changes
     assert any(isinstance(b.get("name"), (dict, list)) or b.get("name") is None for b in bodies)
     # All probes are logged with request ids and shown with outcomes.

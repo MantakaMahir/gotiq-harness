@@ -15,7 +15,7 @@ pytest.importorskip("mcp")
 
 from mcp import Client
 
-from gotiq.mcp_server import build_server
+from kaiken.mcp_server import build_server
 
 SPEC_PATHS = {
     "/users/v1": {"get": {}},
@@ -27,7 +27,7 @@ SPEC_PATHS = {
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = "GotiqMcpLab/1.0"
+    server_version = "KaikenMcpLab/1.0"
 
     def log_message(self, format, *args):
         return
@@ -106,23 +106,23 @@ async def _set_scope(client, base: str, budget: int = 10, deny: list[str] | None
     if deny is not None:
         fields.append(("scope.deny", json.dumps(deny)))
     for field, value in fields:
-        is_error, text = await _call(client, "gotiq_set", {"field": field, "value": value})
+        is_error, text = await _call(client, "kaiken_set", {"field": field, "value": value})
         assert is_error is False, text
 
 
 def test_mcp_http_request_logs_tracks_surface_and_enforces_scope(tmp_path, lab):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            assert (await _call(client, "gotiq_init", {"name": "MCP HTTP"}))[0] is False
+            assert (await _call(client, "kaiken_init", {"name": "MCP HTTP"}))[0] is False
             await _set_scope(client, lab.url, deny=[lab.url + "/private"])
 
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/openapi.json"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/openapi.json"})
             assert is_error is False, text
             assert "HTTP 200" in text
             assert "Request ID: REQ-1" in text
             assert "Discovered 4 read-only API endpoint(s) from API docs." in text
 
-            is_error, text = await _call(client, "gotiq_surface")
+            is_error, text = await _call(client, "kaiken_surface")
             assert is_error is False, text
             summary = json.loads(text)
             assert summary["total"] == 4
@@ -134,43 +134,43 @@ def test_mcp_http_request_logs_tracks_surface_and_enforces_scope(tmp_path, lab):
             assert by_path["/createdb"]["status"] == "skipped"
             assert by_path["/users/v1"]["status"] == "untested"
 
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/users/v1"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/users/v1"})
             assert is_error is False, text
             assert "Request ID: REQ-2" in text
             assert "1 endpoint(s) still untested." in text
 
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/users/v1/_debug"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/users/v1/_debug"})
             assert is_error is False, text
             assert "Request ID: REQ-3" in text
             assert "still untested" not in text
 
-            is_error, text = await _call(client, "gotiq_surface")
+            is_error, text = await _call(client, "kaiken_surface")
             summary = json.loads(text)
             assert summary["tested"] == 2 and summary["untested"] == 0
             by_path = {ep["path"]: ep for ep in summary["endpoints"]}
             assert by_path["/users/v1"]["request_ids"] == ["REQ-2"]
             assert by_path["/users/v1/_debug"]["request_ids"] == ["REQ-3"]
 
-            is_error, text = await _call(client, "gotiq_http_history", {"limit": 2})
+            is_error, text = await _call(client, "kaiken_http_history", {"limit": 2})
             assert is_error is False, text
             assert "REQ-2" in text and "REQ-3" in text and "REQ-1" not in text
 
-            is_error, text = await _call(client, "gotiq_http_replay", {"request_id": "REQ-2"})
+            is_error, text = await _call(client, "kaiken_http_replay", {"request_id": "REQ-2"})
             assert is_error is False, text
             assert "Request ID: REQ-4" in text and "HTTP 200" in text
 
             is_error, text = await _call(
-                client, "gotiq_http_request", {"url": "http://other.test/secret"}
+                client, "kaiken_http_request", {"url": "http://other.test/secret"}
             )
             assert is_error is True and "outside recorded scope" in text
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/private"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/private"})
             assert is_error is True and "outside recorded scope" in text
             is_error, text = await _call(
-                client, "gotiq_http_request", {"url": "/users/v1", "method": "POST"}
+                client, "kaiken_http_request", {"url": "/users/v1", "method": "POST"}
             )
             assert is_error is True and "http-write" in text
 
-            _, case_text = await _call(client, "gotiq_case")
+            _, case_text = await _call(client, "kaiken_case")
             assert json.loads(case_text)["usage"]["http_requests"] == 4
             assert [r["method"] for r in lab.records] == ["GET", "GET", "GET", "GET"]
 
@@ -180,11 +180,11 @@ def test_mcp_http_request_logs_tracks_surface_and_enforces_scope(tmp_path, lab):
 def test_mcp_http_request_respects_the_request_budget(tmp_path, lab):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            assert (await _call(client, "gotiq_init", {"name": "Budget"}))[0] is False
+            assert (await _call(client, "kaiken_init", {"name": "Budget"}))[0] is False
             await _set_scope(client, lab.url, budget=1)
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/users/v1"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/users/v1"})
             assert is_error is False and "Request ID: REQ-1" in text
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/users/v1"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/users/v1"})
             assert is_error is True and "request budget reached (1)" in text
             assert len(lab.records) == 1
 
@@ -194,7 +194,7 @@ def test_mcp_http_request_respects_the_request_budget(tmp_path, lab):
 def test_mcp_surface_import_and_test_tools(tmp_path, lab):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            assert (await _call(client, "gotiq_init", {"name": "Surface Bridge"}))[0] is False
+            assert (await _call(client, "kaiken_init", {"name": "Surface Bridge"}))[0] is False
             await _set_scope(client, lab.url, deny=[lab.url + "/private"])
 
             spec_text = json.dumps(
@@ -202,7 +202,7 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
             )
             is_error, text = await _call(
                 client,
-                "gotiq_surface_import",
+                "kaiken_surface_import",
                 {"document_url": lab.url + "/openapi.json", "text": spec_text},
             )
             assert is_error is False, text
@@ -217,30 +217,30 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
 
             is_error, text = await _call(
                 client,
-                "gotiq_surface_test",
+                "kaiken_surface_test",
                 {"endpoint_id": "EP-1", "reference": "GET /users/v1 -> 200, evidence E-1"},
             )
             assert is_error is False and "Marked EP-1 tested." in text
             is_error, text = await _call(
                 client,
-                "gotiq_surface_test",
+                "kaiken_surface_test",
                 {"endpoint_id": "EP-1", "reference": "again"},
             )
             assert is_error is True and "already tested" in text
             is_error, text = await _call(
                 client,
-                "gotiq_surface_test",
+                "kaiken_surface_test",
                 {"endpoint_id": "EP-2", "reference": "needs AKIAABCDEFGHIJKLMNOP"},
             )
             assert is_error is True and "contains a secret" in text
             is_error, text = await _call(
                 client,
-                "gotiq_surface_test",
+                "kaiken_surface_test",
                 {"endpoint_id": "EP-2", "reference": "GET /users/v1/_debug -> 200"},
             )
             assert is_error is False, text
 
-            is_error, text = await _call(client, "gotiq_surface")
+            is_error, text = await _call(client, "kaiken_surface")
             summary = json.loads(text)
             assert summary["tested"] == 2 and summary["untested"] == 0
             by_id = {ep["id"]: ep for ep in summary["endpoints"]}
@@ -248,7 +248,7 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
 
             is_error, text = await _call(
                 client,
-                "gotiq_surface_import",
+                "kaiken_surface_import",
                 {
                     "document_url": lab.url + "/robots.txt",
                     "text": "User-agent: *\nDisallow: /ftp\n",
@@ -266,7 +266,7 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
             )
             is_error, text = await _call(
                 client,
-                "gotiq_surface_import",
+                "kaiken_surface_import",
                 {"document_url": lab.url + "/sitemap.xml", "text": sitemap},
             )
             assert is_error is False, text
@@ -275,7 +275,7 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
 
             is_error, text = await _call(
                 client,
-                "gotiq_surface_import",
+                "kaiken_surface_import",
                 {"document_url": lab.url + "/index.html", "text": "<html>hello</html>"},
             )
             assert is_error is False, text
@@ -284,14 +284,14 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
 
             is_error, text = await _call(
                 client,
-                "gotiq_surface_import",
+                "kaiken_surface_import",
                 {"document_url": "not-a-url", "text": "{}"},
             )
             assert is_error is True and "http or https URL" in text
 
             is_error, text = await _call(
                 client,
-                "gotiq_surface_import",
+                "kaiken_surface_import",
                 {"document_url": lab.url + "/out-of-scope.json", "text": _OUT_OF_SCOPE_SPEC},
             )
             assert is_error is False, text
@@ -305,34 +305,34 @@ def test_mcp_surface_import_and_test_tools(tmp_path, lab):
 def test_mcp_surface_sweep_probes_in_one_batch(tmp_path, lab):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            assert (await _call(client, "gotiq_init", {"name": "Sweep"}))[0] is False
+            assert (await _call(client, "kaiken_init", {"name": "Sweep"}))[0] is False
             await _set_scope(client, lab.url, deny=[lab.url + "/private"])
             spec_text = json.dumps(
                 {"openapi": "3.0.3", "paths": SPEC_PATHS, "servers": [{"url": ""}]}
             )
             is_error, text = await _call(
                 client,
-                "gotiq_surface_import",
+                "kaiken_surface_import",
                 {"document_url": lab.url + "/openapi.json", "text": spec_text},
             )
             assert is_error is False, text
 
-            is_error, text = await _call(client, "gotiq_surface_sweep", {"limit": 5})
+            is_error, text = await _call(client, "kaiken_surface_sweep", {"limit": 5})
             assert is_error is False, text
             assert "Swept 2 of 2 untested endpoint(s); 0 still untested." in text
             assert "REQ-1  GET /users/v1 -> 200" in text
             assert "REQ-2  GET /users/v1/_debug -> 200" in text
 
-            is_error, text = await _call(client, "gotiq_surface")
+            is_error, text = await _call(client, "kaiken_surface")
             summary = json.loads(text)
             assert summary["tested"] == 2 and summary["untested"] == 0
             by_path = {ep["path"]: ep for ep in summary["endpoints"]}
             assert by_path["/users/v1"]["request_ids"] == ["REQ-1"]
             assert by_path["/users/v1/_debug"]["request_ids"] == ["REQ-2"]
 
-            is_error, text = await _call(client, "gotiq_surface_sweep")
+            is_error, text = await _call(client, "kaiken_surface_sweep")
             assert is_error is False
-            assert text == "No untested read-only API endpoints. Use gotiq_surface for the ledger."
+            assert text == "No untested read-only API endpoints. Use kaiken_surface for the ledger."
 
     asyncio.run(scenario())
 
@@ -349,18 +349,18 @@ _OUT_OF_SCOPE_SPEC = json.dumps(
 def test_mcp_http_diff_and_replay_with_headers(tmp_path, lab):
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            assert (await _call(client, "gotiq_init", {"name": "Diff"}))[0] is False
+            assert (await _call(client, "kaiken_init", {"name": "Diff"}))[0] is False
             await _set_scope(client, lab.url)
 
             is_error, text = await _call(
                 client,
-                "gotiq_http_request",
+                "kaiken_http_request",
                 {"url": "/order", "headers": {"Authorization": "Bearer alice-session-token-111"}},
             )
             assert is_error is False and "Request ID: REQ-1" in text and "HTTP 200" in text
             is_error, text = await _call(
                 client,
-                "gotiq_http_request",
+                "kaiken_http_request",
                 {"url": "/order", "headers": {"Authorization": "Bearer bob-session-token-222"}},
             )
             assert is_error is False and "Request ID: REQ-2" in text
@@ -371,7 +371,7 @@ def test_mcp_http_diff_and_replay_with_headers(tmp_path, lab):
 
             is_error, text = await _call(
                 client,
-                "gotiq_http_diff",
+                "kaiken_http_diff",
                 {"baseline_id": "REQ-1", "comparison_id": "REQ-2"},
             )
             assert is_error is False, text
@@ -385,11 +385,11 @@ def test_mcp_http_diff_and_replay_with_headers(tmp_path, lab):
             assert "Bearer alice" not in text and "Bearer bob" not in text
             assert "alice-session-token-111" not in text and "bob-session-token-222" not in text
 
-            is_error, text = await _call(client, "gotiq_http_replay", {"request_id": "REQ-1"})
+            is_error, text = await _call(client, "kaiken_http_replay", {"request_id": "REQ-1"})
             assert is_error is True and "redacted in the traffic log" in text
             is_error, text = await _call(
                 client,
-                "gotiq_http_replay",
+                "kaiken_http_replay",
                 {
                     "request_id": "REQ-1",
                     "headers": {"Authorization": "Bearer alice-session-token-111"},
@@ -400,13 +400,13 @@ def test_mcp_http_diff_and_replay_with_headers(tmp_path, lab):
             assert lab.records[-1]["authorization"] == "Bearer alice-session-token-111"
 
             is_error, text = await _call(
-                client, "gotiq_http_diff", {"baseline_id": "REQ-1", "comparison_id": "REQ-99"}
+                client, "kaiken_http_diff", {"baseline_id": "REQ-1", "comparison_id": "REQ-99"}
             )
             assert is_error is True and "no HTTP request" in text
 
-            _, case_text = await _call(client, "gotiq_case")
+            _, case_text = await _call(client, "kaiken_case")
             assert json.loads(case_text)["usage"]["http_requests"] == 3
-            log = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
+            log = (tmp_path / ".kaiken" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
             assert "Bearer alice" not in log and "Bearer bob" not in log
             assert "alice-session-token-111" not in log and "bob-session-token-222" not in log
 

@@ -22,7 +22,7 @@ from typing import Any
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT / "src"))
 
-from gotiq.eval import aggregate_runs, load_oracle, score_findings, total_tokens  # noqa: E402
+from kaiken.eval import aggregate_runs, load_oracle, score_findings, total_tokens  # noqa: E402
 
 BENCHMARKS = _ROOT / "docs" / "benchmarks"
 PAGE = _ROOT / "docs" / "BENCHMARK.md"
@@ -95,7 +95,7 @@ def render() -> str:
         "an example and not as a measurement.",
         "",
         (
-            "| Gotiq | Setup | Target | Runs | Recall | Unmatched findings | Proof rate | Severity match "
+            "| Kaiken | Setup | Target | Runs | Recall | Unmatched findings | Proof rate | Severity match "
             "| Rated too high | Time (s) | Requests | Tokens (k) |"
         ),
         "|---|---|---|---|---|---|---|---|---|---|---|---|",

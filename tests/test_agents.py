@@ -7,12 +7,12 @@ import threading
 
 import pytest
 
-from gotiq.agents import AgentPool
-from gotiq.errors import HarnessError, ProviderError
-from gotiq.loop import run_loop
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions
+from kaiken.agents import AgentPool
+from kaiken.errors import HarnessError, ProviderError
+from kaiken.loop import run_loop
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions
 
 
 class ScriptedProvider(Provider):
@@ -86,7 +86,7 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
     h = _harness(tmp_path)
     child = ScriptedProvider(
         [
-            ModelTurn(tool_calls=[_call("gotiq_status", "c1")]),
+            ModelTurn(tool_calls=[_call("kaiken_status", "c1")]),
             ModelTurn(text=HONEST_DONE),
         ]
     )
@@ -107,11 +107,11 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
 
     names = {tool["name"] for tool in child.tool_schemas}
     for expected in (
-        "gotiq_status",
-        "gotiq_next",
-        "gotiq_case",
-        "gotiq_check",
-        "gotiq_surface",
+        "kaiken_status",
+        "kaiken_next",
+        "kaiken_case",
+        "kaiken_check",
+        "kaiken_surface",
         "read_file",
         "search_files",
         "http_request",
@@ -129,16 +129,16 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
     ):
         assert expected in names
     for forbidden in (
-        "gotiq_set",
-        "gotiq_add",
-        "gotiq_add_hypothesis",
-        "gotiq_add_evidence",
-        "gotiq_prove",
-        "gotiq_resolve",
-        "gotiq_approve",
-        "gotiq_advance",
-        "gotiq_close",
-        "gotiq_surface_skip",
+        "kaiken_set",
+        "kaiken_add",
+        "kaiken_add_hypothesis",
+        "kaiken_add_evidence",
+        "kaiken_prove",
+        "kaiken_resolve",
+        "kaiken_approve",
+        "kaiken_advance",
+        "kaiken_close",
+        "kaiken_surface_skip",
         "spawn_agent",
         "wait_agent",
         "list_agents",
@@ -161,7 +161,7 @@ def test_subagent_shares_case_readonly_belt_and_logs_events(tmp_path):
     assert follow.is_error is False
     assert '"stage": "scope"' in follow.output
 
-    log = tmp_path / ".gotiq" / "runs" / "run-test" / "agents" / "agent-1.jsonl"
+    log = tmp_path / ".kaiken" / "runs" / "run-test" / "agents" / "agent-1.jsonl"
     events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     kinds = [event["event"] for event in events]
     assert kinds[0] == "agent_started"
@@ -214,9 +214,9 @@ def test_subagent_cannot_call_case_editing_tools(tmp_path):
         [
             ModelTurn(
                 tool_calls=[
-                    _call("gotiq_set", "c1", field="scope.authorization", value="hacked"),
+                    _call("kaiken_set", "c1", field="scope.authorization", value="hacked"),
                     _call(
-                        "gotiq_add_hypothesis",
+                        "kaiken_add_hypothesis",
                         "c2",
                         title="Fake",
                         bug_class="xss",
@@ -261,8 +261,8 @@ def test_subagent_limits_queue_cap_and_max_turns(tmp_path):
 
     child = ScriptedProvider(
         [
-            ModelTurn(tool_calls=[_call("gotiq_status", f"c{i}") for i in range(6)]),
-            ModelTurn(tool_calls=[_call("gotiq_status", "c-extra")]),
+            ModelTurn(tool_calls=[_call("kaiken_status", f"c{i}") for i in range(6)]),
+            ModelTurn(tool_calls=[_call("kaiken_status", "c-extra")]),
         ]
     )
     pool = AgentPool(
@@ -352,7 +352,7 @@ def test_subagent_errors_malformed_calls_and_timeout_wait(tmp_path):
 
     malformed = ToolCall(
         id="m1",
-        name="gotiq_status",
+        name="kaiken_status",
         arguments={},
         parse_error="unexpected end of JSON",
     )
@@ -385,7 +385,7 @@ def test_run_loop_spawns_waits_and_records_subagent(tmp_path):
     )
     child = ScriptedProvider(
         [
-            ModelTurn(tool_calls=[_call("gotiq_status", "child-1")]),
+            ModelTurn(tool_calls=[_call("kaiken_status", "child-1")]),
             ModelTurn(text=child_report),
         ]
     )
@@ -421,10 +421,10 @@ def test_run_loop_spawns_waits_and_records_subagent(tmp_path):
     assert waited_payload["output"] == child_report
     assert len(root.forked) == 1
     child_names = {tool["name"] for tool in child.tool_schemas}
-    assert "gotiq_set" not in child_names
+    assert "kaiken_set" not in child_names
     assert "spawn_agent" not in child_names
 
-    run_dir = tmp_path / ".gotiq" / "runs" / result.run_id
+    run_dir = tmp_path / ".kaiken" / "runs" / result.run_id
     summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert summary["agents"][0]["agent_id"] == "agent-1"
     assert summary["agents"][0]["status"] == "done"

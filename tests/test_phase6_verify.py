@@ -7,20 +7,20 @@ import json
 
 import pytest
 
-from gotiq import agents
-from gotiq.agents import AgentPool
-from gotiq.cli import EXIT_OK, main
-from gotiq.gates import (
+from kaiken import agents
+from kaiken.agents import AgentPool
+from kaiken.cli import EXIT_OK, main
+from kaiken.gates import (
     CHECKERS,
     evaluate_stage,
     needs_verification,
     report_recorded,
     second_check_problem,
 )
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.report import render_report
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _http_request, build_tools
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.report import render_report
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _http_request, build_tools
 
 
 class ScriptedProvider(Provider):
@@ -191,11 +191,11 @@ def test_blind_helper_sees_facts_not_conclusion_and_records_transcript(tmp_path,
     names = {tool["name"] for tool in child.tool_schemas}
     assert names == set(agents.VERIFY_TOOL_NAMES)
     for forbidden in (
-        "gotiq_case",
-        "gotiq_status",
-        "gotiq_check",
-        "gotiq_set",
-        "gotiq_prove",
+        "kaiken_case",
+        "kaiken_status",
+        "kaiken_check",
+        "kaiken_set",
+        "kaiken_prove",
         "spawn_agent",
         "terminal",
         "browser",
@@ -304,7 +304,7 @@ def test_different_model_is_used_for_verification_and_labelled(tmp_path, http_se
         return child
 
     monkeypatch.setattr(agents, "resolve_provider", fake_resolve)
-    monkeypatch.setenv("GOTIQ_VERIFY_MODEL", "verify-model-x")
+    monkeypatch.setenv("KAIKEN_VERIFY_MODEL", "verify-model-x")
     main_provider = ScriptedProvider([], model="main-model")
     pool = AgentPool(
         h,
@@ -323,8 +323,8 @@ def test_different_model_is_used_for_verification_and_labelled(tmp_path, http_se
 
 
 def test_same_model_when_no_verification_model_is_configured(tmp_path, http_server, monkeypatch):
-    monkeypatch.delenv("GOTIQ_VERIFY_MODEL", raising=False)
-    monkeypatch.delenv("GOTIQ_VERIFY_PROVIDER", raising=False)
+    monkeypatch.delenv("KAIKEN_VERIFY_MODEL", raising=False)
+    monkeypatch.delenv("KAIKEN_VERIFY_PROVIDER", raising=False)
     h = _harness(tmp_path, http_server.url)
     _proven_high(h, http_server.url)
     child = ScriptedProvider(_verify_turns(http_server.url), model="same-model")
@@ -485,7 +485,7 @@ def test_own_loop_prove_runs_the_second_check_automatically(tmp_path, http_serve
     )
     pool.provider_factory = lambda: child
     tools = {tool.name: tool for tool in build_tools(h, ToolOptions(agents=pool))}
-    out = tools["gotiq_prove"].handler(
+    out = tools["kaiken_prove"].handler(
         hypothesis_id="H-1",
         proof="Changing id reads another order.",
         evidence_ids="E-1,E-2",
@@ -506,9 +506,9 @@ def test_cli_verify_runs_helper_and_reports_outcome(tmp_path, http_server, monke
     h = _harness(tmp_path, http_server.url)
     _proven_high(h, http_server.url)
     child = ScriptedProvider(_verify_turns(http_server.url), model="verify-cli-model")
-    monkeypatch.setenv("GOTIQ_VERIFY_MODEL", "verify-cli-model")
+    monkeypatch.setenv("KAIKEN_VERIFY_MODEL", "verify-cli-model")
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider",
+        "kaiken.cli.resolve_provider",
         lambda provider=None, model=None: child,
     )
     code = main(["verify", "--path", str(tmp_path), "H-1"])
@@ -607,7 +607,7 @@ def _mcp(tmp_path, scenario):
     pytest.importorskip("mcp")
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     async def main_():
         async with Client(build_server(tmp_path)) as client:
@@ -623,37 +623,37 @@ def _mcp(tmp_path, scenario):
 
 
 def test_mcp_host_can_pass_the_second_check_without_a_model_key(tmp_path, http_server, monkeypatch):
-    for name in ("GOTIQ_MODEL", "GOTIQ_VERIFY_MODEL"):
+    for name in ("KAIKEN_MODEL", "KAIKEN_VERIFY_MODEL"):
         monkeypatch.delenv(name, raising=False)
     h = _harness(tmp_path, http_server.url)
     _proven_high(h, http_server.url)
     assert "prove.verify" in _blocker_ids(h)
 
     async def scenario(call):
-        is_error, text = await call("gotiq_verify", hypothesis_id="H-1", action="finish")
+        is_error, text = await call("kaiken_verify", hypothesis_id="H-1", action="finish")
         assert is_error and "start first" in text
 
-        is_error, brief = await call("gotiq_verify", hypothesis_id="H-1")
+        is_error, brief = await call("kaiken_verify", hypothesis_id="H-1")
         assert is_error is False, brief
-        assert "gotiq_http_request" in brief and "/api/orders?id=2" in brief
+        assert "kaiken_http_request" in brief and "/api/orders?id=2" in brief
         for hidden in ("secret-title", "secret-why", "secret-impact", "secret-proof"):
             assert hidden not in brief
 
         # Saying "reproduced" without sending anything does not count.
         is_error, text = await call(
-            "gotiq_verify", hypothesis_id="H-1", action="finish", answer=_answer()
+            "kaiken_verify", hypothesis_id="H-1", action="finish", answer=_answer()
         )
         assert is_error is False and "unclear" in text
         assert "prove.verify" in _blocker_ids(h)
 
-        await call("gotiq_verify", hypothesis_id="H-1")
+        await call("kaiken_verify", hypothesis_id="H-1")
         for order in (2, 1):
             is_error, text = await call(
-                "gotiq_http_request", url=f"{http_server.url}/api/orders?id={order}"
+                "kaiken_http_request", url=f"{http_server.url}/api/orders?id={order}"
             )
             assert is_error is False, text
         is_error, text = await call(
-            "gotiq_verify", hypothesis_id="H-1", action="finish", answer=_answer()
+            "kaiken_verify", hypothesis_id="H-1", action="finish", answer=_answer()
         )
         assert is_error is False and "reproduced" in text, text
 

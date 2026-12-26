@@ -6,18 +6,18 @@ import json
 from copy import deepcopy
 from typing import Any
 
-from gotiq.gates import _proof_pair_problem, prove_evidence
-from gotiq.range import FAKE_DEBUG_SECRET, make_range_server
-from gotiq.report import (
+from kaiken.gates import _proof_pair_problem, prove_evidence
+from kaiken.range import FAKE_DEBUG_SECRET, make_range_server
+from kaiken.report import (
     export_content,
     findings_csv,
     findings_json,
     render_report,
     sarif_report,
 )
-from gotiq.service import Harness
-from gotiq.store import Store
-from gotiq.tools import _http_request
+from kaiken.service import Harness
+from kaiken.store import Store
+from kaiken.tools import _http_request
 
 
 def _exchange(
@@ -286,7 +286,7 @@ def _raw_debug_exchange() -> dict[str, Any]:
     }
 
 
-def test_range_debug_finding_masks_snapshot_and_labels_gotiq_masking(tmp_path):
+def test_range_debug_finding_masks_snapshot_and_labels_kaiken_masking(tmp_path):
     with make_range_server(mode="vulnerable") as server:
         h = Harness(tmp_path)
         h.init(track="bounty", mode="pro")
@@ -320,7 +320,7 @@ def test_range_debug_finding_masks_snapshot_and_labels_gotiq_masking(tmp_path):
         )
         case = h.case()
         exchange = case["evidence"][0]["exchange"]
-        assert exchange["masked_by"] == "Gotiq"
+        assert exchange["masked_by"] == "Kaiken"
         assert FAKE_DEBUG_SECRET not in json.dumps(exchange)
         assert _masked_secret_hint() in exchange["response"]["body"]
 
@@ -339,16 +339,16 @@ def test_range_debug_finding_masks_snapshot_and_labels_gotiq_masking(tmp_path):
         report = render_report(h.case())
         assert "### H-1: Debug config leaks an api_key (medium)" in report
         assert "redacted, marked by the agent" in report
-        assert "masked by Gotiq" in report
-        assert report.count("masked by Gotiq") == 1
+        assert "masked by Kaiken" in report
+        assert report.count("masked by Kaiken") == 1
         assert FAKE_DEBUG_SECRET not in report
 
         data = json.loads(findings_json(h.case()))
         rendered_evidence = data["findings"][0]["evidence"][0]
         assert rendered_evidence["snapshot_masked"] is True
-        assert rendered_evidence["masked_by"] == "Gotiq"
-        assert rendered_evidence["masked_label"] == "masked by Gotiq"
-        assert rendered_evidence["exchange"]["masked_by"] == "Gotiq"
+        assert rendered_evidence["masked_by"] == "Kaiken"
+        assert rendered_evidence["masked_label"] == "masked by Kaiken"
+        assert rendered_evidence["exchange"]["masked_by"] == "Kaiken"
         assert FAKE_DEBUG_SECRET not in json.dumps(data)
 
 
@@ -376,14 +376,14 @@ def test_old_raw_snapshot_is_masked_in_report_and_all_exports():
     for text in (report, json_text, csv_text, sarif_text, coverage_text):
         assert FAKE_DEBUG_SECRET not in text
     assert case == before
-    assert "masked by Gotiq" in report
+    assert "masked by Kaiken" in report
     assert _masked_secret_hint() in report
 
     data = json.loads(json_text)
     rendered_evidence = data["findings"][0]["evidence"][0]
     assert rendered_evidence["snapshot_masked"] is True
-    assert rendered_evidence["masked_by"] == "Gotiq"
-    assert rendered_evidence["exchange"]["masked_by"] == "Gotiq"
+    assert rendered_evidence["masked_by"] == "Kaiken"
+    assert rendered_evidence["exchange"]["masked_by"] == "Kaiken"
     assert rendered_evidence["exchange"]["response"]["status"] == 200
     assert _masked_secret_hint() in rendered_evidence["exchange"]["response"]["body"]
     assert _masked_secret_hint() in rendered_evidence["exchange"]["request"]["headers"]["X-Api-Key"]
@@ -413,9 +413,9 @@ def test_store_save_masks_old_raw_snapshot_in_case_file(tmp_path):
 
     saved_text = store.case_path(case_id).read_text(encoding="utf-8")
     assert FAKE_DEBUG_SECRET not in saved_text
-    assert '"masked_by": "Gotiq"' in saved_text
+    assert '"masked_by": "Kaiken"' in saved_text
     loaded = store.load_case(case_id)
-    assert loaded["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+    assert loaded["evidence"][0]["exchange"]["masked_by"] == "Kaiken"
     assert _masked_secret_hint() in loaded["evidence"][0]["exchange"]["response"]["body"]
 
     store.save_case(loaded)

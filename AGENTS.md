@@ -1,11 +1,11 @@
 # Agent guide for this repo
 
-This file is for coding agents working on Gotiq. For using Gotiq as an agent,
-see `README.md` and `src/gotiq/data/skill/SKILL.md`.
+This file is for coding agents working on Kaiken. For using Kaiken as an agent,
+see `README.md` and `src/kaiken/data/skill/SKILL.md`.
 
 ## What this repo is
 
-Gotiq is a Python security harness: one private case per project, eight gated
+Kaiken is a Python security harness: one private case per project, eight gated
 stages, a CLI, an MCP server for Claude Code, OpenCode, Codex, Cursor, Gemini
 CLI, GitHub Copilot, Windsurf and other skills hosts, and its own LLM loop with
 autonomous scans, a Docker sandbox, an optional browser, skill packs and
@@ -19,7 +19,7 @@ Run from the repo root:
 ```bash
 uv sync --extra all                 # dev deps, mcp and browser
 uv run pytest                       # full suite, no internet
-GOTIQ_DOCKER_TESTS=1 GOTIQ_BROWSER_TESTS=1 uv run pytest   # adds real Docker and Chromium
+KAIKEN_DOCKER_TESTS=1 KAIKEN_BROWSER_TESTS=1 uv run pytest   # adds real Docker and Chromium
 uv run python evals/soak.py --minutes 5   # after changes to store.py or the traffic log
 uv run ruff check src tests evals
 uv run ruff format --check src tests evals
@@ -29,7 +29,7 @@ uv build                            # wheel check
 
 After code changes, run ruff format, ruff check, mypy and pytest. After
 docs changes, check that any count or limit you touched still matches the code.
-If you edit `src/gotiq/data/skill/SKILL.md`, copy it to `skills/gotiq/SKILL.md`;
+If you edit `src/kaiken/data/skill/SKILL.md`, copy it to `skills/kaiken/SKILL.md`;
 a test checks they match.
 
 ## Hard rules
@@ -42,7 +42,7 @@ a test checks they match.
 - Scope-wide `active-tests` and `write-tests` grants come only from the scan CLI
   flags or an explicit approve call with `approved_by`.
 - `approved_by` stays required for `Harness.approve` and CLI `approve --by`. The
-  CLI needs an interactive terminal and a typed confirmation. MCP `gotiq_approve`
+  CLI needs an interactive terminal and a typed confirmation. MCP `kaiken_approve`
   must not record an approval unless the server runs with `--lab-approvals`.
 - Over MCP, scope cannot be widened after the scope stage.
 - Keep the core stdlib only. MCP, Playwright and project-specific imports
@@ -52,42 +52,42 @@ a test checks they match.
   no network of its own unless the operator passes `--open-egress`.
 - Tests never touch the public internet. Use the `http_server` and
   `model_server` fixtures and fake sandbox/browser backends.
-- Do not commit `.gotiq/`, `.env`, keys or private findings.
+- Do not commit `.kaiken/`, `.env`, keys or private findings.
 - Update docs when behaviour, commands, tool names or limits change.
 
 ## Where things live
 
-- `src/gotiq/data/playbook.json`: stages, checklists, coaching, gate ids.
-- `src/gotiq/gates.py`: gate checkers and approval scope matching.
-- `src/gotiq/service.py`: `Harness` facade. All front ends go through it.
-- `src/gotiq/store.py`: `.gotiq/` store, case edits, run records, artifacts,
+- `src/kaiken/data/playbook.json`: stages, checklists, coaching, gate ids.
+- `src/kaiken/gates.py`: gate checkers and approval scope matching.
+- `src/kaiken/service.py`: `Harness` facade. All front ends go through it.
+- `src/kaiken/store.py`: `.kaiken/` store, case edits, run records, artifacts,
   child logs, private atomic writes.
-- `src/gotiq/scope.py`: URL scope and deny matching shared by every network path.
-- `src/gotiq/egress.py`: scope-checked sandbox relay and browser proxy.
-- `src/gotiq/_relay.py`: relay protocol. Its source also runs inside the container, so keep it stdlib only, Python 3.8 compatible and free of `gotiq` imports.
-- `src/gotiq/tools.py`: own-loop tools and safety checks.
-- `src/gotiq/surface.py`: OpenAPI, robots.txt and sitemap parsing, endpoint matching and the API surface ledger summary.
-- `src/gotiq/trafficdiff.py`: recorded exchange comparison for `http_diff`.
-- `src/gotiq/oob.py`: local out-of-band callback listener.
-- `src/gotiq/coverage.py`: coverage report used by `coverage.json`, `gotiq export --format coverage` and MCP `gotiq_coverage`.
-- `src/gotiq/sandbox.py`: Docker sandbox lifecycle and command execution.
-- `src/gotiq/browser.py`: optional Playwright browser with scope blocking.
-- `src/gotiq/skills.py` + `src/gotiq/data/skills/`: built-in skill packs.
-- `src/gotiq/agents.py`: read-only subagent pool.
-- `src/gotiq/scan.py`: autonomous scan planning, approach guidance and case setup.
-- `src/gotiq/providers.py`: Anthropic and OpenAI-compatible adapters, aliases, fork.
-- `src/gotiq/loop.py`: own loop and run recorder.
-- `src/gotiq/context.py`: context-window compaction for long own-loop runs.
-- `src/gotiq/resume.py`: resume a recorded run and build its brief.
-- `src/gotiq/pacing.py`: request pacing shared by the loop and subagents.
-- `src/gotiq/report.py`: Markdown, JSON, CSV and SARIF exports.
-- `src/gotiq/mcp_server.py`: MCP tools; wrap `HarnessError` in `ToolError`.
-- `src/gotiq/install.py`: skill and host config installer.
-- `src/gotiq/setup.py`: one-command setup (case plus detected-host install).
-- `src/gotiq/doctor.py`: offline, read-only environment and project check.
-- `src/gotiq/range.py`: intentionally vulnerable local range for tests.
-- `src/gotiq/data/skill/SKILL.md`: skill copied by `gotiq install`.
-- `skills/gotiq/SKILL.md`: copy for `npx skills add GotiqLab/kaiken`.
+- `src/kaiken/scope.py`: URL scope and deny matching shared by every network path.
+- `src/kaiken/egress.py`: scope-checked sandbox relay and browser proxy.
+- `src/kaiken/_relay.py`: relay protocol. Its source also runs inside the container, so keep it stdlib only, Python 3.8 compatible and free of `kaiken` imports.
+- `src/kaiken/tools.py`: own-loop tools and safety checks.
+- `src/kaiken/surface.py`: OpenAPI, robots.txt and sitemap parsing, endpoint matching and the API surface ledger summary.
+- `src/kaiken/trafficdiff.py`: recorded exchange comparison for `http_diff`.
+- `src/kaiken/oob.py`: local out-of-band callback listener.
+- `src/kaiken/coverage.py`: coverage report used by `coverage.json`, `kaiken export --format coverage` and MCP `kaiken_coverage`.
+- `src/kaiken/sandbox.py`: Docker sandbox lifecycle and command execution.
+- `src/kaiken/browser.py`: optional Playwright browser with scope blocking.
+- `src/kaiken/skills.py` + `src/kaiken/data/skills/`: built-in skill packs.
+- `src/kaiken/agents.py`: read-only subagent pool.
+- `src/kaiken/scan.py`: autonomous scan planning, approach guidance and case setup.
+- `src/kaiken/providers.py`: Anthropic and OpenAI-compatible adapters, aliases, fork.
+- `src/kaiken/loop.py`: own loop and run recorder.
+- `src/kaiken/context.py`: context-window compaction for long own-loop runs.
+- `src/kaiken/resume.py`: resume a recorded run and build its brief.
+- `src/kaiken/pacing.py`: request pacing shared by the loop and subagents.
+- `src/kaiken/report.py`: Markdown, JSON, CSV and SARIF exports.
+- `src/kaiken/mcp_server.py`: MCP tools; wrap `HarnessError` in `ToolError`.
+- `src/kaiken/install.py`: skill and host config installer.
+- `src/kaiken/setup.py`: one-command setup (case plus detected-host install).
+- `src/kaiken/doctor.py`: offline, read-only environment and project check.
+- `src/kaiken/range.py`: intentionally vulnerable local range for tests.
+- `src/kaiken/data/skill/SKILL.md`: skill copied by `kaiken install`.
+- `skills/kaiken/SKILL.md`: copy for `npx skills add GotiqLab/kaiken`.
 - `docs/`: plan, vision, architecture, stage reference and live-scan runbook.
 
 ## Conventions

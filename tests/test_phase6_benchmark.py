@@ -11,9 +11,9 @@ from urllib.request import urlopen
 
 import pytest
 
-from gotiq import eval as eval_module
-from gotiq.errors import HarnessError
-from gotiq.providers import ModelTurn, Provider, ToolCall
+from kaiken import eval as eval_module
+from kaiken.errors import HarnessError
+from kaiken.providers import ModelTurn, Provider, ToolCall
 
 ROOT = Path(__file__).resolve().parents[1]
 EVALS = ROOT / "evals"
@@ -287,7 +287,7 @@ def test_cost_per_confirmed_bug_and_summary_columns(tmp_path):
     module.write_summary(tmp_path, results, args)
     page = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "Score" in page and "Cost/confirmed bug" in page
-    assert "model without Gotiq" not in page
+    assert "model without Kaiken" not in page
     assert "quick, standard, deep" in page
     saved = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
     assert saved["metadata"]["modes"] == ["quick", "standard", "deep"]
@@ -352,9 +352,9 @@ class _BudgetScriptedBaseline(Provider):
         )
 
 
-def test_baseline_uses_gotiq_scan_mode_budgets_per_mode(tmp_path, monkeypatch):
-    from gotiq import providers as providers_module
-    from gotiq.scan import SCAN_MODES
+def test_baseline_uses_kaiken_scan_mode_budgets_per_mode(tmp_path, monkeypatch):
+    from kaiken import providers as providers_module
+    from kaiken.scan import SCAN_MODES
 
     module = _load_module("run_eval_budgets", EVALS / "run_eval.py")
     parser = module.build_parser()
@@ -422,7 +422,7 @@ def test_baseline_uses_gotiq_scan_mode_budgets_per_mode(tmp_path, monkeypatch):
 
 
 def test_baseline_run_eval_records_labels_and_budgets_in_summary(tmp_path, monkeypatch):
-    from gotiq import providers as providers_module
+    from kaiken import providers as providers_module
 
     module = _load_module("run_eval_summary_budgets", EVALS / "run_eval.py")
     parser = module.build_parser()
@@ -451,7 +451,7 @@ def test_baseline_run_eval_records_labels_and_budgets_in_summary(tmp_path, monke
 
     module.write_summary(tmp_path, results, args)
     saved = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
-    assert saved["metadata"]["runner"] == "baseline-no-gotiq"
+    assert saved["metadata"]["runner"] == "baseline-no-kaiken"
     assert saved["metadata"]["modes"] == ["quick", "standard", "deep"]
     assert saved["metadata"]["budgets"] == {
         "quick": {"max_turns": 40, "max_requests": 100, "max_minutes": 15},

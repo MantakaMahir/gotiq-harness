@@ -12,13 +12,13 @@ from typing import NamedTuple
 
 import pytest
 
-from gotiq.service import Harness
-from gotiq.skills import list_skills, skill_text
-from gotiq.tools import ToolOptions, build_tools
+from kaiken.service import Harness
+from kaiken.skills import list_skills, skill_text
+from kaiken.tools import ToolOptions, build_tools
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKS_DIR = ROOT / "src" / "gotiq" / "data" / "skills"
-DOCKERFILE = ROOT / "src" / "gotiq" / "data" / "sandbox" / "Dockerfile"
+PACKS_DIR = ROOT / "src" / "kaiken" / "data" / "skills"
+DOCKERFILE = ROOT / "src" / "kaiken" / "data" / "sandbox" / "Dockerfile"
 
 EXPECTED_PACKS = {
     "access-control-idor",
@@ -82,52 +82,52 @@ EXPECTED_PACKS = {
 REMOVED_PACKS = {"frameworks-and-source-review", "observability-and-desktop", "web-edge-cases"}
 
 MCP_TOOLS = {
-    "gotiq_init",
-    "gotiq_status",
-    "gotiq_next",
-    "gotiq_case",
-    "gotiq_explain",
-    "gotiq_set",
-    "gotiq_add",
-    "gotiq_add_hypothesis",
-    "gotiq_add_evidence",
-    "gotiq_prove",
-    "gotiq_record_finding",
-    "gotiq_resolve",
-    "gotiq_list_cases",
-    "gotiq_new_case",
-    "gotiq_use_case",
-    "gotiq_approve",
-    "gotiq_check",
-    "gotiq_advance",
-    "gotiq_close",
-    "gotiq_report",
-    "gotiq_http_request",
-    "gotiq_http_replay",
-    "gotiq_http_body",
-    "gotiq_http_batch",
-    "gotiq_websocket",
-    "gotiq_http_cookies",
-    "gotiq_http_history",
-    "gotiq_http_diff",
-    "gotiq_surface",
-    "gotiq_surface_import",
-    "gotiq_surface_sweep",
-    "gotiq_js_routes",
-    "gotiq_crawl",
-    "gotiq_traffic_checks",
-    "gotiq_surface_skip",
-    "gotiq_surface_test",
-    "gotiq_coverage",
-    "gotiq_http_login",
-    "gotiq_access_matrix",
-    "gotiq_browser",
-    "gotiq_oob",
-    "gotiq_sandbox",
-    "gotiq_skill",
-    "gotiq_proof_script",
-    "gotiq_retest",
-    "gotiq_import_har",
+    "kaiken_init",
+    "kaiken_status",
+    "kaiken_next",
+    "kaiken_case",
+    "kaiken_explain",
+    "kaiken_set",
+    "kaiken_add",
+    "kaiken_add_hypothesis",
+    "kaiken_add_evidence",
+    "kaiken_prove",
+    "kaiken_record_finding",
+    "kaiken_resolve",
+    "kaiken_list_cases",
+    "kaiken_new_case",
+    "kaiken_use_case",
+    "kaiken_approve",
+    "kaiken_check",
+    "kaiken_advance",
+    "kaiken_close",
+    "kaiken_report",
+    "kaiken_http_request",
+    "kaiken_http_replay",
+    "kaiken_http_body",
+    "kaiken_http_batch",
+    "kaiken_websocket",
+    "kaiken_http_cookies",
+    "kaiken_http_history",
+    "kaiken_http_diff",
+    "kaiken_surface",
+    "kaiken_surface_import",
+    "kaiken_surface_sweep",
+    "kaiken_js_routes",
+    "kaiken_crawl",
+    "kaiken_traffic_checks",
+    "kaiken_surface_skip",
+    "kaiken_surface_test",
+    "kaiken_coverage",
+    "kaiken_http_login",
+    "kaiken_access_matrix",
+    "kaiken_browser",
+    "kaiken_oob",
+    "kaiken_sandbox",
+    "kaiken_skill",
+    "kaiken_proof_script",
+    "kaiken_retest",
+    "kaiken_import_har",
 }
 
 HELPER_TOOLS = {"spawn_agent", "wait_agent", "list_agents", "stop_agent", "message_agent"}
@@ -166,7 +166,7 @@ PACKAGE_COMMANDS = {
 OS_UTILITIES = {
     "sh",
     "bash",
-    "gotiq",
+    "kaiken",
     "base64",
     "printf",
     "echo",
@@ -322,23 +322,23 @@ def test_pack_count_and_names():
     assert not (set(names) & REMOVED_PACKS)
 
 
-def test_every_pack_has_with_gotiq_section_and_approval(tmp_path):
+def test_every_pack_has_with_kaiken_section_and_approval(tmp_path):
     known = _own_loop_tools(tmp_path) | MCP_TOOLS | HELPER_TOOLS
     for item in list_skills():
         text = skill_text(item.name)
-        match = re.search(r"^## With Gotiq\s*\n(.*?)(?=^## |\Z)", text, re.M | re.DOTALL)
-        assert match, f"{item.name} has no '## With Gotiq' section"
+        match = re.search(r"^## With Kaiken\s*\n(.*?)(?=^## |\Z)", text, re.M | re.DOTALL)
+        assert match, f"{item.name} has no '## With Kaiken' section"
         section = match.group(1)
         lowered = section.lower()
         assert "http-write" in lowered, item.name
         assert "approval" in lowered, item.name
         assert "never self-approve" in lowered, item.name
         named = {token for token in re.findall(r"`([a-z][a-z0-9_]*)`", section) if token in known}
-        assert named, f"{item.name} With Gotiq section names no current Gotiq tool"
-        assert "gotiq " in lowered or "(" in section, f"{item.name} has no ready call"
+        assert named, f"{item.name} With Kaiken section names no current Kaiken tool"
+        assert "kaiken " in lowered or "(" in section, f"{item.name} has no ready call"
 
 
-def test_pack_tools_exist_in_sandbox_image_or_gotiq_tools(tmp_path):
+def test_pack_tools_exist_in_sandbox_image_or_kaiken_tools(tmp_path):
     docker_tools = _dockerfile_tools()
     for required in (
         "nmap",
@@ -388,7 +388,7 @@ def test_pack_tools_exist_in_sandbox_image_or_gotiq_tools(tmp_path):
                         continue
                     if first in candidates:
                         assert first in allowed, f"{item.name} code block uses absent {first}"
-        for token in re.findall(r"\b(gotiq_[a-z0-9_]+)\b", text):
+        for token in re.findall(r"\b(kaiken_[a-z0-9_]+)\b", text):
             assert token in MCP_TOOLS, f"{item.name} names unknown MCP tool {token}"
         for unused in ("subfinder", "naabu"):
             assert unused not in lowered, f"{item.name} relies on {unused}"
@@ -482,7 +482,7 @@ def test_deep_packs_have_payloads_results_sources_and_proof_rule():
         assert "## False positive check" in text, name
         assert "## Sources" in text, name
         assert "http-write" in lowered, name
-        assert "## With Gotiq" in text, name
+        assert "## With Kaiken" in text, name
         _sources_urls(text, name)
 
 
@@ -556,7 +556,7 @@ def test_new_topic_packs():
         assert "## Proof rule" in text, name
         assert "## False positive check" in text, name
         assert "## Limitations" in text, name
-        assert "## With Gotiq" in text, name
+        assert "## With Kaiken" in text, name
         assert "## Sources" in text, name
         assert "http-write" in lowered, name
         assert "never self-approve" in lowered, name
@@ -592,7 +592,7 @@ def test_docs_counts_and_lists_match():
     assert "56 built-in skill packs" in vision
 
     coverage = (ROOT / "docs" / "SKILL_COVERAGE.md").read_text(encoding="utf-8")
-    assert "Gotiq has 56 built-in skill packs" in coverage
+    assert "Kaiken has 56 built-in skill packs" in coverage
     for name in EXPECTED_PACKS:
         assert f"`{name}`" in coverage, name
     for name in REMOVED_PACKS:
@@ -603,8 +603,8 @@ def test_docs_counts_and_lists_match():
 
 
 def test_skill_guides_state_pack_count_and_match():
-    main = (ROOT / "src" / "gotiq" / "data" / "skill" / "SKILL.md").read_text(encoding="utf-8")
-    copy = (ROOT / "skills" / "gotiq" / "SKILL.md").read_text(encoding="utf-8")
+    main = (ROOT / "src" / "kaiken" / "data" / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    copy = (ROOT / "skills" / "kaiken" / "SKILL.md").read_text(encoding="utf-8")
     assert main == copy
     assert main.count("56 packs") >= 2
     assert "all 56 pack names" in main
@@ -636,13 +636,13 @@ class PackCheck(NamedTuple):
 CALL_START = re.compile(r"(?<![\w.$/-])(?<!def )(?<!function )([a-z][a-z0-9_]*)\(")
 KEYWORD_ARG = re.compile(r"\s*([A-Za-z_]\w*)\s*=(?!=)")
 BARE_NAME = re.compile(r"(?<!`)`([a-z][a-z0-9_]*)`(?!`)")
-PREFIXED_NAME = re.compile(r"\bgotiq_[a-z0-9_]+\b")
+PREFIXED_NAME = re.compile(r"\bkaiken_[a-z0-9_]+\b")
 CLOSERS = {"(": ")", "[": "]", "{": "}"}
 
 
 def _registered_tools(root: Path) -> dict[str, ToolArgs]:
     """Every own-loop and MCP tool with its arguments, read from the real registries."""
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     Harness(root).init()
     # An agent pool turns on the helper tools. Building the tool belt never calls it.
@@ -693,7 +693,7 @@ def _unknown_tool_name(name: str, tools: dict[str, ToolArgs]) -> bool:
     """True when a bare name is not registered but is clearly meant to be one of our tools."""
     if name in tools or "_" not in name:
         return False
-    if name.startswith("gotiq_") or f"gotiq_{name}" in tools:
+    if name.startswith("kaiken_") or f"kaiken_{name}" in tools:
         return True
     return bool(get_close_matches(name, tools, n=1, cutoff=0.85))
 
@@ -770,7 +770,7 @@ def test_pack_calls_checker_reports_wrong_names_and_arguments(registered_tools):
             "# Made-up pack",
             'Send `http_request(url="http://127.0.0.1/a?b=(1", methd="GET")` first.',
             'Then `http_reply(request_id="r1")`, and read it with `http_histroy`.',
-            "Finish with `gotiq_surface_skp`.",
+            "Finish with `kaiken_surface_skp`.",
             '`http_diff(baseline_id="r1")` is short one argument.',
         ]
     )
@@ -779,7 +779,7 @@ def test_pack_calls_checker_reports_wrong_names_and_arguments(registered_tools):
         Mismatch(2, "http_request", "methd", "unknown argument"),
         Mismatch(3, "http_histroy", "", "unknown tool"),
         Mismatch(3, "http_reply", "", "unknown tool"),
-        Mismatch(4, "gotiq_surface_skp", "", "unknown tool"),
+        Mismatch(4, "kaiken_surface_skp", "", "unknown tool"),
         Mismatch(5, "http_diff", "comparison_id", "missing required argument"),
     ]
 
@@ -788,8 +788,8 @@ def test_pack_calls_checker_accepts_correct_and_abbreviated_calls(registered_too
     text = "\n".join(
         [
             '`http_request(url="http://127.0.0.1/", headers={"X-A": "b=c, d=e"})`',
-            "`http_diff(baseline_id=<id>, ...)`, `gotiq_status()` and `http_history`.",
-            '`terminal("ls", timeout=5)` and `gotiq_http_diff(',
+            "`http_diff(baseline_id=<id>, ...)`, `kaiken_status()` and `http_history`.",
+            '`terminal("ls", timeout=5)` and `kaiken_http_diff(',
             '    baseline_id="r1",',
             '    comparison_id="r2",',
             ")`",

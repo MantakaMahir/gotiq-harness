@@ -8,7 +8,7 @@ build/
 *.egg-info/
 
 # Local harness state inside a scanned project. Do not commit customer findings.
-.gotiq/
+.kaiken/
 
 # Evaluation run output (raw runs and summaries).
 evals/results/

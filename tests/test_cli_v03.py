@@ -7,7 +7,7 @@ import types
 
 import pytest
 
-from gotiq.cli import (
+from kaiken.cli import (
     EXIT_OK,
     EXIT_UNFINISHED,
     EXIT_USAGE,
@@ -16,24 +16,24 @@ from gotiq.cli import (
     build_parser,
     main,
 )
-from gotiq.errors import HarnessError
-from gotiq.loop import SANDBOX_EGRESS_NOTE
-from gotiq.providers import ModelTurn, Provider
-from gotiq.scan import build_scan_plan
-from gotiq.service import Harness
+from kaiken.errors import HarnessError
+from kaiken.loop import SANDBOX_EGRESS_NOTE
+from kaiken.providers import ModelTurn, Provider
+from kaiken.scan import build_scan_plan
+from kaiken.service import Harness
 
 # ---- doctor -----------------------------------------------------------------
 
 
 def test_doctor_fresh_repo_returns_zero_and_prints_report(tmp_path, capsys, monkeypatch):
     # Stay offline: never probe the real Docker daemon from a test.
-    monkeypatch.setattr("gotiq.doctor.docker_available", lambda: (False, "offline"))
+    monkeypatch.setattr("kaiken.doctor.docker_available", lambda: (False, "offline"))
     assert main(["doctor", "--path", str(tmp_path)]) == EXIT_OK
-    assert "Gotiq doctor" in capsys.readouterr().out
+    assert "Kaiken doctor" in capsys.readouterr().out
 
 
 def test_doctor_json_is_parseable_and_has_checks(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr("gotiq.doctor.docker_available", lambda: (False, "offline"))
+    monkeypatch.setattr("kaiken.doctor.docker_available", lambda: (False, "offline"))
     assert main(["doctor", "--path", str(tmp_path), "--json"]) == EXIT_OK
     data = json.loads(capsys.readouterr().out)
     assert "checks" in data
@@ -46,7 +46,7 @@ def test_setup_creates_state_and_is_idempotent(tmp_path, capsys):
     project = tmp_path / "proj"
     project.mkdir()
     assert main(["setup", "--path", str(project)]) == EXIT_OK
-    assert (project / ".gotiq").is_dir()
+    assert (project / ".kaiken").is_dir()
     out = capsys.readouterr().out
     assert "Next steps:" in out
     # A second run keeps the case and still succeeds.
@@ -58,7 +58,7 @@ def test_setup_dry_run_writes_nothing(tmp_path):
     project = tmp_path / "clean"
     project.mkdir()
     assert main(["setup", "--path", str(project), "--dry-run"]) == EXIT_OK
-    assert not (project / ".gotiq").exists()
+    assert not (project / ".kaiken").exists()
 
 
 # ---- run --resume / --min-interval-ms parsing -------------------------------
@@ -182,7 +182,7 @@ class _OneTurnProvider(Provider):
 
 
 def _run_dirs(project):
-    return sorted(p for p in (project / ".gotiq" / "runs").iterdir() if p.is_dir())
+    return sorted(p for p in (project / ".kaiken" / "runs").iterdir() if p.is_dir())
 
 
 def test_run_resume_starts_new_run_and_preserves_old(tmp_path, capsys, monkeypatch):
@@ -190,7 +190,7 @@ def test_run_resume_starts_new_run_and_preserves_old(tmp_path, capsys, monkeypat
     project.mkdir()
     Harness(project).init()
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+        "kaiken.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
     )
 
     assert (
@@ -204,7 +204,7 @@ def test_run_resume_starts_new_run_and_preserves_old(tmp_path, capsys, monkeypat
     before = {
         p.relative_to(run1).as_posix(): p.read_bytes() for p in run1.rglob("*") if p.is_file()
     }
-    config_before = (project / ".gotiq" / "config.json").read_bytes()
+    config_before = (project / ".kaiken" / "config.json").read_bytes()
     capsys.readouterr()
 
     assert (
@@ -231,14 +231,14 @@ def test_run_resume_starts_new_run_and_preserves_old(tmp_path, capsys, monkeypat
     # The old run folder is untouched and the active case did not switch.
     after = {p.relative_to(run1).as_posix(): p.read_bytes() for p in run1.rglob("*") if p.is_file()}
     assert after == before
-    assert (project / ".gotiq" / "config.json").read_bytes() == config_before
+    assert (project / ".kaiken" / "config.json").read_bytes() == config_before
 
 
 def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch, http_server):
     project = tmp_path / "proj"
     project.mkdir()
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+        "kaiken.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
     )
     code = main(
         [
@@ -263,8 +263,8 @@ def test_scan_prints_startup_summary(tmp_path, capsys, monkeypatch, http_server)
     )
     assert code == EXIT_UNFINISHED
     err = capsys.readouterr().err
-    assert "[Gotiq scan] allow:" in err
-    assert "[Gotiq scan] deny:" in err
+    assert "[Kaiken scan] allow:" in err
+    assert "[Kaiken scan] deny:" in err
     assert "mode=" in err
     assert "budget: max_turns=" in err
     assert "max_requests=5" in err
@@ -301,17 +301,17 @@ def _run_args(**over):
 
 
 def test_resolve_run_provider_prefers_cli_then_env_then_prior(monkeypatch):
-    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
-    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    monkeypatch.delenv("KAIKEN_MODEL", raising=False)
+    monkeypatch.delenv("KAIKEN_PROVIDER", raising=False)
     # Providers need a key at construction (Anthropic reads its own env var).
-    monkeypatch.setenv("GOTIQ_API_KEY", "test-key")
+    monkeypatch.setenv("KAIKEN_API_KEY", "test-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     # No CLI flag and no env: the prior run's model is used.
     prov = _resolve_run_provider(_run_args(), "gpt-6-luna", "openai")
     assert prov.model == "gpt-6-luna"
     assert prov.alias == "openai"
     # The env model beats the prior model (no recorded provider, so it is inferred).
-    monkeypatch.setenv("GOTIQ_MODEL", "claude-from-env")
+    monkeypatch.setenv("KAIKEN_MODEL", "claude-from-env")
     prov = _resolve_run_provider(_run_args(), "gpt-6-luna", "")
     assert prov.model == "claude-from-env"
     assert prov.alias == "anthropic"
@@ -321,24 +321,24 @@ def test_resolve_run_provider_prefers_cli_then_env_then_prior(monkeypatch):
 
 
 def test_resolve_run_provider_uses_prior_provider_label(monkeypatch):
-    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
-    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
-    monkeypatch.setenv("GOTIQ_API_KEY", "test-key")
+    monkeypatch.delenv("KAIKEN_MODEL", raising=False)
+    monkeypatch.delenv("KAIKEN_PROVIDER", raising=False)
+    monkeypatch.setenv("KAIKEN_API_KEY", "test-key")
     # A model whose provider cannot be inferred resolves via the recorded alias.
     prov = _resolve_run_provider(_run_args(), "mystery-7b", "openai-compatible")
     assert prov.alias == "openai-compatible"
 
 
 def test_resolve_run_provider_errors_when_no_model_anywhere(monkeypatch):
-    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
-    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    monkeypatch.delenv("KAIKEN_MODEL", raising=False)
+    monkeypatch.delenv("KAIKEN_PROVIDER", raising=False)
     with pytest.raises(HarnessError, match="model"):
         _resolve_run_provider(_run_args(), "", "")
 
 
 def test_resume_missing_run_reports_run_not_provider(tmp_path, capsys, monkeypatch):
-    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
-    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    monkeypatch.delenv("KAIKEN_MODEL", raising=False)
+    monkeypatch.delenv("KAIKEN_PROVIDER", raising=False)
     project = tmp_path / "proj"
     project.mkdir()
     Harness(project).init()
@@ -365,7 +365,7 @@ def test_resume_refuses_invalid_budget_before_provider(tmp_path, capsys, monkeyp
     h.init()
     resolved = []
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider",
+        "kaiken.cli.resolve_provider",
         lambda provider=None, model=None: resolved.append(1) or _OneTurnProvider(),
     )
     _seed_resumable_run(project)
@@ -384,12 +384,12 @@ def test_resume_refuses_spent_budget_before_provider(tmp_path, capsys, monkeypat
     Harness(project).init()
     resolved = []
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider",
+        "kaiken.cli.resolve_provider",
         lambda provider=None, model=None: resolved.append(1) or _OneTurnProvider(),
     )
     _seed_resumable_run(project)
     resolved.clear()
-    monkeypatch.setattr("gotiq.cli.remaining_minutes", lambda case: -1.0)
+    monkeypatch.setattr("kaiken.cli.remaining_minutes", lambda case: -1.0)
     capsys.readouterr()
     code = main(["run", "--path", str(project), "--resume", "last", "--no-sandbox", "--no-agents"])
     assert code != EXIT_OK
@@ -402,12 +402,12 @@ def test_resume_keeps_sub_minute_budget(tmp_path, capsys, monkeypatch):
     project.mkdir()
     Harness(project).init()
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+        "kaiken.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
     )
     _seed_resumable_run(project)
     # Under a minute remaining must pass through as a float, not truncate to 0
     # (which run_loop would reject as "must be a positive number").
-    monkeypatch.setattr("gotiq.cli.remaining_minutes", lambda case: 0.5)
+    monkeypatch.setattr("kaiken.cli.remaining_minutes", lambda case: 0.5)
     capsys.readouterr()
     code = main(["run", "--path", str(project), "--resume", "last", "--no-sandbox", "--no-agents"])
     assert code == EXIT_OK
@@ -419,7 +419,7 @@ def test_resume_preserves_case_usage_approvals_and_audit(tmp_path, monkeypatch):
     h = Harness(project)
     h.init()
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
+        "kaiken.cli.resolve_provider", lambda provider=None, model=None: _OneTurnProvider()
     )
     _seed_resumable_run(project)
     before = h.case()

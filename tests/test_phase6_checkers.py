@@ -14,20 +14,20 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from gotiq.checkers import CHECKER_NAMES, VERDICTS, run_checker
-from gotiq.errors import HarnessError
-from gotiq.gates import prove_evidence
-from gotiq.oob import OutOfBandListener
-from gotiq.report import RECORDED_CODE_LABEL, render_report
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, build_tools
+from kaiken.checkers import CHECKER_NAMES, VERDICTS, run_checker
+from kaiken.errors import HarnessError
+from kaiken.gates import prove_evidence
+from kaiken.oob import OutOfBandListener
+from kaiken.report import RECORDED_CODE_LABEL, render_report
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, build_tools
 
 PASSWD = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class _VulnHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqVulnMock/1.0"
+    server_version = "KaikenVulnMock/1.0"
 
     def log_message(self, format, *args):
         return
@@ -658,7 +658,7 @@ def test_open_redirect_confirmed_from_location_header(tmp_path, vuln_server):
     assert "redirect" in result["reason"].lower()
     assert len(server.records) == 6
     attack_url = unquote(server.records[1])
-    assert ".gotiq-checker.invalid/" in attack_url
+    assert ".kaiken-checker.invalid/" in attack_url
     assert server.records[2].startswith("/redirect?next=gq")  # plain non-redirect control
 
 
@@ -933,17 +933,17 @@ def test_checker_write_like_method_needs_http_write_approval(tmp_path, vuln_serv
     assert h.case()["usage"]["http_requests"] == 0
 
 
-def test_mcp_gotiq_checker_runs_code_decided_check(tmp_path, vuln_server):
+def test_mcp_kaiken_checker_runs_code_decided_check(tmp_path, vuln_server):
     pytest.importorskip("mcp")
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     base, _server = vuln_server
 
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
-            result = await client.call_tool("gotiq_init", {"name": "MCP checker"})
+            result = await client.call_tool("kaiken_init", {"name": "MCP checker"})
             assert result.is_error is False
             h = Harness(tmp_path)
             h.set_field("scope.authorization", "Self-owned local test range")
@@ -952,7 +952,7 @@ def test_mcp_gotiq_checker_runs_code_decided_check(tmp_path, vuln_server):
             h.set_field("scope.rules", ["Read-only tests on the local lab"])
             h.approve("active-tests", "Lab active tests approved", approved_by="Owner")
             result = await client.call_tool(
-                "gotiq_checker",
+                "kaiken_checker",
                 {"checker": "sqli", "url": f"{base}/sqli?id=1", "param": "id"},
             )
             text = "\n".join(getattr(item, "text", "") for item in result.content)

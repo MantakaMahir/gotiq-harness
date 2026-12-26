@@ -11,14 +11,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq.coach import case_brief
-from gotiq.gates import prove_evidence
-from gotiq.mcp_server import build_server
-from gotiq.range import make_range_server
-from gotiq.report import findings, findings_json, render_report
-from gotiq.service import Harness
-from gotiq.surface import auto_skip_reason, summarize
-from gotiq.tools import _http_request, _surface_sweep, record_surface_document
+from kaiken.coach import case_brief
+from kaiken.gates import prove_evidence
+from kaiken.mcp_server import build_server
+from kaiken.range import make_range_server
+from kaiken.report import findings, findings_json, render_report
+from kaiken.service import Harness
+from kaiken.surface import auto_skip_reason, summarize
+from kaiken.tools import _http_request, _surface_sweep, record_surface_document
 
 
 def _serve(route=None, *, raw=None):
@@ -91,7 +91,7 @@ async def _set_mcp_scope(client, url: str) -> None:
         ("scope.budget", json.dumps({"max_requests": 20})),
         ("scope.rules", json.dumps(["read only"])),
     ):
-        is_error, msg = await _call(client, "gotiq_set", {"field": field, "value": value})
+        is_error, msg = await _call(client, "kaiken_set", {"field": field, "value": value})
         assert is_error is False, msg
 
 
@@ -106,33 +106,33 @@ def test_new_case_copied_scope_stays_locked_after_request_and_restart(tmp_path):
 
     async def scenario() -> None:
         async with Client(build_server(tmp_path, lab_approvals=True)) as client:
-            is_error, text = await _call(client, "gotiq_init", {"name": "One"})
+            is_error, text = await _call(client, "kaiken_init", {"name": "One"})
             assert is_error is False, text
             await _set_mcp_scope(client, lab.url)
-            is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            is_error, text = await _call(client, "kaiken_http_request", {"url": "/x"})
             assert is_error is False, text
-            is_error, text = await _call(client, "gotiq_new_case", {"title": "Two"})
+            is_error, text = await _call(client, "kaiken_new_case", {"title": "Two"})
             assert is_error is False, text
             second_id = json.loads(text)["case_id"]
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "scope.allow", "value": json.dumps([lab.url, "http://127.0.0.1:9"])},
             )
             assert is_error is True and "fixed" in text
 
         # A restart with the new case active must keep the copied scope locked.
         async with Client(build_server(tmp_path, lab_approvals=True)) as client:
-            _, text = await _call(client, "gotiq_case")
+            _, text = await _call(client, "kaiken_case")
             assert json.loads(text)["id"] == second_id
             is_error, text = await _call(
                 client,
-                "gotiq_set",
+                "kaiken_set",
                 {"field": "scope.allow", "value": json.dumps([lab.url, "http://127.0.0.1:9"])},
             )
             assert is_error is True and "fixed" in text
             is_error, text = await _call(
-                client, "gotiq_add", {"list_field": "scope.deny", "item": "/admin"}
+                client, "kaiken_add", {"list_field": "scope.deny", "item": "/admin"}
             )
             assert is_error is False, text
 
@@ -158,37 +158,37 @@ def test_new_case_copied_scope_stays_locked_without_any_request_and_restart(tmp_
         async def scenario() -> None:
             async with Client(build_server(tmp_path, lab_approvals=True)) as client:
                 # A new session pinned to a case past scope starts locked, before any request.
-                _, text = await _call(client, "gotiq_case")
+                _, text = await _call(client, "kaiken_case")
                 assert json.loads(text)["stage"] == "map"
                 is_error, text = await _call(
                     client,
-                    "gotiq_set",
+                    "kaiken_set",
                     {"field": "scope.allow", "value": json.dumps([lab.url, "http://127.0.0.1:9"])},
                 )
                 assert is_error is True and "fixed" in text
 
-                is_error, text = await _call(client, "gotiq_new_case", {"title": "Copied"})
+                is_error, text = await _call(client, "kaiken_new_case", {"title": "Copied"})
                 assert is_error is False, text
                 new_id = json.loads(text)["case_id"]
                 is_error, text = await _call(
                     client,
-                    "gotiq_set",
+                    "kaiken_set",
                     {"field": "scope.allow", "value": json.dumps([lab.url, "http://127.0.0.1:9"])},
                 )
                 assert is_error is True and "fixed" in text
 
             async with Client(build_server(tmp_path, lab_approvals=True)) as client:
-                _, text = await _call(client, "gotiq_case")
+                _, text = await _call(client, "kaiken_case")
                 data = json.loads(text)
                 assert data["id"] == new_id and data["stage"] == "scope"
                 is_error, text = await _call(
                     client,
-                    "gotiq_set",
+                    "kaiken_set",
                     {"field": "scope.authorization", "value": "Changed after restart"},
                 )
                 assert is_error is True and "fixed" in text
                 is_error, text = await _call(
-                    client, "gotiq_add", {"list_field": "scope.deny", "item": "/admin"}
+                    client, "kaiken_add", {"list_field": "scope.deny", "item": "/admin"}
                 )
                 assert is_error is False, text
 
@@ -206,15 +206,15 @@ def test_new_case_copied_scope_is_locked_even_before_first_request(tmp_path):
 
         async def scenario() -> None:
             async with Client(build_server(tmp_path, lab_approvals=True)) as client:
-                is_error, text = await _call(client, "gotiq_init", {"name": "First"})
+                is_error, text = await _call(client, "kaiken_init", {"name": "First"})
                 assert is_error is False, text
-                # A first case from gotiq_init can still set its scope.
+                # A first case from kaiken_init can still set its scope.
                 await _set_mcp_scope(client, lab.url)
-                is_error, text = await _call(client, "gotiq_new_case", {"title": "Second"})
+                is_error, text = await _call(client, "kaiken_new_case", {"title": "Second"})
                 assert is_error is False, text
                 is_error, text = await _call(
                     client,
-                    "gotiq_set",
+                    "kaiken_set",
                     {"field": "scope.allow", "value": json.dumps([lab.url, "http://127.0.0.1:9"])},
                 )
                 assert is_error is True and "fixed" in text
@@ -222,7 +222,7 @@ def test_new_case_copied_scope_is_locked_even_before_first_request(tmp_path):
             async with Client(build_server(tmp_path, lab_approvals=True)) as client:
                 is_error, text = await _call(
                     client,
-                    "gotiq_set",
+                    "kaiken_set",
                     {"field": "scope.allow", "value": json.dumps([lab.url, "http://127.0.0.1:9"])},
                 )
                 assert is_error is True and "fixed" in text
@@ -241,27 +241,27 @@ def test_first_request_scope_lock_survives_restart_without_a_new_case(tmp_path):
 
         async def scenario() -> None:
             async with Client(build_server(tmp_path, lab_approvals=True)) as client:
-                is_error, text = await _call(client, "gotiq_init", {"name": "One"})
+                is_error, text = await _call(client, "kaiken_init", {"name": "One"})
                 assert is_error is False, text
                 await _set_mcp_scope(client, lab.url)
-                is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+                is_error, text = await _call(client, "kaiken_http_request", {"url": "/x"})
                 assert is_error is False, text
 
             async with Client(build_server(tmp_path, lab_approvals=True)) as client:
                 is_error, text = await _call(
                     client,
-                    "gotiq_set",
+                    "kaiken_set",
                     {"field": "scope.allow", "value": json.dumps([lab.url, "http://127.0.0.1:9"])},
                 )
                 assert is_error is True and "fixed" in text
                 is_error, text = await _call(
                     client,
-                    "gotiq_set",
+                    "kaiken_set",
                     {"field": "scope_locked", "value": "false"},
                 )
                 assert is_error is True, text
                 is_error, text = await _call(
-                    client, "gotiq_add", {"list_field": "scope.deny", "item": "/admin"}
+                    client, "kaiken_add", {"list_field": "scope.deny", "item": "/admin"}
                 )
                 assert is_error is False, text
 
@@ -441,7 +441,7 @@ def test_high_proof_compares_identities_with_the_keyed_hash(tmp_path):
         _cite_and_prove(h, "REQ-1", "REQ-2")
         check = prove_evidence(h.case())
         assert check.ok, check.message
-        log = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
+        log = (tmp_path / ".kaiken" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
         assert "aaaaaaaaaaaaaaaaaaaa" not in log and "bbbbbbbbbbbbbbbbbbbb" not in log
         assert "h=" in log
     finally:
@@ -465,13 +465,13 @@ def test_high_proof_passes_with_distinct_fitting_requests_and_answers(tmp_path):
         _report(h)
         assert render_report(h.case()).find("DRAFT") == -1
         report_md = render_report(h.case())
-        assert "recorded by Gotiq, conclusion by the agent" in report_md
-        assert "Recorded by Gotiq: REQ-1, role attack" in report_md
+        assert "recorded by Kaiken, conclusion by the agent" in report_md
+        assert "Recorded by Kaiken: REQ-1, role attack" in report_md
         data = json.loads(findings_json(h.case()))
         statements = [item["statement"] for item in findings(h.case())[0]["evidence"]]
-        assert "recorded by Gotiq, conclusion by the agent" in statements
+        assert "recorded by Kaiken, conclusion by the agent" in statements
         assert any(
-            ev["statement"] == "recorded by Gotiq, conclusion by the agent"
+            ev["statement"] == "recorded by Kaiken, conclusion by the agent"
             for ev in data["findings"][0]["evidence"]
         )
     finally:

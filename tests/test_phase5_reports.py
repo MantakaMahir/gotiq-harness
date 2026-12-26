@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 
-from gotiq import __version__
-from gotiq.cli import EXIT_ERROR, EXIT_OK, main
-from gotiq.errors import HarnessError
-from gotiq.gates import evaluate_stage, report_fields, report_recorded
-from gotiq.report import (
+from kaiken import __version__
+from kaiken.cli import EXIT_ERROR, EXIT_OK, main
+from kaiken.errors import HarnessError
+from kaiken.gates import evaluate_stage, report_fields, report_recorded
+from kaiken.report import (
     AGENT_STATEMENT_LABEL,
     RECORDED_AGENT_LABEL,
     export_content,
@@ -25,8 +25,8 @@ from gotiq.report import (
     render_report,
     sarif_report,
 )
-from gotiq.scan import build_scan_plan, create_scan_case
-from gotiq.service import Harness
+from kaiken.scan import build_scan_plan, create_scan_case
+from kaiken.service import Harness
 
 VALID_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
 XSS_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
@@ -244,11 +244,11 @@ def test_reports_reject_malformed_metadata_and_agent_supplied_cvss_numbers(tmp_p
     _write_lines(tmp_path / "src" / "app.py", 42)
     with pytest.raises(HarnessError, match="cvss"):
         h.set_field("report.cvss", "CVSS:3.1/AV:N/AC:L")
-    with pytest.raises(HarnessError, match="computed by Gotiq"):
+    with pytest.raises(HarnessError, match="computed by Kaiken"):
         h.set_field("report", {"cvss": VALID_CVSS, "cvss_score": 9.8})
-    with pytest.raises(HarnessError, match="computed by Gotiq"):
+    with pytest.raises(HarnessError, match="computed by Kaiken"):
         h.set_field("report", {"cvss_rating": "critical"})
-    with pytest.raises(HarnessError, match="computed by Gotiq"):
+    with pytest.raises(HarnessError, match="computed by Kaiken"):
         h.set_field("report.cvss_score", 9.8)
     with pytest.raises(HarnessError, match=r"line requires file|line needs"):
         h.set_field("report.line", 12)
@@ -337,7 +337,7 @@ def test_report_fields_gate_validates_new_metadata_without_weakening_old_rules()
     supplied = _case()
     supplied["report"]["cvss_score"] = 9.8
     result = report_fields(supplied)
-    assert not result.ok and "computed by Gotiq" in result.message
+    assert not result.ok and "computed by Kaiken" in result.message
     bad_line = _case()
     bad_line["report"]["line"] = 3
     result = report_fields(bad_line)
@@ -369,7 +369,7 @@ def test_sarif_uses_cwe_rule_ids_metadata_and_physical_location():
     assert location["physicalLocation"]["artifactLocation"]["uri"] == "src/app.py"
     assert location["physicalLocation"]["region"]["startLine"] == 42
     assert "logicalLocations" not in location
-    assert result["partialFingerprints"]["gotiqFinding/v1"]
+    assert result["partialFingerprints"]["kaikenFinding/v1"]
     assert result["properties"]["cwe"] == "CWE-79"
     assert result["properties"]["cvss"] == XSS_CVSS
     assert result["properties"]["cvss_score"] == 6.1
@@ -383,12 +383,12 @@ def test_sarif_fallback_rule_is_sanitized_and_web_results_state_location_limit()
     sarif = json.loads(sarif_report(case))
     run = sarif["runs"][0]
     rule = run["tool"]["driver"]["rules"][0]
-    assert rule["id"] == "gotiq-broken-access-control-idor"
+    assert rule["id"] == "kaiken-broken-access-control-idor"
     assert " " not in rule["id"]
     assert rule["helpUri"].startswith("https://github.com/GotiqLab/kaiken")
     assert "security-severity" not in rule["properties"]
     result = run["results"][0]
-    assert result["ruleId"] == "gotiq-broken-access-control-idor"
+    assert result["ruleId"] == "kaiken-broken-access-control-idor"
     location = result["locations"][0]
     assert "physicalLocation" not in location
     assert location["logicalLocations"][0]["fullyQualifiedName"] == "GET /search?q="
@@ -414,7 +414,7 @@ def test_report_header_is_clear_for_a_client(tmp_path):
     assert "- **Created:** " in header and case["created_at"] in header
     assert "- **Updated:** " in header and case["updated_at"] in header
     assert "- **Authorisation:** Authorised by Owner for a paid test" in header
-    assert f"- **Gotiq version:** {__version__}" in header
+    assert f"- **Kaiken version:** {__version__}" in header
     assert "- **State:** complete" in header
     assert "- **Status:**" not in header
     assert "stage report" not in header.lower()
@@ -446,7 +446,7 @@ def test_fixed_report_header_uses_plain_verified_state():
     # A typed answer is a statement, so the report does not call the bug fixed.
     typed = render_report(case)
     assert "- **State:** closed" in typed.split("## Summary", 1)[0]
-    assert "stated by the tester, not run by Gotiq" in typed
+    assert "stated by the tester, not run by Kaiken" in typed
 
     case["evidence"].append(
         {
@@ -642,8 +642,8 @@ def test_honest_block_shows_proof_strength_and_what_was_not_tested():
     html = render_html(case)
     assert "Proof strength and limits" in html
     assert "What was not tested" in html
-    assert "recorded by Gotiq, conclusion by the agent" in html
-    assert "agent statement, not verified by Gotiq" in html
+    assert "recorded by Kaiken, conclusion by the agent" in html
+    assert "agent statement, not verified by Kaiken" in html
     assert "Skipped GET /api/admin" in html
 
 
@@ -663,7 +663,7 @@ def test_code_decided_proof_strength_is_labelled():
     )
     item = findings(case)[0]
     assert item["proof_strength"]["recorded_by_code"] is True
-    assert "recorded by Gotiq, conclusion by code" in render_report(case)
+    assert "recorded by Kaiken, conclusion by code" in render_report(case)
 
 
 def test_markdown_and_html_neutralize_target_derived_text():
@@ -881,10 +881,10 @@ def test_docs_describe_html_sarif_location_limit_and_new_fields():
         assert "CVSS" in text or "`cvss`" in text
     assert "unknown" in stages.lower() and "extension" in stages.lower()
     assert "Proof strength" in stages and "Proof strength" in architecture
-    skill = (root / "skills/gotiq/SKILL.md").read_text(encoding="utf-8")
+    skill = (root / "skills/kaiken/SKILL.md").read_text(encoding="utf-8")
     assert "`cwe`" in skill and "`cvss`" in skill and "`file`" in skill and "`line`" in skill
-    assert (root / "skills/gotiq/SKILL.md").read_text(encoding="utf-8") == (
-        root / "src/gotiq/data/skill/SKILL.md"
+    assert (root / "skills/kaiken/SKILL.md").read_text(encoding="utf-8") == (
+        root / "src/kaiken/data/skill/SKILL.md"
     ).read_text(encoding="utf-8")
 
 
@@ -1052,13 +1052,13 @@ def test_markdown_neutralizes_placeholder_links_setext_fences_and_controls():
 def test_cli_own_loop_and_mcp_accept_finding_metadata(tmp_path, capsys):
     h = _harness_to_prove(tmp_path)
     _write_lines(tmp_path / "src" / "app.py", 20)
-    from gotiq.tools import ToolOptions, build_tools
+    from kaiken.tools import ToolOptions, build_tools
 
     tools = {tool.name: tool for tool in build_tools(h, ToolOptions())}
-    for name in ("gotiq_add_hypothesis", "gotiq_prove", "record_finding"):
+    for name in ("kaiken_add_hypothesis", "kaiken_prove", "record_finding"):
         props = tools[name].parameters["properties"]
         assert {"cwe", "cvss", "file", "line"} <= set(props)
-    out = tools["gotiq_prove"].handler(
+    out = tools["kaiken_prove"].handler(
         hypothesis_id="H-1",
         proof="Proof.",
         evidence_ids="E-1",
@@ -1109,12 +1109,12 @@ def test_cli_own_loop_and_mcp_accept_finding_metadata(tmp_path, capsys):
 
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     async def scenario() -> None:
         async with Client(build_server(tmp_path)) as client:
             await client.call_tool(
-                "gotiq_prove",
+                "kaiken_prove",
                 {
                     "hypothesis_id": "H-1",
                     "proof": "Proof.",

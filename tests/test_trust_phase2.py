@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.gates import (
+from kaiken.errors import HarnessError
+from kaiken.gates import (
     prove_evidence,
     report_evidence,
     report_fields,
@@ -21,7 +21,7 @@ from gotiq.gates import (
     report_surface,
     retest_fields,
 )
-from gotiq.report import (
+from kaiken.report import (
     export_content,
     findings,
     findings_csv,
@@ -29,10 +29,10 @@ from gotiq.report import (
     render_report,
     sarif_report,
 )
-from gotiq.scan import has_findings
-from gotiq.service import Harness
-from gotiq.surface import parse_openapi, summarize
-from gotiq.tools import (
+from kaiken.scan import has_findings
+from kaiken.service import Harness
+from kaiken.surface import parse_openapi, summarize
+from kaiken.tools import (
     _http_diff,
     _http_exchange,
     _http_request,
@@ -117,7 +117,7 @@ def _serve(route=None, *, raw=None):
 
 
 def _log_entries(tmp_path) -> list[dict]:
-    path = Path(tmp_path) / ".gotiq" / "evidence" / "http.jsonl"
+    path = Path(tmp_path) / ".kaiken" / "evidence" / "http.jsonl"
     if not path.is_file():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
@@ -287,8 +287,8 @@ def test_high_finding_passes_with_recorded_attack_and_control(tmp_path):
         assert h.gate().passed
         assert report_recorded(h.case())
         report_md = render_report(h.case())
-        assert "Recorded by Gotiq: REQ-1, role attack" in report_md
-        assert "Recorded by Gotiq: REQ-2, role control" in report_md
+        assert "Recorded by Kaiken: REQ-1, role attack" in report_md
+        assert "Recorded by Kaiken: REQ-2, role control" in report_md
         assert "Recorded request: GET" in report_md
         assert "Recorded response: 200" in report_md
         assert "DRAFT" not in report_md
@@ -411,10 +411,10 @@ def test_typed_evidence_is_labelled_in_every_format(tmp_path):
         },
     )
     case = h.case()
-    assert "agent statement, not verified by Gotiq" in render_report(case)
-    assert "agent statement, not verified by Gotiq" in findings_json(case)
-    assert "agent statement, not verified by Gotiq" in findings_csv(case)
-    assert "agent statement, not verified by Gotiq" in sarif_report(case)
+    assert "agent statement, not verified by Kaiken" in render_report(case)
+    assert "agent statement, not verified by Kaiken" in findings_json(case)
+    assert "agent statement, not verified by Kaiken" in findings_csv(case)
+    assert "agent statement, not verified by Kaiken" in sarif_report(case)
     data = json.loads(findings_json(case))
     assert data["findings"][0]["evidence"][0]["recorded"] is False
 
@@ -571,7 +571,7 @@ def test_http_diff_distinguishes_equal_length_secrets(tmp_path):
         _http_request(h, url="/order", headers={"Authorization": "Bearer aaaaaaaaaaaaaaaaaaaa"})
         diff = json.loads(_http_diff(h, baseline_id="REQ-1", comparison_id="REQ-7"))
         assert diff["credentials"] == "same"
-        log = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
+        log = (tmp_path / ".kaiken" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
         assert "aaaaaaaaaaaaaaaaaaaa" not in log and "bbbbbbbbbbbbbbbbbbbb" not in log
     finally:
         lab.close()
@@ -1110,9 +1110,9 @@ def test_fixed_finding_exports_as_fixed_and_sarif_marks_it(tmp_path):
     typed = json.loads(findings_json(case))["findings"][0]
     assert typed["status"] == "proven"
     assert typed["retest_outcome"] == "not_reproduced"
-    assert "not run by Gotiq" in typed["retest_note"]
+    assert "not run by Kaiken" in typed["retest_note"]
 
-    # A retest that Gotiq ran marks the finding fixed.
+    # A retest that Kaiken ran marks the finding fixed.
     case["evidence"][1].update(
         {
             "kind": "engine_proof",

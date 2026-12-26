@@ -12,18 +12,18 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from gotiq import canaries
-from gotiq.canaries import CANARY_RE, generate_canary, hash_canary, scan_text
-from gotiq.cli import EXIT_OK, main
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _http_request, build_tools
+from kaiken import canaries
+from kaiken.canaries import CANARY_RE, generate_canary, hash_canary, scan_text
+from kaiken.cli import EXIT_OK, main
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _http_request, build_tools
 
 CANARY_VALUE_RE = re.compile(r"GQCNRY-[0-9a-f]{32}")
 
 
 class _CanaryHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqCanaryMock/1.0"
+    server_version = "KaikenCanaryMock/1.0"
 
     def log_message(self, format, *args):
         return
@@ -138,7 +138,7 @@ def test_cli_add_shows_value_once_and_stores_only_hash(tmp_path, capsys):
     assert out.count(value) == 1
     assert "CAN-1" in out
     assert "shown once" in out.lower()
-    store_text = (tmp_path / ".gotiq" / "canaries.json").read_text(encoding="utf-8")
+    store_text = (tmp_path / ".kaiken" / "canaries.json").read_text(encoding="utf-8")
     assert value not in store_text
     data = json.loads(store_text)
     assert value not in json.dumps(data)
@@ -181,7 +181,7 @@ def test_canary_tool_exposes_list_remove_check_and_owner_only_add(tmp_path, caps
     tool = tools["canary"]
     out = json.loads(tool.handler(action="add", name="Owner made"))
     text = json.dumps(out)
-    assert "gotiq canary add" in text
+    assert "kaiken canary add" in text
     assert "Owner made" in text
     assert "GQCNRY-" not in text
     assert "owner" in text.lower()
@@ -240,11 +240,11 @@ def test_http_response_hit_is_redacted_and_creates_engine_proof(tmp_path, canary
     assert evidence[0]["request_id"] == "REQ-1"
     assert evidence[0]["decided_by_code"] is True
     assert value not in _disk_text(tmp_path)
-    log_text = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
+    log_text = (tmp_path / ".kaiken" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
     assert value not in log_text and "CAN-1" in log_text
     entries = [json.loads(line) for line in log_text.splitlines() if line.strip()]
     stored_body = (
-        tmp_path / ".gotiq" / "evidence" / entries[-1]["response"]["body_file"]
+        tmp_path / ".kaiken" / "evidence" / entries[-1]["response"]["body_file"]
     ).read_text(encoding="utf-8")
     assert value not in stored_body
     assert "[canary CAN-1 redacted]" in stored_body
@@ -264,7 +264,7 @@ def test_http_header_hit_is_redacted_and_recorded(tmp_path, canary_server, capsy
     assert len(case["engine_proofs"]) == 1
     assert case["engine_proofs"][0]["request_ids"] == ["REQ-1"]
     assert value not in _disk_text(tmp_path)
-    log_text = (tmp_path / ".gotiq" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
+    log_text = (tmp_path / ".kaiken" / "evidence" / "http.jsonl").read_text(encoding="utf-8")
     assert value not in log_text
 
 
@@ -294,7 +294,7 @@ def test_explicit_check_scans_recorded_traffic_and_dedupes(tmp_path, canary_serv
     assert len(h.case()["engine_proofs"]) == 1
     assert first["matches"][0]["already_recorded"] is True
     # Simulate an older recorded answer that was stored before this canary was added.
-    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    log_path = tmp_path / ".kaiken" / "evidence" / "http.jsonl"
     case_id = h.case()["id"]
     entry = {
         "id": "REQ-9",

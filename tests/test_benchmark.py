@@ -13,12 +13,12 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.eval import aggregate_runs, load_oracle, score_findings, total_tokens
-from gotiq.gates import evaluate_stage, report_fields, report_severity
-from gotiq.report import findings_json
-from gotiq.service import Harness
-from gotiq.tools import _js_routes
+from kaiken.errors import HarnessError
+from kaiken.eval import aggregate_runs, load_oracle, score_findings, total_tokens
+from kaiken.gates import evaluate_stage, report_fields, report_severity
+from kaiken.report import findings_json
+from kaiken.service import Harness
+from kaiken.tools import _js_routes
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -69,11 +69,11 @@ def test_every_raw_run_set_is_published(summarize):
     index = json.loads((summarize.BENCHMARKS / "index.json").read_text(encoding="utf-8"))
     listed = {entry["source"].split("/")[0] for entry in index["runs"]}
     assert listed == {path.name for path in summarize.BENCHMARKS.iterdir() if path.is_dir()}
-    # A .gotiq folder is ignored by git, so its files would exist only on one computer.
+    # A .kaiken folder is ignored by git, so its files would exist only on one computer.
     for entry in index["runs"]:
         source = summarize.BENCHMARKS / entry["source"]
         assert source.exists()
-        assert not [p for p in source.rglob("run.json") if ".gotiq" in p.parts]
+        assert not [p for p in source.rglob("run.json") if ".kaiken" in p.parts]
 
 
 # ---- severity -----------------------------------------------------------------

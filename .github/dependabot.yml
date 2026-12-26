@@ -6,7 +6,7 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
   - package-ecosystem: "docker"
-    directory: "/src/gotiq/data/sandbox"
+    directory: "/src/kaiken/data/sandbox"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3

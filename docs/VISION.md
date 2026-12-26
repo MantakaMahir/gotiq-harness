@@ -1,8 +1,8 @@
-# Gotiq vision: the AI cybersecurity engineer
+# Kaiken vision: the AI cybersecurity engineer
 
 Last updated: 2026-12-24.
 
-Gotiq is becoming one AI cybersecurity engineer, not a scanner. It does the
+Kaiken is becoming one AI cybersecurity engineer, not a scanner. It does the
 day-to-day security work on one durable case: red, green, blue and purple team.
 It keeps that case as memory, proves findings with evidence, writes reports,
 proposes fixes and retests them. It runs where the engineer works: a coding
@@ -32,13 +32,13 @@ One case is the shared memory for every role.
 These exist on `main` and are tested. This is the whole list. The latest release is
 v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
 
-- Own agent loop (`gotiq run`) with gated stages. A stage gate must pass before
+- Own agent loop (`kaiken run`) with gated stages. A stage gate must pass before
   the next stage.
-- Autonomous, scope-gated scan (`gotiq scan`) against targets you own, with
+- Autonomous, scope-gated scan (`kaiken scan`) against targets you own, with
   selectable approaches: `tool` for faster tool-first sweeps and probes, `chain`
-  for model-led prompt chaining, and `hybrid` (default) for both. `gotiq run`
+  for model-led prompt chaining, and `hybrid` (default) for both. `kaiken run`
   accepts the same `--approach`.
-- MCP server (`gotiq mcp`) so a coding agent can drive the same case and tools
+- MCP server (`kaiken mcp`) so a coding agent can drive the same case and tools
   through 54 MCP tools, including scope-checked HTTP tools, compact surface
   sweep and surface import/test tools, the scope-checked browser, the loopback
   callback listener, the read-only Docker sandbox, the skill pack guide, proof
@@ -55,28 +55,28 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
 - Browser scope checks for requests, redirects, service workers and WebSockets.
 - Context-window compaction for the loop.
 - Wall-clock budget (`--max-minutes`) and a model-turn budget (`--max-turns`).
-- Resume a recorded run (`gotiq run --resume <run-id>`, accepts `last`).
+- Resume a recorded run (`kaiken run --resume <run-id>`, accepts `last`).
 - Request pacing (`--min-interval-ms`) and an HTTP request budget
   (`--max-requests`), both on the HTTP tool.
-- A local vulnerable range (`python -m gotiq.range`) plus an end-to-end scan
+- A local vulnerable range (`python -m kaiken.range`) plus an end-to-end scan
   test (`tests/test_e2e_scan.py`).
-- One-command setup (`gotiq setup`) and environment checks (`gotiq doctor`).
-- Run metrics: each run records its duration and is listed by `gotiq runs`.
+- One-command setup (`kaiken setup`) and environment checks (`kaiken doctor`).
+- Run metrics: each run records its duration and is listed by `kaiken runs`.
 - `--header-env` auth headers from environment variables, never written to the
   case, logs or output.
-- Evaluation harness (`evals/`, `gotiq.eval`) and the benchmark report in
+- Evaluation harness (`evals/`, `kaiken.eval`) and the benchmark report in
   `docs/BENCHMARK.md` with the 0.4.0 comparison, later 0.6.x reruns and raw
   artifacts.
 - API surface coverage ledger from OpenAPI/Swagger, `robots.txt`, sitemaps and
-  JavaScript bundles (`js_routes` / `gotiq_js_routes`),
+  JavaScript bundles (`js_routes` / `kaiken_js_routes`),
   with a `report.surface` gate that blocks the report until every discovered
   read-only endpoint is tested or skipped with a reason (refused, missing,
   fallback or failed answers are `reached`, not tested).
 - Recorded traffic diffing (`http_diff`) and a local out-of-band callback
   listener.
-- Coverage artifact (`coverage.json`), `gotiq export --format coverage`,
-  `gotiq surface` (with `--skip`), compact `surface_sweep` /
-  `gotiq_surface_sweep` batch triage, 56 built-in skill packs including
+- Coverage artifact (`coverage.json`), `kaiken export --format coverage`,
+  `kaiken surface` (with `--skip`), compact `surface_sweep` /
+  `kaiken_surface_sweep` batch triage, 56 built-in skill packs including
   `expert-methodology`, recon, GraphQL and WebSockets, OAuth and SAML, cache and
   host headers, SSTI and deserialization, cloud providers, Kubernetes, identity
   platforms, request smuggling, session/MFA takeover, LLM and agentic apps,
@@ -87,16 +87,16 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
   argument and parser edge cases, query-language injection, browser security,
   source audit, exploit chaining, fix verification, supply chain and CI,
   planner/executor discipline and scan strategies.
-- Host-agent HTTP parity: MCP `gotiq_http_request`, `gotiq_http_replay`,
-  `gotiq_http_history` and `gotiq_http_diff` run through the same scope, budget,
-  approval, logging and surface rules; `gotiq_surface_import` and
-  `gotiq_surface_test` cover agents that use their own HTTP client.
-- Host-agent toolbox parity: MCP `gotiq_browser`, `gotiq_oob`, `gotiq_sandbox`,
-  `gotiq_skill` and `gotiq_record_finding` bring the own-loop browser, callback
+- Host-agent HTTP parity: MCP `kaiken_http_request`, `kaiken_http_replay`,
+  `kaiken_http_history` and `kaiken_http_diff` run through the same scope, budget,
+  approval, logging and surface rules; `kaiken_surface_import` and
+  `kaiken_surface_test` cover agents that use their own HTTP client.
+- Host-agent toolbox parity: MCP `kaiken_browser`, `kaiken_oob`, `kaiken_sandbox`,
+  `kaiken_skill` and `kaiken_record_finding` bring the own-loop browser, callback
   listener, Docker sandbox, skill packs and one-call finding record to coding
   agents with the same scope, approval, redaction and cleanup rules.
-- Code-decided checks and planted canaries: MCP `gotiq_checker`, `gotiq_canary`
-  and `gotiq_ai_check` bring engine-proof vulnerability checks, hash-only canary
+- Code-decided checks and planted canaries: MCP `kaiken_checker`, `kaiken_canary`
+  and `kaiken_ai_check` bring engine-proof vulnerability checks, hash-only canary
   scanning and real AI feature and MCP probes to host agents.
 
 ## Future (not built yet)
@@ -107,7 +107,7 @@ Everything below is direction, not shipped. Do not treat any of it as present.
 
 - Published package on PyPI and a one-line install path. The release workflow is
   ready; the PyPI publisher is not set up (GitHub issue #5).
-- `gotiq demo`: start the local range and run a guided quick scan from one
+- `kaiken demo`: start the local range and run a guided quick scan from one
   command.
 - Auth profiles for dedicated test accounts, stored outside the case.
 - GitHub Action and CI scan: PR summary and SARIF upload, read-only by default.

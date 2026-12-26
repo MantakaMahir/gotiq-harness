@@ -11,8 +11,8 @@
 #   JUICY_PORT  default 13000  -> container 3000
 set -eu
 
-VAMPI_NAME="gotiq-eval-vampi"
-JUICE_NAME="gotiq-eval-juice"
+VAMPI_NAME="kaiken-eval-vampi"
+JUICE_NAME="kaiken-eval-juice"
 VAMPI_PORT="${VAMPI_PORT:-15000}"
 JUICY_PORT="${JUICY_PORT:-13000}"
 VAMPI_IMAGE="erev0s/vampi:latest"

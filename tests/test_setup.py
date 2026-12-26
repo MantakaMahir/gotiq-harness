@@ -7,9 +7,9 @@ import os
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.setup import SetupResult, detect_hosts, setup_project
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.setup import SetupResult, detect_hosts, setup_project
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def test_clean_project_with_auto_detected_marker(project):
     assert len(result.next_steps) == 3
     # Case created and the universal skill + cursor MCP config written.
     assert Harness(project).is_initialized()
-    assert (project / ".agents" / "skills" / "gotiq" / "SKILL.md").is_file()
+    assert (project / ".agents" / "skills" / "kaiken" / "SKILL.md").is_file()
     assert (project / ".cursor" / "mcp.json").is_file()
 
 
@@ -35,7 +35,7 @@ def test_explicit_host(project):
     result = setup_project(project, host="claude")
     assert result.created_case is True
     assert result.hosts == ["claude"]
-    assert (project / ".claude" / "skills" / "gotiq" / "SKILL.md").is_file()
+    assert (project / ".claude" / "skills" / "kaiken" / "SKILL.md").is_file()
     assert (project / ".mcp.json").is_file()
 
 
@@ -43,7 +43,7 @@ def test_no_host_detected_still_succeeds_with_hint(project):
     result = setup_project(project, host="auto")
     assert result.created_case is True
     assert result.hosts == []
-    assert any("gotiq install" in line for line in result.actions)
+    assert any("kaiken install" in line for line in result.actions)
     assert Harness(project).is_initialized()
 
 
@@ -85,7 +85,7 @@ def test_dry_run_writes_nothing(project):
     assert result.hosts == ["claude"]
     assert any("Would create" in line for line in result.actions)
     # Nothing was written: no case state and no installed config/skill.
-    assert not (project / ".gotiq").exists()
+    assert not (project / ".kaiken").exists()
     assert not (project / ".mcp.json").exists()
     assert not (project / ".agents").exists()
     assert not (project / ".claude" / "skills").exists()
@@ -104,11 +104,11 @@ def test_detect_hosts_maps_markers(project):
 
 def test_all_installs_every_host(project):
     result = setup_project(project, host="all")
-    from gotiq.install import HOSTS
+    from kaiken.install import HOSTS
 
     assert result.hosts == list(HOSTS)
-    assert (project / ".claude" / "skills" / "gotiq" / "SKILL.md").is_file()
-    assert (project / ".agents" / "skills" / "gotiq" / "SKILL.md").is_file()
+    assert (project / ".claude" / "skills" / "kaiken" / "SKILL.md").is_file()
+    assert (project / ".agents" / "skills" / "kaiken" / "SKILL.md").is_file()
 
 
 def test_track_and_mode_respected(project):
@@ -133,7 +133,7 @@ def test_setup_keeps_configured_codex_table_unchanged(project):
     codex = project / ".codex"
     codex.mkdir()
     config = codex / "config.toml"
-    original = '[mcp_servers.gotiq]\ncommand = "codex"\nenv = { GOTIQ_TOKEN = "keep-me" }\n'
+    original = '[mcp_servers.kaiken]\ncommand = "codex"\nenv = { KAIKEN_TOKEN = "keep-me" }\n'
     config.write_text(original, encoding="utf-8")
     before = config.read_bytes()
 
@@ -145,9 +145,9 @@ def test_setup_keeps_configured_codex_table_unchanged(project):
 
 def test_setup_keeps_customized_universal_skill(project):
     # P0-5: a user-edited SKILL.md that differs from the shipped text survives.
-    skill = project / ".agents" / "skills" / "gotiq" / "SKILL.md"
+    skill = project / ".agents" / "skills" / "kaiken" / "SKILL.md"
     skill.parent.mkdir(parents=True)
-    custom = "# Customized gotiq skill\n\nEdited by the user; differs from shipped.\n"
+    custom = "# Customized kaiken skill\n\nEdited by the user; differs from shipped.\n"
     skill.write_text(custom, encoding="utf-8")
 
     setup_project(project, host="agents")
@@ -159,7 +159,9 @@ def test_setup_skips_configured_host_but_connects_others(project):
     # P0-5: codex is already connected and is kept; cursor is not, so it is wired up.
     codex = project / ".codex"
     codex.mkdir()
-    (codex / "config.toml").write_text('[mcp_servers.gotiq]\ncommand = "codex"\n', encoding="utf-8")
+    (codex / "config.toml").write_text(
+        '[mcp_servers.kaiken]\ncommand = "codex"\n', encoding="utf-8"
+    )
     before = (codex / "config.toml").read_bytes()
     (project / ".cursor").mkdir()  # present but not configured
 
@@ -182,17 +184,17 @@ def test_setup_preflights_malformed_host_config_before_writing(project):
     with pytest.raises(HarnessError):
         setup_project(project, host="cursor")
 
-    assert not (project / ".gotiq").exists()  # no case created
+    assert not (project / ".kaiken").exists()  # no case created
     assert bad.read_text(encoding="utf-8") == malformed  # malformed file untouched
 
 
-def test_setup_refuses_symlinked_gotiq_state(project):
-    # The store refuses a symlinked .gotiq before any write.
+def test_setup_refuses_symlinked_kaiken_state(project):
+    # The store refuses a symlinked .kaiken before any write.
     sibling = project / "sibling"
     sibling.mkdir()
     (sibling / "keep.txt").write_text("keep", encoding="utf-8")
     try:
-        os.symlink(sibling, project / ".gotiq", target_is_directory=True)
+        os.symlink(sibling, project / ".kaiken", target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("symlinks not supported on this platform")
 

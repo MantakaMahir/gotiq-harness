@@ -1,6 +1,6 @@
 # Stages, fields and examples
 
-One case is one JSON file under `.gotiq/cases/`. Tools and commands edit it
+One case is one JSON file under `.kaiken/cases/`. Tools and commands edit it
 through `Harness`; the gates decide when the case can move on.
 
 ## Stage reference
@@ -14,17 +14,17 @@ through `Harness`; the gates decide when the case can move on.
 | 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`); every read-only endpoint in the API surface ledger is `tested` or `skipped` with a reason (`report.surface`). The text of every other proven finding and its redacted evidence is scanned for secrets too. A `high` or `critical` finding without a `severity_reason`, or a report severity that differs from its hypothesis, gives a warning (`report.severity`). When most of the request or time budget is left, `report.unused_budget` warns and lists skipped endpoints and refused requests with one next idea each; an honest early stop stays possible and the warning never blocks. |
 | 6 | `fix` | engineer (optional for bounty) | `fix.proposal` and `fix.owner` are text (`fix.proposal`). If `fix.applied` is true (strict boolean), an approval with `scope: "fix"` exists (`fix.approval`). |
 | 7 | `retest` | engineer (optional for bounty) | `retest.security_property`, `retest.revision`, valid `outcome`, boolean `poc_passed`, boolean `property_passed`, and `evidence_ids` that exist and include fresh retest evidence, not only the report evidence (`retest.fields`); the outcome matches the booleans (`retest.consistency`); a contradiction warns (`retest.weak_property`). With no fix to retest, `outcome: not_run` needs a `reason` and no `poc_passed` or `property_passed` answers; the report shows outcome "not run" and the reason. |
-| 8 | `retro` | engineer, bounty | `retro.learned` has text (`retro.learned`). `retro.pattern` is a warning when missing (`retro.pattern`). Passing the gate and running `advance` closes the case. An engineer case whose retest was not skipped closes only when `retest.outcome` is `not_reproduced`; otherwise use `gotiq close --reason "..."`. |
+| 8 | `retro` | engineer, bounty | `retro.learned` has text (`retro.learned`). `retro.pattern` is a warning when missing (`retro.pattern`). Passing the gate and running `advance` closes the case. An engineer case whose retest was not skipped closes only when `retest.outcome` is `not_reproduced`; otherwise use `kaiken close --reason "..."`. |
 
 `advance` re-checks every earlier stage gate before moving on. A case that was
 advanced and then edited so an earlier gate fails will not move further.
 
 To finish early with an honest negative result, record why every lead was
 resolved (`not_reproduced`, `inconclusive` or `dropped`), then run
-`gotiq close --reason "..."`. Closing does not need a passing gate.
+`kaiken close --reason "..."`. Closing does not need a passing gate.
 
 Bounty cases can skip `fix` and `retest` only:
-`gotiq advance --skip "bug bounty report, no patch access"`.
+`kaiken advance --skip "bug bounty report, no patch access"`.
 
 ## Case fields
 
@@ -49,7 +49,7 @@ Bounty cases can skip `fix` and `retest` only:
 
 ### Hypothesis item
 
-Added with `gotiq hypothesis add` (CLI) or `gotiq_add_hypothesis` (MCP). Gotiq
+Added with `kaiken hypothesis add` (CLI) or `kaiken_add_hypothesis` (MCP). Kaiken
 assigns `id` (`H-1`, `H-2`, ...) and starts `status` as `open`.
 
 | Field | Type | Notes |
@@ -76,7 +76,7 @@ assigns `id` (`H-1`, `H-2`, ...) and starts `status` as `open`.
 
 ### Evidence item
 
-Added with `gotiq evidence add` (CLI) or `gotiq_add_evidence` (MCP). Gotiq
+Added with `kaiken evidence add` (CLI) or `kaiken_add_evidence` (MCP). Kaiken
 assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
 
 | Field | Type | Notes |
@@ -85,8 +85,8 @@ assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
 | `summary` | text | What the evidence shows, without secrets. |
 | `reference` | text | `file:line`, URL, path or request line. Any `REQ-n` token named here must exist in this case's traffic log. |
 | `hypothesis_id` | text | Optional link. The evidence id is appended to the hypothesis automatically. |
-| `redacted` | boolean | Set true only after secrets are removed. Report gate requires it and scans summaries and references for secret patterns. Mark an existing item with `gotiq set evidence.E-1.redacted true`. No other evidence field can be edited in place. |
-| `request_id` | text | Optional recorded request (`REQ-1`, ...) this item cites. Unknown IDs are refused. Only the harness sets the resulting `recorded` flag and `exchange` snapshot; neither can be set with `gotiq set`. |
+| `redacted` | boolean | Set true only after secrets are removed. Report gate requires it and scans summaries and references for secret patterns. Mark an existing item with `kaiken set evidence.E-1.redacted true`. No other evidence field can be edited in place. |
+| `request_id` | text | Optional recorded request (`REQ-1`, ...) this item cites. Unknown IDs are refused. Only the harness sets the resulting `recorded` flag and `exchange` snapshot; neither can be set with `kaiken set`. |
 | `role` | enum | Role of the cited request: `normal` (default when a request id is given), `attack`, `control` or `repeat`. A role without a request id is refused. |
 | `account` | text | Test account that sent the cited request, for example `alice`. Needs a request id. When `scope.identities` has users it must be one of them (or `operator`, `none`, `custom`) and match the named user in the traffic log. Changed-data proofs require it on the attack, control, before and after reads. |
 | `recorded` | boolean | Read-only. `true` only when a known recorded request was cited; typed evidence is `false`. |
@@ -94,17 +94,17 @@ assigns `id` (`E-1`, ...) and starts `redacted` as `false`.
 | `stage` | text | Stage the item was added in, used to decide retest freshness. |
 
 Evidence added without a `request_id` is typed text. Every export labels it
-`agent statement, not verified by Gotiq`, and old case files load with
+`agent statement, not verified by Kaiken`, and old case files load with
 `recorded: false`. High and critical findings need a recorded `attack` request
 and a recorded `control` request from different request IDs. Both requests must
 have a recorded answer, fit the target of the finding, differ as requests
 (comparing method, URL, body and headers, including the keyed hash stored for
 redacted identity headers), and have different answers (status, body or
 `Location`); otherwise `prove.evidence` refuses the proof. Recorded evidence is
-labelled `recorded by Gotiq, conclusion by the agent` in reports and exports
+labelled `recorded by Kaiken, conclusion by the agent` in reports and exports
 unless code decided the result. A coding agent that uses its own HTTP client can
 still add typed evidence, but it stays labelled and cannot satisfy that
-high/critical requirement; send those requests through the Gotiq HTTP tools so
+high/critical requirement; send those requests through the Kaiken HTTP tools so
 they are logged and can be cited.
 
 A finding about changed data (a recorded write request, or a claim that data was
@@ -115,11 +115,11 @@ read evidence must name their accounts, and no other recorded write to that
 record may fall between the two reads. Without this clean proof `prove` marks the
 finding `unconfirmed`, not `proven`, so it cannot be reported or rated high or
 critical. Add the missing reads and prove again, or move a doubtful proven
-finding back with `gotiq resolve H-1 --status unconfirmed --note "WHY"`.
+finding back with `kaiken resolve H-1 --status unconfirmed --note "WHY"`.
 
 ### Report object
 
-Set as a whole with `gotiq set report '<json>'`. `private` stays `true` until
+Set as a whole with `kaiken set report '<json>'`. `private` stays `true` until
 the owner approves disclosure.
 
 ```json
@@ -145,12 +145,12 @@ Optional report fields: `root_cause` (text), `coverage` (list of what was and
 was not tested), `cwe` (a CWE id such as `CWE-79`), `cvss` (a CVSS v3.1 base
 vector such as `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`), `file` (a real
 source path such as `src/app.py`) and `line` (a positive whole number inside that
-file; needs `file`). Gotiq validates `cwe` against the `CWE-<positive number>`
+file; needs `file`). Kaiken validates `cwe` against the `CWE-<positive number>`
 pattern and never invents a mapping when it is absent. It parses `cvss` base
 metrics itself and computes the base score and rating (`cvss_score`,
 `cvss_rating`); malformed vectors and agent-supplied `cvss_score` or `cvss_rating`
 fields are refused. On every edit and at the report gate (when the project root is
-known), Gotiq checks that `file` exists inside the project and that `line` is
+known), Kaiken checks that `file` exists inside the project and that `line` is
 inside it, and refuses missing files, skipped or secret files, binary files and
 out-of-range lines instead of inventing a location. Findings never pair the file
 of one record with the line of another. The same optional `cwe`, `cvss`, `file`
@@ -174,15 +174,15 @@ prove and report; skipped optional stages are honoured).
 
 The Markdown, HTML and JSON header shows the target URL or name (not only the
 case title), created and updated dates, authorisation text, who authorised it
-(`scope.authorized_by`, recorded by `gotiq scan` and shown as `Authorised by`),
-Gotiq version and a plain state: `draft`, `complete`, `closed` or `fixed and
+(`scope.authorized_by`, recorded by `kaiken scan` and shown as `Authorised by`),
+Kaiken version and a plain state: `draft`, `complete`, `closed` or `fixed and
 verified` (`fixed and verified` only when every proven finding is fixed). Raw
 stage and status wording is secondary and shown for drafts only.
 
 Markdown and HTML reports always include a `Proof strength and limits` block. It
-states each finding's proof strength (`recorded by Gotiq, conclusion by code`,
-`recorded by Gotiq, conclusion by the agent`, or `agent statement, not verified
-by Gotiq`) and whether recorded attack and control requests are linked for
+states each finding's proof strength (`recorded by Kaiken, conclusion by code`,
+`recorded by Kaiken, conclusion by the agent`, or `agent statement, not verified
+by Kaiken`) and whether recorded attack and control requests are linked for
 traffic comparison. Its `What was not tested` list carries coverage notes and
 API surface ledger counts, skipped, not reached and reached-but-not-tested
 endpoints. JSON exports carry the same data in `proof_strength` and `not_tested`.
@@ -221,11 +221,11 @@ the report and not a note recorded earlier in the report stage. Evidence added
 after the report stage is exempt from the report evidence completeness check, so
 a correct retest cannot lock the case. With `outcome: not_run`, give a `reason`
 and leave out `poc_passed` and `property_passed`; the report shows the outcome as
-not run and prints the reason. After the report stage Gotiq tells the agent it
-can close honestly with `gotiq close --reason "..."` when there is no fix to retest.
-Only a retest that Gotiq ran (`gotiq retest` or `gotiq_retest`) for the reported
+not run and prints the reason. After the report stage Kaiken tells the agent it
+can close honestly with `kaiken close --reason "..."` when there is no fix to retest.
+Only a retest that Kaiken ran (`kaiken retest` or `kaiken_retest`) for the reported
 finding marks it `fixed` in reports and exports. An outcome you type yourself is
-shown as `stated by the tester, not run by Gotiq`.
+shown as `stated by the tester, not run by Kaiken`.
 
 | `outcome` | `poc_passed` | `property_passed` | Meaning |
 |---|---|---|---|
@@ -244,15 +244,15 @@ shown as `stated by the tester, not run by Gotiq`.
 ### Approvals
 
 A person records an approval with
-`gotiq approve SCOPE --reason "..." --by "Name"`. The command shows what the
+`kaiken approve SCOPE --reason "..." --by "Name"`. The command shows what the
 test does and the current scope, then asks the person to type the scope value
 back. It refuses to run without an interactive terminal, and it records nothing
 if the hypothesis or scope changed while they were reading. The approver's name
 is required. Generic `set`/`add` cannot touch `approvals`.
 
-Over MCP, `gotiq_approve` does not approve anything. It returns the command for
+Over MCP, `kaiken_approve` does not approve anything. It returns the command for
 the user to run, and confirms once the approval is there. For a local lab,
-`gotiq mcp --lab-approvals` lets the agent record approvals itself. Those are
+`kaiken mcp --lab-approvals` lets the agent record approvals itself. Those are
 stored as `method: lab`, and the report says no person verified them.
 
 Each approval stores how it was given: `terminal`, `scan-flag`, `lab` or `api`.
@@ -263,8 +263,8 @@ The report lists them.
 | `H-1`, `H-2`, ... | An active or write test for that hypothesis. The approval stores a fingerprint of the hypothesis fields; editing any of them voids the approval. |
 | `fix` | Applying a fix (`fix.applied: true`). |
 | `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (including underscore spellings), a `_method` query parameter, or a read-only request with a non-empty body through the own-loop `http_request` tool and the browser. Not needed for a change to an object this run created, at that object's exact URL. |
-| `active-tests` | Scope-wide grant for any `active` hypothesis in this case. Recorded by `gotiq scan --allow-active`, or with `gotiq approve active-tests --reason "..." --by "Name"`. It does not cover `write` tests or `http-write`. |
-| `write-tests` | Scope-wide grant for any `active` or `write` hypothesis in this case. Recorded by `gotiq scan --allow-write`, which also records `http-write`. Only the authorising person should request it. |
+| `active-tests` | Scope-wide grant for any `active` hypothesis in this case. Recorded by `kaiken scan --allow-active`, or with `kaiken approve active-tests --reason "..." --by "Name"`. It does not cover `write` tests or `http-write`. |
+| `write-tests` | Scope-wide grant for any `active` or `write` hypothesis in this case. Recorded by `kaiken scan --allow-write`, which also records `http-write`. Only the authorising person should request it. |
 
 Per-hypothesis approvals are tied to the hypothesis fields. Scope-wide grants
 have no hypothesis fingerprint because the person who authorised the scan
@@ -281,13 +281,13 @@ The harness keeps `surface.endpoints` in the case. Entries get `EP-1`, `EP-2`,
 hit with sensitive fields can carry `control_request_id` and `control_same`.
 
 Endpoints are discovered when the own-loop `http_request` or `http_replay`, or
-MCP `gotiq_http_request` or `gotiq_http_replay`, fetches an OpenAPI 3 or
+MCP `kaiken_http_request` or `kaiken_http_replay`, fetches an OpenAPI 3 or
 Swagger 2 JSON document, a GraphQL introspection JSON or SDL schema,
-`/robots.txt` or a sitemap XML document. MCP `gotiq_surface_import(document_url,
+`/robots.txt` or a sitemap XML document. MCP `kaiken_surface_import(document_url,
 text)` runs the same parser on document text a host agent fetched with its own
 tools. GraphQL queries are recorded as untested read-only candidates; mutations
 and other write entries are kept as skipped with the `http-write approval`
-reason and are never auto-probed. `crawl_site` (MCP `gotiq_crawl`) and browser
+reason and are never auto-probed. `crawl_site` (MCP `kaiken_crawl`) and browser
 page-load requests also feed discovered candidates into the ledger as untested
 read-only entries. Only read-only methods are tracked. Paths outside the
 recorded scope or under a deny rule are dropped.
@@ -309,24 +309,24 @@ with a clear reason.
   tool or network failure is labelled as a failure, not as an app answer, and
   still gets a traffic log line. A later real test is not erased by a later
   failed request.
-- `gotiq surface` prints the ledger; `gotiq surface --json` prints the summary;
-  `gotiq surface --skip EP-1 --reason "..."` skips an untested endpoint from
-  the terminal. MCP: `gotiq_surface`. Own loop: `gotiq_surface`.
-- `gotiq_surface_skip(endpoint_id, reason)` records an honest reason for an
+- `kaiken surface` prints the ledger; `kaiken surface --json` prints the summary;
+  `kaiken surface --skip EP-1 --reason "..."` skips an untested endpoint from
+  the terminal. MCP: `kaiken_surface`. Own loop: `kaiken_surface`.
+- `kaiken_surface_skip(endpoint_id, reason)` records an honest reason for an
   endpoint that cannot be tested safely. When the request budget is spent, one
   call with endpoint id `rest` (also `remaining`, `all` or `*`) marks every
   untested endpoint `not_reached`; the gate, report and coverage show the count
-  and reason. The own loop, CLI, and MCP all expose it; `gotiq_surface_skip` is
+  and reason. The own loop, CLI, and MCP all expose it; `kaiken_surface_skip` is
   not in the read-only subagent belt.
-- `js_routes` (own loop) and MCP `gotiq_js_routes` read a page's scripts and add
+- `js_routes` (own loop) and MCP `kaiken_js_routes` read a page's scripts and add
   the GET paths the code clearly sends to the site. Other paths, page routes and
   API hosts are listed as hints and are not tracked.
-- `crawl_site` (MCP `gotiq_crawl`) crawls same-origin HTML pages through
+- `crawl_site` (MCP `kaiken_crawl`) crawls same-origin HTML pages through
   `_http_exchange`, one budget request per page, within `max_pages` and
   `max_depth`. It reports pages, query parameters, links and forms bounded;
   write forms say `found, needs approval` and are never submitted. Discovered
   endpoints join the ledger, with writes skipped for approval.
-- `surface_sweep` (own loop) and MCP `gotiq_surface_sweep` probe untested
+- `surface_sweep` (own loop) and MCP `kaiken_surface_sweep` probe untested
   read-only endpoints in one logged batch of up to 25 calls. Each endpoint runs
   through the same scope, deny, budget, approval, pacing and logging checks as
   `http_request`, accepts an `identity`, and uses a benign `1` for templated
@@ -337,94 +337,94 @@ with a clear reason.
   rules: if the status, content type and body match, the hit is marked worthless
   and the endpoint becomes `reached`. Replay a request id with `http_replay` to
   inspect a suspect body.
-- MCP `gotiq_surface_test(endpoint_id, reference)` marks an endpoint tested
+- MCP `kaiken_surface_test(endpoint_id, reference)` marks an endpoint tested
   with a short reference when a host agent used its own HTTP tool, for example
   `GET /users/v1/_debug -> 200, evidence E-3`. It can upgrade an untested or
-  auto-skipped endpoint. It is a written attestation; use `gotiq_http_request`
+  auto-skipped endpoint. It is a written attestation; use `kaiken_http_request`
   when the harness should record the request itself.
-- MCP `gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_body`,
-  `gotiq_http_history`, `gotiq_http_diff`, `gotiq_http_batch`,
-  `gotiq_websocket` and `gotiq_http_cookies` expose the scope-checked HTTP engine
+- MCP `kaiken_http_request`, `kaiken_http_replay`, `kaiken_http_body`,
+  `kaiken_http_history`, `kaiken_http_diff`, `kaiken_http_batch`,
+  `kaiken_websocket` and `kaiken_http_cookies` expose the scope-checked HTTP engine
   to host agents. Every rule in the own-loop `http_request` description applies
-  to them too. `gotiq_http_replay` defaults to reusing the recorded identity and
-  cookie jar, and `gotiq_http_body` reads or searches stored masked bodies
+  to them too. `kaiken_http_replay` defaults to reusing the recorded identity and
+  cookie jar, and `kaiken_http_body` reads or searches stored masked bodies
   without new traffic.
 - The report gate (`report.surface`) blocks while any endpoint is untested or
   reached but not tested, and warns when endpoints were dropped by the cap.
-- `gotiq_close` refuses for the same reason, so an agent cannot report "nothing
-  found" with endpoints left. A person can still run `gotiq close`.
-  `gotiq export --format coverage` and scan `coverage.json` include the counts.
+- `kaiken_close` refuses for the same reason, so an agent cannot report "nothing
+  found" with endpoints left. A person can still run `kaiken close`.
+  `kaiken export --format coverage` and scan `coverage.json` include the counts.
 
 ## Worked example (CLI)
 
-`gotiq next` prints one ready example command for each missing item at the current stage, and `gotiq set --help` lists the editable fields.
+`kaiken next` prints one ready example command for each missing item at the current stage, and `kaiken set --help` lists the editable fields.
 
 ```bash
-gotiq init --track engineer --mode guided --name "Shop API review"
+kaiken init --track engineer --mode guided --name "Shop API review"
 
 # 1. scope
-gotiq set scope.authorization "Self-owned staging copy of shop-api"
-gotiq set scope.allow '["http://127.0.0.1:3000"]'
-gotiq set scope.budget '{"max_requests": 40, "max_minutes": 30}'
-gotiq set scope.rules '["read-only payloads only", "stop on any write or data change"]'
-gotiq advance
+kaiken set scope.authorization "Self-owned staging copy of shop-api"
+kaiken set scope.allow '["http://127.0.0.1:3000"]'
+kaiken set scope.budget '{"max_requests": 40, "max_minutes": 30}'
+kaiken set scope.rules '["read-only payloads only", "stop on any write or data change"]'
+kaiken advance
 
 # 2. map
-gotiq set map.summary "Express shop API with session login and invoice routes."
-gotiq set map.assets '["shop API", "invoices database"]'
-gotiq set map.entrypoints '["POST /login", "GET /invoices/{id}", "GET /account"]'
-gotiq set map.trust_boundaries '["browser to API", "API to database"]'
-gotiq advance
+kaiken set map.summary "Express shop API with session login and invoice routes."
+kaiken set map.assets '["shop API", "invoices database"]'
+kaiken set map.entrypoints '["POST /login", "GET /invoices/{id}", "GET /account"]'
+kaiken set map.trust_boundaries '["browser to API", "API to database"]'
+kaiken advance
 
 # 3. pick
-gotiq hypothesis add --title "Any user can read any invoice" --bug-class "broken access control" \
+kaiken hypothesis add --title "Any user can read any invoice" --bug-class "broken access control" \
   --target "GET /invoices/{id}" --why "The handler loads by id without an owner check" \
   --impact "A customer can read another customer's invoice" \
   --test-plan "Create two users and request user B's invoice as user A" --risk read_only
-gotiq advance
+kaiken advance
 
 # 4. prove
 # When the HTTP tool recorded the requests, cite them: --request-id REQ-1 --role attack
 # (and a distinct REQ-2 with --role control for high or critical findings). Typed
 # evidence without --request-id is labelled an agent statement in every export.
-# Recorded evidence says "recorded by Gotiq, conclusion by the agent" unless code
+# Recorded evidence says "recorded by Kaiken, conclusion by the agent" unless code
 # decided the result; high/critical also need fitting, different answers.
-gotiq evidence add --kind request --summary "User A got user B's invoice 200" \
+kaiken evidence add --kind request --summary "User A got user B's invoice 200" \
   --reference "GET /invoices/2" --hypothesis H-1
-gotiq prove H-1 --proof "User A can read user B's invoice by changing the id." --evidence E-1 \
+kaiken prove H-1 --proof "User A can read user B's invoice by changing the id." --evidence E-1 \
   --step "Sign in as user A." --step "Request /invoices/2." \
   --fix "Scope the query to the session user." --verification "Repeat and expect 404."
-gotiq evidence add --kind response --summary "Invoice body preview checked, no secrets" \
+kaiken evidence add --kind response --summary "Invoice body preview checked, no secrets" \
   --reference "response 200 body" --hypothesis H-1
 # Review for secrets first, then mark each item redacted:
-gotiq set evidence.E-1.redacted true
-gotiq set evidence.E-2.redacted true
-gotiq advance
+kaiken set evidence.E-1.redacted true
+kaiken set evidence.E-2.redacted true
+kaiken advance
 
 # 5. report (medium here; high and critical need recorded attack and control requests)
-gotiq set report '{"title":"Any user can read any invoice","severity":"medium","summary":"The invoice endpoint loads rows by id without checking the owner.","steps":["Sign in as user A.","Request GET /invoices/2.","Observe user B invoice."],"impact":"A customer can read another customer invoice.","fix":"Scope the invoice query to the session user.","verification":"Repeat the request as user A and expect 404.","hypothesis_id":"H-1","evidence_ids":["E-1","E-2"],"private":true}'
-gotiq advance
+kaiken set report '{"title":"Any user can read any invoice","severity":"medium","summary":"The invoice endpoint loads rows by id without checking the owner.","steps":["Sign in as user A.","Request GET /invoices/2.","Observe user B invoice."],"impact":"A customer can read another customer invoice.","fix":"Scope the invoice query to the session user.","verification":"Repeat the request as user A and expect 404.","hypothesis_id":"H-1","evidence_ids":["E-1","E-2"],"private":true}'
+kaiken advance
 
 # 6. fix
-gotiq set fix '{"proposal":"Scope the invoice query to the session user.","owner":"billing team","applied":false}'
-gotiq advance
+kaiken set fix '{"proposal":"Scope the invoice query to the session user.","owner":"billing team","applied":false}'
+kaiken advance
 
 # 7. retest: record fresh evidence after the fix first
-gotiq evidence add --kind response --summary "Repeat request as user A now returns 404" \
+kaiken evidence add --kind response --summary "Repeat request as user A now returns 404" \
   --reference "GET /invoices/2 -> 404"
-gotiq set evidence.E-3.redacted true
-gotiq set retest '{"security_property":"A session can read only its own invoices.","revision":"abc1234","outcome":"not_reproduced","poc_passed":false,"property_passed":true,"evidence_ids":["E-3"]}'
-gotiq advance
+kaiken set evidence.E-3.redacted true
+kaiken set retest '{"security_property":"A session can read only its own invoices.","revision":"abc1234","outcome":"not_reproduced","poc_passed":false,"property_passed":true,"evidence_ids":["E-3"]}'
+kaiken advance
 
 # 8. retro and close
-gotiq set retro '{"learned":"Ownership checks belong at the data fetch.","pattern":"IDOR on account-scoped endpoints"}'
-gotiq advance
-gotiq export --out gotiq-report.md
-gotiq export --out findings.sarif
+kaiken set retro '{"learned":"Ownership checks belong at the data fetch.","pattern":"IDOR on account-scoped endpoints"}'
+kaiken advance
+kaiken export --out kaiken-report.md
+kaiken export --out findings.sarif
 ```
 
 Add `--path <project>` to any command to work in another folder. Use
-`gotiq mode pro` to hide coaching text. `gotiq export` infers Markdown (`.md`),
+`kaiken mode pro` to hide coaching text. `kaiken export` infers Markdown (`.md`),
 HTML (`.html`), JSON (`.json`), SARIF (`.sarif`), CSV (`.csv`) or coverage
 (`.coverage`) from the file extension, or takes
 `--format md|html|json|sarif|csv|coverage`. The coverage report needs
@@ -436,7 +436,7 @@ assets or scripts, escaped target text, masked secrets, the header, the honest
 block, evidence blocks and coverage limits, with findings worst first.
 
 SARIF 2.1.0 uses fixed rule ids: the CWE id (`CWE-79`) when a finding records a
-CWE, otherwise a deterministic sanitized `gotiq-` rule id from the bug class.
+CWE, otherwise a deterministic sanitized `kaiken-` rule id from the bug class.
 Rules carry `shortDescription`, `fullDescription`, `helpUri`, `help` and
 `properties.tags`; when CVSS is known they also carry `properties.security-severity`
 computed from the code-calculated base score. Results carry `partialFingerprints`.
@@ -450,14 +450,14 @@ one; the run properties and rule help state that limit.
 
 The own loop calls the same operations as tools. These differences matter:
 
-- `gotiq_set` and `gotiq_add` refuse `scope` and `approvals`. The loop cannot
+- `kaiken_set` and `kaiken_add` refuse `scope` and `approvals`. The loop cannot
   record approvals or widen scope. The user fills scope with the CLI or the host
   agent does it through MCP after asking. Over MCP, a session pinned to a case
-  past the scope stage starts locked, a case made by `gotiq_new_case` starts
+  past the scope stage starts locked, a case made by `kaiken_new_case` starts
   with its copied scope locked, and the lock is stored in the case so a restart
   does not reopen it. Adding deny rules or rules stays allowed; a first case from
-  `gotiq_init` can still set its scope.
-- The loop has `gotiq_case` for a full read-only view, plus `read_file`,
+  `kaiken_init` can still set its scope.
+- The loop has `kaiken_case` for a full read-only view, plus `read_file`,
   `search_files` and `http_request`. The HTTP tool requires the
   `scope.authorization` and `scope.rules` gates to pass, checks scope and deny
   rules on a normalized URL, enforces `max_requests` and `max_minutes`, requires
@@ -465,7 +465,7 @@ The own loop calls the same operations as tools. These differences matter:
   headers and bodies on read-only methods), checks `hypothesis_id` approval for
   active or write hypotheses (honouring scope-wide `active-tests` and
   `write-tests` grants), does not follow redirects, and logs traffic to
-  `.gotiq/evidence/http.jsonl` including failures. Each entry gets an id like
+  `.kaiken/evidence/http.jsonl` including failures. Each entry gets an id like
   `REQ-1`; `http_history` lists traffic and `http_replay` repeats a request with
   changes under the same checks. One total deadline covers each request (the
   smaller of 20 seconds and the time left), event streams stop early and keep
@@ -476,9 +476,9 @@ The own loop calls the same operations as tools. These differences matter:
   for blind probes. Replies default to `200 text/plain ok`; `reply_status`,
   `reply_content_type`, `reply_body` and `reply_location` set a validated custom
   reply or redirect, and `oob_new_url` can override them for one token. A 3xx
-  needs a `Location` and a `Location` alone defaults to 302. `gotiq_surface`
+  needs a `Location` and a `Location` alone defaults to 302. `kaiken_surface`
   shows the API surface ledger, `surface_sweep` probes the untested read-only
-  endpoints in one compact logged batch, and `gotiq_surface_skip` skips one
+  endpoints in one compact logged batch, and `kaiken_surface_skip` skips one
   endpoint or marks all remaining `not_reached` when the budget is spent.
 - `crawl_site` crawls same-origin pages through the HTTP rules and records
   read-only candidates while marking write forms found, needs approval.
@@ -503,8 +503,8 @@ The own loop calls the same operations as tools. These differences matter:
   same-origin read-only API-like requests join the surface ledger as untested
   without spending the HTTP budget. The element list puts inputs, buttons,
   selects and textareas first and states how many elements were left out.
-- `load_skill` loads one of the 56 built-in security packs. `gotiq skills list`
-  shows them and `gotiq skills show NAME` prints one for host agents that do not
+- `load_skill` loads one of the 56 built-in security packs. `kaiken skills list`
+  shows them and `kaiken skills show NAME` prints one for host agents that do not
   have the own-loop tool.
 - `spawn_agent`, `wait_agent` and `list_agents` run read-only helpers, and
   `stop_agent` and `message_agent` control them. A helper shares the pinned
@@ -516,50 +516,50 @@ The own loop calls the same operations as tools. These differences matter:
 
 Over MCP the same toolbox is available through grouped tools:
 
-- `gotiq_browser` uses the own-loop browser actions with the same scope,
+- `kaiken_browser` uses the own-loop browser actions with the same scope,
   `http-write` approval, closed-case and time-budget checks, including the
   `dialog` choice and the masked event and page-load request reports. One
   browser per MCP session, closed at shutdown and rebuilt on case switch.
-- `gotiq_oob` groups `start`, `new_url`, `poll` and `stop` for the callback
+- `kaiken_oob` groups `start`, `new_url`, `poll` and `stop` for the callback
   listener, with optional `reply_status`, `reply_content_type`, `reply_body` and
   `reply_location` for custom replies or redirects. It stays on loopback unless
-  a person starts `gotiq mcp` with `--oob-network`, and a non-loopback bind also
+  a person starts `kaiken mcp` with `--oob-network`, and a non-loopback bind also
   needs `public_url`.
-- `gotiq_http_request` and `gotiq_http_replay` accept `body_base64` and
+- `kaiken_http_request` and `kaiken_http_replay` accept `body_base64` and
   `cookie_jar`; replay reuses the recorded identity and jar unless overridden.
-  `gotiq_http_body`, `gotiq_http_batch`, `gotiq_websocket` and
-  `gotiq_http_cookies` expose stored body reads, concurrent batches (needs an
+  `kaiken_http_body`, `kaiken_http_batch`, `kaiken_websocket` and
+  `kaiken_http_cookies` expose stored body reads, concurrent batches (needs an
   `active-tests` or `write-tests` grant), WebSocket sessions and masked cookie
-  jar management. `gotiq_crawl` and `gotiq_traffic_checks` expose the crawler
-  and passive checks. `gotiq_surface_import` accepts GraphQL introspection JSON
+  jar management. `kaiken_crawl` and `kaiken_traffic_checks` expose the crawler
+  and passive checks. `kaiken_surface_import` accepts GraphQL introspection JSON
   or SDL too, recording queries untested and mutations skipped for approval.
-  `gotiq mcp --tls-cert PATH` forwards one PEM or DER certificate to the HTTPS
-  tools and pins its SPKI hash in Chromium. `gotiq mcp` also takes
+  `kaiken mcp --tls-cert PATH` forwards one PEM or DER certificate to the HTTPS
+  tools and pins its SPKI hash in Chromium. `kaiken mcp` also takes
   `--header-env HEADER=ENV_VAR`, `--proxy URL` and `--min-interval-ms N` for
   operator headers, proxy routing and request pacing.
-- `gotiq_sandbox` runs a shell command in the Docker sandbox at `/workspace`
+- `kaiken_sandbox` runs a shell command in the Docker sandbox at `/workspace`
   (command, session, timeout 1 to 600 seconds, relative workdir). The project
   mounts read-only, no host environment is passed, network is off until a person
   records `shell-network` and then recorded scope and budget apply through the
   shell network policy, and the container is removed at shutdown or case switch.
   Docker is required; the command never runs on the host instead.
-- `gotiq_skill` is read-only: with no name it returns the "Which tool, when"
+- `kaiken_skill` is read-only: with no name it returns the "Which tool, when"
   guide and all 56 packs; with a name it returns that pack text.
-- `gotiq_record_finding` records a lead, evidence, proof and report fields in
+- `kaiken_record_finding` records a lead, evidence, proof and report fields in
   one call with the same fields and gates as `record_finding`. Passing an
   existing `hypothesis_id` together with lead fields updates that finding
-  instead of creating another. `gotiq_prove` and
-  `gotiq_set` accept plain text list fields where the service supports them.
+  instead of creating another. `kaiken_prove` and
+  `kaiken_set` accept plain text list fields where the service supports them.
 
 ## Autonomous scans
 
-`gotiq scan` builds a fresh bounty/pro case from the command line and runs the
+`kaiken scan` builds a fresh bounty/pro case from the command line and runs the
 own loop on it:
 
 ```bash
-gotiq scan --target https://staging.example.test --authorized-by "Your Name"
-gotiq scan --target-list scope.txt --authorized-by "Your Name" --mode quick --fail-on high
-gotiq scan --target https://staging.example.test --authorized-by "Your Name" --allow-active --deny https://staging.example.test/admin
+kaiken scan --target https://staging.example.test --authorized-by "Your Name"
+kaiken scan --target-list scope.txt --authorized-by "Your Name" --mode quick --fail-on high
+kaiken scan --target https://staging.example.test --authorized-by "Your Name" --allow-active --deny https://staging.example.test/admin
 ```
 
 - `--authorized-by` is required and is written to `scope.authorization` and
@@ -569,7 +569,7 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
   `--max-requests`, `--max-minutes`.
 - Approach: `--approach hybrid` (default), `--approach tool` for faster
   tool-first sweeps and probes, or `--approach chain` for model-led prompt
-  chaining with the `exploit-chaining` and bug-class packs. `gotiq run` also
+  chaining with the `exploit-chaining` and bug-class packs. `kaiken run` also
   accepts `--approach`. Safety and proof gates are the same in every approach.
 - `--allow-active` records `active-tests`. `--allow-write` records `write-tests`
   and `http-write`.
@@ -583,7 +583,7 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
 - Before Docker is touched or a model turn is spent, the scan checks target
   spelling, the provider key and model, and that each HTTP target answers. Each
   failure says what to fix, and `--no-sandbox` does not skip these checks.
-- After the scope stage, `gotiq set` or `gotiq add` on `scope.allow`,
+- After the scope stage, `kaiken set` or `kaiken add` on `scope.allow`,
   `scope.budget` or `scope.authorization`, or replacing `scope.deny` to remove a
   rule, needs an interactive terminal and a typed `CONFIRM`.
 - Exit codes: `0` completed scan with no proven finding at or above `--fail-on`
@@ -594,19 +594,19 @@ gotiq scan --target https://staging.example.test --authorized-by "Your Name" --a
   not closed with a reason, or no HTTP request got an answer), `64` usage or
   argument error (unknown option or bad value; earlier builds returned `2` for
   both a usage error and a finding). `--fail-on none` disables only the finding
-  code. Case edit commands refuse to run without a case and leave no `.gotiq/`
+  code. Case edit commands refuse to run without a case and leave no `.kaiken/`
   lock behind; `init`, `setup` and `install` refuse a `--path` folder that does
   not exist.
 - A model that stops early gets one nudge turn listing what is still open;
   before stopping on a report the loop lists open leads, untested endpoints and
-  unused budget. Scan artifacts land in `.gotiq/runs/<run-id>/artifacts/`:
+  unused budget. Scan artifacts land in `.kaiken/runs/<run-id>/artifacts/`:
   `report.md`, `findings.json`, `findings.sarif`, `coverage.json`.
 
 Example tasks:
 
 ```bash
-gotiq run "Review the scope I filled and stop if anything is missing"
-gotiq run "Prove or resolve the open lead with read-only requests"
-gotiq run "Fill the report for the proven hypothesis and advance"
-gotiq run "Map the API and prove the strongest lead" --no-sandbox
+kaiken run "Review the scope I filled and stop if anything is missing"
+kaiken run "Prove or resolve the open lead with read-only requests"
+kaiken run "Fill the report for the proven hypothesis and advance"
+kaiken run "Map the API and prove the strongest lead" --no-sandbox
 ```

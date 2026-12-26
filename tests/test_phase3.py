@@ -12,17 +12,17 @@ from urllib.parse import urlparse
 
 import pytest
 
-from gotiq import pacing as pacing_module
-from gotiq.cli import EXIT_OK, main
-from gotiq.coverage import coverage_report
-from gotiq.errors import HarnessError
-from gotiq.gates import report_surface
-from gotiq.loop import RunRecorder
-from gotiq.pacing import RequestPacer
-from gotiq.report import export_content
-from gotiq.service import Harness
-from gotiq.surface import parse_sitemap_full, summarize
-from gotiq.tools import ToolOptions, _http_request
+from kaiken import pacing as pacing_module
+from kaiken.cli import EXIT_OK, main
+from kaiken.coverage import coverage_report
+from kaiken.errors import HarnessError
+from kaiken.gates import report_surface
+from kaiken.loop import RunRecorder
+from kaiken.pacing import RequestPacer
+from kaiken.report import export_content
+from kaiken.service import Harness
+from kaiken.surface import parse_sitemap_full, summarize
+from kaiken.tools import ToolOptions, _http_request
 
 
 def _case(tmp_path, allow: list[str], budget: dict | None = None) -> Harness:
@@ -83,7 +83,7 @@ def test_run_recorder_writes_running_summary_at_start_for_resume(tmp_path):
     assert summary["min_interval_ms"] == 50
     assert summary["auth_header_names"] == ["X-Auth"]
 
-    from gotiq.resume import build_resume_brief, ensure_resumable
+    from kaiken.resume import build_resume_brief, ensure_resumable
 
     assert ensure_resumable(h, recorder.run_id) == h.case()["id"]
     brief = build_resume_brief(h, recorder.run_id)
@@ -167,19 +167,19 @@ def test_run_recorder_finish_keeps_concurrent_evidence_and_only_sets_turns(tmp_p
 
 
 def test_agent_pool_close_stops_and_joins_helpers(tmp_path):
-    from gotiq.agents import AgentPool
-    from gotiq.providers import ModelTurn, Provider, ToolCall
-    from gotiq.service import Harness
+    from kaiken.agents import AgentPool
+    from kaiken.providers import ModelTurn, Provider, ToolCall
+    from kaiken.service import Harness
 
     class LoopProvider(Provider):
         def __init__(self) -> None:
             super().__init__("scripted-child")
 
         def first_turn(self, *, system, user, tools):
-            return ModelTurn(tool_calls=[ToolCall(id="c1", name="gotiq_status", arguments={})])
+            return ModelTurn(tool_calls=[ToolCall(id="c1", name="kaiken_status", arguments={})])
 
         def next_turn(self, *, results, tools):
-            return ModelTurn(tool_calls=[ToolCall(id="c2", name="gotiq_status", arguments={})])
+            return ModelTurn(tool_calls=[ToolCall(id="c2", name="kaiken_status", arguments={})])
 
     h = Harness(tmp_path)
     h.init()
@@ -201,9 +201,9 @@ def test_agent_pool_close_stops_and_joins_helpers(tmp_path):
 
 
 def test_run_loop_stops_and_joins_helpers_before_finishing(tmp_path, monkeypatch):
-    from gotiq.loop import run_loop
-    from gotiq.providers import ModelTurn, Provider
-    from gotiq.service import Harness
+    from kaiken.loop import run_loop
+    from kaiken.providers import ModelTurn, Provider
+    from kaiken.service import Harness
 
     calls: list[str] = []
 
@@ -218,7 +218,7 @@ def test_run_loop_stops_and_joins_helpers_before_finishing(tmp_path, monkeypatch
             return ModelTurn(text="done.")
 
     orig_close = None
-    from gotiq.agents import AgentPool
+    from kaiken.agents import AgentPool
 
     orig_close = AgentPool.close
 
@@ -226,7 +226,7 @@ def test_run_loop_stops_and_joins_helpers_before_finishing(tmp_path, monkeypatch
         calls.append("close")
         return orig_close(self, *args, **kwargs)
 
-    from gotiq.store import Store
+    from kaiken.store import Store
 
     orig_save_summary = Store.save_run_summary
 
@@ -244,7 +244,7 @@ def test_run_loop_stops_and_joins_helpers_before_finishing(tmp_path, monkeypatch
     assert calls.index("close") < calls.index("final-summary")
 
 
-# ---- 3.7 gotiq run enforces the case time budget ----------------------------
+# ---- 3.7 kaiken run enforces the case time budget ----------------------------
 
 
 def test_run_non_resume_refuses_spent_time_budget_before_provider(tmp_path, capsys, monkeypatch):
@@ -257,7 +257,7 @@ def test_run_non_resume_refuses_spent_time_budget_before_provider(tmp_path, caps
         h.store.save_case(case)
     resolved: list[int] = []
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider",
+        "kaiken.cli.resolve_provider",
         lambda provider=None, model=None: resolved.append(1),
     )
     code = main(["run", "--path", str(tmp_path), "--no-sandbox", "--no-agents", "work"])
@@ -275,9 +275,9 @@ def test_run_non_resume_passes_remaining_minutes_to_loop(tmp_path, monkeypatch):
     class FakeProvider:
         model = "scripted"
 
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda **kw: FakeProvider())
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda **kw: FakeProvider())
     monkeypatch.setattr(
-        "gotiq.cli.run_loop",
+        "kaiken.cli.run_loop",
         lambda *a, **kw: (
             captured.update(kw)
             or SimpleNamespace(
@@ -424,7 +424,7 @@ def test_http_login_guard_refuses_before_budget_and_log(tmp_path):
                 secret_header_names=secret,
             )
         assert h.case()["usage"]["http_requests"] == 2
-        log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+        log_path = tmp_path / ".kaiken" / "evidence" / "http.jsonl"
         assert len(log_path.read_text(encoding="utf-8").splitlines()) == 2
 
 
@@ -469,7 +469,7 @@ def test_drip_response_stops_at_the_time_budget_and_keeps_partial_body(tmp_path)
     assert out.startswith("HTTP 200")
     assert "data: first-line" in out
     assert "deadline" in out.lower() or "partial body" in out.lower()
-    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    log_path = tmp_path / ".kaiken" / "evidence" / "http.jsonl"
     entry = json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])
     assert entry["response"]["status"] == 200
     assert "data: first-line" in entry["response"]["body"]
@@ -477,7 +477,7 @@ def test_drip_response_stops_at_the_time_budget_and_keeps_partial_body(tmp_path)
 
 
 def test_event_stream_stops_early_and_keeps_partial_body(tmp_path, monkeypatch):
-    import gotiq.tools as tools_module
+    import kaiken.tools as tools_module
 
     monkeypatch.setattr(tools_module, "STREAM_READ_SECONDS", 0.3)
     with _server(_DripHandler) as srv:
@@ -490,7 +490,7 @@ def test_event_stream_stops_early_and_keeps_partial_body(tmp_path, monkeypatch):
     assert out.startswith("HTTP 200")
     assert "first-line" in out
     assert "event stream" in out.lower()
-    log_path = tmp_path / ".gotiq" / "evidence" / "http.jsonl"
+    log_path = tmp_path / ".kaiken" / "evidence" / "http.jsonl"
     entry = json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])
     assert entry["response"]["status"] == 200
     assert "first-line" in entry["response"]["body"]
@@ -500,7 +500,7 @@ def test_event_stream_stops_early_and_keeps_partial_body(tmp_path, monkeypatch):
 
 
 def _scripted(turns):
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken.providers import ModelTurn, Provider
 
     class Scripted(Provider):
         def __init__(self, items):
@@ -521,7 +521,7 @@ def _scripted(turns):
                 return item if isinstance(item, ModelTurn) else ModelTurn(text="done.")
             return ModelTurn(text="done.")
 
-    from gotiq.providers import ToolCall
+    from kaiken.providers import ToolCall
 
     items = []
     for index, (name, args) in enumerate(turns, start=1):
@@ -536,7 +536,7 @@ def _scripted(turns):
 
 
 def test_third_identical_call_returns_old_answer_with_note(tmp_path, http_server):
-    from gotiq.loop import run_loop
+    from kaiken.loop import run_loop
 
     h = _case(tmp_path, [http_server.url], {"max_requests": 10})
     provider = _scripted(
@@ -564,7 +564,7 @@ def test_third_identical_call_returns_old_answer_with_note(tmp_path, http_server
 
 
 def test_three_calls_with_no_gain_on_one_route_tell_agent_to_switch(tmp_path, http_server):
-    from gotiq.loop import run_loop
+    from kaiken.loop import run_loop
 
     h = _case(tmp_path, [http_server.url], {"max_requests": 10})
     provider = _scripted(
@@ -619,7 +619,7 @@ def _openai_long_history(turns: int, result_chars: int) -> list[dict]:
 
 
 def test_context_trim_keeps_eighteen_turns_by_shortening_old_tool_results():
-    from gotiq.context import approx_chars, compact_openai_messages
+    from kaiken.context import approx_chars, compact_openai_messages
 
     messages = _openai_long_history(18, 9000)
     before = approx_chars(messages)
@@ -639,8 +639,8 @@ def test_context_trim_keeps_eighteen_turns_by_shortening_old_tool_results():
 
 
 def test_provider_adds_fresh_case_brief_after_context_trim(monkeypatch):
-    import gotiq.providers as providers
-    from gotiq.providers import AnthropicProvider, OpenAIProvider
+    import kaiken.providers as providers
+    from kaiken.providers import AnthropicProvider, OpenAIProvider
 
     monkeypatch.setattr(
         providers,
@@ -686,8 +686,8 @@ def test_provider_adds_fresh_case_brief_after_context_trim(monkeypatch):
 
 
 def test_run_loop_sets_context_refresh_callback(tmp_path):
-    from gotiq.loop import run_loop
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken.loop import run_loop
+    from kaiken.providers import ModelTurn, Provider
 
     h = _case(tmp_path, ["http://127.0.0.1:9"])
 
@@ -714,7 +714,7 @@ def test_run_loop_sets_context_refresh_callback(tmp_path):
 
 class _NoteProvider:
     def __init__(self, turns, note_reply=None):
-        from gotiq.providers import ModelTurn, Provider
+        from kaiken.providers import ModelTurn, Provider
 
         class _P(Provider):
             def __init__(self, items):
@@ -745,8 +745,8 @@ class _NoteProvider:
 
 
 def test_model_stopping_early_gets_one_nudge_listing_open_work(tmp_path):
-    from gotiq.loop import run_loop
-    from gotiq.providers import ModelTurn
+    from kaiken.loop import run_loop
+    from kaiken.providers import ModelTurn
 
     h = _case(tmp_path, ["http://127.0.0.1:9"], {"max_requests": 5})
     holder = _NoteProvider([ModelTurn(text="I will read the docs next."), ModelTurn(text="done.")])
@@ -768,10 +768,10 @@ def test_model_stopping_early_gets_one_nudge_listing_open_work(tmp_path):
 
 
 def test_scan_report_stop_checks_open_leads_and_unused_budget(tmp_path, monkeypatch):
-    from gotiq.loop import run_loop
-    from gotiq.providers import ModelTurn, ToolCall
+    from kaiken.loop import run_loop
+    from kaiken.providers import ModelTurn, ToolCall
 
-    monkeypatch.setattr("gotiq.loop.report_recorded", lambda case: True)
+    monkeypatch.setattr("kaiken.loop.report_recorded", lambda case: True)
     h = _case(tmp_path, ["http://127.0.0.1:9"], {"max_requests": 5})
     h.add_hypothesis(
         title="Open lead",
@@ -784,7 +784,7 @@ def test_scan_report_stop_checks_open_leads_and_unused_budget(tmp_path, monkeypa
     )
     holder = _NoteProvider(
         [
-            ModelTurn(tool_calls=[ToolCall(id="c1", name="gotiq_status", arguments={})]),
+            ModelTurn(tool_calls=[ToolCall(id="c1", name="kaiken_status", arguments={})]),
             ModelTurn(text="done."),
         ]
     )
@@ -807,7 +807,7 @@ def test_scan_report_stop_checks_open_leads_and_unused_budget(tmp_path, monkeypa
 
 
 def test_scan_early_stop_exits_3_and_prints_incomplete(tmp_path, capsys, monkeypatch):
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken.providers import ModelTurn, Provider
 
     class Quitter(Provider):
         def __init__(self) -> None:
@@ -820,7 +820,7 @@ def test_scan_early_stop_exits_3_and_prints_incomplete(tmp_path, capsys, monkeyp
             return ModelTurn(text="done early.")
 
     with _server(_LoginHandler) as srv:
-        monkeypatch.setattr("gotiq.cli.resolve_provider", lambda **kw: Quitter())
+        monkeypatch.setattr("kaiken.cli.resolve_provider", lambda **kw: Quitter())
         code = main(
             [
                 "scan",
@@ -843,7 +843,7 @@ def test_scan_early_stop_exits_3_and_prints_incomplete(tmp_path, capsys, monkeyp
 
 
 def test_clean_scan_that_closes_with_reason_and_answered_exits_0(tmp_path, capsys, monkeypatch):
-    from gotiq.providers import ModelTurn, Provider, ToolCall
+    from kaiken.providers import ModelTurn, Provider, ToolCall
 
     class Closer(Provider):
         def __init__(self) -> None:
@@ -855,7 +855,7 @@ def test_clean_scan_that_closes_with_reason_and_answered_exits_0(tmp_path, capsy
                     ToolCall(id="c1", name="http_request", arguments={"url": "/api/orders"}),
                     ToolCall(
                         id="c2",
-                        name="gotiq_close",
+                        name="kaiken_close",
                         arguments={"reason": "Only checked the public order sample."},
                     ),
                 ]
@@ -866,7 +866,7 @@ def test_clean_scan_that_closes_with_reason_and_answered_exits_0(tmp_path, capsy
 
     with _server(_LoginHandler) as srv:
         # /api/orders returns 200 from the generic handler.
-        monkeypatch.setattr("gotiq.cli.resolve_provider", lambda **kw: Closer())
+        monkeypatch.setattr("kaiken.cli.resolve_provider", lambda **kw: Closer())
         code = main(
             [
                 "scan",
@@ -891,7 +891,7 @@ def test_clean_scan_that_closes_with_reason_and_answered_exits_0(tmp_path, capsy
 def test_scan_invalid_target_fails_before_provider(tmp_path, capsys, monkeypatch):
     called: list[int] = []
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider",
+        "kaiken.cli.resolve_provider",
         lambda **kw: called.append(1),
     )
     code = main(
@@ -918,11 +918,11 @@ def test_scan_missing_model_fails_before_docker(tmp_path, capsys, monkeypatch):
         docker_called.append(1)
         raise AssertionError("Docker must not be touched")
 
-    monkeypatch.setattr("gotiq.cli.SandboxManager.ensure_ready", docker)
+    monkeypatch.setattr("kaiken.cli.SandboxManager.ensure_ready", docker)
     for name in (
-        "GOTIQ_MODEL",
-        "GOTIQ_PROVIDER",
-        "GOTIQ_API_KEY",
+        "KAIKEN_MODEL",
+        "KAIKEN_PROVIDER",
+        "KAIKEN_API_KEY",
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
@@ -949,10 +949,10 @@ def test_scan_missing_model_fails_before_docker(tmp_path, capsys, monkeypatch):
 def test_scan_unreachable_target_fails_before_docker(tmp_path, capsys, monkeypatch):
     docker_called: list[int] = []
     monkeypatch.setattr(
-        "gotiq.cli.SandboxManager.ensure_ready",
+        "kaiken.cli.SandboxManager.ensure_ready",
         lambda self: docker_called.append(1),
     )
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda **kw: SimpleNamespace(model="x"))
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda **kw: SimpleNamespace(model="x"))
     code = main(
         [
             "scan",
@@ -970,18 +970,18 @@ def test_scan_unreachable_target_fails_before_docker(tmp_path, capsys, monkeypat
     assert "Check the URL" in err
     assert "INCOMPLETE" in err
     assert docker_called == []
-    assert not (tmp_path / ".gotiq").exists()
+    assert not (tmp_path / ".kaiken").exists()
 
 
 def test_scan_checks_model_and_target_before_docker(tmp_path, monkeypatch):
     order: list[str] = []
     with _server(_LoginHandler) as srv:
         monkeypatch.setattr(
-            "gotiq.cli.resolve_provider",
+            "kaiken.cli.resolve_provider",
             lambda **kw: order.append("provider"),
         )
         monkeypatch.setattr(
-            "gotiq.cli.SandboxManager.ensure_ready",
+            "kaiken.cli.SandboxManager.ensure_ready",
             lambda self: (
                 order.append("docker") or (_ for _ in ()).throw(HarnessError("Docker unavailable"))
             ),
@@ -1003,7 +1003,7 @@ def test_scan_checks_model_and_target_before_docker(tmp_path, monkeypatch):
 
 
 def test_setup_and_install_and_doctor_warn_when_mcp_extra_is_missing(tmp_path, monkeypatch):
-    from gotiq import doctor, install, setup
+    from kaiken import doctor, install, setup
 
     monkeypatch.setattr(install, "find_spec", lambda name: None)
     monkeypatch.setattr(doctor, "find_spec", lambda name: None)
@@ -1028,7 +1028,7 @@ def test_readme_quick_start_has_complete_scan_and_mcp_extra():
 
     text = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
     quick = text.split("## Quick start", 1)[1].split("To run the steps by hand", 1)[0]
-    assert "uv run --extra mcp gotiq setup" in quick
+    assert "uv run --extra mcp kaiken setup" in quick
     assert "--model" in quick
     assert "--no-sandbox" in quick
     assert "--authorized-by" in quick
@@ -1038,7 +1038,7 @@ def test_readme_quick_start_has_complete_scan_and_mcp_extra():
 
 
 def test_resume_restores_interval_and_refuses_missing_auth_header(tmp_path, capsys, monkeypatch):
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken.providers import ModelTurn, Provider
 
     class OneTurn(Provider):
         def __init__(self) -> None:
@@ -1055,15 +1055,15 @@ def test_resume_restores_interval_and_refuses_missing_auth_header(tmp_path, caps
     Harness(project).init()
     captured: list[dict] = []
 
-    from gotiq.loop import run_loop as real_run_loop
+    from kaiken.loop import run_loop as real_run_loop
 
     def fake_run_loop(harness, provider, task, **kwargs):
         captured.append(kwargs)
         return real_run_loop(harness, provider, task, **kwargs)
 
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda **kw: OneTurn())
-    monkeypatch.setattr("gotiq.cli.run_loop", fake_run_loop)
-    monkeypatch.setenv("GOTIQ_TEST_AUTH", "Bearer top-secret")
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda **kw: OneTurn())
+    monkeypatch.setattr("kaiken.cli.run_loop", fake_run_loop)
+    monkeypatch.setenv("KAIKEN_TEST_AUTH", "Bearer top-secret")
     code = main(
         [
             "run",
@@ -1074,7 +1074,7 @@ def test_resume_restores_interval_and_refuses_missing_auth_header(tmp_path, caps
             "--min-interval-ms",
             "700",
             "--header-env",
-            "Authorization=GOTIQ_TEST_AUTH",
+            "Authorization=KAIKEN_TEST_AUTH",
             "work",
         ]
     )
@@ -1082,16 +1082,16 @@ def test_resume_restores_interval_and_refuses_missing_auth_header(tmp_path, caps
     assert captured[-1]["min_interval_ms"] == 700
     assert captured[-1]["default_headers"] == {"Authorization": "Bearer top-secret"}
     # The secret value is never stored; only the header name and interval are.
-    run_dir = next((project / ".gotiq" / "runs").iterdir())
+    run_dir = next((project / ".kaiken" / "runs").iterdir())
     summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert summary["min_interval_ms"] == 700
     assert summary["auth_header_names"] == ["Authorization"]
     assert "top-secret" not in (run_dir / "run.json").read_text(encoding="utf-8")
 
     # Resume without the login refuses before any provider call.
-    monkeypatch.delenv("GOTIQ_TEST_AUTH", raising=False)
+    monkeypatch.delenv("KAIKEN_TEST_AUTH", raising=False)
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider",
+        "kaiken.cli.resolve_provider",
         lambda **kw: (_ for _ in ()).throw(AssertionError("provider must not be called")),
     )
     capsys.readouterr()
@@ -1111,8 +1111,8 @@ def test_resume_restores_interval_and_refuses_missing_auth_header(tmp_path, caps
     assert "Authorization" in err and "--header-env" in err
 
     # Resume with the login keeps the saved pacing and sends the header.
-    monkeypatch.setenv("GOTIQ_TEST_AUTH", "Bearer top-secret")
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda **kw: OneTurn())
+    monkeypatch.setenv("KAIKEN_TEST_AUTH", "Bearer top-secret")
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda **kw: OneTurn())
     code = main(
         [
             "run",
@@ -1123,7 +1123,7 @@ def test_resume_restores_interval_and_refuses_missing_auth_header(tmp_path, caps
             "--resume",
             "last",
             "--header-env",
-            "Authorization=GOTIQ_TEST_AUTH",
+            "Authorization=KAIKEN_TEST_AUTH",
         ]
     )
     assert code == EXIT_OK

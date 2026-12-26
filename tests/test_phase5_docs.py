@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from gotiq.cli import (
+from kaiken.cli import (
     EXIT_ERROR,
     EXIT_FINDINGS,
     EXIT_OK,
@@ -16,9 +16,9 @@ from gotiq.cli import (
     EXIT_USAGE,
     main,
 )
-from gotiq.doctor import FAIL, run_checks
-from gotiq.range import make_range_server
-from gotiq.service import Harness
+from kaiken.doctor import FAIL, run_checks
+from kaiken.range import make_range_server
+from kaiken.service import Harness
 
 # ---- 5.10 exit codes -------------------------------------------------------
 
@@ -112,8 +112,8 @@ def test_init_refuses_missing_project_folder(tmp_path, capsys):
 )
 def test_commands_without_a_case_leave_no_lock_artifacts(tmp_path, argv, capsys):
     assert main([*argv, "--path", str(tmp_path)]) == EXIT_ERROR
-    assert not (tmp_path / ".gotiq").exists()
-    assert "No Gotiq case" in capsys.readouterr().err
+    assert not (tmp_path / ".kaiken").exists()
+    assert "No Kaiken case" in capsys.readouterr().err
 
 
 def test_doctor_reports_missing_project_folder(tmp_path, capsys):
@@ -133,7 +133,7 @@ def test_install_checks_config_before_creating_a_case(tmp_path, capsys):
     config = tmp_path / ".mcp.json"
     config.write_text(bad, encoding="utf-8")
     assert main(["install", "claude", "--path", str(tmp_path)]) == EXIT_ERROR
-    assert not (tmp_path / ".gotiq").exists()
+    assert not (tmp_path / ".kaiken").exists()
     assert config.read_text(encoding="utf-8") == bad
     assert "not valid JSON" in capsys.readouterr().err
 
@@ -151,7 +151,7 @@ def test_install_preflight_rejects_bad_config_shape_before_creating_case(tmp_pat
         config = project / rel
         config.write_text(text, encoding="utf-8")
         assert main(["install", host, "--path", str(project)]) == EXIT_ERROR
-        assert not (project / ".gotiq").exists()
+        assert not (project / ".kaiken").exists()
         assert config.read_text(encoding="utf-8") == text
         assert expected in capsys.readouterr().err
 
@@ -161,7 +161,7 @@ def test_install_preflight_rejects_unreadable_config_path(tmp_path, capsys):
     project.mkdir()
     (project / ".mcp.json").mkdir()
     assert main(["install", "claude", "--path", str(project)]) == EXIT_ERROR
-    assert not (project / ".gotiq").exists()
+    assert not (project / ".kaiken").exists()
     assert "cannot edit" in capsys.readouterr().err
 
 
@@ -172,7 +172,7 @@ def test_setup_preflight_rejects_bad_config_shape_before_creating_case(tmp_path,
     config = project / ".mcp.json"
     config.write_text("[]", encoding="utf-8")
     assert main(["setup", "--path", str(project)]) == EXIT_ERROR
-    assert not (project / ".gotiq").exists()
+    assert not (project / ".kaiken").exists()
     assert config.read_text(encoding="utf-8") == "[]"
 
 
@@ -220,16 +220,16 @@ def _quick_start_commands() -> list[str]:
 
 
 def test_readme_quick_start_commands_run_with_scripted_provider(tmp_path, monkeypatch, capsys):
-    from gotiq.providers import ModelTurn, Provider
+    from kaiken.providers import ModelTurn, Provider
 
     lines = _quick_start_commands()
-    assert any("gotiq.range --port 8765" in line for line in lines)
+    assert any("kaiken.range --port 8765" in line for line in lines)
     assert any("uv sync --extra mcp" in line for line in lines)
-    setup_cmd = next(line for line in lines if line.endswith("gotiq setup"))
-    assert setup_cmd == "uv run --extra mcp gotiq setup"
-    doctor_cmd = next(line for line in lines if " gotiq doctor" in line)
+    setup_cmd = next(line for line in lines if line.endswith("kaiken setup"))
+    assert setup_cmd == "uv run --extra mcp kaiken setup"
+    doctor_cmd = next(line for line in lines if " kaiken doctor" in line)
     assert "--extra mcp" in doctor_cmd
-    scan_cmd = next(line for line in lines if " gotiq scan " in line)
+    scan_cmd = next(line for line in lines if " kaiken scan " in line)
     assert "--model" in scan_cmd
     assert "--no-sandbox" in scan_cmd
     assert "--authorized-by" in scan_cmd
@@ -238,8 +238,8 @@ def test_readme_quick_start_commands_run_with_scripted_provider(tmp_path, monkey
     project = tmp_path / "project"
     project.mkdir()
     assert main(["setup", "--path", str(project)]) == EXIT_OK
-    monkeypatch.setattr("gotiq.doctor.docker_available", lambda: (False, "test"))
-    monkeypatch.setattr("gotiq.doctor.image_exists", lambda image: False)
+    monkeypatch.setattr("kaiken.doctor.docker_available", lambda: (False, "test"))
+    monkeypatch.setattr("kaiken.doctor.image_exists", lambda image: False)
     assert main(["doctor", "--path", str(project)]) == EXIT_OK
     capsys.readouterr()
 
@@ -259,12 +259,12 @@ def test_readme_quick_start_commands_run_with_scripted_provider(tmp_path, monkey
         captured.update(kwargs)
         return QuietProvider()
 
-    monkeypatch.setattr("gotiq.cli.resolve_provider", fake_provider)
+    monkeypatch.setattr("kaiken.cli.resolve_provider", fake_provider)
     with make_range_server(mode="vulnerable") as server:
         tokens = shlex.split(scan_cmd)
-        assert tokens[:6] == ["uv", "run", "--extra", "mcp", "gotiq", "scan"]
+        assert tokens[:6] == ["uv", "run", "--extra", "mcp", "kaiken", "scan"]
         args = tokens[6 - 1 :]
-        args = tokens[tokens.index("gotiq") + 1 :]
+        args = tokens[tokens.index("kaiken") + 1 :]
         args[args.index("--target") + 1] = server.url
         args[args.index("--model") + 1] = "scripted-model"
         args.extend(["--path", str(project), "--quiet"])
@@ -272,7 +272,7 @@ def test_readme_quick_start_commands_run_with_scripted_provider(tmp_path, monkey
     err = capsys.readouterr().err
     assert code == EXIT_UNFINISHED
     assert captured["model"] == "scripted-model"
-    assert "[Gotiq scan] case" in err
+    assert "[Kaiken scan] case" in err
     assert "INCOMPLETE" in err
 
 
@@ -336,7 +336,7 @@ def _harness_with_report(tmp_path: Path) -> Harness:
 
 
 def test_linked_retest_evidence_does_not_break_the_report_gate(tmp_path):
-    from gotiq.gates import report_evidence, report_recorded
+    from kaiken.gates import report_evidence, report_recorded
 
     h = _harness_with_report(tmp_path)
     h.set_field(
@@ -382,7 +382,7 @@ XSS_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
 
 
 def test_sarif_fields_required_for_github_code_scanning(tmp_path):
-    from gotiq.report import sarif_report
+    from kaiken.report import sarif_report
 
     h = _harness_with_report(tmp_path)
     (tmp_path / "src").mkdir(exist_ok=True)
@@ -401,7 +401,7 @@ def test_sarif_fields_required_for_github_code_scanning(tmp_path):
     assert rule["helpUri"] == "https://cwe.mitre.org/data/definitions/79.html"
     assert rule["properties"]["security-severity"] == "6.1"
     result = run["results"][0]
-    assert result["partialFingerprints"]["gotiqFinding/v1"]
+    assert result["partialFingerprints"]["kaikenFinding/v1"]
     location = result["locations"][0]
     assert location["physicalLocation"]["artifactLocation"]["uri"] == "src/app.py"
     assert location["physicalLocation"]["region"]["startLine"] == 42
@@ -409,7 +409,7 @@ def test_sarif_fields_required_for_github_code_scanning(tmp_path):
 
 
 def test_sarif_web_target_uses_logical_location_and_says_so(tmp_path):
-    from gotiq.report import sarif_report
+    from kaiken.report import sarif_report
 
     h = _harness_with_report(tmp_path)
     sarif = json.loads(sarif_report(h.case()))
@@ -420,7 +420,7 @@ def test_sarif_web_target_uses_logical_location_and_says_so(tmp_path):
     assert result["locations"][0]["logicalLocations"][0]["fullyQualifiedName"] == "GET /account"
     assert result["properties"]["has_physical_location"] is False
     assert "security-severity" not in rule["properties"]
-    assert result["partialFingerprints"]["gotiqFinding/v1"]
+    assert result["partialFingerprints"]["kaikenFinding/v1"]
     note = run["properties"]["github_code_scanning_note"]
     assert "GitHub code scanning" in note and "physicalLocation" in note
 
@@ -431,7 +431,7 @@ def test_sarif_web_target_uses_logical_location_and_says_so(tmp_path):
 def test_dockerfile_pins_one_base_image_by_digest_and_matches_label():
     import re
 
-    text = (ROOT / "src/gotiq/data/sandbox/Dockerfile").read_text(encoding="utf-8")
+    text = (ROOT / "src/kaiken/data/sandbox/Dockerfile").read_text(encoding="utf-8")
     froms = [line for line in text.splitlines() if line.startswith("FROM ")]
     assert len(froms) == 1
     assert re.search(r"FROM \S+@sha256:[0-9a-f]{64}$", froms[0])
@@ -449,13 +449,13 @@ def test_sandbox_image_workflow_builds_weekly_runs_ten_examples_and_never_publis
     steps = [step for job in jobs.values() for step in job["steps"]]
     runs = "\n".join(str(step.get("run", "")) for step in steps)
     uses = "\n".join(str(step.get("uses", "")) for step in steps)
-    assert "uv run gotiq sandbox build" in runs
+    assert "uv run kaiken sandbox build" in runs
     pytest_step = next(
         step for step in steps if "pytest tests/test_sandbox_docker.py" in step.get("run", "")
     )
     env = pytest_step["env"]
-    assert env["GOTIQ_DOCKER_TESTS"] == "1"
-    assert env["GOTIQ_REAL_IMAGE_EXAMPLES"] == "1"
+    assert env["KAIKEN_DOCKER_TESTS"] == "1"
+    assert env["KAIKEN_REAL_IMAGE_EXAMPLES"] == "1"
     lowered = (runs + "\n" + uses).lower()
     for forbidden in ("docker push", "docker/login-action", "build-push-action", "ghcr.io", "pypi"):
         assert forbidden not in lowered
@@ -513,7 +513,7 @@ def test_contributor_health_files_exist_and_agree():
 
 
 def test_scope_refuses_backslash_and_encoded_after_one_decode_paths():
-    from gotiq.scope import in_scope, normalize_path, parse_http_url, path_kind, scope_targets
+    from kaiken.scope import in_scope, normalize_path, parse_http_url, path_kind, scope_targets
 
     assert normalize_path("/api\\admin") is None
     assert normalize_path("/api/%5cadmin") is None
@@ -543,7 +543,7 @@ def test_docs_keep_exit_codes_quick_start_and_stale_claims_honest():
         "README.md",
         "docs/STAGES.md",
         "docs/LIVE_SCAN_RUNBOOK.md",
-        "skills/gotiq/SKILL.md",
+        "skills/kaiken/SKILL.md",
     ):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert "64" in text, name
@@ -551,7 +551,7 @@ def test_docs_keep_exit_codes_quick_start_and_stale_claims_honest():
     assert "usage or argument error" in readme
     assert "| Juice Shop | 0.00 |" in readme
     assert "| VAmPI (direct) | 0.00 |" in readme
-    for name in ("README.md", "skills/gotiq/SKILL.md"):
+    for name in ("README.md", "skills/kaiken/SKILL.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         for old in ("claude-sonnet-4-5", "z-ai/glm-5.3", "llama3.2"):
             assert old not in text, (name, old)
@@ -579,7 +579,7 @@ def test_docs_keep_exit_codes_quick_start_and_stale_claims_honest():
     coverage = (ROOT / "docs/SKILL_COVERAGE.md").read_text(encoding="utf-8")
     assert "| `tooling/sqlmap.md` | `recon-tooling`, `sql-injection` |" in coverage
     for pack in ("recon-tooling", "sql-injection"):
-        pack_text = (ROOT / f"src/gotiq/data/skills/{pack}/SKILL.md").read_text(encoding="utf-8")
+        pack_text = (ROOT / f"src/kaiken/data/skills/{pack}/SKILL.md").read_text(encoding="utf-8")
         assert "sqlmap" in pack_text
     assert "not how deep the coverage is" in coverage
     plan = (ROOT / "docs/PLAN.md").read_text(encoding="utf-8")

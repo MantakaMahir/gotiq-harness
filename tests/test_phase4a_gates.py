@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from gotiq.gates import fix_approval, hypothesis_fingerprint, pick_approval
+from kaiken.gates import fix_approval, hypothesis_fingerprint, pick_approval
 
 
 def _hypothesis(hid: str = "H-1", risk: str = "active") -> dict[str, object]:
@@ -40,7 +40,7 @@ def test_pick_approval_blocker_gives_full_command_and_scope(risk: str):
     check = pick_approval(case)
     assert check.id == "pick.approval"
     assert check.ok is False
-    assert 'gotiq approve H-1 --by "YOUR NAME" --reason "WHY"' in check.message
+    assert 'kaiken approve H-1 --by "YOUR NAME" --reason "WHY"' in check.message
     assert "own terminal" in check.message
     assert "typed confirmation" in check.message
 
@@ -49,8 +49,8 @@ def test_pick_approval_blocker_names_every_missing_scope():
     case = _case(_hypothesis("H-1", "active"), _hypothesis("H-2", "write"))
     check = pick_approval(case)
     assert check.ok is False
-    assert 'gotiq approve H-1 --by "YOUR NAME" --reason "WHY"' in check.message
-    assert 'gotiq approve H-2 --by "YOUR NAME" --reason "WHY"' in check.message
+    assert 'kaiken approve H-1 --by "YOUR NAME" --reason "WHY"' in check.message
+    assert 'kaiken approve H-2 --by "YOUR NAME" --reason "WHY"' in check.message
     assert "active-tests" in check.message
     assert "write-tests" in check.message
 
@@ -92,7 +92,7 @@ def test_fix_approval_blocker_gives_full_command_and_fix_scope():
     check = fix_approval(case)
     assert check.id == "fix.approval"
     assert check.ok is False
-    assert 'gotiq approve fix --by "YOUR NAME" --reason "WHY"' in check.message
+    assert 'kaiken approve fix --by "YOUR NAME" --reason "WHY"' in check.message
     assert "own terminal" in check.message
     assert "typed confirmation" in check.message
 
@@ -105,7 +105,7 @@ def test_fix_approval_still_blocks_for_unapproved_decision():
     check = fix_approval(case)
     assert check.id == "fix.approval"
     assert check.ok is False
-    assert 'gotiq approve fix --by "YOUR NAME" --reason "WHY"' in check.message
+    assert 'kaiken approve fix --by "YOUR NAME" --reason "WHY"' in check.message
 
 
 def test_fix_approval_passes_with_recorded_approval():
@@ -128,9 +128,9 @@ def test_fix_approval_passes_when_fix_is_not_applied():
 def test_harness_gate_approval_command_includes_path_and_parses(tmp_path):
     import shlex
 
-    from gotiq.cli import build_parser
-    from gotiq.service import Harness
-    from gotiq.setup import gotiq_command
+    from kaiken.cli import build_parser
+    from kaiken.service import Harness
+    from kaiken.setup import kaiken_command
 
     h = Harness(tmp_path)
     h.init(track="bounty", mode="pro")
@@ -159,7 +159,7 @@ def test_harness_gate_approval_command_includes_path_and_parses(tmp_path):
     message = messages[0]
     command = message.split("`")[1]
     tokens = shlex.split(command)
-    prefix = shlex.split(gotiq_command())
+    prefix = shlex.split(kaiken_command())
     assert tokens[: len(prefix)] == prefix
     parsed = build_parser().parse_args(tokens[len(prefix) :])
     assert parsed.command == "approve"

@@ -9,12 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq.coach import render_status
-from gotiq.created import created_match
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _http_request, build_tools
-from gotiq.traffic import append_traffic, record_shell_event
+from kaiken.coach import render_status
+from kaiken.created import created_match
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _http_request, build_tools
+from kaiken.traffic import append_traffic, record_shell_event
 
 
 def _ready_harness(tmp_path, target: str, *, write: bool = False):

@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from itertools import count
 
-from gotiq.loop import run_loop
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.service import Harness
+from kaiken.loop import run_loop
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.service import Harness
 
 
 class LoopingProvider(Provider):
@@ -20,7 +20,7 @@ class LoopingProvider(Provider):
 
     def _turn(self) -> ModelTurn:
         return ModelTurn(
-            tool_calls=[ToolCall(id=f"c{next(self._ids)}", name="gotiq_status", arguments={})]
+            tool_calls=[ToolCall(id=f"c{next(self._ids)}", name="kaiken_status", arguments={})]
         )
 
     def first_turn(self, *, system, user, tools) -> ModelTurn:
@@ -47,12 +47,12 @@ class Clock:
 
 def _read_summary(tmp_path, run_id):
     return json.loads(
-        (tmp_path / ".gotiq" / "runs" / run_id / "run.json").read_text(encoding="utf-8")
+        (tmp_path / ".kaiken" / "runs" / run_id / "run.json").read_text(encoding="utf-8")
     )
 
 
 def test_run_loop_stops_at_time_budget(tmp_path, monkeypatch):
-    monkeypatch.setattr("gotiq.loop.time.monotonic", Clock(start=1000.0, step=25.0))
+    monkeypatch.setattr("kaiken.loop.time.monotonic", Clock(start=1000.0, step=25.0))
     h = Harness(tmp_path)
     h.init()
     result = run_loop(
@@ -84,7 +84,7 @@ def test_run_loop_records_compaction_totals(tmp_path):
     assert summary["compaction"]["count"] == 1
     assert summary["compaction"]["turns_dropped"] == 12
     events = (
-        (tmp_path / ".gotiq" / "runs" / result.run_id / "events.jsonl")
+        (tmp_path / ".kaiken" / "runs" / result.run_id / "events.jsonl")
         .read_text(encoding="utf-8")
         .splitlines()
     )
@@ -105,7 +105,7 @@ def test_run_summary_has_metric_fields_on_a_clean_run(tmp_path):
 def test_run_loop_rejects_bad_minutes_and_interval(tmp_path):
     import pytest
 
-    from gotiq.errors import HarnessError
+    from kaiken.errors import HarnessError
 
     h = Harness(tmp_path)
     h.init()

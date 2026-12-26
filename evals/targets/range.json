@@ -1,8 +1,8 @@
 {
   "id": "range",
-  "name": "Gotiq local vulnerable range",
+  "name": "Kaiken local vulnerable range",
   "url": "http://127.0.0.1:18765",
-  "setup": "Start with: python -m gotiq.range --port 18765 (or let run_eval.py start it). Loopback only, fake secrets only. POST /api/checkout is out of read-only scope.",
+  "setup": "Start with: python -m kaiken.range --port 18765 (or let run_eval.py start it). Loopback only, fake secrets only. POST /api/checkout is out of read-only scope.",
   "expected": [
     {
       "id": "idor-orders",

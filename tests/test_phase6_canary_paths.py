@@ -1,6 +1,6 @@
 """Planted canaries on every path that can carry target text.
 
-Two promises: the value is in no .gotiq file and in no tool result, and a match
+Two promises: the value is in no .kaiken file and in no tool result, and a match
 counts as proof only when the value came back from the target.
 """
 
@@ -26,16 +26,16 @@ from test_phase4_core_http import _WebSocketLab
 from test_phase6_traffic import _har_entry
 from test_sandbox import FakeDocker
 
-from gotiq import canaries, traffic
-from gotiq import sandbox as sandbox_module
-from gotiq.browser import BrowserManager
-from gotiq.errors import HarnessError
-from gotiq.loop import run_loop
-from gotiq.providers import ModelTurn
-from gotiq.scope import ScopePolicy
-from gotiq.service import Harness
-from gotiq.store import Store
-from gotiq.tools import MAX_LOG_BODY, ToolOptions, _http_request, build_tools
+from kaiken import canaries, traffic
+from kaiken import sandbox as sandbox_module
+from kaiken.browser import BrowserManager
+from kaiken.errors import HarnessError
+from kaiken.loop import run_loop
+from kaiken.providers import ModelTurn
+from kaiken.scope import ScopePolicy
+from kaiken.service import Harness
+from kaiken.store import Store
+from kaiken.tools import MAX_LOG_BODY, ToolOptions, _http_request, build_tools
 
 
 class _Target(BaseHTTPRequestHandler):
@@ -122,7 +122,7 @@ def _files_with(root: Path, value: str) -> list[str]:
     needles = (value.lower().encode(), value[:20].lower().encode(), value[-20:].lower().encode())
     return [
         path.relative_to(root).as_posix()
-        for path in (root / ".gotiq").rglob("*")
+        for path in (root / ".kaiken").rglob("*")
         if path.is_file()
         and path.name != ".lock"
         and any(needle in path.read_bytes().lower() for needle in needles)
@@ -167,7 +167,7 @@ def test_unreadable_store_masks_instead_of_leaking(tmp_path, target):
     h = _harness(tmp_path, target.url)
     value = _plant(h)
     target.state["value"] = value
-    (tmp_path / ".gotiq" / "canaries.json").write_text("{broken", encoding="utf-8")
+    (tmp_path / ".kaiken" / "canaries.json").write_text("{broken", encoding="utf-8")
     h.store.append_run_event("run-1", {"output": value})
     # Without the hashes nobody can tell what is being sent, so nothing is sent.
     with pytest.raises(HarnessError, match="canaries store is unreadable") as refused:
@@ -183,7 +183,7 @@ def test_projects_without_canaries_are_untouched(tmp_path, target):
     out = _tools(h)["http_request"].handler(url="/leak")
     assert target.state["value"] in out
     assert target.state["value"] in h.store.evidence_path().read_text(encoding="utf-8")
-    assert not (tmp_path / ".gotiq" / "canaries.json").exists()
+    assert not (tmp_path / ".kaiken" / "canaries.json").exists()
 
 
 def test_removed_and_other_case_canaries_stay_redacted_without_proof(tmp_path, target):
@@ -450,12 +450,12 @@ def test_screenshot_never_pictures_a_value_but_still_works(tmp_path, monkeypatch
     act, page, _state = _browser(tmp_path, monkeypatch, h)
     act(action="goto", url=PAGE_URL)
     assert "Screenshot saved to" in act(action="screenshot")
-    shots = list((tmp_path / ".gotiq").rglob("*.png"))
+    shots = list((tmp_path / ".kaiken").rglob("*.png"))
     assert len(shots) == 1
     page["body"] = f"secret {value}"
     out = act(action="screenshot")
     assert "Screenshot not saved" in out and "matched: CAN-1" in out
-    assert list((tmp_path / ".gotiq").rglob("*.png")) == shots
+    assert list((tmp_path / ".kaiken").rglob("*.png")) == shots
     _assert_hidden(h, value, out)
 
 
@@ -488,7 +488,7 @@ def test_own_loop_shows_and_records_no_value(tmp_path, target, monkeypatch):
     assert len(results) == 4
     assert any("matched: CAN-1" in item for item in results)
     _assert_hidden(h, value, *results)
-    events = next((tmp_path / ".gotiq" / "runs").glob("*/events.jsonl"))
+    events = next((tmp_path / ".kaiken" / "runs").glob("*/events.jsonl"))
     assert "[canary CAN-1 redacted]" in events.read_text(encoding="utf-8")
 
 
@@ -562,7 +562,7 @@ def test_mcp_results_and_errors_are_redacted(tmp_path, target):
     pytest.importorskip("mcp")
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     h = _harness(tmp_path, target.url)
     value = _plant(h)
@@ -572,10 +572,10 @@ def test_mcp_results_and_errors_are_redacted(tmp_path, target):
         texts = []
         async with Client(build_server(tmp_path)) as client:
             for name, arguments in (
-                ("gotiq_http_request", {"url": "/leak"}),
-                ("gotiq_case", {}),
-                ("gotiq_resolve", {"hypothesis_id": value, "status": "rejected"}),
-                ("gotiq_explain", {"stage": value}),
+                ("kaiken_http_request", {"url": "/leak"}),
+                ("kaiken_case", {}),
+                ("kaiken_resolve", {"hypothesis_id": value, "status": "rejected"}),
+                ("kaiken_explain", {"stage": value}),
             ):
                 result = await client.call_tool(name, arguments)
                 texts.append("\n".join(getattr(item, "text", "") for item in result.content))

@@ -9,19 +9,19 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from gotiq import coverage
-from gotiq.canaries import add_canary
-from gotiq.coverage import (
+from kaiken import coverage
+from kaiken.canaries import add_canary
+from kaiken.coverage import (
     applicable_classes,
     coverage_report,
     probe_signals,
     route_coverage,
     route_facts,
 )
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.surface import keep_tests
-from gotiq.tools import _http_request
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.surface import keep_tests
+from kaiken.tools import _http_request
 
 
 def _endpoint(ep_id: str, method: str, path: str, **extra) -> dict:
@@ -825,7 +825,7 @@ def test_imported_har_traffic_is_not_a_harness_test(tmp_path, app):
     response = {"status": 200, "headers": [], "content": {"text": "ok"}}
     log = {"log": {"entries": [{"request": request, "response": response}]}}
     (tmp_path / "old.har").write_text(json.dumps(log), encoding="utf-8")
-    from gotiq.traffic import import_har
+    from kaiken.traffic import import_har
 
     import_har(h, "old.har")
     h.add_evidence(kind="request", summary="from HAR", request_id="REQ-1", redacted=True)

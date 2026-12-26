@@ -6,22 +6,22 @@ import json
 
 import pytest
 
-import gotiq.providers as providers
-from gotiq.costs import CostTracker, PriceBook, load_model_settings
-from gotiq.errors import HarnessError, ProviderError
-from gotiq.loop import run_loop
-from gotiq.providers import (
+import kaiken.providers as providers
+from kaiken.costs import CostTracker, PriceBook, load_model_settings
+from kaiken.errors import HarnessError, ProviderError
+from kaiken.loop import run_loop
+from kaiken.providers import (
     CostLimitReached,
     ModelTurn,
     Provider,
     ResilientProvider,
     RestTracker,
 )
-from gotiq.service import Harness
+from kaiken.service import Harness
 
 
 def _write_prices(root, models: dict) -> None:
-    path = root / ".gotiq" / "prices.json"
+    path = root / ".kaiken" / "prices.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"models": models}), encoding="utf-8")
 
@@ -126,7 +126,7 @@ def test_loop_cap_stops_before_next_call_and_summary_is_honest(tmp_path):
     assert result.stop_reason == "cost_budget"
     assert result.turns == 1
     summary = json.loads(
-        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+        (tmp_path / ".kaiken" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
     )
     assert summary["status"] == "budget"
     assert summary["stop_reason"] == "cost_budget"
@@ -148,7 +148,7 @@ def test_loop_refuses_cap_with_unknown_fallback_price_before_calls(tmp_path):
         tmp_path,
         {"big": {"input_per_million": 10.0, "output_per_million": 0.0}},
     )
-    path = tmp_path / ".gotiq" / "models.json"
+    path = tmp_path / ".kaiken" / "models.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"fallbacks": ["mystery"]}), encoding="utf-8")
     h = _ready_case(tmp_path)
@@ -162,7 +162,7 @@ def test_loop_without_cap_reports_unknown_cost(tmp_path):
     h = _ready_case(tmp_path)
     result = run_loop(h, ScriptedProvider("mystery"), "x", max_turns=2)
     summary = json.loads(
-        (tmp_path / ".gotiq" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
+        (tmp_path / ".kaiken" / "runs" / result.run_id / "run.json").read_text(encoding="utf-8")
     )
     assert summary["cost"]["cost_known"] is False
     assert summary["cost"]["unknown_models"] == ["mystery"]
@@ -216,7 +216,7 @@ def test_failing_model_is_rested_and_next_model_used():
 
 
 def test_model_settings_per_role_from_project_file(tmp_path):
-    path = tmp_path / ".gotiq" / "models.json"
+    path = tmp_path / ".kaiken" / "models.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(

@@ -12,15 +12,15 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 
-from gotiq import auth, authmatrix
-from gotiq.authmatrix import run_access_matrix
-from gotiq.errors import HarnessError
-from gotiq.loop import run_loop
-from gotiq.providers import ModelTurn, Provider, ToolCall
-from gotiq.redact import is_identity_header, login_secrets, scrub_secret_values
-from gotiq.service import Harness
-from gotiq.tools import _http_request, build_tools
-from gotiq.untrusted import wrap_untrusted
+from kaiken import auth, authmatrix
+from kaiken.authmatrix import run_access_matrix
+from kaiken.errors import HarnessError
+from kaiken.loop import run_loop
+from kaiken.providers import ModelTurn, Provider, ToolCall
+from kaiken.redact import is_identity_header, login_secrets, scrub_secret_values
+from kaiken.service import Harness
+from kaiken.tools import _http_request, build_tools
+from kaiken.untrusted import wrap_untrusted
 
 
 class _LabHandler(BaseHTTPRequestHandler):
@@ -216,7 +216,7 @@ def test_refused_literal_secret_never_reaches_the_case_file(tmp_path):
         h.set_field("scope.identities", json.dumps([bad]))
     with pytest.raises(HarnessError):
         h.add_item("scope.identities", json.dumps({**bad, "name": "bob"}))
-    stored = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / ".gotiq").rglob("*.json"))
+    stored = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / ".kaiken").rglob("*.json"))
     assert "PLAINTEXT-SECRET-VALUE" not in stored
 
 
@@ -237,11 +237,11 @@ LONG_PW = "long<pass&word>\"1'/x"
 
 
 def _disk(tmp_path) -> str:
-    """Everything Gotiq wrote, without the random keys and encrypted cookies."""
+    """Everything Kaiken wrote, without the random keys and encrypted cookies."""
     skipped = {"redact.key", "cookie-jars.json"}
     return "\n".join(
         path.read_text(encoding="utf-8", errors="replace")
-        for path in sorted((tmp_path / ".gotiq").rglob("*"))
+        for path in sorted((tmp_path / ".kaiken").rglob("*"))
         if path.is_file() and path.name not in skipped
     )
 

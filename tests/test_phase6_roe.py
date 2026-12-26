@@ -9,17 +9,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.proof import run_proof_script
-from gotiq.roe import (
+from kaiken.errors import HarnessError
+from kaiken.proof import run_proof_script
+from kaiken.roe import (
     check_hours,
     enforce_roe,
     reset_rate_limits,
     validate_roe,
 )
-from gotiq.scope import ScopePolicy, ShellNetworkPolicy
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _http_request, build_tools
+from kaiken.scope import ScopePolicy, ShellNetworkPolicy
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _http_request, build_tools
 
 
 def _ready(tmp_path, *, roe=None, write=False, budget=20, target=None) -> Harness:
@@ -235,7 +235,7 @@ def test_forbidden_scan_matches_commands_through_enforce(tmp_path):
 
 
 def test_roe_scope_edit_needs_confirmation_after_scope_stage(tmp_path):
-    from gotiq.cli import _set_needs_scope_confirmation
+    from kaiken.cli import _set_needs_scope_confirmation
 
     h = _ready(tmp_path)
     case = h.case()
@@ -246,7 +246,7 @@ def test_roe_scope_edit_needs_confirmation_after_scope_stage(tmp_path):
 
 
 def _denied(case, **request) -> bool:
-    from gotiq.roe import roe_denial
+    from kaiken.roe import roe_denial
 
     return "forbidden technique" in roe_denial(case, **request)
 

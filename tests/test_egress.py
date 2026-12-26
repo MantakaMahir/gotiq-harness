@@ -16,10 +16,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from gotiq import _relay, egress
-from gotiq.errors import HarnessError
-from gotiq.scope import ScopePolicy, scope_endpoints
-from gotiq.service import Harness
+from kaiken import _relay, egress
+from kaiken.errors import HarnessError
+from kaiken.scope import ScopePolicy, scope_endpoints
+from kaiken.service import Harness
 
 
 class Policy:
@@ -324,9 +324,9 @@ def test_a_peer_that_ignores_the_window_is_cut_off():
 
 
 def test_relay_file_stays_standalone():
-    # It runs inside the container as `python3 -c <text>`, without gotiq.
+    # It runs inside the container as `python3 -c <text>`, without kaiken.
     source = open(_relay.__file__, encoding="utf-8").read()  # noqa: SIM115
-    assert not re.search(r"^\s*(import|from) gotiq", source, re.MULTILINE)
+    assert not re.search(r"^\s*(import|from) kaiken", source, re.MULTILINE)
     done = subprocess.run(
         [sys.executable, "-I", "-c", source, "[]"],
         input=b"",

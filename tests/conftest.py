@@ -12,7 +12,7 @@ import pytest
 
 
 class _TargetHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqTestTarget/1.0"
+    server_version = "KaikenTestTarget/1.0"
 
     def log_message(self, format, *args):
         return

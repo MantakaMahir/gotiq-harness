@@ -10,11 +10,11 @@ from types import ModuleType
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.marker import DEFAULT_MARKER_HEADER, apply_marker, marker_settings, validate_marker
-from gotiq.scope import ScopePolicy, ShellNetworkPolicy
-from gotiq.service import Harness
-from gotiq.tools import _http_batch, _http_request
+from kaiken.errors import HarnessError
+from kaiken.marker import DEFAULT_MARKER_HEADER, apply_marker, marker_settings, validate_marker
+from kaiken.scope import ScopePolicy, ShellNetworkPolicy
+from kaiken.service import Harness
+from kaiken.tools import _http_batch, _http_request
 
 
 def _ready(tmp_path, *, target="http://127.0.0.1:3009", marker=None) -> Harness:
@@ -62,7 +62,7 @@ def test_marker_header_is_off_by_default(http_server, tmp_path):
     sent = http_server.records[before:]
     assert sent
     headers = sent[0]["headers"]
-    assert "x-gotiq-client" not in headers
+    assert "x-kaiken-client" not in headers
     assert "marker_token" not in h.store.load_config()
 
 
@@ -74,8 +74,8 @@ def test_marker_header_added_to_http_and_batch(http_server, tmp_path):
     sent = http_server.records[before:]
     assert sent
     headers = sent[0]["headers"]
-    token = headers.get("x-gotiq-client", "")
-    assert re.fullmatch(r"gotiq-[0-9a-f]{12}", token)
+    token = headers.get("x-kaiken-client", "")
+    assert re.fullmatch(r"kaiken-[0-9a-f]{12}", token)
     # The token lives in the project's config, not a fixed install id.
     assert h.store.load_config()["marker_token"] == token
     # Another case in the same project uses the same per-project token.
@@ -88,7 +88,7 @@ def test_marker_header_added_to_http_and_batch(http_server, tmp_path):
     before = len(http_server.records)
     _http_request(h, method="GET", url="/", headers={})
     headers = http_server.records[before:][0]["headers"]
-    assert headers.get("x-gotiq-client") == token
+    assert headers.get("x-kaiken-client") == token
     # A different project gets its own random token.
     other = _ready(
         tmp_path / "other",
@@ -99,9 +99,9 @@ def test_marker_header_added_to_http_and_batch(http_server, tmp_path):
     _http_request(other, method="GET", url="/", headers={})
     other_headers = http_server.records[before:][0]["headers"]
     other_token = other_headers.get("x-other-client", "")
-    assert re.fullmatch(r"gotiq-[0-9a-f]{12}", other_token)
+    assert re.fullmatch(r"kaiken-[0-9a-f]{12}", other_token)
     assert other_token != token
-    assert "x-gotiq-client" not in other_headers
+    assert "x-kaiken-client" not in other_headers
 
 
 def test_marker_header_custom_header_and_batch(http_server, tmp_path):
@@ -124,8 +124,8 @@ def test_marker_header_custom_header_and_batch(http_server, tmp_path):
     assert len(sent) == 2
     for record in sent:
         headers = record["headers"]
-        assert headers.get("x-test-name", "").startswith("gotiq-")
-        assert "x-gotiq-client" not in headers
+        assert headers.get("x-test-name", "").startswith("kaiken-")
+        assert "x-kaiken-client" not in headers
 
 
 def test_scope_policy_exposes_marker_header_for_browser_and_sandbox(tmp_path):
@@ -133,17 +133,17 @@ def test_scope_policy_exposes_marker_header_for_browser_and_sandbox(tmp_path):
     policy = ScopePolicy(h)
     headers = policy.marker_header()
     assert list(headers) == [DEFAULT_MARKER_HEADER]
-    assert headers[DEFAULT_MARKER_HEADER].startswith("gotiq-")
+    assert headers[DEFAULT_MARKER_HEADER].startswith("kaiken-")
     env = ShellNetworkPolicy(h).marker_env()
-    assert env["GOTIQ_CLIENT_HEADER"] == DEFAULT_MARKER_HEADER
-    assert env["GOTIQ_CLIENT_VALUE"] == headers[DEFAULT_MARKER_HEADER]
+    assert env["KAIKEN_CLIENT_HEADER"] == DEFAULT_MARKER_HEADER
+    assert env["KAIKEN_CLIENT_VALUE"] == headers[DEFAULT_MARKER_HEADER]
     h.set_field("scope.marker", "false")
     assert ScopePolicy(h).marker_header() == {}
     assert ShellNetworkPolicy(h).marker_env() == {}
 
 
 def test_browser_context_gets_marker_header(tmp_path, monkeypatch):
-    from gotiq.browser import BrowserSession
+    from kaiken.browser import BrowserSession
 
     h = _ready(tmp_path, target="http://127.0.0.1:3009", marker=True)
     state: dict = {}
@@ -222,7 +222,7 @@ def test_browser_context_gets_marker_header(tmp_path, monkeypatch):
 
 
 def test_sandbox_container_gets_marker_env(tmp_path, monkeypatch):
-    from gotiq import sandbox as sb
+    from kaiken import sandbox as sb
 
     h = _ready(tmp_path, marker=True)
     policy = ShellNetworkPolicy(h)
@@ -242,15 +242,15 @@ def test_sandbox_container_gets_marker_env(tmp_path, monkeypatch):
     args = next(call for call in calls if call[:2] == ["docker", "run"])
     env = ShellNetworkPolicy(h).marker_env()
     assert "-e" in args
-    assert f"GOTIQ_CLIENT_HEADER={env['GOTIQ_CLIENT_HEADER']}" in args
-    assert f"GOTIQ_CLIENT_VALUE={env['GOTIQ_CLIENT_VALUE']}" in args
+    assert f"KAIKEN_CLIENT_HEADER={env['KAIKEN_CLIENT_HEADER']}" in args
+    assert f"KAIKEN_CLIENT_VALUE={env['KAIKEN_CLIENT_VALUE']}" in args
     # With the marker off there is no marker environment variable.
     h.set_field("scope.marker", "false")
     calls.clear()
     sandbox2 = sb.DockerSandbox(tmp_path, policy=ShellNetworkPolicy(h))
     sandbox2.start()
     run_args = next(call for call in calls if call[:2] == ["docker", "run"])
-    assert not any(str(arg).startswith("GOTIQ_CLIENT_") for arg in run_args)
+    assert not any(str(arg).startswith("KAIKEN_CLIENT_") for arg in run_args)
 
 
 @pytest.mark.parametrize(
@@ -293,7 +293,7 @@ def test_marker_refuses_routing_identity_and_credential_headers(tmp_path, header
 
 @pytest.mark.parametrize(
     "header",
-    ["X-Gotiq-Client", "X-Test-Name", "X-Bug-Bounty", "X-HackerOne-Research", "Pentest-Id"],
+    ["X-Kaiken-Client", "X-Test-Name", "X-Bug-Bounty", "X-HackerOne-Research", "Pentest-Id"],
 )
 def test_marker_accepts_plain_custom_names(header):
     validate_marker({"enabled": True, "header": header})
@@ -302,20 +302,20 @@ def test_marker_accepts_plain_custom_names(header):
 
 def test_marker_replaces_the_same_header_in_any_letter_case(http_server, tmp_path):
     h = _ready(tmp_path, target=http_server.url, marker=True)
-    _http_request(h, method="GET", url="/", headers={"x-GOTIQ-client": "spoofed", "X-Other": "1"})
+    _http_request(h, method="GET", url="/", headers={"x-KAIKEN-client": "spoofed", "X-Other": "1"})
     headers = http_server.records[-1]["headers"]
-    assert re.fullmatch(r"gotiq-[0-9a-f]{12}", headers["x-gotiq-client"])
+    assert re.fullmatch(r"kaiken-[0-9a-f]{12}", headers["x-kaiken-client"])
     assert headers["x-other"] == "1"
     logged = json.loads(h.store.evidence_path().read_text(encoding="utf-8").splitlines()[-1])
-    names = [name for name in logged["request"]["headers"] if name.lower() == "x-gotiq-client"]
+    names = [name for name in logged["request"]["headers"] if name.lower() == "x-kaiken-client"]
     assert names == [DEFAULT_MARKER_HEADER]
     # The WebSocket handshake writes every entry as its own line, so it needs one name only.
-    handshake = {"x-gotiq-client": "spoofed", "X-GOTIQ-CLIENT": "again", "Host": "h"}
+    handshake = {"x-kaiken-client": "spoofed", "X-KAIKEN-CLIENT": "again", "Host": "h"}
     apply_marker(h.case(), h.store, handshake)
-    assert sorted(name.lower() for name in handshake) == ["host", "x-gotiq-client"]
-    assert handshake[DEFAULT_MARKER_HEADER] == headers["x-gotiq-client"]
+    assert sorted(name.lower() for name in handshake) == ["host", "x-kaiken-client"]
+    assert handshake[DEFAULT_MARKER_HEADER] == headers["x-kaiken-client"]
     # With the option off nothing is touched.
     h.set_field("scope.marker", "false")
-    own = {"x-gotiq-client": "mine"}
+    own = {"x-kaiken-client": "mine"}
     apply_marker(h.case(), h.store, own)
-    assert own == {"x-gotiq-client": "mine"}
+    assert own == {"x-kaiken-client": "mine"}

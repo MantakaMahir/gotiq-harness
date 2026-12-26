@@ -7,11 +7,11 @@ import re
 
 import pytest
 
-from gotiq.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, EXIT_UNFINISHED, EXIT_USAGE, main
-from gotiq.errors import HarnessError
-from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
-from gotiq.resume import remaining_minutes
-from gotiq.scan import (
+from kaiken.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, EXIT_UNFINISHED, EXIT_USAGE, main
+from kaiken.errors import HarnessError
+from kaiken.providers import ModelTurn, Provider, ToolCall, ToolResult
+from kaiken.resume import remaining_minutes
+from kaiken.scan import (
     build_scan_plan,
     create_scan_case,
     has_findings,
@@ -19,7 +19,7 @@ from gotiq.scan import (
     resolve_header_env,
     severity_level,
 )
-from gotiq.service import Harness
+from kaiken.service import Harness
 
 
 class _VerifyProvider(Provider):
@@ -142,27 +142,27 @@ def _finding_turns(base: str) -> list[ModelTurn]:
     return [
         ModelTurn(
             tool_calls=[
-                _call("gotiq_set", "m1", field="map.assets", value=json.dumps([base])),
+                _call("kaiken_set", "m1", field="map.assets", value=json.dumps([base])),
                 _call(
-                    "gotiq_set",
+                    "kaiken_set",
                     "m2",
                     field="map.entrypoints",
                     value=json.dumps(["GET /api/orders"]),
                 ),
                 _call(
-                    "gotiq_set",
+                    "kaiken_set",
                     "m3",
                     field="map.trust_boundaries",
                     value=json.dumps(["client -> API"]),
                 ),
-                _call("gotiq_set", "m4", field="map.summary", value="A small orders API."),
-                _call("gotiq_advance", "m5"),
+                _call("kaiken_set", "m4", field="map.summary", value="A small orders API."),
+                _call("kaiken_advance", "m5"),
             ]
         ),
         ModelTurn(
             tool_calls=[
                 _call(
-                    "gotiq_add_hypothesis",
+                    "kaiken_add_hypothesis",
                     "c1",
                     title="Any user can read any order",
                     bug_class="broken access control",
@@ -172,14 +172,14 @@ def _finding_turns(base: str) -> list[ModelTurn]:
                     test_plan="Request order 2 as user 1.",
                     risk="read_only",
                 ),
-                _call("gotiq_advance", "c1b"),
+                _call("kaiken_advance", "c1b"),
             ]
         ),
         ModelTurn(
             tool_calls=[
                 _call("http_request", "r1", url=f"{base}/api/orders?id=2"),
                 _call(
-                    "gotiq_add_evidence",
+                    "kaiken_add_evidence",
                     "c2",
                     kind="request",
                     summary="User 1 got order 2",
@@ -191,7 +191,7 @@ def _finding_turns(base: str) -> list[ModelTurn]:
                 ),
                 _call("http_request", "r2", url=f"{base}/api/orders?id=1"),
                 _call(
-                    "gotiq_add_evidence",
+                    "kaiken_add_evidence",
                     "c2b",
                     kind="request",
                     summary="Control: user 1 read their own order 1",
@@ -202,7 +202,7 @@ def _finding_turns(base: str) -> list[ModelTurn]:
                     role="control",
                 ),
                 _call(
-                    "gotiq_prove",
+                    "kaiken_prove",
                     "c3",
                     hypothesis_id="H-1",
                     proof="User 1 can read order 2 by changing the id.",
@@ -213,13 +213,13 @@ def _finding_turns(base: str) -> list[ModelTurn]:
                     severity="high",
                     severity_reason="Any user can read another customer's order.",
                 ),
-                _call("gotiq_advance", "c3b"),
+                _call("kaiken_advance", "c3b"),
             ]
         ),
         ModelTurn(
             tool_calls=[
-                _call("gotiq_set", "c4", field="report", value=json.dumps(report)),
-                _call("gotiq_advance", "c5"),
+                _call("kaiken_set", "c4", field="report", value=json.dumps(report)),
+                _call("kaiken_advance", "c5"),
             ]
         ),
         ModelTurn(text="Found one proven issue."),
@@ -333,7 +333,7 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "Autonomous security scan (standard)." in task
     assert "Targets: http://127.0.0.1:9" in task
     assert "Instruction from the operator: Check the admin path" in task
-    assert "Work through the Gotiq stages" in task
+    assert "Work through the Kaiken stages" in task
     # SPA guidance: fetch same-origin assets, use the browser, try read-only routes,
     # and do not treat a sandbox-off run as unable to inspect the UI or bundle.
     assert "single-page app" in task
@@ -348,7 +348,7 @@ def test_plan_task_and_finding_thresholds(tmp_path):
     assert "OpenAPI or Swagger" in task
     assert "Do not close a target as empty without reading any docs it advertises" in task
     # Sweep the discovered surface in one compact batch instead of one turn per endpoint.
-    assert "call gotiq_surface for the ledger and then surface_sweep" in task
+    assert "call kaiken_surface for the ledger and then surface_sweep" in task
     assert "one compact line per endpoint" in task
     assert "never values" in task
     # Load the matching expert skill packs before probing.
@@ -491,7 +491,7 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
     tmp_path, monkeypatch, capsys, http_server
 ):
     secret = "Bearer scan-secret-token-ABC123"
-    monkeypatch.setenv("GOTIQ_TEST_AUTH", secret)
+    monkeypatch.setenv("KAIKEN_TEST_AUTH", secret)
     new_id = _ids()
     in_scope = f"{http_server.url}/api/echo"
     out_of_scope = f"{http_server.url}/other"
@@ -506,7 +506,7 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
         ModelTurn(text="Done."),
     ]
     fake = ScriptedProvider(turns)
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
 
     code = main(
         [
@@ -520,7 +520,7 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
             "--no-sandbox",
             "--no-agents",
             "--header-env",
-            "Authorization=GOTIQ_TEST_AUTH",
+            "Authorization=KAIKEN_TEST_AUTH",
             "--fail-on",
             "none",
         ]
@@ -539,9 +539,9 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
     assert secret not in out.out
     assert secret not in out.err
 
-    # The secret value never lands in any file under .gotiq (case, events, http.jsonl, artifacts).
+    # The secret value never lands in any file under .kaiken (case, events, http.jsonl, artifacts).
     leaked = []
-    for path in (tmp_path / ".gotiq").rglob("*"):
+    for path in (tmp_path / ".kaiken").rglob("*"):
         if path.is_file():
             try:
                 text = path.read_text(encoding="utf-8")
@@ -557,7 +557,7 @@ def test_scan_header_env_attaches_header_on_wire_and_never_leaks_it(
 
 def test_scan_cli_records_approach(tmp_path, monkeypatch, capsys, http_server):
     fake = ScriptedProvider([ModelTurn(text="Done.")])
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
     code = main(
         [
             "scan",
@@ -631,7 +631,7 @@ def test_create_scan_case_prefills_scope_and_approvals(tmp_path):
         test_plan="p",
         risk="write",
     )
-    from gotiq.gates import is_approved
+    from kaiken.gates import is_approved
 
     assert is_approved(active_scoped.case(), "H-1") is True
     assert is_approved(active_scoped.case(), "H-2") is False
@@ -667,7 +667,7 @@ def test_create_scan_case_prefills_scope_and_approvals(tmp_path):
 
 def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeypatch, http_server):
     fake = ScriptedProvider([ModelTurn(text="No proven issues found.")])
-    monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+    monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
     code = main(
         [
             "scan",
@@ -702,13 +702,13 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
     assert code == EXIT_UNFINISHED
     captured = capsys.readouterr()
     assert "No proven issues found." in captured.out
-    assert "[Gotiq scan] case=" in captured.err
+    assert "[Kaiken scan] case=" in captured.err
     assert "findings=0" in captured.err
-    match = re.search(r"\[Gotiq scan\] case=\S+ run=(run-\S+)", captured.err)
+    match = re.search(r"\[Kaiken scan\] case=\S+ run=(run-\S+)", captured.err)
     assert match is not None
     run_id = match.group(1)
-    assert "artifact: .gotiq/runs/" in captured.err
-    assert "transcript: .gotiq/runs/" in captured.err
+    assert "artifact: .kaiken/runs/" in captured.err
+    assert "transcript: .kaiken/runs/" in captured.err
 
     h = Harness(tmp_path)
     case = h.case()
@@ -727,7 +727,7 @@ def test_cli_scan_clean_run_writes_scope_and_artifacts(tmp_path, capsys, monkeyp
     assert "Instruction from the operator: Check the auth flow" in fake.users[0]
     assert "Sandbox shell and Python tools are off for this run (--no-sandbox)." in fake.users[0]
     assert "No brute force" in fake.users[0]
-    run_dir = tmp_path / ".gotiq" / "runs" / run_id
+    run_dir = tmp_path / ".kaiken" / "runs" / run_id
     summary = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert summary["task"].startswith("Autonomous security scan (quick).")
     assert summary["status"] == "final"
@@ -753,7 +753,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(
 ):
     def run_scan(*extra: str) -> tuple[int, ScriptedProvider]:
         fake = ScriptedProvider(_finding_turns(http_server.url), verify_base=http_server.url)
-        monkeypatch.setattr("gotiq.cli.resolve_provider", lambda provider=None, model=None: fake)
+        monkeypatch.setattr("kaiken.cli.resolve_provider", lambda provider=None, model=None: fake)
         code = main(
             [
                 "scan",
@@ -782,7 +782,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(
     code, _ = run_scan("--fail-on", "high")
     assert code == EXIT_FINDINGS
 
-    runs_dir = tmp_path / ".gotiq" / "runs"
+    runs_dir = tmp_path / ".kaiken" / "runs"
     run_dirs = sorted(path for path in runs_dir.iterdir() if path.is_dir())
     assert len(run_dirs) == 4
     for run_dir in run_dirs:
@@ -799,7 +799,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(
         sarif = json.loads((run_dir / "artifacts" / "findings.sarif").read_text(encoding="utf-8"))
         result = sarif["runs"][0]["results"][0]
         assert sarif["version"] == "2.1.0"
-        assert result["ruleId"] == "gotiq-broken-access-control"
+        assert result["ruleId"] == "kaiken-broken-access-control"
         assert result["level"] == "error"
         assert result["properties"]["case_id"] == findings_data["case_id"]
         assert result["properties"]["severity"] == "high"
@@ -827,8 +827,8 @@ def test_cli_scan_preflight_sandbox_failure_happens_before_case_and_model(
         called.append("provider")
         return Provider()
 
-    monkeypatch.setattr("gotiq.cli.SandboxManager.ensure_ready", fail_ready)
-    monkeypatch.setattr("gotiq.cli.resolve_provider", resolve)
+    monkeypatch.setattr("kaiken.cli.SandboxManager.ensure_ready", fail_ready)
+    monkeypatch.setattr("kaiken.cli.resolve_provider", resolve)
     code = main(
         [
             "scan",
@@ -844,7 +844,7 @@ def test_cli_scan_preflight_sandbox_failure_happens_before_case_and_model(
     # The model/provider check and target preflight come first, then Docker.
     assert called == ["provider", "ensure_ready"]
     assert "Docker sandbox is unavailable" in capsys.readouterr().err
-    assert not (tmp_path / ".gotiq").exists()
+    assert not (tmp_path / ".kaiken").exists()
 
 
 def test_cli_scan_requires_authorized_by_and_target(capsys):
@@ -857,38 +857,38 @@ def test_cli_scan_requires_authorized_by_and_target(capsys):
 
 
 def test_cli_sandbox_status_and_build(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr("gotiq.cli.docker_available", lambda: (False, "docker not found"))
+    monkeypatch.setattr("kaiken.cli.docker_available", lambda: (False, "docker not found"))
     assert main(["sandbox", "status", "--path", str(tmp_path)]) == EXIT_ERROR
     out = capsys.readouterr().out
     assert "Docker: unavailable (docker not found)" in out
 
-    monkeypatch.setattr("gotiq.cli.docker_available", lambda: (True, "Docker 29.8.2"))
-    monkeypatch.setattr("gotiq.cli.image_exists", lambda image: True)
-    monkeypatch.setattr("gotiq.cli.image_is_outdated", lambda image: False)
+    monkeypatch.setattr("kaiken.cli.docker_available", lambda: (True, "Docker 29.8.2"))
+    monkeypatch.setattr("kaiken.cli.image_exists", lambda image: True)
+    monkeypatch.setattr("kaiken.cli.image_is_outdated", lambda image: False)
     assert main(["sandbox", "status", "--path", str(tmp_path)]) == EXIT_OK
     out = capsys.readouterr().out
     assert "Docker: available (Docker 29.8.2)" in out
-    assert "gotiq-sandbox:latest (built)" in out
+    assert "kaiken-sandbox:latest (built)" in out
     assert "Project mount:" in out
 
-    monkeypatch.setattr("gotiq.cli.image_exists", lambda image: False)
+    monkeypatch.setattr("kaiken.cli.image_exists", lambda image: False)
     assert main(["sandbox", "status", "--path", str(tmp_path), "--image", "custom:1"]) == EXIT_OK
     out = capsys.readouterr().out
-    assert "custom:1 (missing, run `gotiq sandbox build`)" in out
+    assert "custom:1 (missing, run `kaiken sandbox build`)" in out
 
     seen: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        "gotiq.cli.build_sandbox_image",
+        "kaiken.cli.build_sandbox_image",
         lambda image, dockerfile="": seen.append((image, dockerfile)) or image,
     )
-    monkeypatch.delenv("GOTIQ_SANDBOX_IMAGE", raising=False)
+    monkeypatch.delenv("KAIKEN_SANDBOX_IMAGE", raising=False)
     assert (
         main(["sandbox", "build", "--image", "custom:2", "--dockerfile", "Dockerfile"]) == EXIT_OK
     )
     assert seen == [("custom:2", "Dockerfile")]
     assert "Built sandbox image custom:2" in capsys.readouterr().out
 
-    monkeypatch.setenv("GOTIQ_SANDBOX_IMAGE", "env:tag")
+    monkeypatch.setenv("KAIKEN_SANDBOX_IMAGE", "env:tag")
     assert main(["sandbox", "build"]) == EXIT_OK
     assert seen[-1] == ("env:tag", "")
 

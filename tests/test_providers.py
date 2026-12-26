@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq import providers
-from gotiq.errors import ProviderError
-from gotiq.providers import (
+from kaiken import providers
+from kaiken.errors import ProviderError
+from kaiken.providers import (
     AnthropicProvider,
     OpenAIProvider,
     ToolCall,
@@ -90,7 +90,7 @@ def model_server():
 
 TOOLS = [
     {
-        "name": "gotiq_status",
+        "name": "kaiken_status",
         "description": "Show status.",
         "parameters": {
             "type": "object",
@@ -113,7 +113,7 @@ def test_anthropic_turns_and_tool_result_blocks(model_server):
                 "body": {
                     "content": [
                         {"type": "text", "text": "Checking the case."},
-                        {"type": "tool_use", "id": "toolu_1", "name": "gotiq_status", "input": {}},
+                        {"type": "tool_use", "id": "toolu_1", "name": "kaiken_status", "input": {}},
                     ],
                     "stop_reason": "tool_use",
                     "usage": {"input_tokens": 12, "output_tokens": 7},
@@ -142,7 +142,7 @@ def test_anthropic_turns_and_tool_result_blocks(model_server):
     assert first.usage == {"input_tokens": 12, "output_tokens": 7}
     assert len(first.tool_calls) == 1
     call = first.tool_calls[0]
-    assert (call.id, call.name, call.arguments) == ("toolu_1", "gotiq_status", {})
+    assert (call.id, call.name, call.arguments) == ("toolu_1", "kaiken_status", {})
 
     request = server.requests[0]
     assert request["path"] == "/v1/messages"
@@ -198,20 +198,23 @@ def test_openai_malformed_arguments_are_marked_and_history_is_repaired(model_ser
                                 "tool_calls": [
                                     {
                                         "function": {
-                                            "name": "gotiq_set",
+                                            "name": "kaiken_set",
                                             "arguments": '{"field": "map.summary", "value": "x',
                                         }
                                     },
                                     {
                                         "id": "call_2",
                                         "type": "function",
-                                        "function": {"name": "gotiq_status", "arguments": "[1, 2]"},
+                                        "function": {
+                                            "name": "kaiken_status",
+                                            "arguments": "[1, 2]",
+                                        },
                                     },
                                     {
                                         "id": "call_3",
                                         "type": "function",
                                         "function": {
-                                            "name": "gotiq_status",
+                                            "name": "kaiken_status",
                                             "arguments": '{"ok": true}',
                                         },
                                     },
@@ -415,7 +418,7 @@ def test_post_json_reports_error_object_inside_200(model_server):
 
 def test_provider_strips_stray_whitespace_from_api_keys(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "  secret-key\r\n")
-    monkeypatch.delenv("GOTIQ_API_KEY", raising=False)
+    monkeypatch.delenv("KAIKEN_API_KEY", raising=False)
     assert OpenAIProvider("m").api_key == "secret-key"
     monkeypatch.setenv("ANTHROPIC_API_KEY", " secret-key\r")
     assert AnthropicProvider("m").api_key == "secret-key"
@@ -440,37 +443,37 @@ def test_post_json_does_not_echo_an_invalid_header_value(monkeypatch):
 
 
 def test_resolve_provider_uses_env_and_model_name(monkeypatch):
-    monkeypatch.setenv("GOTIQ_MODEL", "claude-sonnet-4-5")
+    monkeypatch.setenv("KAIKEN_MODEL", "claude-sonnet-4-5")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-key")
-    monkeypatch.delenv("GOTIQ_PROVIDER", raising=False)
+    monkeypatch.delenv("KAIKEN_PROVIDER", raising=False)
     provider = resolve_provider()
     assert isinstance(provider, AnthropicProvider)
     assert provider.model == "claude-sonnet-4-5"
 
-    monkeypatch.setenv("GOTIQ_MODEL", "gpt-test")
+    monkeypatch.setenv("KAIKEN_MODEL", "gpt-test")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
     provider = resolve_provider()
     assert isinstance(provider, OpenAIProvider)
     assert provider.model == "gpt-test"
 
-    monkeypatch.setenv("GOTIQ_MODEL", "mystery-model")
+    monkeypatch.setenv("KAIKEN_MODEL", "mystery-model")
     with pytest.raises(ProviderError, match="cannot infer provider"):
         resolve_provider()
 
-    monkeypatch.setenv("GOTIQ_PROVIDER", "openai")
+    monkeypatch.setenv("KAIKEN_PROVIDER", "openai")
     provider = resolve_provider()
     assert isinstance(provider, OpenAIProvider)
-    monkeypatch.setenv("GOTIQ_PROVIDER", "unknown")
+    monkeypatch.setenv("KAIKEN_PROVIDER", "unknown")
     with pytest.raises(ProviderError, match="unknown provider"):
         resolve_provider()
 
-    monkeypatch.delenv("GOTIQ_MODEL", raising=False)
+    monkeypatch.delenv("KAIKEN_MODEL", raising=False)
     with pytest.raises(ProviderError, match="--model"):
         resolve_provider()
 
 
 def test_provider_response_validation_rejects_empty_shapes(model_server):
-    from gotiq.providers import parse_anthropic_response, parse_openai_response
+    from kaiken.providers import parse_anthropic_response, parse_openai_response
 
     with pytest.raises(ProviderError, match="no content list"):
         parse_anthropic_response({})
@@ -508,14 +511,14 @@ def test_tool_call_defaults_are_safe():
 
 def test_resolve_provider_aliases_prefixes_and_keys(monkeypatch):
     for name in (
-        "GOTIQ_MODEL",
-        "GOTIQ_PROVIDER",
+        "KAIKEN_MODEL",
+        "KAIKEN_PROVIDER",
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
         "OLLAMA_API_KEY",
-        "GOTIQ_API_KEY",
+        "KAIKEN_API_KEY",
         "OPENAI_BASE_URL",
-        "GOTIQ_API_BASE",
+        "KAIKEN_API_BASE",
         "OPENROUTER_BASE_URL",
         "OLLAMA_BASE_URL",
         "ANTHROPIC_BASE_URL",
@@ -528,7 +531,7 @@ def test_resolve_provider_aliases_prefixes_and_keys(monkeypatch):
     assert provider.model == "z-ai/glm-5.3"
     assert provider.base_url == "https://openrouter.ai/api/v1"
     assert provider.endpoint == "https://openrouter.ai/api/v1/chat/completions"
-    assert provider.extra_headers["X-Title"] == "Gotiq"
+    assert provider.extra_headers["X-Title"] == "Kaiken"
     assert "HTTP-Referer" in provider.extra_headers
 
     prefixed = resolve_provider(model="openrouter/z-ai/glm-5.3")
@@ -545,7 +548,7 @@ def test_resolve_provider_aliases_prefixes_and_keys(monkeypatch):
     local = resolve_provider(provider="ollama", model="qwen3")
     assert local.base_url == "http://127.0.0.1:9999/v1"
 
-    monkeypatch.setenv("GOTIQ_API_KEY", "shared-key")
+    monkeypatch.setenv("KAIKEN_API_KEY", "shared-key")
     compat = resolve_provider(provider="openai-compatible", model="local-model")
     assert isinstance(compat, OpenAIProvider)
     assert compat.api_key == "shared-key"
@@ -568,12 +571,12 @@ def test_openrouter_sends_extra_headers(model_server, monkeypatch):
     assert turn.text == "ok"
     headers = server.requests[0]["headers"]
     assert headers["authorization"] == "Bearer or-key"
-    assert headers["x-title"] == "Gotiq"
+    assert headers["x-title"] == "Kaiken"
     assert "github.com/GotiqLab/kaiken" in headers["http-referer"]
 
 
 def test_provider_fork_copies_settings_with_fresh_history():
-    from gotiq.providers import Provider
+    from kaiken.providers import Provider
 
     anthropic = AnthropicProvider(
         "claude-test", api_key="a-key", base_url="http://anthropic.test/v1", max_tokens=321
@@ -625,7 +628,7 @@ def test_provider_fork_copies_settings_with_fresh_history():
 def test_providers_send_user_agent_that_fork_keeps_and_caller_overrides(model_server):
     # Some provider gateways (Cloudflare) reject urllib's default agent, so every
     # provider request must carry our own User-Agent. A caller header still wins.
-    from gotiq.providers import USER_AGENT
+    from kaiken.providers import USER_AGENT
 
     ok_anthropic = {
         "status": 200,

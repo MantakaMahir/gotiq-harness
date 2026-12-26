@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.gates import evaluate_stage, prove_evidence
-from gotiq.range import FAKE_DEBUG_SECRET, make_range_server
-from gotiq.redact import (
+from kaiken.errors import HarnessError
+from kaiken.gates import evaluate_stage, prove_evidence
+from kaiken.range import FAKE_DEBUG_SECRET, make_range_server
+from kaiken.redact import (
     SENSITIVE_FIELD_WORDS,
     is_sensitive_field_name,
     mask_exchange_snapshot,
@@ -18,15 +18,15 @@ from gotiq.redact import (
     mask_sensitive_text,
     mask_sensitive_url,
 )
-from gotiq.report import (
+from kaiken.report import (
     export_content,
     findings_csv,
     findings_json,
     render_report,
     sarif_report,
 )
-from gotiq.service import Harness, _proof_refused_for
-from gotiq.tools import _http_diff, _http_history, _http_replay, _http_request
+from kaiken.service import Harness, _proof_refused_for
+from kaiken.tools import _http_diff, _http_history, _http_replay, _http_request
 
 
 def _case(tmp_path, allow, budget=30) -> Harness:
@@ -141,7 +141,7 @@ def test_sensitive_field_helpers_mask_json_form_and_header_values():
             "headers": {
                 "Content-Type": "application/json",
                 "X-Api-Key": secret,
-                "User-Agent": "gotiq-harness/0.8.0",
+                "User-Agent": "kaiken/0.8.0",
                 "Authorization": "Bearer [redacted 24 chars] h=0123456789abcdef",
             },
             "body": body,
@@ -155,14 +155,14 @@ def test_sensitive_field_helpers_mask_json_form_and_header_values():
     masked = mask_exchange_snapshot(raw_snapshot)
     serialized = json.dumps(masked)
     assert secret not in serialized
-    assert masked["masked_by"] == "Gotiq"
+    assert masked["masked_by"] == "Kaiken"
     assert "masked_by" not in raw_snapshot
     assert raw_snapshot["request"]["body"] == body
 
     request = masked["request"]
     assert request["headers"]["X-Api-Key"] == hint
     assert request["headers"]["Content-Type"] == "application/json"
-    assert request["headers"]["User-Agent"] == "gotiq-harness/0.8.0"
+    assert request["headers"]["User-Agent"] == "kaiken/0.8.0"
     assert request["headers"]["Authorization"] == "Bearer [redacted 24 chars] h=0123456789abcdef"
     assert secret not in request["url"]
     assert "page=2" in request["url"]
@@ -216,7 +216,7 @@ def test_range_debug_config_secret_is_masked_in_case_file_and_still_proven(tmp_p
         assert item["recorded"] is True
         assert item["redacted"] is True
         exchange = item["exchange"]
-        assert exchange["masked_by"] == "Gotiq"
+        assert exchange["masked_by"] == "Kaiken"
         assert exchange["response"]["status"] == 200
         body = exchange["response"]["body"]
         assert FAKE_DEBUG_SECRET not in body
@@ -589,7 +589,7 @@ def test_load_case_repairs_legacy_raw_case_file_on_disk(tmp_path):
     on_disk = path.read_text(encoding="utf-8")
     assert FAKE_DEBUG_SECRET not in on_disk
     parsed = json.loads(on_disk)
-    assert parsed["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+    assert parsed["evidence"][0]["exchange"]["masked_by"] == "Kaiken"
     assert " h=" in parsed["evidence"][0]["exchange"]["response"]["body"]
 
     path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
@@ -597,7 +597,7 @@ def test_load_case_repairs_legacy_raw_case_file_on_disk(tmp_path):
     assert FAKE_DEBUG_SECRET not in rendered
     on_disk = path.read_text(encoding="utf-8")
     assert FAKE_DEBUG_SECRET not in on_disk
-    assert json.loads(on_disk)["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+    assert json.loads(on_disk)["evidence"][0]["exchange"]["masked_by"] == "Kaiken"
 
     path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
     with h.store.edit_lock():
@@ -605,7 +605,7 @@ def test_load_case_repairs_legacy_raw_case_file_on_disk(tmp_path):
         assert FAKE_DEBUG_SECRET not in json.dumps(nested)
     on_disk = path.read_text(encoding="utf-8")
     assert FAKE_DEBUG_SECRET not in on_disk
-    assert json.loads(on_disk)["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+    assert json.loads(on_disk)["evidence"][0]["exchange"]["masked_by"] == "Kaiken"
 
 
 def test_header_masking_requires_a_whole_value_mask_match():
@@ -660,12 +660,12 @@ def test_traffic_log_masks_sensitive_response_body_and_keeps_replay(tmp_path):
         )
         exchange = h.case()["evidence"][0]["exchange"]
         assert FAKE_DEBUG_SECRET not in json.dumps(exchange)
-        assert exchange["masked_by"] == "Gotiq"
+        assert exchange["masked_by"] == "Kaiken"
         assert mask_exchange_snapshot(exchange, hash_key=h.store.redact_key()) == exchange
 
 
 def test_traffic_log_masks_before_truncating_response_body(tmp_path, monkeypatch):
-    import gotiq.tools as tools_module
+    import kaiken.tools as tools_module
 
     full = json.dumps({"debug": True, "db": "sqlite:///range.db", "api_key": FAKE_DEBUG_SECRET})
     cutoff = full.index(FAKE_DEBUG_SECRET) + 10
@@ -716,7 +716,7 @@ def test_load_case_masks_raw_copy_and_export_rewrites_case_file(tmp_path):
     loaded = h.store.load_case(str(case["id"]))
     assert FAKE_DEBUG_SECRET not in json.dumps(loaded)
     exchange = loaded["evidence"][0]["exchange"]
-    assert exchange["masked_by"] == "Gotiq"
+    assert exchange["masked_by"] == "Kaiken"
     assert " h=" in exchange["response"]["body"]
 
     out = h.export(tmp_path / "out.md", "md")
@@ -724,10 +724,10 @@ def test_load_case_masks_raw_copy_and_export_rewrites_case_file(tmp_path):
     assert FAKE_DEBUG_SECRET not in out.read_text(encoding="utf-8")
     cleaned = path.read_text(encoding="utf-8")
     assert FAKE_DEBUG_SECRET not in cleaned
-    assert '"masked_by": "Gotiq"' in cleaned
+    assert '"masked_by": "Kaiken"' in cleaned
     assert " h=" in cleaned
     reloaded = h.store.load_case(str(case["id"]))
-    assert reloaded["evidence"][0]["exchange"]["masked_by"] == "Gotiq"
+    assert reloaded["evidence"][0]["exchange"]["masked_by"] == "Kaiken"
 
 
 def _record_custom_pair(
@@ -1010,7 +1010,7 @@ def test_legacy_http_log_is_repaired_and_history_diff_are_clean(tmp_path):
             "method": "GET",
             "url": f"http://127.0.0.1/api/debug/config?api_key={secret}&",
             "identity": "operator",
-            "headers": {"User-Agent": "gotiq-harness/0.8.0", "X-User": secret},
+            "headers": {"User-Agent": "kaiken/0.8.0", "X-User": secret},
             "body": json.dumps({"api_key": secret, "note": "keep"}),
         },
         "response": {
@@ -1032,7 +1032,7 @@ def test_legacy_http_log_is_repaired_and_history_diff_are_clean(tmp_path):
     diff = _http_diff(h, baseline_id="REQ-1", comparison_id="REQ-2")
     assert secret not in diff
     stored = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert all(item.get("masked_by") == "Gotiq" for item in stored)
+    assert all(item.get("masked_by") == "Kaiken" for item in stored)
     with pytest.raises(HarnessError, match="redacted"):
         _http_replay(h, request_id="REQ-1")
 

@@ -1,4 +1,4 @@
-"""Adversarial checks that Gotiq's core security invariants hold in shipped code.
+"""Adversarial checks that Kaiken's core security invariants hold in shipped code.
 
 One focused test per invariant. Everything is offline and deterministic: a
 scripted provider stands in for any model, a local HTTP target serves scope
@@ -13,20 +13,20 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from gotiq import doctor
-from gotiq.cli import EXIT_OK, build_parser, main
-from gotiq.errors import HarnessError
-from gotiq.loop import (
+from kaiken import doctor
+from kaiken.cli import EXIT_OK, build_parser, main
+from kaiken.errors import HarnessError
+from kaiken.loop import (
     OPEN_EGRESS_WARNING,
     SANDBOX_EGRESS_NOTE,
     SHELL_NETWORK_OFF_NOTE,
     run_loop,
 )
-from gotiq.providers import ModelTurn, Provider
-from gotiq.resume import remaining_minutes
-from gotiq.service import Harness
-from gotiq.setup import setup_project
-from gotiq.tools import _http_replay, _http_request
+from kaiken.providers import ModelTurn, Provider
+from kaiken.resume import remaining_minutes
+from kaiken.service import Harness
+from kaiken.setup import setup_project
+from kaiken.tools import _http_replay, _http_request
 
 
 class _CapturingProvider(Provider):
@@ -138,7 +138,7 @@ def test_doctor_never_prints_provider_secret_values(tmp_path, monkeypatch):
     secrets = {
         "ANTHROPIC_API_KEY": "sk-ant-SECRET-value-AAAA1111",
         "OPENAI_API_KEY": "sk-openai-SECRET-value-BBBB2222",
-        "GOTIQ_API_KEY": "gotiq-SECRET-value-CCCC3333",
+        "KAIKEN_API_KEY": "kaiken-SECRET-value-CCCC3333",
     }
     for name, value in secrets.items():
         monkeypatch.setenv(name, value)
@@ -177,7 +177,7 @@ def test_setup_preserves_existing_case_and_host_config(tmp_path):
         test_plan="Swap user_id.",
         risk="read_only",
     )
-    case_file = next((project / ".gotiq" / "cases").glob("*.json"))
+    case_file = next((project / ".kaiken" / "cases").glob("*.json"))
     case_bytes = case_file.read_bytes()
     mcp_bytes = (project / ".mcp.json").read_bytes()
 
@@ -195,7 +195,7 @@ def test_setup_dry_run_writes_nothing(tmp_path):
     result = setup_project(project, host="auto", dry_run=True)
     assert result.dry_run is True
     assert result.created_case is False
-    assert not (project / ".gotiq").exists()
+    assert not (project / ".kaiken").exists()
     assert not (project / ".mcp.json").exists()
     assert not (project / ".agents").exists()
 
@@ -220,8 +220,8 @@ def test_evidence_is_private_and_withheld_until_marked_redacted(tmp_path):
     # Evidence is unredacted by default: the owner keeps the full copy, nothing auto-strips it.
     assert ev["redacted"] is False
     assert secret in ev["summary"]
-    # It is persisted only in the private .gotiq case file, not surfaced elsewhere.
-    case_file = tmp_path / ".gotiq" / "cases" / f"{case['id']}.json"
+    # It is persisted only in the private .kaiken case file, not surfaced elsewhere.
+    case_file = tmp_path / ".kaiken" / "cases" / f"{case['id']}.json"
     assert case_file.is_file()
     assert secret in case_file.read_text(encoding="utf-8")
 
@@ -252,7 +252,7 @@ def test_sandbox_egress_is_scoped_by_default_and_open_only_on_request(tmp_path, 
         def close(self):
             return None
 
-    monkeypatch.setattr("gotiq.loop.SandboxManager", RecordingManager)
+    monkeypatch.setattr("kaiken.loop.SandboxManager", RecordingManager)
     h = Harness(tmp_path)
     h.init()
     h.set_field("scope.authorization", "Self-owned local test range")
@@ -327,7 +327,7 @@ def test_resume_cli_refuses_a_spent_budget_before_touching_a_provider(
 
     resolved: list[int] = []
     monkeypatch.setattr(
-        "gotiq.cli.resolve_provider",
+        "kaiken.cli.resolve_provider",
         lambda provider=None, model=None: resolved.append(1) or _CapturingProvider(),
     )
 

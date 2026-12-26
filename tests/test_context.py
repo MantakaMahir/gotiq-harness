@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from gotiq.context import (
+from kaiken.context import (
     COMPACTION_MARKER,
     DEFAULT_KEEP_RECENT_TURNS,
     DEFAULT_MAX_CONTEXT_CHARS,
@@ -37,7 +37,7 @@ def _openai_history(num_turns: int, filler: str = FILLER) -> list[dict[str, Any]
                     {
                         "id": call_id,
                         "type": "function",
-                        "function": {"name": "gotiq_status", "arguments": "{}"},
+                        "function": {"name": "kaiken_status", "arguments": "{}"},
                     }
                 ],
             }
@@ -59,7 +59,7 @@ def _anthropic_history(num_turns: int, filler: str = FILLER) -> list[dict[str, A
                 "role": "assistant",
                 "content": [
                     {"type": "text", "text": f"turn {i} {filler}"},
-                    {"type": "tool_use", "id": use_id, "name": "gotiq_status", "input": {}},
+                    {"type": "tool_use", "id": use_id, "name": "kaiken_status", "input": {}},
                 ],
             }
         )
@@ -277,50 +277,50 @@ def test_load_settings_defaults() -> None:
 
 
 def test_env_override_valid(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GOTIQ_MAX_CONTEXT_CHARS", "50000")
-    monkeypatch.setenv("GOTIQ_KEEP_RECENT_TURNS", "3")
+    monkeypatch.setenv("KAIKEN_MAX_CONTEXT_CHARS", "50000")
+    monkeypatch.setenv("KAIKEN_KEEP_RECENT_TURNS", "3")
     assert load_compaction_settings() == (50000, 3)
 
 
 def test_explicit_argument_overrides_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GOTIQ_MAX_CONTEXT_CHARS", "50000")
+    monkeypatch.setenv("KAIKEN_MAX_CONTEXT_CHARS", "50000")
     # Explicit non-None argument wins over the env var.
     assert load_compaction_settings(max_chars=12000)[0] == 12000
 
 
 @pytest.mark.parametrize("bad", ["not-an-int", "999", "0", "-5"])
 def test_env_max_chars_invalid_raises(monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
-    monkeypatch.setenv("GOTIQ_MAX_CONTEXT_CHARS", bad)
-    with pytest.raises(ValueError, match="GOTIQ_MAX_CONTEXT_CHARS"):
+    monkeypatch.setenv("KAIKEN_MAX_CONTEXT_CHARS", bad)
+    with pytest.raises(ValueError, match="KAIKEN_MAX_CONTEXT_CHARS"):
         load_compaction_settings()
 
 
 @pytest.mark.parametrize("bad", ["not-an-int", "0", "-1"])
 def test_env_keep_recent_invalid_raises(monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
-    monkeypatch.setenv("GOTIQ_KEEP_RECENT_TURNS", bad)
-    with pytest.raises(ValueError, match="GOTIQ_KEEP_RECENT_TURNS"):
+    monkeypatch.setenv("KAIKEN_KEEP_RECENT_TURNS", bad)
+    with pytest.raises(ValueError, match="KAIKEN_KEEP_RECENT_TURNS"):
         load_compaction_settings()
 
 
 def test_explicit_invalid_argument_raises() -> None:
-    with pytest.raises(ValueError, match="GOTIQ_MAX_CONTEXT_CHARS"):
+    with pytest.raises(ValueError, match="KAIKEN_MAX_CONTEXT_CHARS"):
         load_compaction_settings(max_chars=10)
-    with pytest.raises(ValueError, match="GOTIQ_KEEP_RECENT_TURNS"):
+    with pytest.raises(ValueError, match="KAIKEN_KEEP_RECENT_TURNS"):
         load_compaction_settings(keep_recent=0)
 
 
 @pytest.mark.parametrize("blank", ["", "   "])
 def test_env_blank_max_chars_raises(monkeypatch: pytest.MonkeyPatch, blank: str) -> None:
     # A present-but-blank env override must fail fast, not silently use the default.
-    monkeypatch.setenv("GOTIQ_MAX_CONTEXT_CHARS", blank)
-    with pytest.raises(ValueError, match="GOTIQ_MAX_CONTEXT_CHARS"):
+    monkeypatch.setenv("KAIKEN_MAX_CONTEXT_CHARS", blank)
+    with pytest.raises(ValueError, match="KAIKEN_MAX_CONTEXT_CHARS"):
         load_compaction_settings()
 
 
 def test_env_unset_with_none_args_returns_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     # Unset env plus None args returns the defaults (loop.py relies on this).
-    monkeypatch.delenv("GOTIQ_MAX_CONTEXT_CHARS", raising=False)
-    monkeypatch.delenv("GOTIQ_KEEP_RECENT_TURNS", raising=False)
+    monkeypatch.delenv("KAIKEN_MAX_CONTEXT_CHARS", raising=False)
+    monkeypatch.delenv("KAIKEN_KEEP_RECENT_TURNS", raising=False)
     assert load_compaction_settings(None, None) == (
         DEFAULT_MAX_CONTEXT_CHARS,
         DEFAULT_KEEP_RECENT_TURNS,

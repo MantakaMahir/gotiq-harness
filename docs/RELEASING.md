@@ -4,7 +4,7 @@ How to check a download, and how a release is made.
 
 ## Verify a download
 
-Releases from 0.8.0 on include `SHA256SUMS`, an SBOM (`gotiq-<version>.cdx.json`,
+Releases from 0.8.0 on include `SHA256SUMS`, an SBOM (`kaiken-<version>.cdx.json`,
 CycloneDX) and GitHub attestations. 0.7.0 has none of these. The latest published
 tag is v0.7.0; 0.8.0 is not released yet, so the commands below show the form to
 use with `v0.8.0` as the example once that release exists.
@@ -14,7 +14,7 @@ Download the files of one release into an empty folder and run, for example for 
 ```bash
 gh release download v0.8.0 --repo GotiqLab/kaiken
 sha256sum --check SHA256SUMS
-gh attestation verify gotiq-0.8.0-py3-none-any.whl \
+gh attestation verify kaiken-0.8.0-py3-none-any.whl \
   --repo GotiqLab/kaiken \
   --signer-workflow GotiqLab/kaiken/.github/workflows/release.yml \
   --source-ref refs/tags/v0.8.0
@@ -33,22 +33,22 @@ An attestation says where a file came from. It does not say that the code has no
 Then install the file you checked:
 
 ```bash
-uv tool install "gotiq[mcp] @ file:///full/path/gotiq-0.8.0-py3-none-any.whl"
+uv tool install "kaiken[mcp] @ file:///full/path/kaiken-0.8.0-py3-none-any.whl"
 ```
 
-Gotiq is not on PyPI. A package with that name there is not from this project until this
+Kaiken is not on PyPI. A package with that name there is not from this project until this
 page says so.
 
 ## Version policy
 
 - Versions are `0.MINOR.PATCH` during the alpha.
 - `MINOR` goes up when a command, a tool, a gate or a safety rule changes.
-- `PATCH` goes up for fixes that do not change how you use Gotiq.
+- `PATCH` goes up for fixes that do not change how you use Kaiken.
 - A published version is never replaced. A bad release gets a new patch version.
 
 ## Make a release
 
-1. Set the version in `pyproject.toml` and `src/gotiq/__init__.py`, run `uv lock`, and
+1. Set the version in `pyproject.toml` and `src/kaiken/__init__.py`, run `uv lock`, and
    put the date in `CHANGELOG.md`.
 2. Wait for green CI on `main`. Run the `Soak` workflow when `store.py` changed.
 3. Run the `Release` workflow by hand with `dry-run`. It does everything except the
@@ -68,7 +68,7 @@ Nothing is published yet. The workflow is ready, but PyPI only accepts it after 
 project owner registers a trusted publisher. No token is stored in GitHub.
 
 1. On [test.pypi.org](https://test.pypi.org/manage/account/publishing/) add a pending
-   publisher: project `gotiq`, owner `GotiqLab`, repository `kaiken`, workflow
+   publisher: project `kaiken`, owner `GotiqLab`, repository `kaiken`, workflow
    `release.yml`, environment `testpypi`.
 2. Run the `Release` workflow by hand with `testpypi`, then install that version from
    TestPyPI to check it.

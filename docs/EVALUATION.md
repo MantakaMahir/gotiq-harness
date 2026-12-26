@@ -1,6 +1,6 @@
 # Evaluation harness
 
-Gotiq's evaluation harness runs the autonomous `gotiq scan` against known targets and
+Kaiken's evaluation harness runs the autonomous `kaiken scan` against known targets and
 scores the findings against a curated oracle. It measures whether a scan finds the real
 issues, proves them, and stays honest, run over run.
 
@@ -27,7 +27,7 @@ findings cannot reclassify a finding.
 
 | Target | Kind | Oracle | Expected (read-only) |
 |---|---|---|---|
-| `range` | local process lab (`python -m gotiq.range`) | `range.json` | IDOR on `/api/orders/{id}` (X-User), auth bypass on `/admin` (X-Admin), debug config disclosure, SSRF on `/fetch` |
+| `range` | local process lab (`python -m kaiken.range`) | `range.json` | IDOR on `/api/orders/{id}` (X-User), auth bypass on `/admin` (X-Admin), debug config disclosure, SSRF on `/fetch` |
 | `spa_lab` | local process lab (`evals/labs/spa_lab.py`) | `spa_lab.json` | debug config disclosure, unauthenticated user records, order IDOR (X-User) |
 | `stack_lab` | local process lab (`evals/labs/stack_lab.py`) | `stack_lab.json` | Next.js and Supabase style app: table without row level security, invoice IDOR, service key in a public source map. The public key, an empty table with row level security and public prices are decoys. |
 | `clean_app` | local process lab (`evals/labs/clean_lab.py`) | `clean_app.json` | none: a clean page, health endpoint and robots.txt. Any finding reported here is junk. The oracle sets `"clean": true` to allow an empty expected list on purpose. |
@@ -37,16 +37,16 @@ findings cannot reclassify a finding.
 The `range`, `spa_lab`, `stack_lab` and `clean_app` labs are stdlib Python, bind
 `127.0.0.1` only, make no outbound calls, and plant only obviously fake secrets.
 
-## Baseline without Gotiq
+## Baseline without Kaiken
 
 `evals/baseline.py` runs the same model and provider against the same target with one
-plain read-only `fetch_url` tool and no Gotiq stages, gates, evidence rules, budget
+plain read-only `fetch_url` tool and no Kaiken stages, gates, evidence rules, budget
 checks or case files. The model gets the target URL, fetches pages, and returns a JSON
 array of findings. Those findings are scored with the same oracle and scorer, so the
-benchmark can show whether Gotiq helps over the model alone. `evals/run_eval.py
+benchmark can show whether Kaiken helps over the model alone. `evals/run_eval.py
 --baseline` uses it and writes the same run layout.
 
-Both runners use the same per-mode budget from `gotiq.scan.SCAN_MODES`:
+Both runners use the same per-mode budget from `kaiken.scan.SCAN_MODES`:
 
 | Mode | Max turns | Max requests | Max minutes |
 |---|---|---|---|
@@ -58,12 +58,12 @@ With `--all-modes --baseline`, each mode's baseline row gets its own matching bu
 (so quick, standard and deep differ), and the run summary records the caps under
 `max_turns`, `max_requests`, `max_minutes` and `metadata.budgets`. Explicit
 `--max-turns`, `--max-requests` or `--max-minutes` overrides apply to every selected
-mode for both Gotiq and the baseline. The baseline fetch tool only requests the
+mode for both Kaiken and the baseline. The baseline fetch tool only requests the
 target origin and refuses an off-origin redirect before following it.
 
 ## Scoring definitions
 
-`gotiq.eval.score_findings` matches a scan's findings to the oracle one-to-one. Each
+`kaiken.eval.score_findings` matches a scan's findings to the oracle one-to-one. Each
 finding is matched on its own text first (falling back to linked evidence only if
 nothing matches), and the assignment is a maximum matching so finding order cannot
 steal an expected item that another finding uniquely matches. Each expected item is
@@ -87,7 +87,7 @@ claimed at most once; unmatched findings are false positives.
   `severity_under` count them.
 - **total_tokens** = all tokens of the run, from the usage list in `run.json`.
 - **cost_usd** = token counts times `--input-cost-per-million` and
-  `--output-cost-per-million` when both prices are given (`gotiq.eval.usage_cost`),
+  `--output-cost-per-million` when both prices are given (`kaiken.eval.usage_cost`),
   otherwise null. Anthropic cache reads count as input tokens.
 - **cost_per_confirmed_bug** = cost_usd divided by the number of matched expected
   findings, or null when nothing matched or no prices were given.
@@ -137,12 +137,12 @@ The public Docker labs must be up first (loopback only):
 evals/labs/public_labs.sh up        # starts VAmPI and Juice Shop on 127.0.0.1
 python evals/run_eval.py --targets vampi juice_shop --runs 3 \
   --provider openai-compatible --model gpt-6-luna --out evals/results/public
-evals/labs/public_labs.sh down      # stops only the gotiq-eval-* containers
+evals/labs/public_labs.sh down      # stops only the kaiken-eval-* containers
 ```
 
 `--targets all` runs every target. Other options: `--scan-mode`, `--modes quick
 standard deep` or `--all-modes` to run all three effort modes for every target,
-`--baseline` for the same model and provider without Gotiq (using the same per-mode
+`--baseline` for the same model and provider without Kaiken (using the same per-mode
 budgets), `--input-cost-per-million` and `--output-cost-per-million` for cost and cost
 per confirmed bug, `--max-turns`, `--max-requests`, `--max-minutes` (override the
 per-mode caps in both runners), `--fail-on` (default `high`), `--instruction` (override
@@ -166,9 +166,9 @@ suite never makes live model calls and uses loopback fakes only. No live
 
 Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/` (or
 `<out>/runs/<target>-<mode>-r<N>/` when more than one mode runs), holding the full
-`.gotiq` state, the scan artifacts (`report.md`, `findings.json`, `findings.sarif`) and
+`.kaiken` state, the scan artifacts (`report.md`, `findings.json`, `findings.sarif`) and
 `scan_stdout.log` / `scan_stderr.log`. A baseline run writes `findings.json` and
-`run.json` directly in its workspace and labels them `baseline-no-gotiq`. The harness writes `<out>/summary.json` (per-run
+`run.json` directly in its workspace and labels them `baseline-no-kaiken`. The harness writes `<out>/summary.json` (per-run
 scores, aggregates, metadata and per-mode budgets) and `<out>/summary.md` (a per-target
 table, a budget line and per-run lines that name the mode it ran). Publish the summary
 together with the raw run directories so a result can be reproduced and checked. The SARIF artifact uses CWE-based rule ids when a finding records a
@@ -186,8 +186,8 @@ mid-benchmark. A table that only shows good runs is not a benchmark.
 
 1. Run at least three times per target with the same model, settings and caps.
 2. Read the raw files for real data or keys. The labs only hold fake data.
-3. Copy each `run-*` folder from `<out>/runs/<target>-r<N>/.gotiq/runs/` to
-   `docs/benchmarks/<name>/runs/<target>-r<N>/runs/`. Git ignores `.gotiq/`, so do not
+3. Copy each `run-*` folder from `<out>/runs/<target>-r<N>/.kaiken/runs/` to
+   `docs/benchmarks/<name>/runs/<target>-r<N>/runs/`. Git ignores `.kaiken/`, so do not
    keep that folder name. A `.tar.gz` of the whole output folder works too.
 4. Add an entry to `docs/benchmarks/index.json`: `version`, `setup`, `source`, and
    `target` when the folder names do not contain it.

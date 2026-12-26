@@ -1,10 +1,10 @@
-"""Soak test: many processes share one Gotiq case while some of them get killed.
+"""Soak test: many processes share one Kaiken case while some of them get killed.
 
     uv run python evals/soak.py --minutes 10 --processes 6
 
 Every worker edits the case, sends HTTP requests to a local server, replays
 recorded traffic and reads the log, as fast as it can. A worker writes a line to
-its own journal only after Gotiq confirmed a write. At the end every confirmed
+its own journal only after Kaiken confirmed a write. At the end every confirmed
 write must exist, ids must be unique, the request budget must hold and no file
 may be corrupt. Nothing leaves this machine.
 """
@@ -24,10 +24,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.store import read_jsonl
-from gotiq.tools import _http_history, _http_log_entries, _http_replay, _http_request
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.store import read_jsonl
+from kaiken.tools import _http_history, _http_log_entries, _http_replay, _http_request
 
 
 class _Target(BaseHTTPRequestHandler):
@@ -181,7 +181,7 @@ def main() -> int:
         root, url, journal, seconds, seed = sys.argv[2:]
         _worker(root, url, journal, float(seconds), int(seed))
         return 0
-    parser = argparse.ArgumentParser(description="Soak test for shared Gotiq cases.")
+    parser = argparse.ArgumentParser(description="Soak test for shared Kaiken cases.")
     parser.add_argument("--minutes", type=float, default=10)
     parser.add_argument("--processes", type=int, default=6)
     parser.add_argument("--max-requests", type=int, default=20_000)

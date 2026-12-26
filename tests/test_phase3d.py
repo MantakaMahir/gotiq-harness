@@ -9,21 +9,21 @@ from typing import Any
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.gates import _is_changed_data_finding, prove_evidence, scope_allow
-from gotiq.redact import (
+from kaiken.errors import HarnessError
+from kaiken.gates import _is_changed_data_finding, prove_evidence, scope_allow
+from kaiken.redact import (
     is_sensitive_field_name,
     mask_exchange_snapshot,
     mask_sensitive_headers,
     mask_sensitive_text,
 )
-from gotiq.scope import allow_entry_problem, in_scope, parse_targets, scope_targets
-from gotiq.service import Harness
-from gotiq.tools import _http_request
+from kaiken.scope import allow_entry_problem, in_scope, parse_targets, scope_targets
+from kaiken.service import Harness
+from kaiken.tools import _http_request
 
 
 class _RecordHandler(BaseHTTPRequestHandler):
-    server_version = "GotiqRecordTest/1.0"
+    server_version = "KaikenRecordTest/1.0"
 
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -577,7 +577,7 @@ def test_identity_fields_keep_proof_values_while_secrets_stay_masked():
         "session_count": 3,
         "session": "sess-abc123-secret",
         "session_token": "sess-abc123-secret",
-        "user_agent": "gotiq-harness/0.8.0",
+        "user_agent": "kaiken/0.8.0",
         "password": "hunter2SuperSecret",
         "api_key": "FAKE-DEBUG-SECRET-do-not-use",
         "nested": {"role": "viewer", "user": "bob", "api_key": "FAKE-DEBUG-SECRET-do-not-use"},
@@ -589,7 +589,7 @@ def test_identity_fields_keep_proof_values_while_secrets_stay_masked():
     assert parsed["user"] == "alice"
     assert parsed["user_id"] == 42
     assert parsed["session_count"] == 3
-    assert parsed["user_agent"] == "gotiq-harness/0.8.0"
+    assert parsed["user_agent"] == "kaiken/0.8.0"
     assert parsed["nested"]["role"] == "viewer"
     assert parsed["nested"]["user"] == "bob"
     assert parsed["password"].startswith("hu[masked ")
@@ -612,21 +612,21 @@ def test_identity_fields_keep_proof_values_while_secrets_stay_masked():
 
     html = (
         '<input name="role" value="admin"><input name="user" value="alice">'
-        '<input name="user_agent" value="gotiq-harness/0.8.0">'
+        '<input name="user_agent" value="kaiken/0.8.0">'
         '<input name="password" value="hunter2SuperSecret">'
     )
     masked_html = mask_sensitive_text(html)
     assert 'name="role" value="admin"' in masked_html
     assert 'name="user" value="alice"' in masked_html
-    assert 'name="user_agent" value="gotiq-harness/0.8.0"' in masked_html
+    assert 'name="user_agent" value="kaiken/0.8.0"' in masked_html
     assert "hunter2SuperSecret" not in masked_html
 
-    form = "user=alice&role=admin&session_count=3&user_agent=gotiq-harness%2F0.8.0&password=hunter2SuperSecret"
+    form = "user=alice&role=admin&session_count=3&user_agent=kaiken%2F0.8.0&password=hunter2SuperSecret"
     masked_form = mask_sensitive_text(form)
     assert "user=alice" in masked_form
     assert "role=admin" in masked_form
     assert "session_count=3" in masked_form
-    assert "user_agent=gotiq-harness%2F0.8.0" in masked_form
+    assert "user_agent=kaiken%2F0.8.0" in masked_form
     assert "hunter2SuperSecret" not in masked_form
 
     snapshot = mask_exchange_snapshot(
@@ -651,8 +651,8 @@ def test_identity_fields_keep_proof_values_while_secrets_stay_masked():
 
 
 def test_linux_sandbox_uses_project_owner_user_and_never_root(tmp_path, monkeypatch):
-    from gotiq import sandbox as sb
-    from gotiq import toolbox
+    from kaiken import sandbox as sb
+    from kaiken import toolbox
 
     assert sb._non_root_ids(0, 0) == (65534, 65534)
     assert sb._non_root_ids(1234, 5678) == (1234, 5678)
@@ -700,14 +700,14 @@ def test_linux_sandbox_uses_project_owner_user_and_never_root(tmp_path, monkeypa
 def test_toolbox_resources_are_general_and_multi_language():
     from pathlib import Path
 
-    from gotiq import toolbox
+    from kaiken import toolbox
 
-    sandbox_dir = Path(__file__).resolve().parents[1] / "src" / "gotiq" / "data" / "sandbox"
+    sandbox_dir = Path(__file__).resolve().parents[1] / "src" / "kaiken" / "data" / "sandbox"
     words = (sandbox_dir / "common.txt").read_text(encoding="utf-8").splitlines()
     assert len(words) >= 2000
     assert not {"api/debug/config", "api/orders/1", "fetch"} & set(words)
     assert {"admin", "login", "api/v1/users", "graphql", "openapi.json"} <= set(words)
-    assert toolbox.WORDLIST_PATH == "/opt/gotiq/wordlists/common.txt"
+    assert toolbox.WORDLIST_PATH == "/opt/kaiken/wordlists/common.txt"
     assert toolbox.WORDLIST_PATH in toolbox.get_tool("ffuf").example_command
 
     rules_text = (sandbox_dir / "opengrep.yml").read_text(encoding="utf-8")
@@ -717,7 +717,7 @@ def test_toolbox_resources_are_general_and_multi_language():
     assert len(rules) >= 20
     languages = {lang for rule in rules for lang in rule["languages"]}
     assert {"python", "javascript", "typescript", "java", "go", "php", "ruby"} <= languages
-    assert all(rule["id"].startswith("gotiq-") for rule in rules)
+    assert all(rule["id"].startswith("kaiken-") for rule in rules)
     dockerfile = (sandbox_dir / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY common.txt" in dockerfile and "COPY opengrep.yml" in dockerfile
     assert set(toolbox.get_tool("nuclei").extra_commands)
@@ -974,7 +974,7 @@ def test_mid_name_secret_fields_and_identity_headers_stay_readable():
         "X-User": "alice",
         "X-Admin": "true",
         "X-Role": "admin",
-        "User-Agent": "gotiq/1.0",
+        "User-Agent": "kaiken/1.0",
         "Authorization": "Bearer tok-secret-123",
         "X-Session-Token": "sess-secret-456",
     }
@@ -982,7 +982,7 @@ def test_mid_name_secret_fields_and_identity_headers_stay_readable():
     assert masked_headers["X-User"] == "alice"
     assert masked_headers["X-Admin"] == "true"
     assert masked_headers["X-Role"] == "admin"
-    assert masked_headers["User-Agent"] == "gotiq/1.0"
+    assert masked_headers["User-Agent"] == "kaiken/1.0"
     assert "tok-secret-123" not in masked_headers["Authorization"]
     assert "sess-secret-456" not in masked_headers["X-Session-Token"]
     snapshot = mask_exchange_snapshot(

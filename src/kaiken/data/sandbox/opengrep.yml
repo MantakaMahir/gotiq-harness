@@ -1,0 +1,191 @@
+rules:
+  - id: kaiken-python-eval
+    languages: [python]
+    message: "Review eval call for untrusted input."
+    severity: WARNING
+    pattern: eval(...)
+  - id: kaiken-python-exec
+    languages: [python]
+    message: "Review exec call for untrusted input."
+    severity: WARNING
+    pattern: exec(...)
+  - id: kaiken-python-shell-true
+    languages: [python]
+    message: "Review subprocess call with shell=True."
+    severity: WARNING
+    pattern: subprocess.$F(..., shell=True, ...)
+  - id: kaiken-python-os-system
+    languages: [python]
+    message: "Review os.system call for command injection."
+    severity: WARNING
+    pattern: os.system(...)
+  - id: kaiken-python-pickle-loads
+    languages: [python]
+    message: "Review pickle deserialization of untrusted data."
+    severity: WARNING
+    pattern: pickle.loads(...)
+  - id: kaiken-python-yaml-loader
+    languages: [python]
+    message: "Review unsafe YAML loader; prefer safe_load."
+    severity: WARNING
+    pattern: yaml.load(..., Loader=yaml.Loader, ...)
+  - id: kaiken-python-sql-execute
+    languages: [python]
+    message: "Review raw SQL execution for string-built queries."
+    severity: WARNING
+    pattern: $CURSOR.execute($QUERY)
+  - id: kaiken-python-requests-url
+    languages: [python]
+    message: "Review server-side request to a user-controlled URL for SSRF."
+    severity: WARNING
+    pattern: requests.get($URL)
+  - id: kaiken-python-open-path
+    languages: [python]
+    message: "Review file open with user-controlled path for traversal."
+    severity: WARNING
+    pattern: open($PATH, ...)
+  - id: kaiken-js-innerhtml
+    languages: [javascript, typescript]
+    message: "Review innerHTML assignment for untrusted data."
+    severity: WARNING
+    pattern: $EL.innerHTML = $VAL
+  - id: kaiken-js-child-process-exec
+    languages: [javascript, typescript]
+    message: "Review child_process exec call for untrusted input."
+    severity: WARNING
+    pattern: $CP.exec(...)
+  - id: kaiken-js-eval
+    languages: [javascript, typescript]
+    message: "Review eval call for untrusted input."
+    severity: WARNING
+    pattern: eval(...)
+  - id: kaiken-js-document-write
+    languages: [javascript, typescript]
+    message: "Review document.write with untrusted data for XSS."
+    severity: WARNING
+    pattern: document.write(...)
+  - id: kaiken-js-dangerous-html
+    languages: [javascript, typescript]
+    message: "Review dangerouslySetInnerHTML with untrusted data."
+    severity: WARNING
+    pattern: "dangerouslySetInnerHTML={{__html: $VAL}}"
+  - id: kaiken-js-new-function
+    languages: [javascript, typescript]
+    message: "Review dynamic Function construction for code injection."
+    severity: WARNING
+    pattern: new Function(...)
+  - id: kaiken-js-sql-query
+    languages: [javascript, typescript]
+    message: "Review raw SQL query construction for injection."
+    severity: WARNING
+    pattern: $DB.query($SQL)
+  - id: kaiken-js-fetch-url
+    languages: [javascript, typescript]
+    message: "Review server-side fetch of a user-controlled URL for SSRF."
+    severity: WARNING
+    pattern: fetch($URL)
+  - id: kaiken-java-runtime-exec
+    languages: [java]
+    message: "Review Runtime.exec call for command injection."
+    severity: WARNING
+    pattern: Runtime.getRuntime().exec(...)
+  - id: kaiken-java-process-builder
+    languages: [java]
+    message: "Review ProcessBuilder with untrusted input."
+    severity: WARNING
+    pattern: new ProcessBuilder(...)
+  - id: kaiken-java-sql-execute
+    languages: [java]
+    message: "Review JDBC statement execution for SQL injection."
+    severity: WARNING
+    pattern: $STMT.executeQuery($SQL)
+  - id: kaiken-java-deserialization
+    languages: [java]
+    message: "Review Java deserialization of untrusted input."
+    severity: WARNING
+    pattern: new ObjectInputStream(...)
+  - id: kaiken-java-script-eval
+    languages: [java]
+    message: "Review script engine eval for code injection."
+    severity: WARNING
+    pattern: $ENGINE.eval($CODE)
+  - id: kaiken-go-exec-command
+    languages: [go]
+    message: "Review exec.Command calls with untrusted input."
+    severity: WARNING
+    pattern: exec.Command(...)
+  - id: kaiken-go-http-get
+    languages: [go]
+    message: "Review server-side HTTP request to a user-controlled URL for SSRF."
+    severity: WARNING
+    pattern: http.Get($URL)
+  - id: kaiken-go-sql-query
+    languages: [go]
+    message: "Review raw SQL query construction for injection."
+    severity: WARNING
+    pattern: $DB.Query($SQL)
+  - id: kaiken-go-os-open
+    languages: [go]
+    message: "Review file open with a user-controlled path for traversal."
+    severity: WARNING
+    pattern: os.Open($PATH)
+  - id: kaiken-php-eval
+    languages: [php]
+    message: "Review eval call for untrusted input."
+    severity: WARNING
+    pattern: eval($CODE)
+  - id: kaiken-php-system
+    languages: [php]
+    message: "Review command execution function for injection."
+    severity: WARNING
+    pattern: system($CMD)
+  - id: kaiken-php-shell-exec
+    languages: [php]
+    message: "Review shell_exec call for command injection."
+    severity: WARNING
+    pattern: shell_exec($CMD)
+  - id: kaiken-php-unserialize
+    languages: [php]
+    message: "Review unserialize on untrusted input."
+    severity: WARNING
+    pattern: unserialize($DATA)
+  - id: kaiken-php-sql-query
+    languages: [php]
+    message: "Review raw SQL query construction for injection."
+    severity: WARNING
+    pattern: mysqli_query($CONN, $SQL)
+  - id: kaiken-php-file-get
+    languages: [php]
+    message: "Review file_get_contents with a user-controlled URL or path."
+    severity: WARNING
+    pattern: file_get_contents($PATH)
+  - id: kaiken-ruby-eval
+    languages: [ruby]
+    message: "Review eval call for untrusted input."
+    severity: WARNING
+    pattern: eval($CODE)
+  - id: kaiken-ruby-system
+    languages: [ruby]
+    message: "Review system call for command injection."
+    severity: WARNING
+    pattern: system($CMD)
+  - id: kaiken-ruby-marshal-load
+    languages: [ruby]
+    message: "Review Marshal.load on untrusted input."
+    severity: WARNING
+    pattern: Marshal.load($DATA)
+  - id: kaiken-ruby-yaml-load
+    languages: [ruby]
+    message: "Review YAML.load on untrusted input; prefer safe_load."
+    severity: WARNING
+    pattern: YAML.load($DATA)
+  - id: kaiken-ruby-sql-execute
+    languages: [ruby]
+    message: "Review raw SQL execution for injection."
+    severity: WARNING
+    pattern: $CONN.execute($SQL)
+  - id: kaiken-ruby-http-get
+    languages: [ruby]
+    message: "Review server-side HTTP request to a user-controlled URL for SSRF."
+    severity: WARNING
+    pattern: Net::HTTP.get($URL)

@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from gotiq.errors import HarnessError
-from gotiq.resume import (
+from kaiken.errors import HarnessError
+from kaiken.resume import (
     BRIEF_HARD_CAP,
     build_resume_brief,
     ensure_resumable,
@@ -16,7 +16,7 @@ from gotiq.resume import (
     resolve_run_id,
     run_case_id,
 )
-from gotiq.service import Harness
+from kaiken.service import Harness
 
 
 def _iso(dt: datetime) -> str:
@@ -42,7 +42,7 @@ def _write_run(
     tool_results: list[tuple[str, bool, str]] | None = None,
     write_events: bool = True,
 ) -> None:
-    """Create .gotiq/runs/<run_id>/ with a run.json and (optionally) events.jsonl."""
+    """Create .kaiken/runs/<run_id>/ with a run.json and (optionally) events.jsonl."""
     store = harness.store
     summary: dict[str, Any] = {
         "id": run_id,
@@ -86,7 +86,7 @@ def _write_run(
         },
     )
     for name, is_error, output in tool_results or [
-        ("gotiq_status", False, "Stage 2/8: Map the system")
+        ("kaiken_status", False, "Stage 2/8: Map the system")
     ]:
         store.append_run_event(
             run_id,
@@ -189,7 +189,7 @@ def test_brief_includes_state_and_is_bounded(tmp_path):
     assert "Find the IDOR on /account" in brief  # original task
     assert "Found an owner-check gap" in brief  # last assistant message
     assert case_id in brief  # live case id surfaced
-    assert "gotiq_status and gotiq_case first" in brief  # fixed instruction block
+    assert "kaiken_status and kaiken_case first" in brief  # fixed instruction block
     assert "Minutes remaining" in brief  # budget surfaced
     assert "tool_13" in brief and "tool_0:" not in brief  # only the last 10 tool calls
     assert len(brief) <= BRIEF_HARD_CAP
@@ -241,7 +241,7 @@ def test_brief_keeps_budget_and_closing_when_body_is_huge(tmp_path):
     brief = build_resume_brief(h, "run-20261222-huge")
     assert len(brief) <= BRIEF_HARD_CAP
     assert "Minutes remaining" in brief  # live budget line is kept
-    assert "gotiq_status and gotiq_case first" in brief  # closing instructions are kept
+    assert "kaiken_status and kaiken_case first" in brief  # closing instructions are kept
     assert brief.rstrip().endswith("Scope and approvals belong to the user.")
 
 

@@ -14,9 +14,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
 
-from gotiq import oob
-from gotiq.errors import HarnessError
-from gotiq.oob import OutOfBandListener
+from kaiken import oob
+from kaiken.errors import HarnessError
+from kaiken.oob import OutOfBandListener
 
 # Ignore any system proxy: these tests must stay on loopback.
 _OPENER = build_opener(ProxyHandler({}))

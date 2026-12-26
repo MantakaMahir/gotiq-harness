@@ -13,14 +13,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq import gates, proof, traffic
-from gotiq import range as range_module
-from gotiq import sandbox as sandbox_module
-from gotiq.cli import main as cli_main
-from gotiq.errors import HarnessError
-from gotiq.service import Harness
-from gotiq.store import read_jsonl
-from gotiq.tools import ToolOptions, _http_request, build_tools
+from kaiken import gates, proof, traffic
+from kaiken import range as range_module
+from kaiken import sandbox as sandbox_module
+from kaiken.cli import main as cli_main
+from kaiken.errors import HarnessError
+from kaiken.service import Harness
+from kaiken.store import read_jsonl
+from kaiken.tools import ToolOptions, _http_request, build_tools
 
 
 def _case(tmp_path: Path, allow: list[str], *, budget: int = 30) -> Harness:
@@ -106,8 +106,8 @@ import sys
 import urllib.request
 
 BASE = {base_url!r}
-MARKER = os.environ["GOTIQ_MARKER"]
-MODE = os.environ.get("GOTIQ_MODE", "attack")
+MARKER = os.environ["KAIKEN_MARKER"]
+MODE = os.environ.get("KAIKEN_MODE", "attack")
 if {crash_control!r} and MODE == "control":
     sys.exit(7)
 if {always_print!r}:
@@ -142,9 +142,9 @@ import urllib.error
 import urllib.request
 
 BASE = {base_url!r}
-MARKER = os.environ.get("GOTIQ_MARKER", "")
-MODE = os.environ.get("GOTIQ_MODE", "attack")
-VARIANT = os.environ.get("GOTIQ_VARIANT", "old")
+MARKER = os.environ.get("KAIKEN_MARKER", "")
+MODE = os.environ.get("KAIKEN_MODE", "attack")
+VARIANT = os.environ.get("KAIKEN_VARIANT", "old")
 PAYLOADS = {{
     "old": "http://127.0.0.1/internal/secret",
     "v1": "http://localhost/internal/secret",
@@ -236,12 +236,12 @@ def test_proof_script_attack_and_control_confirms_and_records_engine_evidence(
     assert result["outcome"] == "confirmed"
     assert len(fake.calls) == 2
     attack_env, control_env = fake.calls
-    assert attack_env["GOTIQ_MODE"] == "attack"
-    assert attack_env["GOTIQ_CONTROL"] == "0"
-    assert control_env["GOTIQ_MODE"] == "control"
-    assert control_env["GOTIQ_CONTROL"] == "1"
-    marker = attack_env["GOTIQ_MARKER"]
-    assert marker == control_env["GOTIQ_MARKER"]
+    assert attack_env["KAIKEN_MODE"] == "attack"
+    assert attack_env["KAIKEN_CONTROL"] == "0"
+    assert control_env["KAIKEN_MODE"] == "control"
+    assert control_env["KAIKEN_CONTROL"] == "1"
+    marker = attack_env["KAIKEN_MARKER"]
+    assert marker == control_env["KAIKEN_MARKER"]
     assert marker not in script
     assert marker not in _raw_case(h)
     assert marker not in _raw_traffic(h)
@@ -282,7 +282,7 @@ def test_proof_script_attack_and_control_confirms_and_records_engine_evidence(
     # A second run creates a fresh marker and fresh evidence.
     second = h.run_proof_script("P-1", sandbox=fake)
     assert second["outcome"] == "confirmed"
-    second_marker = fake.calls[-2]["GOTIQ_MARKER"]
+    second_marker = fake.calls[-2]["KAIKEN_MARKER"]
     assert second_marker != marker
     assert len(_proof_evidence(h)) == 4
 
@@ -390,7 +390,7 @@ def test_proof_script_tool_is_available_and_excluded_from_readonly_belt(tmp_path
     listed = tools["proof_script"].handler(action="list")
     assert "P-1" in str(listed)
     got = tools["proof_script"].handler(action="get", proof_id="P-1")
-    assert "GOTIQ_MARKER" in str(got)
+    assert "KAIKEN_MARKER" in str(got)
     run = tools["proof_script"].handler(action="run", proof_id="P-1")
     assert "confirmed" in str(run).lower()
     readonly = {
@@ -740,7 +740,7 @@ def test_retest_and_proof_cli_commands(tmp_path, http_server, capsys, monkeypatc
     assert "P-1" in capsys.readouterr().out
     code = cli_main(["proof", "show", "P-1", "--path", str(tmp_path)])
     assert code == 0
-    assert "GOTIQ_MARKER" in capsys.readouterr().out
+    assert "KAIKEN_MARKER" in capsys.readouterr().out
 
     fake = LocalScriptSandbox(h, http_server)
 
@@ -754,7 +754,7 @@ def test_retest_and_proof_cli_commands(tmp_path, http_server, capsys, monkeypatc
         def close(self):
             pass
 
-    monkeypatch.setattr("gotiq.cli.SandboxManager", FakeManager)
+    monkeypatch.setattr("kaiken.cli.SandboxManager", FakeManager)
     code = cli_main(
         [
             "proof",
@@ -791,7 +791,7 @@ def test_mcp_proof_script_retest_and_import_har(tmp_path, http_server):
     pytest.importorskip("mcp")
     from mcp import Client
 
-    from gotiq.mcp_server import build_server
+    from kaiken.mcp_server import build_server
 
     h = _case(tmp_path, [f"{http_server.url}/api"], budget=10)
     _http_request(h, url="/api/orders?id=2")
@@ -842,23 +842,23 @@ def test_mcp_proof_script_retest_and_import_har(tmp_path, http_server):
         async with Client(build_server(tmp_path)) as client:
             is_error, text = await call(
                 client,
-                "gotiq_proof_script",
+                "kaiken_proof_script",
                 {"action": "save", "name": "orders-mcp", "script": _orders_script(http_server.url)},
             )
             assert is_error is False, text
             assert "P-1" in text
-            is_error, text = await call(client, "gotiq_proof_script", {"action": "list"})
+            is_error, text = await call(client, "kaiken_proof_script", {"action": "list"})
             assert is_error is False and "P-1" in text
             is_error, text = await call(
-                client, "gotiq_proof_script", {"action": "get", "proof_id": "P-1"}
+                client, "kaiken_proof_script", {"action": "get", "proof_id": "P-1"}
             )
-            assert is_error is False and "GOTIQ_MARKER" in text
-            is_error, text = await call(client, "gotiq_import_har", {"path": str(har_file)})
+            assert is_error is False and "KAIKEN_MARKER" in text
+            is_error, text = await call(client, "kaiken_import_har", {"path": str(har_file)})
             assert is_error is False, text
             assert "Imported 1" in text and "REQ-2" in text
             is_error, text = await call(
                 client,
-                "gotiq_retest",
+                "kaiken_retest",
                 {
                     "request_id": "REQ-1",
                     "variants": [
@@ -874,7 +874,7 @@ def test_mcp_proof_script_retest_and_import_har(tmp_path, http_server):
             assert is_error is False, text
             assert "reproduced" in text.lower()
             is_error, text = await call(
-                client, "gotiq_proof_script", {"action": "get", "proof_id": "P-404"}
+                client, "kaiken_proof_script", {"action": "get", "proof_id": "P-404"}
             )
             assert is_error is True and "P-404" in text
 

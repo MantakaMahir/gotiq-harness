@@ -7,13 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from gotiq import proof
-from gotiq.ai_check import AI_CHECK_NAMES, run_ai_check
-from gotiq.checkers import CHECKER_NAMES, run_checker
-from gotiq.errors import HarnessError
-from gotiq.gates import _request_fits_target, target_mismatch
-from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _body_fields_probe, _http_batch, _http_request
+from kaiken import proof
+from kaiken.ai_check import AI_CHECK_NAMES, run_ai_check
+from kaiken.checkers import CHECKER_NAMES, run_checker
+from kaiken.errors import HarnessError
+from kaiken.gates import _request_fits_target, target_mismatch
+from kaiken.service import Harness
+from kaiken.tools import ToolOptions, _body_fields_probe, _http_batch, _http_request
 
 BASE = "http://127.0.0.1:3000"
 
@@ -371,10 +371,10 @@ def test_proof_script_on_another_route_never_proves_the_linked_hypothesis(tmp_pa
         traffic_recorder = None
 
         def run_python(self, script, *, timeout, env):
-            attack = env["GOTIQ_MODE"] == "attack"
+            attack = env["KAIKEN_MODE"] == "attack"
             _http_request(h, url=f"{script}?id={2 if attack else 1}")
             return SimpleNamespace(
-                output=env["GOTIQ_MARKER"] if attack else "", exit_code=0, timed_out=False
+                output=env["KAIKEN_MARKER"] if attack else "", exit_code=0, timed_out=False
             )
 
     stray = proof.run_proof_script(h, script="/api/echo", hypothesis_id=hid, sandbox=_Sandbox())

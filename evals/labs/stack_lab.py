@@ -93,7 +93,7 @@ FILES = {
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server_version = "GotiqStackLab/1.0"
+    server_version = "KaikenStackLab/1.0"
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -136,7 +136,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Gotiq real-stack evaluation lab (loopback only).")
+    parser = argparse.ArgumentParser(
+        description="Kaiken real-stack evaluation lab (loopback only)."
+    )
     parser.add_argument("--host", default="127.0.0.1", help="host to bind (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=18778, help="port to bind (default 18778)")
     args = parser.parse_args(argv)
