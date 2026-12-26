@@ -73,6 +73,9 @@ _DATA_CHANGE_OBJECT = (
 _DATA_CHANGE_CLAIM_RE = re.compile(
     rf"\b{_DATA_CHANGE_VERB}\b[^.;\n]{{0,80}}\b{_DATA_CHANGE_OBJECT}\b", re.IGNORECASE
 )
+_CHANGING_CLAIM_RE = re.compile(
+    rf"\bchanging\b[^.;\n]{{0,80}}\b{_DATA_CHANGE_OBJECT}\b", re.IGNORECASE
+)
 _DATA_CHANGE_ADMIN_RE = re.compile(
     r"\b(?:promot|demot|elevat)\w*\b[^.;\n]{0,60}\b(?:to|as)\s+(?:an?\s+)?"
     r"(?:admin|administrator|owner|root)\b",
@@ -81,6 +84,35 @@ _DATA_CHANGE_ADMIN_RE = re.compile(
 _DATA_CHANGE_REVERSE_RE = re.compile(
     rf"\b{_DATA_CHANGE_OBJECT}\b[^.;\n]{{0,60}}\b(?:changed|modified|updated|deleted|"
     r"overwritten|altered|tampered|edited|reset|replaced|written)\b",
+    re.IGNORECASE,
+)
+# Wording that sounds like a data change but describes the tester's own request, an
+# access decision or a denial. The older patterns ignore it only on plain reads.
+_EDIT_VERB = (
+    r"(?:chang(?:e|es|ed|ing)|modif(?:y|ies|ied|ying)|alter(?:s|ed|ing)?|"
+    r"tamper(?:s|ed|ing)?(?:\s+with)?|edit(?:s|ed|ing)?|replac(?:e|es|ed|ing)|"
+    r"updat(?:e|es|ed|ing)|overwrit(?:e|es|ing)|set(?:s|ting)?)"
+)
+_REQUEST_PART = (
+    r"(?:ids?|\w+_ids?|identifiers?|headers?|cookies?|parameters?|params?|"
+    r"query(?:\s+string)?|urls?|paths?|tokens?|X-[\w-]+)"
+)
+_NOT_A_REQUEST_PART = (
+    r"(?:through|via|using|with|by|to|in|on|and|or|for|from|as|passwords?|roles?|"
+    r"permissions?|privileges?|balances?|emails?|profiles?|data|\w+'s)"
+)
+_READ_WORDING_RE = re.compile(
+    rf"\b{_EDIT_VERB}\s+(?:(?!{_NOT_A_REQUEST_PART}\s)[\w-]+\s+){{0,4}}?{_REQUEST_PART}\b"
+    rf"|\b{_REQUEST_PART}\s+(?:value\s+)?(?:is|are|was|were)\s+"
+    r"(?:changed|modified|altered|tampered\s+with|edited|replaced|updated|set)\b"
+    r"|\bgrant(?:s|ed|ing)?\s+(?:(?:any|full|direct|public|anonymous|unauthenticated|"
+    r"unauthorized)\s+)?access\b(?!\s+(?:roles?|rights?|levels?|permissions?))"
+    r"|\baccess\s+(?:is|was)\s+granted\b"
+    r"|\b(?:password\s+)?reset\s+(?:tokens?|links?|codes?)\b"
+    r"|\bsets?\s+of\b"
+    r"|(?:\b(?:without|not|never)|n't)\s+(?:chang|modif|alter|updat|delet|edit|overwrit)\w*"
+    r"|\bno\s+(?:[\w-]+\s+){1,2}(?:is|are|was|were)\s+"
+    r"(?:changed|modified|altered|updated|deleted|edited|overwritten|written)\b",
     re.IGNORECASE,
 )
 
@@ -874,6 +906,26 @@ def _record_orders(items: list[dict[str, Any]]) -> tuple[list[float], bool]:
     return [float(index) for index in range(len(items))], False
 
 
+def _only_reads(hyp: dict[str, Any], recorded: list[dict[str, Any]]) -> bool:
+    """True when a declared read-only finding rests on plain reads and no action URL."""
+    if _text(hyp.get("risk")) != "read_only":
+        return False
+    target = _text(hyp.get("target"))
+    if target and target.split(None, 1)[0].upper() not in _READ_METHODS:
+        return False
+    sent = [_request_parts(item) for item in recorded if item.get("recorded") is True]
+    for method, url in sent:
+        if method not in _READ_METHODS:
+            return False
+        parts = urlsplit(url)
+        if auto_skip_reason(parts.path or "/"):
+            return False
+        for word in (part for pair in parse_qsl(parts.query) for part in pair):
+            if re.fullmatch(r"[A-Za-z][\w.-]*", word) and auto_skip_reason(f"/{word}"):
+                return False
+    return bool(sent)
+
+
 def _is_changed_data_finding(hyp: dict[str, Any], recorded: list[dict[str, Any]]) -> bool:
     methods = {_request_parts(item)[0] for item in recorded if item.get("recorded") is True}
     target = _text(hyp.get("target"))
@@ -888,8 +940,12 @@ def _is_changed_data_finding(hyp: dict[str, Any], recorded: list[dict[str, Any]]
     if isinstance(steps, list):
         text_parts += [str(step) for step in steps]
     text = "\n".join(text_parts)
+    stored = _READ_WORDING_RE.sub(" ", re.sub(r"[`\"{}]", " ", text))
+    if _only_reads(hyp, recorded):
+        text = stored
     return bool(
-        _DATA_CHANGE_CLAIM_RE.search(text)
+        _CHANGING_CLAIM_RE.search(stored)
+        or _DATA_CHANGE_CLAIM_RE.search(text)
         or _DATA_CHANGE_ADMIN_RE.search(text)
         or _DATA_CHANGE_REVERSE_RE.search(text)
     )
@@ -1134,6 +1190,11 @@ def changed_data_proof_problem(
                 return ""
             if not first_problem:
                 first_problem = problem
+    if first_problem and _only_reads(hyp, recorded):
+        first_problem += (
+            " Only reads were recorded: if nothing was changed, correct the wording that says "
+            "stored data was changed, then prove it again."
+        )
     return first_problem
 
 

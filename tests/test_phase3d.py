@@ -807,6 +807,92 @@ def test_changed_data_classifies_admin_wording_and_get_state_changes():
     assert _is_changed_data_finding(read_only, recorded_get) is False
 
 
+def _worded(text: str, *, method="GET", url="/orders/2", risk="read_only"):
+    hyp = {
+        "id": "H-1",
+        "target": f"{method} /orders/{{id}}",
+        "proof": text,
+        "risk": risk,
+        "status": "proven",
+    }
+    recorded = [
+        {
+            "recorded": True,
+            "request_id": "REQ-1",
+            "exchange": {
+                "request": {"method": method, "url": f"http://app.test{url}"},
+                "response": {"status": 200},
+            },
+        }
+    ]
+    return _is_changed_data_finding(hyp, recorded)
+
+
+READ_WORDING = (
+    "Setting X-Admin: true and an arbitrary X-Session header yields the admin user list.",
+    "Changing the order ID in the URL returns another user's order.",
+    "When the `order_id` is changed, another user's order comes back.",
+    "Replacing the id with another user's id returns that user's profile.",
+    "Modifying the X-User header returns the records of any account.",
+    "Tampering with the session cookie shows other accounts.",
+    "The server grants access to another user's order.",
+    "Access is granted without a session and the user list is returned.",
+    "The answer holds a set of user records.",
+    "The password reset token is shown to any user.",
+    "No data was changed; the record of another user is readable.",
+    "Reads another user's order without changing any data.",
+)
+
+CHANGE_WORDING = (
+    "Alice deletes Bob's account.",
+    "Changing the order ID deletes another user's order.",
+    "Setting the X-User header to bob updates Bob's email.",
+    "Alice can set another user's email address.",
+    "Alice changes Bob's password through the id parameter.",
+    "Changing the role parameter promotes the account to admin.",
+    "The record of another user was modified.",
+    "Without changing the session, Alice overwrites Bob's profile.",
+    "Alice resets the password of any account.",
+    "The server grants the admin role to any user.",
+    "Changing another user's email works without a login.",
+)
+
+
+@pytest.mark.parametrize("text", READ_WORDING)
+def test_editing_the_request_is_not_a_data_change(text):
+    assert _worded(text) is False
+
+
+@pytest.mark.parametrize("text", CHANGE_WORDING)
+def test_a_real_change_claim_on_a_read_still_needs_before_and_after(text):
+    assert _worded(text) is True
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"method": "POST"},
+        {"method": "DELETE"},
+        {"risk": "active"},
+        {"risk": "write"},
+        {"risk": ""},
+        {"url": "/orders/2/delete"},
+        {"url": "/orders/2?action=delete"},
+    ],
+)
+def test_read_wording_is_only_excused_for_plain_reads(options):
+    text = "Setting the X-User header returns another user's order."
+    assert _worded(text) is False
+    assert _worded(text, **options) is True
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_changing_stored_data_is_a_change_claim_but_changing_the_id_is_not(method):
+    risk = "read_only" if method == "GET" else "write"
+    assert _worded("Changing Bob's email works.", method=method, risk=risk) is True
+    assert _worded("Changing the order ID shows it.", method=method, risk=risk) is False
+
+
 def test_failed_control_write_between_reads_does_not_spoil_clean_proof(tmp_path):
     with _RecordServer(records_change=True) as lab:
         h = _write_case(tmp_path, lab.url)
