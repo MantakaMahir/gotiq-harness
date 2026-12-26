@@ -1,0 +1,597 @@
+"""Code-decided vulnerability checkers.
+
+Every checker uses the HTTP tool safety path (scope, deny rules, budget, pacing,
+approval and traffic logging) and follows one shape:
+
+1. Send a normal request.
+2. Send an attack request with random values made by the harness, not the model.
+3. Send a near-identical control that should not work.
+4. Repeat the sequence for at least two rounds.
+5. Answer confirmed, not_confirmed or unclear from recorded answers only.
+
+The harness turns each result into engine proof evidence tied to the recorded
+request ids. Unclear is never treated as safe, and only a confirmed result can
+prove a finding.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+import secrets
+import urllib.parse
+from dataclasses import dataclass
+from typing import Any
+
+from gotiq.errors import HarnessError
+from gotiq.gates import is_approved
+from gotiq.scope import READ_ONLY_METHODS
+from gotiq.tools import (
+    HTTP_METHODS,
+    HttpOutcome,
+    ToolOptions,
+    _budget_limit,
+    _has_wide_grant,
+    _http_exchange,
+)
+
+VERDICTS = ("confirmed", "not_confirmed", "unclear")
+CHECKER_NAMES = (
+    "sqli",
+    "ssti",
+    "path_traversal",
+    "timing",
+    "open_redirect",
+    "path_bypass",
+    "callback",
+)
+MIN_ROUNDS = 2
+MAX_ROUNDS = 5
+MAX_BODY_FOR_HASH = 500_000
+PLACEHOLDER = "\u00a7"
+
+_SQL_ERROR_RE = re.compile(
+    r"(?:you have an error in your sql|sql syntax|mysql_fetch|mysqli?_|"
+    r"sqlite3?\.(?:operational|programming)error|sqlite_error|unrecognized token:|"
+    r"near \"[^\"]{1,40}\": syntax error|ora-\d{5}|postgresql.{0,40}error|pg_query|psql:|"
+    r"sqlstate\[|pdoexception|doctrine\\\\?dbal|unclosed quotation mark|"
+    r"quoted string not properly terminated|syntax error at or near|"
+    r"invalid input syntax for|microsoft ole db|warning:\s*mysql|"
+    r"sql command not properly ended|supplied argument is not a valid|"
+    r"column count doesn't match value count|"
+    r"the used select statements have a different number of columns|"
+    r"unknown column|no such column|ambiguous column name)",
+    re.IGNORECASE,
+)
+
+
+class CheckerStopped(Exception):
+    """Raised when the request or time budget runs out mid-check."""
+
+
+@dataclass
+class _Step:
+    round: int
+    purpose: str  # normal, attack or control
+    label: str
+    outcome: HttpOutcome
+
+    @property
+    def request_id(self) -> str:
+        return self.outcome.request_id
+
+    @property
+    def status(self) -> int | None:
+        return self.outcome.status
+
+    @property
+    def body(self) -> str:
+        return self.outcome.body
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return self.outcome.headers
+
+    @property
+    def elapsed(self) -> float:
+        return self.outcome.elapsed
+
+    @property
+    def error(self) -> str:
+        return self.outcome.error
+
+
+# ---- small shared helpers ---------------------------------------------------
+
+
+def _query_param_value(url: str, param: str) -> str | None:
+    query = urllib.parse.urlsplit(url).query
+    for part in query.split("&"):
+        if not part:
+            continue
+        key, _, raw = part.partition("=")
+        if urllib.parse.unquote_plus(key) == param:
+            return urllib.parse.unquote_plus(raw)
+    return None
+
+
+def _with_query_param(
+    url: str, param: str, value: str, *, encoded: bool = False, safe: str = ""
+) -> str:
+    """Replace (or add) one query parameter, keeping every other part of the URL raw."""
+    parts = urllib.parse.urlsplit(url)
+    rendered = value if encoded else urllib.parse.quote(value, safe=safe)
+    items = [part for part in parts.query.split("&") if part] if parts.query else []
+    out: list[str] = []
+    replaced = False
+    for part in items:
+        key = part.partition("=")[0]
+        if urllib.parse.unquote_plus(key) == param and not replaced:
+            out.append(f"{key}={rendered}")
+            replaced = True
+        else:
+            out.append(part)
+    if not replaced:
+        out.append(f"{urllib.parse.quote(param, safe='')}={rendered}")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(out), ""))
+
+
+def _original_value(url: str, param: str, override: str) -> str:
+    if isinstance(override, str) and override:
+        return override
+    found = _query_param_value(url, param)
+    if found:
+        return found
+    return "1"
+
+
+def _norm_text(text: str, tokens: list[str] | tuple[str, ...] = ()) -> str:
+    """Normalise response text for comparison, without reflected payload noise."""
+    value = html.unescape(text or "")
+    replacements: set[str] = set()
+    for token in tokens:
+        if not token:
+            continue
+        replacements.add(token)
+        replacements.add(urllib.parse.quote(token, safe=""))
+        replacements.add(urllib.parse.quote_plus(token))
+        replacements.add(html.escape(token, quote=True))
+        replacements.add(html.escape(token, quote=False))
+    for token in sorted(replacements, key=len, reverse=True):
+        value = value.replace(token, PLACEHOLDER)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _fingerprint(step: _Step, tokens: list[str] | tuple[str, ...] = ()) -> tuple[int | None, str]:
+    body = (step.body or "")[:MAX_BODY_FOR_HASH]
+    digest = hashlib.sha256(_norm_text(body, tokens).encode("utf-8")).hexdigest()[:16]
+    return (step.status, digest)
+
+
+def _usable_baseline(step: _Step) -> bool:
+    return step.status is not None and 200 <= step.status < 400
+
+
+def _answered(step: _Step) -> bool:
+    return step.status is not None and step.status != 429
+
+
+def _status_text(step: _Step) -> str:
+    return str(step.status) if step.status is not None else "no answer"
+
+
+# ---- base checker -----------------------------------------------------------
+
+
+class _Checker:
+    name = ""
+    default_identity = "operator"
+    require_param = True
+    has_body = False
+
+    def __init__(
+        self,
+        harness: Any,
+        options: ToolOptions,
+        *,
+        url: str,
+        param: str = "",
+        method: str = "GET",
+        hypothesis_id: str = "",
+        identity: str = "",
+        cookie_jar: str = "",
+        rounds: int = MIN_ROUNDS,
+    ) -> None:
+        self.harness = harness
+        self.options = options if isinstance(options, ToolOptions) else ToolOptions()
+        if not isinstance(url, str) or not url.strip():
+            raise HarnessError("url is required")
+        self.url = url.strip()
+        self.param = param.strip() if isinstance(param, str) else ""
+        if self.require_param and not self.param:
+            raise HarnessError(f"{self.name} checker needs param: the query parameter to test")
+        method_text = method.strip().upper() if isinstance(method, str) else ""
+        if method_text not in HTTP_METHODS:
+            raise HarnessError(
+                f"unsupported HTTP method {method_text!r}. Use one of: {', '.join(HTTP_METHODS)}"
+            )
+        self.method = method_text
+        self.hypothesis_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
+        chosen_identity = identity.strip() if isinstance(identity, str) and identity.strip() else ""
+        self.identity = chosen_identity or self.default_identity
+        if self.identity not in ("operator", "none", "custom"):
+            raise HarnessError("identity must be one of: operator, none, custom")
+        self.cookie_jar = cookie_jar.strip() if isinstance(cookie_jar, str) else ""
+        if (
+            isinstance(rounds, bool)
+            or not isinstance(rounds, int)
+            or not MIN_ROUNDS <= rounds <= MAX_ROUNDS
+        ):
+            raise HarnessError(f"rounds must be a whole number from {MIN_ROUNDS} to {MAX_ROUNDS}")
+        self.rounds = rounds
+        self.steps: list[_Step] = []
+        self._preflight()
+
+    # -- safety preflight -------------------------------------------------
+
+    def planned_requests(self) -> int:
+        return 3 * self.rounds
+
+    def _preflight(self) -> None:
+        case = self.harness.case()
+        if case.get("status") == "closed":
+            raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
+        if self.cookie_jar and self.identity == "none":
+            raise HarnessError("refused: a cookie jar cannot be used with identity none")
+        if self.hypothesis_id:
+            raw_hyps = case.get("hypotheses")
+            hyps: list[Any] = raw_hyps if isinstance(raw_hyps, list) else []
+            known = any(
+                isinstance(item, dict) and str(item.get("id", "")) == self.hypothesis_id
+                for item in hyps
+            )
+            if not known:
+                raise HarnessError(f"no hypothesis {self.hypothesis_id!r}")
+            if not is_approved(case, self.hypothesis_id):
+                raise HarnessError(
+                    f"refused: this checker sends test input and hypothesis {self.hypothesis_id} "
+                    "is not approved. Ask the user to approve it in their own terminal."
+                )
+        elif not _has_wide_grant(case, ("active-tests", "write-tests")):
+            raise HarnessError(
+                "refused: this checker sends test input and needs an approved hypothesis whose "
+                "target fits the address, or a recorded active-tests grant. Ask the user to "
+                "approve a hypothesis or run `gotiq approve active-tests ...` in their own terminal."
+            )
+        if (self.method not in READ_ONLY_METHODS or self.has_body) and not is_approved(
+            case, "http-write"
+        ):
+            raise HarnessError(
+                "refused: this checker sends a state-changing request and needs recorded "
+                "http-write approval. Ask the user to run the approve command for http-write "
+                "in their own terminal."
+            )
+        needed = self.planned_requests()
+        limit = _budget_limit(case)
+        usage = case.get("usage")
+        used = int(usage.get("http_requests", 0) or 0) if isinstance(usage, dict) else 0
+        if used + needed > limit:
+            raise HarnessError(
+                f"refused: {self.name} checker needs {needed} request(s) for {self.rounds} "
+                f"round(s) but only {max(0, limit - used)} left in the request budget ({limit})"
+            )
+
+    # -- requests ---------------------------------------------------------
+
+    def _send(
+        self,
+        round_index: int,
+        purpose: str,
+        label: str,
+        url: str,
+        *,
+        method: str | None = None,
+        body: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> _Step:
+        try:
+            outcome = _http_exchange(
+                self.harness,
+                method=method or self.method,
+                url=url,
+                headers=headers,
+                body=body,
+                hypothesis_id=self.hypothesis_id,
+                pacer=self.options.pacer,
+                default_headers=self.options.default_headers,
+                secret_header_names=self.options.secret_header_names,
+                proxy=self.options.proxy,
+                identity=self.identity,
+                cookie_jar=self.cookie_jar,
+                tls_cert=self.options.tls_cert,
+            )
+        except HarnessError as exc:
+            message = str(exc)
+            if "request budget reached" in message or "time budget reached" in message:
+                raise CheckerStopped(message) from None
+            raise
+        step = _Step(round=round_index, purpose=purpose, label=label, outcome=outcome)
+        self.steps.append(step)
+        return step
+
+    def _url_with(self, value: str, *, encoded: bool = False, safe: str = "") -> str:
+        return _with_query_param(self.url, self.param, value, encoded=encoded, safe=safe)
+
+    # -- verdict and proof -------------------------------------------------
+
+    def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
+        raise NotImplementedError
+
+    def target_label(self) -> str:
+        return f"{self.method} {self.url}"
+
+    def _evidence_role(self, step: _Step, decisive_ids: set[int], verdict: str) -> str:
+        if step.round == 0 and step.purpose == "normal":
+            return "normal"
+        if (
+            verdict == "confirmed"
+            and id(step) in decisive_ids
+            and step.round == 0
+            and step.purpose in ("attack", "control")
+        ):
+            return step.purpose
+        return "repeat"
+
+    def _finish(
+        self,
+        verdict: str,
+        reason: str,
+        details: dict[str, Any] | None,
+        decisive: list[_Step] | None,
+    ) -> dict[str, Any]:
+        if verdict not in VERDICTS:
+            verdict = "unclear"
+        decisive_ids = {id(step) for step in (decisive or [])} if verdict == "confirmed" else set()
+        steps_payload: list[dict[str, Any]] = []
+        for step in self.steps:
+            role = self._evidence_role(step, decisive_ids, verdict)
+            summary = (
+                f"{self.name} checker round {step.round + 1} {step.purpose} "
+                f"({step.label}), status {_status_text(step)}"
+            )
+            steps_payload.append({"request_id": step.request_id, "role": role, "summary": summary})
+        proof = self.harness.record_engine_proof(
+            checker=self.name,
+            verdict=verdict,
+            reason=reason,
+            target=self.target_label(),
+            steps=steps_payload,
+            hypothesis_id=self.hypothesis_id,
+            rounds=self.rounds,
+            details=details or {},
+        )
+        if verdict == "confirmed":
+            note = (
+                "Confirmed by code from recorded requests. Cite the proof_id and evidence_ids "
+                "when proving the hypothesis; gates still apply."
+            )
+        elif verdict == "not_confirmed":
+            note = "Not confirmed in the recorded rounds. This does not prove the target is safe."
+        else:
+            note = (
+                "Unclear: the check could not decide. Unclear is never safe. Do not report this "
+                "as confirmed or as proof that the target is safe."
+            )
+        return {
+            "checker": self.name,
+            "verdict": verdict,
+            "proof_id": proof["proof_id"],
+            "evidence_ids": proof["evidence_ids"],
+            "rounds": self.rounds,
+            "hypothesis_id": self.hypothesis_id,
+            "reason": reason,
+            "details": details or {},
+            "requests": [
+                {
+                    "request_id": step.request_id,
+                    "round": step.round + 1,
+                    "purpose": step.purpose,
+                    "label": step.label,
+                    "status": step.outcome.status,
+                    "elapsed_seconds": round(step.outcome.elapsed, 3),
+                }
+                for step in self.steps
+            ],
+            "note": note,
+        }
+
+    def execute(self) -> dict[str, Any]:
+        try:
+            verdict, reason, details, decisive = self.evaluate()
+        except CheckerStopped as exc:
+            return self._finish(
+                "unclear",
+                f"stopped before every round finished: {exc}",
+                {"stopped": True},
+                None,
+            )
+        return self._finish(verdict, reason, details or {}, decisive)
+
+
+# ---- SQL injection ----------------------------------------------------------
+
+
+class SQLiChecker(_Checker):
+    """Error, boolean and UNION probes with random markers and non-SQL controls."""
+
+    name = "sqli"
+
+    def planned_requests(self) -> int:
+        return 6 * self.rounds
+
+    def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
+        orig = _original_value(self.url, self.param, self.value)
+        rounds: list[dict[str, Any]] = []
+        steps_by_round: list[dict[str, _Step]] = []
+        unclear_baseline = ""
+        for r in range(self.rounds):
+            marker = "gq" + secrets.token_hex(6)
+            marker_false = marker + "x"
+            error_payload = orig + "'"
+            plain_payload = orig + marker
+            bool_true = f"{orig}' AND '{marker}'='{marker}'"
+            bool_false = f"{orig}' AND '{marker}'='{marker_false}'"
+            union_payload = f"{orig}' UNION SELECT '{marker[:7]}'||'{marker[7:]}'-- "
+
+            normal = self._send(r, "normal", "baseline", self._url_with(orig))
+            error = self._send(r, "attack", "error quote", self._url_with(error_payload))
+            plain = self._send(r, "control", "non-SQL marker", self._url_with(plain_payload))
+            btrue = self._send(r, "attack", "boolean true", self._url_with(bool_true))
+            bfalse = self._send(r, "control", "boolean false", self._url_with(bool_false))
+            union = self._send(r, "attack", "union marker", self._url_with(union_payload))
+
+            if not _usable_baseline(normal):
+                unclear_baseline = (
+                    f"baseline request got status {_status_text(normal)}; cannot compare answers"
+                )
+            any_no_answer = any(
+                not _answered(item) for item in (normal, error, plain, btrue, bfalse, union)
+            )
+            if any_no_answer:
+                unclear_baseline = "a request got no usable answer (network failure or rate limit)"
+
+            error_ok = bool(
+                _answered(error)
+                and _SQL_ERROR_RE.search(error.body or "")
+                and not _SQL_ERROR_RE.search(normal.body or "")
+                and not _SQL_ERROR_RE.search(plain.body or "")
+            )
+            f_normal = _fingerprint(normal, [orig])
+            f_true = _fingerprint(btrue, [bool_true, marker])
+            f_false = _fingerprint(bfalse, [bool_false, marker_false, marker])
+            boolean_ok = bool(
+                _answered(btrue)
+                and _answered(bfalse)
+                and f_true == f_normal
+                and f_false != f_normal
+                and f_true != f_false
+            )
+            union_ok = bool(
+                _answered(union)
+                and union.status is not None
+                and 200 <= union.status < 500
+                and marker in (union.body or "")
+                and marker not in (normal.body or "")
+                and marker not in (plain.body or "")
+            )
+            rounds.append(
+                {
+                    "round": r + 1,
+                    "error": error_ok,
+                    "boolean": boolean_ok,
+                    "union": union_ok,
+                    "baseline_status": normal.status,
+                }
+            )
+            steps_by_round.append(
+                {
+                    "normal": normal,
+                    "error": error,
+                    "plain": plain,
+                    "btrue": btrue,
+                    "bfalse": bfalse,
+                    "union": union,
+                }
+            )
+        details = {"rounds": rounds}
+        if unclear_baseline:
+            return "unclear", unclear_baseline, details, None
+        for technique, label in (
+            ("error", "error-based"),
+            ("boolean", "boolean-based"),
+            ("union", "UNION-based"),
+        ):
+            flags = [bool(item[technique]) for item in rounds]
+            if all(flags):
+                decisive: list[_Step] = []
+                for steps in steps_by_round:
+                    if technique == "error":
+                        chosen = [steps["normal"], steps["error"], steps["plain"]]
+                    elif technique == "boolean":
+                        chosen = [steps["normal"], steps["btrue"], steps["bfalse"]]
+                    else:
+                        chosen = [steps["normal"], steps["union"], steps["plain"]]
+                    decisive.extend(chosen)
+                return (
+                    "confirmed",
+                    f"{label} SQL injection confirmed across {self.rounds} rounds with controls",
+                    details,
+                    decisive,
+                )
+            if any(flags):
+                return (
+                    "unclear",
+                    (
+                        f"{label} SQL injection difference appeared in some rounds but not all; "
+                        "repeats did not agree"
+                    ),
+                    details,
+                    None,
+                )
+        return (
+            "not_confirmed",
+            f"no SQL error, boolean difference or UNION marker reproduced in {self.rounds} rounds",
+            details,
+            None,
+        )
+
+    def __init__(
+        self, harness: Any, options: ToolOptions, *, value: str = "", **kwargs: Any
+    ) -> None:
+        self.value = value.strip() if isinstance(value, str) else ""
+        super().__init__(harness, options, **kwargs)
+
+
+# ---- registry ---------------------------------------------------------------
+
+CHECKERS: dict[str, type[_Checker]] = {
+    "sqli": SQLiChecker,
+}
+
+
+def run_checker(
+    harness: Any,
+    options: ToolOptions | None = None,
+    *,
+    checker: str,
+    url: str,
+    param: str = "",
+    method: str = "GET",
+    hypothesis_id: str = "",
+    identity: str = "",
+    cookie_jar: str = "",
+    rounds: int = MIN_ROUNDS,
+    value: str = "",
+    **extra: Any,
+) -> str:
+    """Run one checker and return its verdict, proof id and evidence ids as JSON."""
+    name = checker.strip().lower() if isinstance(checker, str) else ""
+    if name not in CHECKERS:
+        raise HarnessError("checker must be one of: " + ", ".join(CHECKER_NAMES))
+    cls = CHECKERS[name]
+    options_obj = options if isinstance(options, ToolOptions) else ToolOptions()
+    kwargs: dict[str, Any] = {
+        "url": url,
+        "param": param,
+        "method": method,
+        "hypothesis_id": hypothesis_id,
+        "identity": identity,
+        "cookie_jar": cookie_jar,
+        "rounds": rounds,
+    }
+    if name == "sqli":
+        kwargs["value"] = value
+    result = cls(harness, options_obj, **kwargs).execute()
+    return json.dumps(result, indent=2, ensure_ascii=False)

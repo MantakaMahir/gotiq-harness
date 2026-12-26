@@ -1276,6 +1276,56 @@ def _engine_proof_pair_problem(
     return reasons[0] if reasons else ""
 
 
+def _engine_verdict(item: dict[str, Any]) -> str:
+    return _text(item.get("engine_verdict")).lower()
+
+
+def _engine_confirmed_evidence(case: dict[str, Any], item: dict[str, Any]) -> bool:
+    """True when item is code-decided confirmed evidence backed by a stored engine proof."""
+    if item.get("decided_by_code") is not True or _engine_verdict(item) != "confirmed":
+        return False
+    proof_id = _text(item.get("engine_proof_id"))
+    evidence_id = _text(item.get("id"))
+    for proof in _list(case.get("engine_proofs")):
+        if not isinstance(proof, dict):
+            continue
+        if _text(proof.get("id")) != proof_id or _text(proof.get("verdict")) != "confirmed":
+            continue
+        if evidence_id in {_text(eid) for eid in _list(proof.get("evidence_ids"))}:
+            return True
+    return False
+
+
+def _engine_pair_confirmed(case: dict[str, Any], recorded: list[dict[str, Any]]) -> bool:
+    """True when one confirmed engine proof covers both an attack and a control request here."""
+    cited = {_text(item.get("id")): item for item in recorded if isinstance(item, dict)}
+    for proof in _list(case.get("engine_proofs")):
+        if not isinstance(proof, dict) or _text(proof.get("verdict")) != "confirmed":
+            continue
+        items = [
+            cited.get(_text(eid)) for eid in _list(proof.get("evidence_ids")) if _text(eid) in cited
+        ]
+        attacks = [
+            item
+            for item in items
+            if isinstance(item, dict)
+            and item.get("recorded") is True
+            and _text(item.get("role")) == "attack"
+            and _engine_confirmed_evidence(case, item)
+        ]
+        controls = [
+            item
+            for item in items
+            if isinstance(item, dict)
+            and item.get("recorded") is True
+            and _text(item.get("role")) == "control"
+            and _engine_confirmed_evidence(case, item)
+        ]
+        if attacks and controls:
+            return True
+    return False
+
+
 def prove_evidence(case: dict[str, Any]) -> CheckResult:
     by_id = _evidence_by_id(case)
     problems: list[str] = []
@@ -1306,16 +1356,35 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
         changed_problem = changed_data_proof_problem(case, hyp) if owned else ""
         if changed_problem:
             problems.append(changed_problem)
+        engine_items = [item for item in recorded if item.get("decided_by_code") is True]
+        engine_confirmed = [item for item in engine_items if _engine_confirmed_evidence(case, item)]
+        if engine_items and not engine_confirmed:
+            verdicts = ", ".join(
+                f"{_text(item.get('id'))} ({_engine_verdict(item) or 'not confirmed'})"
+                for item in engine_items
+            )
+            problems.append(
+                f"{hid} cites engine evidence {verdicts}; only a confirmed engine result "
+                "can prove a finding"
+            )
         if _effective_severity(case, hyp) in ("high", "critical") and owned:
             attacks = [
                 item
                 for item in recorded
-                if item.get("recorded") is True and _text(item.get("role")) == "attack"
+                if item.get("recorded") is True
+                and _text(item.get("role")) == "attack"
+                and not (
+                    item.get("decided_by_code") is True and _engine_verdict(item) != "confirmed"
+                )
             ]
             controls = [
                 item
                 for item in recorded
-                if item.get("recorded") is True and _text(item.get("role")) == "control"
+                if item.get("recorded") is True
+                and _text(item.get("role")) == "control"
+                and not (
+                    item.get("decided_by_code") is True and _engine_verdict(item) != "confirmed"
+                )
             ]
             if not (attacks and controls):
                 problems.append(
@@ -1324,8 +1393,13 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                 )
             else:
                 engine_used = any(
-                    item.get("kind") == "engine_proof" for item in (*attacks, *controls)
+                    item.get("kind") == "engine_proof"
+                    and isinstance(item.get("engine_proof"), dict)
+                    for item in (*attacks, *controls)
                 )
+                allow_same_answer = bool(
+                    changed_problem == "" and _is_changed_data_finding(hyp, recorded)
+                ) or _engine_pair_confirmed(case, recorded)
                 if engine_used:
                     problem = _engine_proof_pair_problem(
                         hid,
@@ -1340,9 +1414,7 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                         hyp.get("target"),
                         attacks,
                         controls,
-                        allow_same_answer=bool(
-                            changed_problem == "" and _is_changed_data_finding(hyp, recorded)
-                        ),
+                        allow_same_answer=allow_same_answer,
                     )
                 if problem:
                     problems.append(problem)

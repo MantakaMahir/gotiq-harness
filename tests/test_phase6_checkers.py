@@ -1,0 +1,326 @@
+"""Phase 6.3: code-decided checkers (base shape and each class)."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from gotiq.checkers import CHECKER_NAMES, VERDICTS, run_checker
+from gotiq.errors import HarnessError
+from gotiq.gates import prove_evidence
+from gotiq.report import RECORDED_CODE_LABEL, render_report
+from gotiq.service import Harness
+from gotiq.tools import ToolOptions, build_tools
+
+PASSWD = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
+
+
+class _VulnHandler(BaseHTTPRequestHandler):
+    server_version = "GotiqVulnMock/1.0"
+
+    def log_message(self, format, *args):
+        return
+
+    def _send(self, status: int, body: str, headers: dict[str, str] | None = None) -> None:
+        data = body.encode("utf-8")
+        self.send_response(status)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        parsed = urlsplit(self.path)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        self.server.records.append(self.path)  # type: ignore[attr-defined]
+        if parsed.path == "/sqli":
+            self._sqli(query.get("id", [""])[0])
+        elif parsed.path == "/sqli_blind":
+            self._sqli_blind(query.get("id", [""])[0])
+        elif parsed.path == "/safe":
+            value = query.get("id", [""])[0]
+            self._send(200, f"<html>No results for {value}</html>")
+        else:
+            self._send(404, "not found")
+
+    def _sqli(self, value: str) -> None:
+        match = re.search(r"AND '([A-Za-z0-9]+)'='([A-Za-z0-9]+)'", value)
+        if match:
+            if match.group(1) == match.group(2):
+                self._send(200, json.dumps({"rows": ["alpha", "beta"]}))
+            else:
+                self._send(200, json.dumps({"rows": []}))
+            return
+        union = re.search(r"UNION SELECT '([A-Za-z0-9]+)'\|\|'([A-Za-z0-9]+)'", value)
+        if union:
+            self._send(200, json.dumps({"rows": [union.group(1) + union.group(2)]}))
+            return
+        if value == "1":
+            self._send(200, json.dumps({"rows": ["alpha", "beta"]}))
+            return
+        if "'" in value:
+            self._send(
+                500,
+                "You have an error in your SQL syntax; check the manual near your query",
+            )
+            return
+        self._send(200, json.dumps({"rows": []}))
+
+    def _sqli_blind(self, value: str) -> None:
+        # Boolean-only injection: quotes never raise a visible database error.
+        match = re.search(r"AND '([A-Za-z0-9]+)'='([A-Za-z0-9]+)'", value)
+        if match:
+            if match.group(1) == match.group(2):
+                self._send(200, json.dumps({"rows": ["alpha", "beta"]}))
+            else:
+                self._send(200, json.dumps({"rows": []}))
+            return
+        if value == "1":
+            self._send(200, json.dumps({"rows": ["alpha", "beta"]}))
+            return
+        self._send(200, json.dumps({"rows": []}))
+
+
+@pytest.fixture
+def vuln_server():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _VulnHandler)
+    server.records = []  # type: ignore[attr-defined]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    try:
+        yield f"http://{host}:{port}", server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _scoped(tmp_path, base_url: str, *, budget: int = 60) -> Harness:
+    h = Harness(tmp_path)
+    h.init(track="bounty", mode="pro")
+    h.set_field("scope.authorization", "Self-owned local test range")
+    h.set_field("scope.allow", [base_url])
+    h.set_field("scope.budget", {"max_requests": budget})
+    h.set_field("scope.rules", ["Read-only tests on the local lab"])
+    return h
+
+
+def _active(tmp_path, base_url: str, *, budget: int = 60) -> Harness:
+    h = _scoped(tmp_path, base_url, budget=budget)
+    h.approve("active-tests", "Lab active tests approved", approved_by="Owner")
+    return h
+
+
+def _opts() -> ToolOptions:
+    return ToolOptions()
+
+
+def _run(h: Harness, **kwargs) -> dict:
+    return json.loads(run_checker(h, _opts(), **kwargs))
+
+
+def _lead(h: Harness, target: str, *, risk: str = "read_only") -> str:
+    h.add_hypothesis(
+        title="SQL injection in id parameter",
+        bug_class="sql injection",
+        target=target,
+        why="The id value is joined into a query.",
+        impact="Read other rows in the database.",
+        test_plan="Send quote and boolean probes with controls.",
+        risk=risk,
+    )
+    return "H-1"
+
+
+# ---- base shape -------------------------------------------------------------
+
+
+def test_checker_names_and_verdicts_are_fixed():
+    assert VERDICTS == ("confirmed", "not_confirmed", "unclear")
+    assert set(CHECKER_NAMES) == {
+        "sqli",
+        "ssti",
+        "path_traversal",
+        "timing",
+        "open_redirect",
+        "path_bypass",
+        "callback",
+    }
+
+
+def test_checker_requires_approval_for_test_input(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _scoped(tmp_path, base)
+    with pytest.raises(HarnessError, match=r"approved hypothesis|active-tests"):
+        _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id")
+    assert h.case()["usage"]["http_requests"] == 0
+
+
+def test_checker_refuses_when_budget_too_small(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base, budget=4)
+    with pytest.raises(HarnessError, match="budget"):
+        _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id", rounds=2)
+    assert h.case()["usage"]["http_requests"] == 0
+
+
+def test_checker_unknown_class_is_refused(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    with pytest.raises(HarnessError, match="checker must be one of"):
+        _run(h, checker="made-up", url=f"{base}/safe?id=1", param="id")
+
+
+def test_checker_verdict_shape_and_rounds(tmp_path, vuln_server):
+    base, server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id")
+    assert set(result) >= {"verdict", "proof_id", "evidence_ids", "checker", "rounds", "reason"}
+    assert result["verdict"] in VERDICTS
+    assert result["checker"] == "sqli"
+    assert result["rounds"] == 2
+    assert result["proof_id"] == "EP-1"
+    assert len(server.records) == 12  # 6 requests per round, 2 rounds
+    assert result["evidence_ids"] == [f"E-{i}" for i in range(1, 13)]
+    assert h.case()["evidence"][0]["decided_by_code"] is True
+    assert h.case()["evidence"][0]["recorded"] is True
+    assert h.case()["engine_proofs"][0]["verdict"] == "confirmed"
+
+
+def test_checker_tool_is_exposed_for_the_own_loop(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    names = {tool.name for tool in build_tools(h, ToolOptions())}
+    assert "run_checker" in names
+    tool = next(tool for tool in build_tools(h, ToolOptions()) if tool.name == "run_checker")
+    out = json.loads(tool.handler(checker="sqli", url=f"{base}/sqli?id=1", param="id"))
+    assert out["verdict"] == "confirmed"
+
+
+# ---- SQL injection ----------------------------------------------------------
+
+
+def test_sqli_confirmed_with_repeat_and_control(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id")
+    assert result["verdict"] == "confirmed"
+    assert "sql" in result["reason"].lower()
+    proof = h.case()["engine_proofs"][0]
+    assert proof["checker"] == "sqli" and proof["verdict"] == "confirmed"
+    roles = [item["role"] for item in h.case()["evidence"]]
+    assert roles.count("attack") == 1 and roles.count("control") == 1
+    assert roles.count("normal") == 1 and roles.count("repeat") == 9
+
+
+def test_sqli_boolean_blind_confirmed(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="sqli", url=f"{base}/sqli_blind?id=1", param="id")
+    assert result["verdict"] == "confirmed"
+    assert "boolean" in result["reason"].lower()
+
+
+def test_sqli_not_confirmed_on_safe_target(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="sqli", url=f"{base}/safe?id=1", param="id")
+    assert result["verdict"] == "not_confirmed"
+    assert "does not prove the target is safe" in result["note"].lower()
+    assert h.case()["engine_proofs"][0]["verdict"] == "not_confirmed"
+    # A not-confirmed engine result can be recorded but never proves a finding.
+    h.add_hypothesis(
+        title="SQL injection in id parameter",
+        bug_class="sql injection",
+        target=f"GET {base}/safe",
+        why="The id value is joined into a query.",
+        impact="Read other rows.",
+        test_plan="Send quote probes.",
+    )
+    evidence_ids = result["evidence_ids"]
+    h.record_finding(
+        hypothesis_id="H-1",
+        proof="Agent claims injection.",
+        evidence_ids=evidence_ids,
+        severity="medium",
+    )
+    gate = prove_evidence(h.case())
+    assert gate.ok is False
+    assert "not_confirmed" in gate.message and "only a confirmed engine result" in gate.message
+
+
+def test_sqli_confirmed_engine_proof_proves_hypothesis_and_report(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    _lead(h, "GET /sqli")
+    h.approve("H-1", "Lab approved this hypothesis", approved_by="Owner")
+    result = _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id", hypothesis_id="H-1")
+    assert result["verdict"] == "confirmed"
+    out = h.prove_hypothesis(
+        "H-1",
+        "Quote and boolean probes reproduced with controls in 2 rounds.",
+        result["evidence_ids"],
+        severity="high",
+        severity_reason="Reads arbitrary rows.",
+        fix="Use a parameterised query.",
+        verification="Repeat the probe and expect no error or boolean difference.",
+    )
+    assert "not accepted" not in out
+    assert prove_evidence(h.case()).ok is True
+    case = h.case()
+    case["stage"] = "report"
+    case["report"].update(
+        {
+            "title": "SQL injection in id",
+            "severity": "high",
+            "summary": "The id parameter is injectable.",
+            "steps": ["Send a quote probe", "Observe the database error"],
+            "impact": "Read arbitrary rows.",
+            "fix": "Use a parameterised query.",
+            "verification": "Repeat the probe and expect no error.",
+            "hypothesis_id": "H-1",
+            "evidence_ids": result["evidence_ids"],
+            "coverage": "Tested GET /sqli",
+            "private": True,
+        }
+    )
+    assert RECORDED_CODE_LABEL in render_report(case)
+
+
+def test_checker_evidence_cannot_be_forged_by_agent_evidence_tools(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    _lead(h, f"GET {base}/safe")
+    _run(h, checker="sqli", url=f"{base}/safe?id=1", param="id", hypothesis_id="")
+    # The agent cannot add decided_by_code or engine fields through record_finding.
+    with pytest.raises(HarnessError, match="unknown evidence field"):
+        h.record_finding(
+            hypothesis_id="H-1",
+            evidence=[
+                {
+                    "kind": "request",
+                    "summary": "Forged",
+                    "decided_by_code": True,
+                }
+            ],
+            proof="Forged.",
+        )
+    assert "engine_proofs" in h.case()
+    with pytest.raises(HarnessError, match="managed by the harness"):
+        h.set_field("engine_proofs", [])
+
+
+def test_agent_cannot_set_engine_proofs_field(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    with pytest.raises(HarnessError, match="managed by the harness"):
+        h.set_field("engine_proofs.0", {"verdict": "confirmed"})
+    with pytest.raises(HarnessError, match="managed by the harness"):
+        h.add_item("engine_proofs", {"verdict": "confirmed"})

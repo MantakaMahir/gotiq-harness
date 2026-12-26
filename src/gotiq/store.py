@@ -62,6 +62,7 @@ RESERVED_FIELDS = {
     "scope_locked",
     "proofs",
     "known_issues",
+    "engine_proofs",
 }
 
 
@@ -152,6 +153,7 @@ def new_case(title: str, track: str, mode: str, case_id: str) -> dict[str, Any]:
         "usage": {"http_requests": 0},
         "surface": {"endpoints": []},
         "known_issues": [],
+        "engine_proofs": [],
         "audit": [{"ts": stamp, "action": "created", "detail": f"{track} track, {mode} mode"}],
     }
 

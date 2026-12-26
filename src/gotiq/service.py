@@ -89,6 +89,8 @@ WIDE_APPROVALS = {
 }
 APPROVAL_FIELDS = ("title", "risk", "bug_class", "target", "why", "impact", "test_plan")
 EVIDENCE_ROLES = ("normal", "attack", "control", "repeat")
+ENGINE_VERDICTS = ("confirmed", "not_confirmed", "unclear")
+_CHECKER_NAME = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 _REQUEST_ID_TOKEN = re.compile(r"\bREQ-\d+\b", re.IGNORECASE)
 
 
@@ -1053,6 +1055,112 @@ class Harness:
                 f"kept {old_id} and dropped {new_id}."
             ),
         )
+
+    @_locked
+    def record_engine_proof(
+        self,
+        *,
+        checker: str,
+        verdict: str,
+        reason: str,
+        target: str,
+        steps: list[dict[str, Any]] | None = None,
+        hypothesis_id: str = "",
+        rounds: int = 0,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Save a checker result decided by code as engine proof tied to recorded requests.
+
+        Only harness code calls this. Evidence entries from a checker carry
+        decided_by_code, the engine proof id and the verdict, fields the agent
+        cannot set through the evidence tools. Unclear and not confirmed results
+        are recorded as evidence too, but only a confirmed result can prove a
+        finding.
+        """
+        case = self._editable_case()
+        if case.get("status") == "closed":
+            raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
+        checker_text = checker.strip() if isinstance(checker, str) else ""
+        if not _CHECKER_NAME.fullmatch(checker_text):
+            raise HarnessError("checker must be a short lowercase name.")
+        verdict_text = verdict.strip().lower() if isinstance(verdict, str) else ""
+        if verdict_text not in ENGINE_VERDICTS:
+            raise HarnessError("verdict must be one of: " + ", ".join(ENGINE_VERDICTS))
+        reason_text = self._require_text(reason, "reason")
+        target_text = target.strip() if isinstance(target, str) else ""
+        if not target_text:
+            raise HarnessError("engine proof needs a target.")
+        linked_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
+        if linked_id:
+            self._find_hypothesis(case, linked_id)
+        raw_steps = steps if isinstance(steps, list) else []
+        if len(raw_steps) > 80:
+            raise HarnessError("engine proof accepts at most 80 recorded steps.")
+        proofs = case.get("engine_proofs")
+        if not isinstance(proofs, list):
+            proofs = []
+            case["engine_proofs"] = proofs
+        highest = 0
+        for proof in proofs:
+            match = re.fullmatch(
+                r"EP-(\d+)", str(proof.get("id", "")) if isinstance(proof, dict) else ""
+            )
+            if match:
+                highest = max(highest, int(match.group(1)))
+        proof_id = f"EP-{highest + 1}"
+        evidence_ids: list[str] = []
+        request_ids: list[str] = []
+        for step in raw_steps:
+            if not isinstance(step, dict):
+                raise HarnessError("engine proof steps must be objects.")
+            request_id = str(step.get("request_id", "")).strip().upper()
+            role = str(step.get("role", "")).strip().lower()
+            summary = str(step.get("summary", "")).strip()
+            if not summary:
+                summary = f"{checker_text} checker recorded request ({role or 'normal'})"
+            added = self._add_evidence_to(
+                case,
+                kind="engine_proof",
+                summary=summary,
+                reference=f"checker:{checker_text}:{proof_id}",
+                hypothesis_id=linked_id,
+                redacted=True,
+                request_id=request_id,
+                role=role,
+            )
+            added["decided_by_code"] = True
+            added["engine_proof_id"] = proof_id
+            added["checker"] = checker_text
+            added["engine_verdict"] = verdict_text
+            evidence_ids.append(str(added["id"]))
+            if request_id and request_id not in request_ids:
+                request_ids.append(request_id)
+        record = {
+            "id": proof_id,
+            "checker": checker_text,
+            "verdict": verdict_text,
+            "reason": reason_text[:400],
+            "target": target_text[:400],
+            "hypothesis_id": linked_id,
+            "rounds": int(rounds)
+            if isinstance(rounds, int) and not isinstance(rounds, bool)
+            else 0,
+            "request_ids": request_ids,
+            "evidence_ids": evidence_ids,
+            "details": details if isinstance(details, dict) else {},
+            "created_at": now_iso(),
+        }
+        proofs.append(record)
+        self.store.append_audit(case, "engine_proof", f"{proof_id}: {checker_text} {verdict_text}")
+        self.store.save_case(case)
+        return {
+            "proof_id": proof_id,
+            "verdict": verdict_text,
+            "checker": checker_text,
+            "evidence_ids": evidence_ids,
+            "request_ids": request_ids,
+            "hypothesis_id": linked_id,
+        }
 
     def _prove_hypothesis_in(
         self,

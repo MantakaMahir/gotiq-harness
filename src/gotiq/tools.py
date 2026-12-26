@@ -106,6 +106,15 @@ IDENTITY_PARAM = {
     "type": "string",
     "description": "operator, none, custom or a named user from scope.identities",
 }
+CHECKER_TOOL_NAMES = (
+    "sqli",
+    "ssti",
+    "path_traversal",
+    "timing",
+    "open_redirect",
+    "path_bypass",
+    "callback",
+)
 MAX_READ_BYTES = 200_000
 DEFAULT_READ_LINES = 200
 MAX_READ_LINES = 400
@@ -4866,6 +4875,45 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             ensure_ascii=False,
         )
 
+    def run_checker_tool(
+        checker: str,
+        url: str,
+        param: str = "",
+        method: str = "GET",
+        hypothesis_id: str = "",
+        identity: str = "",
+        cookie_jar: str = "",
+        rounds: int = 2,
+        value: str = "",
+        file_path: str = "/etc/passwd",
+        file_signature: str = "",
+        delay: float = 2.0,
+        margin: float | None = None,
+        template: str = "",
+        external_host: str = "gotiq-checker.invalid",
+    ) -> str:
+        from gotiq.checkers import run_checker as _run_checker
+
+        return _run_checker(
+            harness,
+            opts,
+            checker=checker,
+            url=url,
+            param=param,
+            method=method,
+            hypothesis_id=hypothesis_id,
+            identity=identity,
+            cookie_jar=cookie_jar,
+            rounds=rounds,
+            value=value,
+            file_path=file_path,
+            file_signature=file_signature,
+            delay=delay,
+            margin=margin,
+            template=template,
+            external_host=external_host,
+        )
+
     root = harness.store.root
 
     tools: list[Tool] = [
@@ -5593,6 +5641,36 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "Stop the callback listener and free its port. Callbacks stay readable with oob_poll.",
             _object_schema({}),
             lambda: _oob_stop(opts),
+        ),
+        Tool(
+            "run_checker",
+            "Code-decided check: sends a normal request, an attack with harness-made random "
+            "values and a near-identical control for at least 2 rounds through the http_request "
+            "safety path, then records confirmed, not_confirmed or unclear as engine proof tied "
+            "to request ids. Unclear is never safe. Classes: sqli, ssti, path_traversal, timing, "
+            "open_redirect, path_bypass, callback. Active test input needs an approved hypothesis "
+            "(pass hypothesis_id) or an active-tests grant; writes need http-write.",
+            _object_schema(
+                {
+                    "checker": {"type": "string", "enum": list(CHECKER_TOOL_NAMES)},
+                    "url": {"type": "string"},
+                    "param": {"type": "string"},
+                    "method": {"type": "string", "enum": HTTP_METHODS},
+                    "hypothesis_id": {"type": "string"},
+                    "identity": {"type": "string"},
+                    "cookie_jar": {"type": "string"},
+                    "rounds": {"type": "integer", "minimum": 2, "maximum": 5},
+                    "value": {"type": "string"},
+                    "file_path": {"type": "string"},
+                    "file_signature": {"type": "string"},
+                    "delay": {"type": "number"},
+                    "margin": {"type": "number"},
+                    "template": {"type": "string"},
+                    "external_host": {"type": "string"},
+                },
+                ["checker", "url"],
+            ),
+            run_checker_tool,
         ),
         Tool(
             "terminal",
