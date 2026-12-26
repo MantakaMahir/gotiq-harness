@@ -35,6 +35,10 @@ COMPACTION_MARKER = (
     "context window. The case file is the source of truth; call gotiq_status and "
     "gotiq_case to refresh state.]"
 )
+HANDOVER_HEADING = "[gotiq hand-over note, built from the case file by code. The case file wins.]"
+MODEL_ADDITIONS_HEADING = "[model additions, not checked against the case file]"
+HANDOVER_TEXT_LIMIT = 6000
+MODEL_ADDITIONS_LIMIT = 2000
 SHORT_TOOL_RESULT_CHARS = 300
 SHORTENED_TOOL_NOTE = (
     "\n[old tool result shortened to fit the context window; full output is in the run transcript]"
@@ -84,11 +88,169 @@ def load_compaction_settings(
     return resolved_max, resolved_keep
 
 
+def _clean_line(value: Any, limit: int = 240) -> str:
+    text = " ".join(str(value if value is not None else "").split())
+    if len(text) > limit:
+        text = text[: limit - 3] + "..."
+    from gotiq.redact import mask_sensitive_text
+
+    return mask_sensitive_text(text)
+
+
+def build_handover_note(
+    case: dict[str, Any],
+    *,
+    requests_used: int | None = None,
+    requests_limit: int | None = None,
+) -> str:
+    """A free, exact hand-over note built from the case file alone.
+
+    Fixed headings: target, progress, proven and unproven hypotheses, key
+    evidence ids and requests left. Sensitive text is masked. Pure: no I/O.
+    """
+    raw_scope = case.get("scope")
+    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
+    allow_raw = scope.get("allow")
+    allow = (
+        ", ".join(_clean_line(item) for item in allow_raw if str(item).strip())
+        if isinstance(allow_raw, list) and allow_raw
+        else "not recorded"
+    )
+    title = _clean_line(case.get("title") or case.get("id") or "untitled")
+    lines = [
+        HANDOVER_HEADING,
+        f"Target: {title} | in scope: {allow}",
+        f"Authorization: {_clean_line(scope.get('authorization') or 'not recorded')}",
+    ]
+    raw_map = case.get("map")
+    if isinstance(raw_map, dict):
+        threat = raw_map.get("threat_model")
+        if isinstance(threat, dict) and (threat.get("attacker") or threat.get("critical")):
+            lines.append(
+                "Threat model: attacker "
+                + _clean_line(threat.get("attacker") or "not recorded")
+                + " | critical "
+                + _clean_line(threat.get("critical") or "not recorded")
+            )
+    stage = _clean_line(case.get("stage") or "scope")
+    status = _clean_line(case.get("status") or "open")
+    try:
+        from gotiq.gates import evaluate_stage
+
+        gate = evaluate_stage({**case, "stage": str(case.get("stage", "scope"))})
+        gate_text = "passes" if gate.passed else f"blocked ({len(gate.blockers)} blocker(s))"
+    except Exception:
+        gate_text = "not available"
+    lines.append(f"Progress: stage {stage}, status {status}, gate {gate_text}")
+
+    raw_hyps = case.get("hypotheses")
+    hyps = [h for h in raw_hyps if isinstance(h, dict)] if isinstance(raw_hyps, list) else []
+    proven = [h for h in hyps if str(h.get("status", "")) == "proven"]
+    unproven = [h for h in hyps if str(h.get("status", "")) != "proven"]
+    if proven:
+        lines.append("Proven hypotheses:")
+        for hyp in proven[:20]:
+            ids = hyp.get("evidence_ids")
+            shown = ", ".join(str(x) for x in ids[:20]) if isinstance(ids, list) and ids else "none"
+            lines.append(
+                f"- {_clean_line(hyp.get('id', '?'), 20)}: "
+                f"{_clean_line(hyp.get('proof') or hyp.get('title') or 'no proof text')} "
+                f"(evidence: {shown})"
+            )
+    else:
+        lines.append("Proven hypotheses: none")
+    if unproven:
+        lines.append("Unproven hypotheses:")
+        for hyp in unproven[:30]:
+            extra = []
+            if hyp.get("target"):
+                extra.append(f"target {_clean_line(hyp.get('target'), 120)}")
+            if hyp.get("risk"):
+                extra.append(f"risk {_clean_line(hyp.get('risk'), 20)}")
+            suffix = f" ({'; '.join(extra)})" if extra else ""
+            lines.append(
+                f"- {_clean_line(hyp.get('id', '?'), 20)} "
+                f"[{_clean_line(hyp.get('status') or 'open', 30)}] "
+                f"{_clean_line(hyp.get('title') or 'untitled', 160)}{suffix}"
+            )
+    else:
+        lines.append("Unproven hypotheses: none")
+
+    evidence_ids: list[str] = []
+    raw_evidence = case.get("evidence")
+    if isinstance(raw_evidence, list):
+        for item in raw_evidence:
+            if isinstance(item, dict) and item.get("id"):
+                ident = str(item["id"])
+                if ident not in evidence_ids:
+                    evidence_ids.append(ident)
+    for hyp in proven:
+        ids = hyp.get("evidence_ids")
+        if isinstance(ids, list):
+            for ident in ids:
+                if str(ident) not in evidence_ids:
+                    evidence_ids.append(str(ident))
+    lines.append("Key evidence ids: " + (", ".join(evidence_ids[:40]) or "none"))
+
+    raw_budget = scope.get("budget")
+    budget = raw_budget if isinstance(raw_budget, dict) else {}
+    raw_limit = budget.get("max_requests")
+    limit: int | None = None
+    if isinstance(raw_limit, (int, float)) and not isinstance(raw_limit, bool) and raw_limit > 0:
+        limit = int(raw_limit)
+    if requests_limit is not None:
+        limit = requests_limit
+    raw_usage = case.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
+    used: int | None = requests_used
+    if used is None:
+        raw_used = usage.get("http_requests", 0)
+        used = int(raw_used) if isinstance(raw_used, (int, float)) and not isinstance(raw_used, bool) else 0
+    if limit is not None:
+        lines.append(f"Requests: {used} used of {limit}, {max(0, limit - used)} left")
+    else:
+        lines.append(f"Requests: {used} used, no request limit set")
+
+    created = case.get("created")
+    if isinstance(created, list) and created:
+        shown = [
+            f"{item.get('id', '?')} {_clean_line(item.get('description') or 'created object', 100)}"
+            for item in created[:10]
+            if isinstance(item, dict)
+        ]
+        lines.append("Created test objects: " + "; ".join(shown))
+    report = case.get("report")
+    if isinstance(report, dict):
+        parts: list[str] = []
+        for key, label in (("title", "report title"), ("summary", "report summary")):
+            value = report.get(key)
+            if isinstance(value, str) and value.strip():
+                parts.append(f"{label}: {_clean_line(value, 300)}")
+        if parts:
+            lines.append("Report so far: " + " | ".join(parts))
+    note = "\n".join(lines)
+    return note[:HANDOVER_TEXT_LIMIT]
+
+
+def merge_summary(note: str, additions: str) -> str:
+    """Append model-written additions after the case note, masked and clearly labelled."""
+    if not isinstance(additions, str) or not additions.strip():
+        return note
+    from gotiq.redact import mask_sensitive_text
+
+    masked = mask_sensitive_text(additions.strip())
+    masked = masked[:MODEL_ADDITIONS_LIMIT]
+    if not masked.strip():
+        return note
+    return f"{note}\n{MODEL_ADDITIONS_HEADING}\n{masked}"
+
+
 def compact_openai_messages(
     messages: list[dict[str, Any]],
     *,
     max_chars: int,
     keep_recent_turns: int,
+    handover_note: str = "",
 ) -> tuple[list[dict[str, Any]], CompactionResult | None]:
     """Compact an OpenAI Chat Completions message history.
 
@@ -104,6 +266,7 @@ def compact_openai_messages(
         max_chars=max_chars,
         keep_recent_turns=keep_recent_turns,
         is_continuation=_is_openai_tool_result,
+        handover_note=handover_note,
     )
 
 
@@ -112,6 +275,7 @@ def compact_anthropic_messages(
     *,
     max_chars: int,
     keep_recent_turns: int,
+    handover_note: str = "",
 ) -> tuple[list[dict[str, Any]], CompactionResult | None]:
     """Compact an Anthropic Messages message history.
 
@@ -127,6 +291,7 @@ def compact_anthropic_messages(
         max_chars=max_chars,
         keep_recent_turns=keep_recent_turns,
         is_continuation=_is_anthropic_tool_result,
+        handover_note=handover_note,
     )
 
 
@@ -139,6 +304,7 @@ def _compact(
     max_chars: int,
     keep_recent_turns: int,
     is_continuation: Callable[[dict[str, Any]], bool],
+    handover_note: str = "",
 ) -> tuple[list[dict[str, Any]], CompactionResult | None]:
     chars_before = approx_chars(messages)
     if chars_before <= max_chars:
@@ -165,7 +331,7 @@ def _compact(
         trailing.insert(0, groups.pop())
     tail_fixed = _flatten(trailing)
 
-    preamble_noted = _with_compaction_note(preamble)
+    preamble_noted = _with_compaction_note(preamble, handover_note)
 
     # First shorten old tool results and keep every turn. Groups older than the
     # newest keep_recent_turns are shortened first; if that still does not fit,
@@ -293,7 +459,12 @@ def _is_anthropic_tool_result(msg: dict[str, Any]) -> bool:
     return any(isinstance(item, dict) and item.get("type") == "tool_result" for item in content)
 
 
-def _with_compaction_note(preamble: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _with_compaction_note(
+    preamble: list[dict[str, Any]], handover_note: str = ""
+) -> list[dict[str, Any]]:
+    note = COMPACTION_MARKER
+    if isinstance(handover_note, str) and handover_note.strip():
+        note = f"{COMPACTION_MARKER}\n\n{handover_note.strip()}"
     result: list[dict[str, Any]] = []
     noted = False
     for msg in preamble:
@@ -304,13 +475,11 @@ def _with_compaction_note(preamble: list[dict[str, Any]]) -> list[dict[str, Any]
                 new_msg = dict(msg)
                 if isinstance(content, list):
                     # Anthropic block content: prepend the note as a text block.
-                    new_msg["content"] = [{"type": "text", "text": COMPACTION_MARKER}, *content]
+                    new_msg["content"] = [{"type": "text", "text": note}, *content]
                     result.append(new_msg)
                     continue
                 if isinstance(content, str):
-                    new_msg["content"] = (
-                        (content + "\n\n" + COMPACTION_MARKER) if content else COMPACTION_MARKER
-                    )
+                    new_msg["content"] = (content + "\n\n" + note) if content else note
                     result.append(new_msg)
                     continue
         result.append(msg)

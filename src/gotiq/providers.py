@@ -32,9 +32,11 @@ from typing import Any
 from gotiq import __version__
 from gotiq.context import (
     CompactionResult,
+    approx_chars,
     compact_anthropic_messages,
     compact_openai_messages,
     load_compaction_settings,
+    merge_summary,
 )
 from gotiq.errors import ProviderError
 
@@ -326,6 +328,10 @@ def parse_openai_response(data: dict[str, Any]) -> ModelTurn:
     )
 
 
+class CostLimitReached(ProviderError):
+    """Raised before a model call that would break the configured money cap."""
+
+
 class Provider:
     """Base class: a provider owns its native message history."""
 
@@ -337,6 +343,13 @@ class Provider:
         self.total_usage: list[dict[str, Any]] = []
         self.compaction_events: list[dict[str, Any]] = []
         self.context_refresh: Callable[[], str] | None = None
+        # Optional per-run hooks: a free hand-over note built from the case by code,
+        # and an optional model summarizer that may only add what the case does not hold.
+        self.compaction_note: Callable[[], str] | None = None
+        self.summarizer: Callable[[str], str] | None = None
+        # Cost tracking and role ("root" or "helper") are attached by the loop.
+        self.cost_tracker: Any = None
+        self.cost_role = "root"
         # Validated from env at construction, so a bad override fails before any request.
         self.max_context_chars, self.keep_recent_turns = load_compaction_settings()
 
@@ -345,6 +358,43 @@ class Provider:
         events = self.compaction_events
         self.compaction_events = []
         return events
+
+    def _handover_text(self) -> str:
+        """Free case hand-over note, then optional model additions when the context overflows."""
+        if approx_chars(self.messages) <= self.max_context_chars:
+            return ""
+        note = ""
+        if self.compaction_note is not None:
+            try:
+                note = str(self.compaction_note() or "")
+            except Exception:
+                note = ""
+        if self.summarizer is not None:
+            try:
+                additions = str(self.summarizer(note) or "")
+            except Exception:
+                additions = ""
+            note = merge_summary(note, additions)
+        return note
+
+    def _check_cost(self) -> None:
+        tracker = self.cost_tracker
+        if tracker is None:
+            return
+        allowed, reason = tracker.can_call(self.cost_role, self.model)
+        if not allowed:
+            raise CostLimitReached(reason)
+
+    def _track_usage(self, usage: dict[str, Any]) -> None:
+        if not usage:
+            return
+        self.total_usage.append(dict(usage))
+        tracker = self.cost_tracker
+        if tracker is not None:
+            tracker.record(self.model, usage)
+
+    def with_model(self, model: str) -> Provider:
+        raise ProviderError("this provider cannot switch models")
 
     def _record_compaction(self, result: CompactionResult | None) -> None:
         if result is not None:
@@ -405,6 +455,25 @@ class AnthropicProvider(Provider):
         )
         clone.alias = self.alias
         clone.context_refresh = self.context_refresh
+        clone.compaction_note = self.compaction_note
+        clone.summarizer = self.summarizer
+        clone.cost_tracker = self.cost_tracker
+        clone.cost_role = "helper"
+        return clone
+
+    def with_model(self, model: str) -> Provider:
+        clone = AnthropicProvider(
+            model,
+            api_key=self.api_key,
+            base_url=self.base_url,
+            max_tokens=self.max_tokens,
+        )
+        clone.alias = self.alias
+        clone.context_refresh = self.context_refresh
+        clone.compaction_note = self.compaction_note
+        clone.summarizer = self.summarizer
+        clone.cost_tracker = self.cost_tracker
+        clone.cost_role = self.cost_role
         return clone
 
     def _append_context_refresh(self, text: str) -> None:
@@ -421,10 +490,13 @@ class AnthropicProvider(Provider):
         self.messages.append({"role": "user", "content": [block]})
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
+        self._check_cost()
+        handover = self._handover_text()
         self.messages, compaction = compact_anthropic_messages(
             self.messages,
             max_chars=self.max_context_chars,
             keep_recent_turns=self.keep_recent_turns,
+            handover_note=handover,
         )
         self._record_compaction(compaction)
         if compaction is not None and self.context_refresh is not None:
@@ -457,8 +529,7 @@ class AnthropicProvider(Provider):
         data = _post_json(self.endpoint, headers, body)
         turn = parse_anthropic_response(data)
         self.messages.append({"role": "assistant", "content": data.get("content", [])})
-        if turn.usage:
-            self.total_usage.append(dict(turn.usage))
+        self._track_usage(turn.usage)
         return turn
 
     def first_turn(self, *, system: str, user: str, tools: list[dict[str, Any]]) -> ModelTurn:
@@ -526,13 +597,36 @@ class OpenAIProvider(Provider):
         )
         clone.alias = self.alias
         clone.context_refresh = self.context_refresh
+        clone.compaction_note = self.compaction_note
+        clone.summarizer = self.summarizer
+        clone.cost_tracker = self.cost_tracker
+        clone.cost_role = "helper"
+        return clone
+
+    def with_model(self, model: str) -> Provider:
+        clone = OpenAIProvider(
+            model,
+            api_key=self.api_key,
+            base_url=self.base_url,
+            api_key_env=self.api_key_env,
+            extra_headers=self.extra_headers,
+        )
+        clone.alias = self.alias
+        clone.context_refresh = self.context_refresh
+        clone.compaction_note = self.compaction_note
+        clone.summarizer = self.summarizer
+        clone.cost_tracker = self.cost_tracker
+        clone.cost_role = self.cost_role
         return clone
 
     def _complete(self, tools: list[dict[str, Any]]) -> ModelTurn:
+        self._check_cost()
+        handover = self._handover_text()
         self.messages, compaction = compact_openai_messages(
             self.messages,
             max_chars=self.max_context_chars,
             keep_recent_turns=self.keep_recent_turns,
+            handover_note=handover,
         )
         self._record_compaction(compaction)
         if compaction is not None and self.context_refresh is not None:
@@ -578,8 +672,7 @@ class OpenAIProvider(Provider):
             stop_reason=str(choice.get("finish_reason") or ""),
             usage=_as_dict(data.get("usage")),
         )
-        if turn.usage:
-            self.total_usage.append(dict(turn.usage))
+        self._track_usage(turn.usage)
         return turn
 
     def first_turn(self, *, system: str, user: str, tools: list[dict[str, Any]]) -> ModelTurn:

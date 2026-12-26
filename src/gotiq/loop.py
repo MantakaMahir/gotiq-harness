@@ -20,7 +20,7 @@ from gotiq.agents import CHILD_TURNS, MAX_AGENTS, AgentPool
 from gotiq.bounding import bound_output
 from gotiq.browser import BrowserManager, ensure_case_usable
 from gotiq.coach import case_brief
-from gotiq.context import load_compaction_settings
+from gotiq.context import build_handover_note, load_compaction_settings
 from gotiq.errors import HarnessError
 from gotiq.gates import report_recorded
 from gotiq.pacing import RequestPacer
@@ -628,6 +628,9 @@ def run_loop(
     pinned = harness.for_case(str(case.get("id", "")))
     # After any context trim the provider adds this fresh case brief and request list.
     provider.context_refresh = lambda: _context_refresh_text(pinned)
+    # A free hand-over note built from the case is attached when history is compacted.
+    if getattr(provider, "compaction_note", None) is None:
+        provider.compaction_note = lambda: build_handover_note(pinned.case())
     recorder = RunRecorder(
         pinned,
         task_text,
