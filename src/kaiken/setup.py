@@ -31,6 +31,7 @@ from kaiken.install import (
     host_configured,
     install_host,
     mcp_extra_warning,
+    old_name_note,
     preflight_host_configs,
     private_files_note,
 )
@@ -198,9 +199,7 @@ def setup_project(
                 result.actions.extend(install_host(root, item))
 
     if not dry_run:
-        note = private_files_note(root)
-        if note:
-            result.actions.append(note)
+        result.actions.extend(n for n in (old_name_note(root), private_files_note(root)) if n)
         if hosts:
             warning = mcp_extra_warning()
             if warning:

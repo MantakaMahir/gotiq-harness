@@ -207,7 +207,7 @@ def host_configured(root: str | Path, host: str) -> bool:
         if _mcp_kaiken_entry(root / "opencode.json", "mcp", "servers") is not None:
             return True
         try:
-            return "kaiken" in (root / "opencode.jsonc").read_text(encoding="utf-8")
+            return '"kaiken"' in (root / "opencode.jsonc").read_text(encoding="utf-8")
         except OSError:
             return False
     if host == "codex":
@@ -492,15 +492,40 @@ def private_files_note(root: str | Path, *, interactive: bool = True) -> str:
     return message
 
 
+def old_name_note(root: str | Path) -> str:
+    """Name what an install from before 0.8.0 left behind. Kaiken never deletes it itself."""
+    root = Path(root)
+    found: list[str] = []
+    for name in (
+        ".mcp.json",
+        ".cursor/mcp.json",
+        ".gemini/settings.json",
+        "opencode.json",
+        "opencode.jsonc",
+        ".codex/config.toml",
+    ):
+        try:
+            text = (root / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if '"gotiq"' in text or "[mcp_servers.gotiq" in text:
+            found.append(f"the `gotiq` server in {name}")
+    for skill in dict.fromkeys(SKILL_PATHS.values()):
+        old = skill.parent.parent / "gotiq"
+        if (root / old).is_dir():
+            found.append(f"the folder {old.as_posix()}")
+    if not found:
+        return ""
+    return "Kaiken was called Gotiq before 0.8.0. Delete what is left: " + ", ".join(found) + "."
+
+
 def install(root: str | Path, hosts: list[str], *, force: bool = False) -> list[str]:
     root = Path(root).resolve()
     preflight_host_configs(root, hosts)
     lines: list[str] = []
     for host in hosts:
         lines.extend(install_host(root, host, force=force))
-    note = private_files_note(root)
-    if note:
-        lines.append(note)
+    lines.extend(note for note in (old_name_note(root), private_files_note(root)) if note)
     if any(host not in ("windsurf", "agents") for host in hosts):
         warning = mcp_extra_warning()
         if warning:
