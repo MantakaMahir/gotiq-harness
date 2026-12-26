@@ -520,6 +520,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="let the MCP callback listener bind a non-loopback address when public_url is given. "
         "Loopback only by default",
     )
+    _add_tls_cert(p)
 
     sub.add_parser("version", help="print the version")
     return parser
@@ -1302,6 +1303,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
             Path(args.path),
             lab_approvals=args.lab_approvals,
             oob_network=args.oob_network,
+            tls_cert=args.tls_cert,
         )
     except ImportError as exc:
         raise HarnessError(

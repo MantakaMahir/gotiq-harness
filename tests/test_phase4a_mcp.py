@@ -71,6 +71,12 @@ NEW_TOOLS = {
     "gotiq_sandbox",
     "gotiq_skill",
     "gotiq_record_finding",
+    "gotiq_http_body",
+    "gotiq_http_batch",
+    "gotiq_websocket",
+    "gotiq_http_cookies",
+    "gotiq_crawl",
+    "gotiq_traffic_checks",
 }
 
 
@@ -893,11 +899,219 @@ def test_mcp_prove_and_set_accept_plain_text_and_native_list_values(tmp_path):
     asyncio.run(scenario())
 
 
-def test_mcp_tool_surface_is_35_with_grouped_toolbox(tmp_path):
+def test_mcp_custom_reply_redirect_and_http_extras(tmp_path, monkeypatch):
+    import base64
+    import http.client
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlsplit
+
+    seen: list[tuple[str, str, bytes]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send(self, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
+            self.send_response(status)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if path == "/":
+                body = (
+                    b"<html><title>Shop</title>"
+                    b'<a href="/about">About</a>'
+                    b'<form action="/login" method="post">'
+                    b'<input name="user"><input name="password" type="password"></form>'
+                    b"</html>"
+                )
+                self._send(200, body, {"Content-Type": "text/html"})
+                return
+            if path == "/data":
+                self._send(
+                    200,
+                    b'{"secret":"value"}',
+                    {"Content-Type": "application/json"},
+                )
+                return
+            self._send(404, b"missing", {"Content-Type": "text/plain"})
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            seen.append((self.command, self.path, body))
+            self._send(
+                200,
+                b"echo:" + body,
+                {"Content-Type": "text/plain", "Set-Cookie": "sid=lab; Path=/"},
+            )
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+    thread.start()
+    host, port = server.server_address[:2]
+    base = f"http://{host}:{port}"
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path, lab_approvals=True)) as client:
+            await _init(client)
+            await _set_scope(client, [base], budget=30)
+            for scope in ("http-write", "active-tests"):
+                is_error, text = await _call(
+                    client,
+                    "gotiq_approve",
+                    {"scope": scope, "reason": "Local lab test", "approved_by": "Owner"},
+                )
+                assert is_error is False, text
+
+            is_error, text = await _call(client, "gotiq_http_request", {"url": "/data"})
+            assert is_error is False, text
+            assert "REQ-1" in text and "secret" in text
+
+            is_error, text = await _call(
+                client,
+                "gotiq_http_body",
+                {"request_id": "REQ-1", "pattern": "secret"},
+            )
+            assert is_error is False, text
+            assert "REQ-1" in text and "matches for" in text
+
+            payload = base64.b64encode(b"hello-b64").decode("ascii")
+            is_error, text = await _call(
+                client,
+                "gotiq_http_request",
+                {
+                    "url": "/echo",
+                    "method": "POST",
+                    "body_base64": payload,
+                    "cookie_jar": "lab",
+                },
+            )
+            assert is_error is False, text
+            assert ("POST", "/echo", b"hello-b64") in seen
+
+            is_error, text = await _call(client, "gotiq_http_replay", {"request_id": "REQ-2"})
+            assert is_error is True and "body_base64" in text
+            is_error, text = await _call(
+                client,
+                "gotiq_http_replay",
+                {"request_id": "REQ-2", "body_base64": payload},
+            )
+            assert is_error is False, text
+            assert text.count("echo:hello-b64") >= 1
+
+            is_error, text = await _call(client, "gotiq_http_cookies", {"action": "list"})
+            assert is_error is False, text
+            assert "lab" in text
+            assert "hello-b64" not in text
+
+            is_error, text = await _call(
+                client,
+                "gotiq_http_batch",
+                {"requests": [{"url": "/data"}, {"url": "/data?page=2"}]},
+            )
+            assert is_error is False, text
+            assert "[1]" in text and "[2]" in text
+
+            is_error, text = await _call(
+                client,
+                "gotiq_websocket",
+                {"action": "connect", "url": "ws://evil.test/socket"},
+            )
+            assert is_error is True
+            is_error, text = await _call(
+                client,
+                "gotiq_websocket",
+                {"action": "close", "session": "missing"},
+            )
+            assert is_error is False and "already closed" in text
+
+            is_error, text = await _call(
+                client,
+                "gotiq_crawl",
+                {"url": "/", "max_pages": 2, "max_depth": 0},
+            )
+            assert is_error is False, text
+            crawled = json.loads(text)
+            assert crawled["origin"] == base
+            assert crawled["fetched"] >= 1
+            assert crawled["pages"][0]["forms"][0]["needs_approval"] is True
+            assert all(not (method == "POST" and path == "/login") for method, path, _ in seen)
+
+            before = len(seen)
+            is_error, text = await _call(client, "gotiq_traffic_checks", {"limit": 10})
+            assert is_error is False, text
+            assert "Lead, not proof" in text
+            assert len(seen) == before
+
+            is_error, text = await _call(
+                client,
+                "gotiq_oob",
+                {
+                    "action": "start",
+                    "reply_status": 302,
+                    "reply_location": "https://example.test/next",
+                },
+            )
+            assert is_error is False, text
+            started = json.loads(text)
+            is_error, text = await _call(client, "gotiq_oob", {"action": "new_url"})
+            assert is_error is False, text
+            issued = json.loads(text)
+            parts = urlsplit(issued["url"])
+            conn = http.client.HTTPConnection(parts.hostname or "", parts.port or 80, timeout=5)
+            try:
+                conn.request("GET", parts.path)
+                response = conn.getresponse()
+                assert response.status == 302
+                assert response.getheader("Location") == "https://example.test/next"
+                assert response.read() == b""
+            finally:
+                conn.close()
+            is_error, text = await _call(client, "gotiq_oob", {"action": "stop"})
+            assert is_error is False
+            # Invalid reply values are refused before binding.
+            is_error, text = await _call(
+                client,
+                "gotiq_oob",
+                {"action": "start", "reply_status": 200, "reply_location": "/x"},
+            )
+            assert is_error is True
+            assert started["port"] > 0
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_mcp_tls_cert_reaches_http_tools_and_can_be_configured(tmp_path):
+    async def scenario() -> None:
+        missing = tmp_path / "missing.pem"
+        async with Client(build_server(tmp_path, tls_cert=str(missing))) as client:
+            await _init(client)
+            await _set_scope(client, ["http://127.0.0.1:3000"])
+            is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            assert is_error is True
+            assert "TLS certificate file not found" in text
+            assert Harness(tmp_path).case()["usage"].get("http_requests", 0) == 0
+
+    asyncio.run(scenario())
+
+
+def test_mcp_tool_surface_is_41_with_grouped_toolbox(tmp_path):
     async def scenario() -> None:
         items = await _tools(build_server(tmp_path))
         names = {tool.name for tool in items}
-        assert len(items) == 35
+        assert len(items) == 41
         assert names == EXISTING_TOOLS | NEW_TOOLS
         by_name = {tool.name: tool for tool in items}
 
@@ -910,6 +1124,10 @@ def test_mcp_tool_surface_is_35_with_grouped_toolbox(tmp_path):
             "label",
             "since_id",
             "token",
+            "reply_status",
+            "reply_content_type",
+            "reply_body",
+            "reply_location",
         }
         oob_dump = json.dumps(oob_schema)
         for action in ("start", "new_url", "poll", "stop"):
@@ -923,7 +1141,23 @@ def test_mcp_tool_surface_is_35_with_grouped_toolbox(tmp_path):
             "text",
             "script",
             "timeout",
+            "dialog",
         }
+        http_schema = by_name["gotiq_http_request"].input_schema
+        assert {"body_base64", "cookie_jar"} <= set(http_schema["properties"])
+        replay_schema = by_name["gotiq_http_replay"].input_schema
+        assert {"body_base64", "cookie_jar", "identity"} <= set(replay_schema["properties"])
+        assert replay_schema["properties"]["identity"].get("default") == ""
+        assert "GraphQL" in by_name["gotiq_surface_import"].description
+        for name in (
+            "gotiq_http_body",
+            "gotiq_http_batch",
+            "gotiq_websocket",
+            "gotiq_http_cookies",
+            "gotiq_crawl",
+            "gotiq_traffic_checks",
+        ):
+            assert name in names
         browser_dump = json.dumps(browser_schema)
         for action in (
             "goto",
@@ -991,9 +1225,13 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
     default_args = parser.parse_args(["mcp", str(tmp_path)])
     assert default_args.oob_network is False
     assert default_args.lab_approvals is False
-    enabled_args = parser.parse_args(["mcp", "--lab-approvals", "--oob-network", str(tmp_path)])
+    assert default_args.tls_cert == ""
+    enabled_args = parser.parse_args(
+        ["mcp", "--lab-approvals", "--oob-network", "--tls-cert", "cert.pem", str(tmp_path)]
+    )
     assert enabled_args.oob_network is True
     assert enabled_args.lab_approvals is True
+    assert enabled_args.tls_cert == "cert.pem"
 
     calls: dict = {}
 
@@ -1005,8 +1243,8 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
         def cleanup(self):
             calls["cleanup"] = calls.get("cleanup", 0) + 1
 
-    def fake_build_server(root, *, lab_approvals=False, oob_network=False):
-        calls["build"] = (Path(root), lab_approvals, oob_network)
+    def fake_build_server(root, *, lab_approvals=False, oob_network=False, tls_cert=""):
+        calls["build"] = (Path(root), lab_approvals, oob_network, tls_cert)
         return FakeServer()
 
     monkeypatch.setattr("gotiq.mcp_server.build_server", fake_build_server)
@@ -1014,7 +1252,7 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
         _cmd_mcp(enabled_args)
     assert calls["ran"] is True
     assert calls["cleanup"] == 1
-    assert calls["build"] == (tmp_path, True, True)
+    assert calls["build"] == (tmp_path, True, True, "cert.pem")
 
 
 def test_mcp_tool_list_size_is_measured_and_bounded(tmp_path):
@@ -1023,9 +1261,9 @@ def test_mcp_tool_list_size_is_measured_and_bounded(tmp_path):
     if tools is None:
         tools = asyncio.run(server.list_tools())
     payload = json.dumps([tool.model_dump(mode="json", exclude_none=True) for tool in tools])
-    assert len(tools) == 35
-    assert len(payload) <= 27000, len(payload)
+    assert len(tools) == 41
+    assert len(payload) <= 34000, len(payload)
     assert len(INSTRUCTIONS) <= 700, len(INSTRUCTIONS)
     changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert "19,832" in changelog and "26,172" in changelog
-    assert "30 tools" in changelog and "35 tools" in changelog
+    assert "19,832" in changelog and "26,172" in changelog and "33,087" in changelog
+    assert "30 tools" in changelog and "35 tools" in changelog and "41 tools" in changelog

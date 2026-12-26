@@ -78,18 +78,50 @@ own alpha track.
   exclude_none=True) for tool in server.list_tools()])` plus the instructions:
   30 tools / 19,832 chars -> 35 tools / 26,172 chars (+6,340, +32.0%), while
   instructions shrank from 1,157 to 668 chars (total 20,989 -> 26,840). Nineteen
-  new actions were grouped into five tools to keep the list small.
-- MCP server exposes 35 tools (was 30). New grouped toolbox tools:
-  `gotiq_browser` (headless browser actions with own-loop scope, approval,
-  closed-case and time-budget checks; one browser per session, closed at
-  shutdown or case switch), `gotiq_oob` (`start`, `new_url`, `poll`, `stop` for
-  the local callback listener; loopback only unless `gotiq mcp --oob-network`
-  with `public_url`), `gotiq_sandbox` (shell command in the read-only Docker
-  sandbox; no network until `shell-network` approval, then scope and budget
-  apply via the shell network policy; container removed at shutdown or case
-  switch), `gotiq_skill` (read-only "Which tool, when" guide and all 46 packs,
-  or one pack by name) and `gotiq_record_finding` (lead, evidence, proof and
-  report fields in one call).
+  new actions were grouped into five tools to keep the list small. The Phase 4
+  additions measure 35 tools / 26,172 chars -> 41 tools / 33,087 chars (+6,915,
+  +26.4%), with instructions unchanged at 668 chars (total 26,840 -> 33,755).
+  New capabilities that already had a grouped home were added as parameters to
+  `gotiq_http_request` and `gotiq_http_replay` (`body_base64`, `cookie_jar`,
+  replay identity default), `gotiq_browser` (`dialog`), `gotiq_oob` (reply
+  fields) and `gotiq_surface_import` (GraphQL docs). Six tools were added
+  because they are separate capabilities with distinct side effects and safe
+  defaults: `gotiq_http_body` (read-only stored body), `gotiq_http_batch`
+  (network, needs active-tests or write-tests), `gotiq_websocket` (network),
+  `gotiq_http_cookies` (local jar state), `gotiq_crawl` (network crawl) and
+  `gotiq_traffic_checks` (passive, read-only). Grouping them into an existing
+  tool would blur those side effects and approval rules. Own-loop tools are 38
+  (41 with subagents, 43 with stop_agent and message_agent); the read-only
+  subagent belt is 24.
+- MCP server exposes 41 tools (was 35). New tools `gotiq_http_body`,
+  `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_crawl`
+  and `gotiq_traffic_checks`. `gotiq_http_request` and `gotiq_http_replay`
+  accept `body_base64` and `cookie_jar`; replay now defaults to reusing the
+  recorded identity and cookie jar. `gotiq_browser` takes `dialog` and reports
+  masked dialogs, console messages, page errors and page-load requests.
+  `gotiq_oob` takes validated custom reply fields, and `gotiq_surface_import`
+  accepts GraphQL introspection JSON or SDL. `gotiq mcp --tls-cert PATH` passes
+  one certificate to the HTTPS tools and browser manager, and helper options
+  receive the same `tls_cert`. Open WebSocket sessions close on case switch and
+  server cleanup.
+- Browser event and page-load reporting: dialogs (dismiss or accept), console
+  messages and page errors are masked, bounded and labelled untrusted; the
+  element list puts controls first and states how many elements were left out.
+  Page-load requests list static assets separately and feed same-origin
+  read-only API-like requests to the surface ledger without spending the HTTP
+  budget. While the run's own callback listener is active, the browser may
+  reach that loopback port only, under the same scope, approval, closed-case and
+  time-budget checks.
+- OOB callbacks accept custom status, content type and bounded body or a
+  validated redirect `Location` per listener or per token; the default stays
+  `200 text/plain ok`, loopback binding and `--oob-network` rules are unchanged.
+- `crawl_site` (MCP `gotiq_crawl`) crawls same-origin pages through the HTTP
+  rules, records read-only candidates and reports write forms as found, needs
+  approval without submitting them. `traffic_checks` (MCP
+  `gotiq_traffic_checks`) runs seven passive checks over recorded answers,
+  sends nothing, spends no budget and labels every result `Lead, not proof`.
+  GraphQL documents parsed from the surface import path record queries untested
+  and mutations skipped for approval, never auto-probed.
 - MCP `gotiq_prove` accepts plain text `steps` and `evidence_ids`; MCP
   `gotiq_set` accepts plain text list fields and native JSON values; MCP
   `gotiq_record_finding` accepts plain text list fields where the service does.

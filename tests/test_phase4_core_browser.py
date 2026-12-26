@@ -999,3 +999,54 @@ def test_graphql_import_through_surface_sweep_is_never_auto_probed(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+# ---- TLS cert forwarding to helpers ----------------------------------------
+
+
+def test_helper_tool_options_and_browser_child_keep_tls_cert(tmp_path, monkeypatch):
+    import gotiq.agents as agents_module
+    from gotiq import providers
+    from gotiq.agents import AgentPool
+    from gotiq.browser import BrowserManager
+    from gotiq.service import Harness
+    from gotiq.tools import ToolOptions
+
+    manager = BrowserManager(tmp_path / "root", FakePolicy(), tls_cert="root-cert.pem")
+    child_manager = manager.child()
+    assert child_manager.tls_cert == "root-cert.pem"
+    assert child_manager.artifacts_dir == tmp_path / "root"
+
+    class OneTurn(providers.Provider):
+        def __init__(self) -> None:
+            super().__init__("child-test")
+
+        def first_turn(self, *, system, user, tools):
+            return providers.ModelTurn(text="Done.")
+
+        def next_turn(self, *, results, tools):
+            return providers.ModelTurn(text="Done.")
+
+        def note(self, *, text, tools):
+            return providers.ModelTurn(text="")
+
+    captured = []
+    real_build = agents_module.build_tools
+
+    def capture(harness, opts):
+        captured.append(opts)
+        return real_build(harness, opts)
+
+    monkeypatch.setattr(agents_module, "build_tools", capture)
+    h = Harness(tmp_path / "case")
+    h.init(name="Helpers")
+    pool = AgentPool(
+        h,
+        OneTurn,
+        run_id="run-tls",
+        base_options=ToolOptions(tls_cert="helper-cert.pem"),
+    )
+    pool.spawn(task="Check the route")
+    result = pool.wait("agent-1", timeout=5)
+    assert result["status"] == "done"
+    assert captured and captured[0].tls_cert == "helper-cert.pem"

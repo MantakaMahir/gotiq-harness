@@ -232,10 +232,15 @@ hit with sensitive fields can carry `control_request_id` and `control_same`.
 
 Endpoints are discovered when the own-loop `http_request` or `http_replay`, or
 MCP `gotiq_http_request` or `gotiq_http_replay`, fetches an OpenAPI 3 or
-Swagger 2 JSON document, `/robots.txt` or a sitemap XML document. MCP
-`gotiq_surface_import(document_url, text)` runs the same parser on document
-text a host agent fetched with its own tools. Only read-only methods are
-tracked. Paths outside the recorded scope or under a deny rule are dropped.
+Swagger 2 JSON document, a GraphQL introspection JSON or SDL schema,
+`/robots.txt` or a sitemap XML document. MCP `gotiq_surface_import(document_url,
+text)` runs the same parser on document text a host agent fetched with its own
+tools. GraphQL queries are recorded as untested read-only candidates; mutations
+and other write entries are kept as skipped with the `http-write approval`
+reason and are never auto-probed. `crawl_site` (MCP `gotiq_crawl`) and browser
+page-load requests also feed discovered candidates into the ledger as untested
+read-only entries. Only read-only methods are tracked. Paths outside the
+recorded scope or under a deny rule are dropped.
 Paths whose segments split (on `-`, `_` and capitals) or whose API
 `operationId` contains a state-changing action word (for example `createdb`,
 `logout`, `deleteUser`, `reset`) are skipped automatically with a reason. A
@@ -266,6 +271,11 @@ with a clear reason.
 - `js_routes` (own loop) and MCP `gotiq_js_routes` read a page's scripts and add
   the GET paths the code clearly sends to the site. Other paths, page routes and
   API hosts are listed as hints and are not tracked.
+- `crawl_site` (MCP `gotiq_crawl`) crawls same-origin HTML pages through
+  `_http_exchange`, one budget request per page, within `max_pages` and
+  `max_depth`. It reports pages, query parameters, links and forms bounded;
+  write forms say `found, needs approval` and are never submitted. Discovered
+  endpoints join the ledger, with writes skipped for approval.
 - `surface_sweep` (own loop) and MCP `gotiq_surface_sweep` probe untested
   read-only endpoints in one logged batch of up to 25 calls. Each endpoint runs
   through the same scope, deny, budget, approval, pacing and logging checks as
@@ -282,9 +292,13 @@ with a clear reason.
   `GET /users/v1/_debug -> 200, evidence E-3`. It can upgrade an untested or
   auto-skipped endpoint. It is a written attestation; use `gotiq_http_request`
   when the harness should record the request itself.
-- MCP `gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_history` and
-  `gotiq_http_diff` expose the scope-checked HTTP engine to host agents. Every
-  rule in the own-loop `http_request` description applies to them too.
+- MCP `gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_body`,
+  `gotiq_http_history`, `gotiq_http_diff`, `gotiq_http_batch`,
+  `gotiq_websocket` and `gotiq_http_cookies` expose the scope-checked HTTP engine
+  to host agents. Every rule in the own-loop `http_request` description applies
+  to them too. `gotiq_http_replay` defaults to reusing the recorded identity and
+  cookie jar, and `gotiq_http_body` reads or searches stored masked bodies
+  without new traffic.
 - The report gate (`report.surface`) blocks while any endpoint is untested or
   reached but not tested, and warns when endpoints were dropped by the cap.
 - `gotiq_close` refuses for the same reason, so an agent cannot report "nothing
@@ -391,11 +405,21 @@ The own loop calls the same operations as tools. These differences matter:
   the partial body. The run pins its case id and puts scope, rules, budget, open
   leads, the skill index and the sandbox mode in the first message.
 - `http_diff` compares two recorded requests. `oob_start`, `oob_new_url`,
-  `oob_poll` and `oob_stop` run a local
-  callback listener (loopback by default) for blind probes. `gotiq_surface`
+  `oob_poll` and `oob_stop` run a local callback listener (loopback by default)
+  for blind probes. Replies default to `200 text/plain ok`; `reply_status`,
+  `reply_content_type`, `reply_body` and `reply_location` set a validated custom
+  reply or redirect, and `oob_new_url` can override them for one token. A 3xx
+  needs a `Location` and a `Location` alone defaults to 302. `gotiq_surface`
   shows the API surface ledger, `surface_sweep` probes the untested read-only
   endpoints in one compact logged batch, and `gotiq_surface_skip` skips one
   endpoint or marks all remaining `not_reached` when the budget is spent.
+- `crawl_site` crawls same-origin pages through the HTTP rules and records
+  read-only candidates while marking write forms found, needs approval.
+  `traffic_checks` runs passive checks over recorded answers (CORS reflection,
+  cookie flags, source maps, secret patterns, routes open without login,
+  security headers and allowed methods). It sends nothing, spends no budget and
+  marks nothing tested or proven; every line is `Lead, not proof` with request
+  id and endpoint, and secret and cookie values are masked.
 - `terminal` and `python_exec` use the Docker sandbox. The project mounts at
   `/workspace` read-only unless `--workspace-write` is passed. Shell and Python
   traffic needs the `shell-network` approval, counts against the request budget,
@@ -404,6 +428,14 @@ The own loop calls the same operations as tools. These differences matter:
   `--no-sandbox` disables them.
 - `browser` uses the optional Playwright extra. It blocks requests, redirects and
   sockets outside recorded scope, and writes without an `http-write` approval.
+  While the run's own callback listener is active, only that loopback port is
+  allowed under the same checks; other loopback ports stay blocked. Each action
+  reports dialogs (dismissed by default, or accepted with `dialog="accept"`),
+  console messages and page errors masked and labelled untrusted. Page-load
+  requests are listed with static assets separated from API-like requests, and
+  same-origin read-only API-like requests join the surface ledger as untested
+  without spending the HTTP budget. The element list puts inputs, buttons,
+  selects and textareas first and states how many elements were left out.
 - `load_skill` loads one of the 46 built-in security packs. `gotiq skills list`
   shows them and `gotiq skills show NAME` prints one for host agents that do not
   have the own-loop tool.
@@ -416,11 +448,24 @@ The own loop calls the same operations as tools. These differences matter:
 Over MCP the same toolbox is available through grouped tools:
 
 - `gotiq_browser` uses the own-loop browser actions with the same scope,
-  `http-write` approval, closed-case and time-budget checks. One browser per MCP
-  session, closed at shutdown and rebuilt on case switch.
+  `http-write` approval, closed-case and time-budget checks, including the
+  `dialog` choice and the masked event and page-load request reports. One
+  browser per MCP session, closed at shutdown and rebuilt on case switch.
 - `gotiq_oob` groups `start`, `new_url`, `poll` and `stop` for the callback
-  listener. It stays on loopback unless a person starts `gotiq mcp` with
-  `--oob-network`, and a non-loopback bind also needs `public_url`.
+  listener, with optional `reply_status`, `reply_content_type`, `reply_body` and
+  `reply_location` for custom replies or redirects. It stays on loopback unless
+  a person starts `gotiq mcp` with `--oob-network`, and a non-loopback bind also
+  needs `public_url`.
+- `gotiq_http_request` and `gotiq_http_replay` accept `body_base64` and
+  `cookie_jar`; replay reuses the recorded identity and jar unless overridden.
+  `gotiq_http_body`, `gotiq_http_batch`, `gotiq_websocket` and
+  `gotiq_http_cookies` expose stored body reads, concurrent batches (needs an
+  `active-tests` or `write-tests` grant), WebSocket sessions and masked cookie
+  jar management. `gotiq_crawl` and `gotiq_traffic_checks` expose the crawler
+  and passive checks. `gotiq_surface_import` accepts GraphQL introspection JSON
+  or SDL too, recording queries untested and mutations skipped for approval.
+  `gotiq mcp --tls-cert PATH` forwards one certificate to the HTTPS tools and
+  pins its SPKI hash in Chromium.
 - `gotiq_sandbox` runs a shell command in the Docker sandbox at `/workspace`
   (command, session, timeout 1 to 600 seconds, relative workdir). The project
   mounts read-only, no host environment is passed, network is off until a person

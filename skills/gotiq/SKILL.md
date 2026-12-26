@@ -74,8 +74,8 @@ incomplete instead of treating them as clean.
 | Add evidence | `gotiq_add_evidence` | `gotiq evidence add ...` |
 | Mark a hypothesis proven | `gotiq_prove` | `gotiq prove ID --proof "..." --evidence E-1` |
 | Record a lead, evidence, proof and report in one call | `gotiq_record_finding` | - |
-| Drive the scope-checked browser | `gotiq_browser` | - |
-| Run the local callback listener (start, new_url, poll, stop) | `gotiq_oob` | - |
+| Drive the scope-checked browser (events, page requests, dialog choice) | `gotiq_browser` | - |
+| Run the local callback listener (start, new_url, poll, stop; custom reply or redirect) | `gotiq_oob` | - |
 | Run a shell command in the Docker sandbox | `gotiq_sandbox` | - |
 | Read the tool guide and security packs | `gotiq_skill` | `gotiq skills list`, `gotiq skills show NAME` |
 | Resolve a lead without proof | `gotiq_resolve` | `gotiq resolve ID --status not_reproduced` |
@@ -90,10 +90,16 @@ incomplete instead of treating them as clean.
 | Send scoped HTTP (logged, updates surface) | `gotiq_http_request` | - |
 | Replay a recorded request | `gotiq_http_replay` | - |
 | List recorded traffic | `gotiq_http_history` | - |
+| Read or search a stored response body | `gotiq_http_body` | - |
 | Compare two recorded requests | `gotiq_http_diff` | - |
+| Send 1 to 8 HTTP requests concurrently (needs active-tests or write-tests) | `gotiq_http_batch` | - |
+| Connect, send, receive or close a WebSocket | `gotiq_websocket` | - |
+| List or clear masked cookie jars | `gotiq_http_cookies` | - |
 | List routes and API paths in a site's JavaScript | `gotiq_js_routes` | - |
+| Crawl same-origin pages and forms (writes only found, needs approval) | `gotiq_crawl` | - |
+| Run passive checks over recorded traffic (Lead, not proof) | `gotiq_traffic_checks` | - |
 | Show API endpoint coverage | `gotiq_surface` | `gotiq surface` |
-| Import endpoints from doc text you fetched | `gotiq_surface_import` | - |
+| Import endpoints from doc text you fetched (OpenAPI, GraphQL, robots, sitemap) | `gotiq_surface_import` | - |
 | Sweep untested read-only endpoints in one batch | `gotiq_surface_sweep` | - |
 | Mark an endpoint tested after your own request | `gotiq_surface_test` | - |
 | Skip one untested endpoint, or all remaining when the budget is spent | `gotiq_surface_skip` | `gotiq surface --skip EP-1 --reason "..."` |
@@ -404,19 +410,32 @@ The own loop uses the same tools and gates plus:
 
 Host agents connected over MCP should send target HTTP through
 `gotiq_http_request` or `gotiq_http_replay` so scope, budget, approval, logging
-and surface tracking apply. On a single-page app call `gotiq_js_routes` early.
-Use `gotiq_surface_sweep` to probe the untested
-read-only surface in one compact logged batch. MCP has the same toolbox as the
-own loop: `gotiq_browser` for the scope-checked browser actions, `gotiq_oob` for
-the local callback listener (loopback only unless the server runs with
-`--oob-network`), `gotiq_sandbox` for the read-only Docker sandbox (network off
-until a person records `shell-network`), and `gotiq_skill` for the "Which tool,
-when" guide and all 46 packs. Record a lead, evidence, proof and report fields
-in one call with `gotiq_record_finding`. If you must use your own HTTP tool,
-pass fetched API docs, `robots.txt` or sitemap text to `gotiq_surface_import`
-and mark each requested endpoint with `gotiq_surface_test(endpoint_id, reference)`.
-A host agent's own record is an attestation; Gotiq cannot verify a request it
-did not send.
+and surface tracking apply. `gotiq_http_request` and `gotiq_http_replay` accept
+`body_base64` and `cookie_jar`; replay reuses the recorded identity and jar
+unless overridden. Use `gotiq_http_body` to page or search a stored response,
+`gotiq_http_batch` for 1 to 8 concurrent requests (needs an `active-tests` or
+`write-tests` grant), `gotiq_websocket` for WebSocket sessions, and
+`gotiq_http_cookies` to list masked jars or clear one. On a single-page app call
+`gotiq_js_routes` early. `gotiq_crawl` crawls same-origin pages under the HTTP
+rules, reports write forms as found, needs approval and never submits them, and
+records read-only candidates in the surface ledger. `gotiq_traffic_checks` runs
+passive checks over recorded answers and labels every line `Lead, not proof`.
+Use `gotiq_surface_sweep` to probe the untested read-only surface in one compact
+logged batch. MCP has the same toolbox as the own loop: `gotiq_browser` for the
+scope-checked browser actions (including `dialog` choice and masked event and
+page-load request reports), `gotiq_oob` for the local callback listener
+(loopback only unless the server runs with `--oob-network`; optional reply
+fields set a validated custom reply or redirect), `gotiq_sandbox` for the
+read-only Docker sandbox (network off until a person records `shell-network`),
+and `gotiq_skill` for the "Which tool, when" guide and all 46 packs. Record a
+lead, evidence, proof and report fields in one call with
+`gotiq_record_finding`. `gotiq mcp --tls-cert PATH` trusts one certificate for
+HTTPS tools and pins its SPKI hash in Chromium. If you must use your own HTTP
+tool, pass fetched API docs (including GraphQL introspection JSON or SDL),
+`robots.txt` or sitemap text to `gotiq_surface_import`; GraphQL queries stay
+untested and mutations stay skipped for approval. Mark each requested endpoint
+with `gotiq_surface_test(endpoint_id, reference)`. A host agent's own record is
+an attestation; Gotiq cannot verify a request it did not send.
 
 The loop cannot edit scope or approvals. Each run pins its case, starts with the
 scope, rules, budget and open leads, and leaves a transcript in

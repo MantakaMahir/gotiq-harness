@@ -468,6 +468,7 @@ class AgentPool:
                 secret_header_names=self.base_options.secret_header_names,
                 oob_allow_network=self.base_options.oob_allow_network,
                 proxy=self.base_options.proxy,
+                tls_cert=self.base_options.tls_cert,
             )
             tools = build_tools(self.harness, options)
             secret_values = [

@@ -29,7 +29,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `mcp`. |
-| `mcp_server.py` | MCP server with 35 tools for host agents. |
+| `mcp_server.py` | MCP server with 41 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
@@ -672,14 +672,23 @@ failure is recorded in the ledger and the sweep continues. A budget or stop
 error reports how many endpoints remain untested.
 
 The MCP server exposes the same HTTP engine through `gotiq_http_request`,
-`gotiq_http_replay`, `gotiq_http_history` and `gotiq_http_diff`, including the
-`identity` selector and `request_id`/`role` fields on `gotiq_add_evidence`.
-They call the own-loop functions directly, so scope, deny rules, budget,
-approvals, identity, secret-header redaction, traffic logging and surface
-tracking all apply to host-agent traffic. For host agents that must use their
-own HTTP client, `gotiq_surface_import(document_url, text)` parses supplied
-OpenAPI/Swagger JSON, `robots.txt` or sitemap XML text with the same parser,
-scope filter, auto-skip rules, caps, dropped count and dedupe.
+`gotiq_http_replay`, `gotiq_http_body`, `gotiq_http_history`, `gotiq_http_diff`,
+`gotiq_http_batch`, `gotiq_websocket` and `gotiq_http_cookies`, including the
+`identity` selector, `body_base64`, `cookie_jar` and `request_id`/`role` fields
+on `gotiq_add_evidence`. Replay defaults to an empty identity so it reuses the
+recorded identity and cookie jar unless overridden. They call the own-loop
+functions directly, so scope, deny rules, budget, approvals, identity,
+secret-header redaction, traffic logging and surface tracking all apply to
+host-agent traffic. `gotiq_http_batch` needs an `active-tests` or `write-tests`
+grant and reserves budget atomically. `gotiq_websocket` keeps named sessions in
+the shared options dict and closes them on case switch and cleanup.
+`gotiq_http_cookies` lists masked jars or clears a named jar without sending
+traffic. For host agents that must use their own HTTP client,
+`gotiq_surface_import(document_url, text)` parses supplied OpenAPI/Swagger JSON,
+GraphQL introspection JSON or SDL schema, `robots.txt` or sitemap XML text with
+the same parser, scope filter, auto-skip rules, caps, dropped count and dedupe.
+GraphQL queries enter as untested read-only candidates; mutations are recorded
+as skipped with the `http-write approval` reason and are never auto-probed.
 `gotiq_surface_test(endpoint_id, reference)` marks an endpoint tested with a
 short secret-checked reference stored as `test_reference`. These MCP records
 and typed evidence are agent attestations; Gotiq cannot verify a request it did
@@ -708,17 +717,25 @@ maps, secret patterns, routes open without login, security headers and allowed
 methods. It sends nothing, spends no budget, changes no state and labels every
 result `Lead, not proof`. Secret values and cookie values are masked.
 
-The MCP server exposes the own-loop toolbox through five more tools, with one
-server lifecycle that closes them cleanly. `gotiq_browser` wraps `BrowserManager`
-with a live `ScopePolicy` bound to the pinned case, so recorded scope, deny
-rules, `http-write` approval, closed-case and time-budget checks match the own
-loop. It keeps one browser per MCP session, marks network on target actions so
-the scope lock behaves like HTTP tools, and closes the old browser when the
-pinned case changes and on server cleanup. `gotiq_oob` groups `start`,
-`new_url`, `poll` and `stop` for the out-of-band listener; it stays on loopback
-unless a person starts `gotiq mcp --oob-network`, and a non-loopback bind also
-needs `public_url`. `gotiq_sandbox` runs a shell command through
-`SandboxManager` with a read-only project mount, no host environment,
+The MCP server exposes the own-loop toolbox through grouped tools, with one
+server lifecycle that closes them cleanly. `gotiq_browser` wraps
+`BrowserManager` with a live `ScopePolicy` bound to the pinned case, so recorded
+scope, deny rules, `http-write` approval, closed-case and time-budget checks
+match the own loop. It accepts `dialog` (`dismiss` default or `accept`), reports
+masked dialogs, console output, page errors and observed page-load requests,
+feeds same-origin read-only API-like requests to the surface ledger, and closes
+the old browser when the pinned case changes and on server cleanup.
+`gotiq_oob` groups `start`, `new_url`, `poll` and `stop` for the out-of-band
+listener; it stays on loopback unless a person starts `gotiq mcp --oob-network`,
+and a non-loopback bind also needs `public_url`. Its `reply_status`,
+`reply_content_type`, `reply_body` and `reply_location` params configure a
+validated custom reply or redirect per listener or per token while the default
+stays `200 text/plain ok`. `gotiq_crawl` wraps `_crawl_site`, so every page goes
+through `_http_exchange` with scope, budget, approval, pacing and logging rules
+and write forms are recorded as found, needs approval without ever being
+submitted. `gotiq_traffic_checks` wraps the passive checks over recorded
+traffic; it sends nothing and marks nothing. `gotiq_sandbox` runs a shell command
+through `SandboxManager` with a read-only project mount, no host environment,
 `ShellNetworkPolicy` and `open_egress=False`: there is no network until a person
 records `shell-network`, then scope and budget apply through the policy, and the
 container is removed at shutdown or case switch. Docker being missing returns
@@ -728,7 +745,10 @@ read-only: an empty name returns the "Which tool, when" guide and the index of
 all 46 packs, and a name returns that pack text. `gotiq_prove` and `gotiq_set`
 accept plain text list fields where the service supports them. The server
 lifespan and `gotiq mcp`'s try/finally call the cleanup hook, which closes the
-browser, removes the sandbox container and stops the listener.
+browser, removes the sandbox container, closes WebSocket sessions and stops the
+listener. `gotiq mcp --tls-cert PATH` passes one PEM or DER certificate to the
+shared tool options and browser manager so HTTPS tools trust it and Chromium pins
+its SPKI hash; helpers receive the same `tls_cert` through their tool options.
 
 Every HTTP response, sandbox output and browser page text is labelled untrusted
 data in the tool result and prompt.
@@ -768,8 +788,8 @@ The MCP command uses `GOTIQ_BIN` if set, otherwise
 the host config tied to the same install, avoids picking up a stale `gotiq`
 binary from `PATH`, and stops a hostile project folder from shadowing the
 `gotiq` or `mcp` modules. The generated host configs start `gotiq mcp <project>`
-with no extra flag. `--lab-approvals` and `--oob-network` are opt-in operator
-flags and are not needed for a default startup.
+with no extra flag. `--lab-approvals`, `--oob-network` and `--tls-cert PATH`
+are opt-in operator flags and are not needed for a default startup.
 
 The repo also keeps a copy of the skill at `skills/gotiq/SKILL.md` for the
 skills CLI (`npx skills add MantakaMahir/gotiq-harness`). A test checks it stays
