@@ -37,6 +37,7 @@ EVIDENCE_DIR = "evidence"
 RUNS_DIR = "runs"
 CONFIG_FILE = "config.json"
 HTTP_EVIDENCE_FILE = "http.jsonl"
+KNOWN_ISSUES_FILE = "known_issues.json"
 SHARE_WAIT_SECONDS = 10.0
 SCHEMA_VERSION = "0.1.0"
 
@@ -60,6 +61,7 @@ RESERVED_FIELDS = {
     "surface",
     "scope_locked",
     "proofs",
+    "known_issues",
 }
 
 
@@ -149,6 +151,7 @@ def new_case(title: str, track: str, mode: str, case_id: str) -> dict[str, Any]:
         "skipped": [],
         "usage": {"http_requests": 0},
         "surface": {"endpoints": []},
+        "known_issues": [],
         "audit": [{"ts": stamp, "action": "created", "detail": f"{track} track, {mode} mode"}],
     }
 
@@ -386,6 +389,7 @@ class Store:
         _private_dir(self.state_dir)
         _private_dir(self.cases_dir)
         _private_dir(self.evidence_dir)
+        case["known_issues"] = self.load_known_issues()
         self.save_case(case)
         self._write_config(
             {
@@ -656,6 +660,7 @@ class Store:
             mode,
             case_id,
         )
+        case["known_issues"] = self.load_known_issues()
         self.save_case(case)
         config.update({"active_case": case_id, "track": track, "mode": mode})
         self._write_config(config)
@@ -668,6 +673,51 @@ class Store:
 
     def evidence_path(self) -> Path:
         return self.evidence_dir / HTTP_EVIDENCE_FILE
+
+    # ---- known issues --------------------------------------------------
+
+    def known_issues_path(self) -> Path:
+        path = self.state_dir / KNOWN_ISSUES_FILE
+        self._check_state_symlinks(path)
+        return path
+
+    def load_known_payload(self) -> dict[str, Any]:
+        """Read the target-scoped known issues file, or an empty payload if absent."""
+        path = self.known_issues_path()
+        if not path.is_file():
+            return {"version": 1, "targets": [], "issues": []}
+        try:
+            data = json.loads(read_shared(path))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+            raise HarnessError(f"broken known issues file {path}: {exc}") from None
+        if isinstance(data, list):
+            raw_issues: Any = data
+            raw_targets: Any = []
+            version = 1
+        elif isinstance(data, dict):
+            raw_issues = data.get("issues", data.get("known_issues", []))
+            raw_targets = data.get("targets", [])
+            raw_version = data.get("version", 1)
+            version = raw_version if isinstance(raw_version, int) and raw_version > 0 else 1
+        else:
+            raise HarnessError(f"known issues file {path} must hold an object or a list.")
+        if not isinstance(raw_issues, list):
+            raise HarnessError(f"known issues file {path} has no issues list.")
+        issues = [dict(item) for item in raw_issues if isinstance(item, dict)]
+        targets = [
+            str(item).strip()
+            for item in (raw_targets if isinstance(raw_targets, list) else [])
+            if isinstance(item, str) and item.strip()
+        ]
+        return {"version": version, "targets": targets, "issues": issues}
+
+    def load_known_issues(self) -> list[dict[str, Any]]:
+        return list(self.load_known_payload()["issues"])
+
+    def save_known_payload(self, payload: dict[str, Any]) -> None:
+        path = self.known_issues_path()
+        _private_dir(path.parent)
+        self._atomic_write(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
     def redact_key(self) -> str:
         """Random per-project key for comparing redacted credential headers."""

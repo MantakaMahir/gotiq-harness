@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from gotiq import __version__
+from gotiq.fingerprint import finding_fingerprint, match_known, proof_hash
 from gotiq.gates import report_recorded
 from gotiq.store import now_iso
 from gotiq.surface import (
@@ -952,6 +953,7 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
     raw_hyps = _as_list(case.get("hypotheses"))
     hypotheses: list[dict[str, Any]] = []
     counts = {"open": 0, "proven": 0, "not_reproduced": 0, "inconclusive": 0, "dropped": 0}
+    findings_summary = {"total": 0, "new": 0, "known": 0}
     for hyp in raw_hyps:
         if not isinstance(hyp, dict):
             continue
@@ -959,6 +961,13 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
         if status not in counts:
             counts[status] = 0
         counts[status] += 1
+        is_known = False
+        if status == "proven":
+            info = finding_fingerprint(case, hyp)
+            proof_digest = proof_hash(hyp.get("proof"))
+            is_known = match_known(case, info["fingerprint"], proof_digest) is not None
+            findings_summary["total"] += 1
+            findings_summary["known" if is_known else "new"] += 1
         hypotheses.append(
             {
                 "id": hyp.get("id", ""),
@@ -966,6 +975,8 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
                 "bug_class": hyp.get("bug_class", ""),
                 "status": status,
                 "severity": hyp.get("severity", ""),
+                "known": is_known,
+                "expected": is_known,
                 "evidence_ids": _as_list(hyp.get("evidence_ids")),
                 "has_proof": bool(str(hyp.get("proof") or "").strip()),
             }
@@ -1011,6 +1022,7 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
         },
         "route_coverage": route_coverage(case),
         "hypotheses": {"counts": counts, "entries": hypotheses},
+        "findings": findings_summary,
         "evidence": {
             "total": len(evidence),
             "redacted": sum(1 for item in evidence if item.get("redacted") is True),

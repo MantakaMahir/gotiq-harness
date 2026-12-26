@@ -25,10 +25,12 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `gates.py` | One pure checker function per gate id. Decides pass, blocker or warning from the case alone. |
 | `coach.py` | Plain-text status, next-step checklist, stage explanations and the shared `case_brief` used by the loop and subagents. |
 | `report.py` | Renders the Markdown, self-contained print-ready HTML, findings JSON, CSV, SARIF 2.1.0 and coverage exports. Escapes target-derived text, validates CWE and CVSS v3.1 metadata and computes CVSS scores, builds the clear client header and the honest proof-strength and limits block, and marks drafts before the report gate passes. |
-| `coverage.py` | Coverage report over the case: API surface counts, hypotheses, evidence, report coverage notes and completeness. |
+| `chains.py` | Fixed power list, fixed power-to-power edge table and shortest-path search over proven findings only. Unproven links grant nothing; resolved failed hypotheses close their powers until new evidence reopens them. Feeds `gotiq next` and the report chains section. |
+| `fingerprint.py` | Deterministic finding fingerprints from normalized class, host, route and parameter with explicit gaps, proof hashes, proof-quality comparison for duplicate upgrades, sibling-route hints and known-issue matching. |
+| `coverage.py` | Coverage report over the case: API surface counts, route facts and applicable bug classes, harness-saw versus agent-says route matrix by user, least-tested hints, hypotheses, known versus new findings, evidence, report coverage notes and completeness. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
-| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `mcp`. |
+| `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
 | `mcp_server.py` | MCP server with 46 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
@@ -70,6 +72,7 @@ Everything for a project sits under `.gotiq/`:
   cases/<case-id>.json        one complete case record
   evidence/http.jsonl         unified traffic log: via http, browser, shell or har, with REQ-n ids
   proofs/<case-id>-P-n.py     saved proof scripts, metadata only in the case
+  known_issues.json           target-scoped known issues loaded into new cases
   runs/<run-id>/
     events.jsonl              append-only turn, tool-call and tool-result log
     run.json                  status "running" at start, then final summary and usage
@@ -254,6 +257,37 @@ a formula character are prefixed with a quote. `gotiq export` accepts `md`,
 `html`, `json`, `sarif`, `csv` and `coverage`, infers the format from `.md`,
 `.html`, `.json`, `.sarif`, `.csv` or `.coverage`, and refuses unknown file
 extensions with a clear message.
+
+Findings JSON and SARIF carry a deterministic fingerprint built from the
+normalized bug class, host, route and parameter. Missing parts are listed in
+`fingerprint_gaps` instead of being guessed, and SARIF
+`partialFingerprints["gotiqFinding/v1"]` matches the finding `fingerprint`.
+Recording a proven finding with the same fingerprint as an existing proven
+finding merges the stronger proof into the existing finding and drops the
+duplicate instead of adding a second finding. Each confirmed finding also adds a
+`Check sibling routes` hint to prove output and `gotiq next`, naming tracked
+routes that share a path segment.
+
+The route coverage matrix maps fixed route facts (id parameters, URL or file
+parameters, state-changing methods, GraphQL, reflected input and auth-required
+hints from specs or 401/403 answers) to fixed bug classes. A route and class
+pair counts as harness-tested only when a recorded probe names the class or
+proves it with a valid 2xx response; 401, 403, 500 and network errors do not
+count. Agent claims stay in `agent_says`, separate from `harness`. The user
+dimension lists scope identities when present, otherwise `operator` and `none`,
+and POST, PUT, PATCH and DELETE traffic joins the surface ledger so write
+routes are covered too. Least-tested pairs flow into `gotiq surface`,
+`gotiq next`, `gotiq export --format coverage` and the MCP coverage tool.
+
+Known issues live in `.gotiq/known_issues.json` with entries holding the
+fingerprint, normalized parts, gaps, proof hash, title, bug class, target,
+note and timestamp. `gotiq known list`, `gotiq known add --finding H-1` and
+`gotiq known import --file path.json` manage the file. New cases load the
+entries, and findings matching both the fingerprint and stored proof hash are
+labelled known or expected in findings data, Markdown, HTML and SARIF and
+counted separately from new findings. A different proof for the same
+fingerprint is not suppressed. Known issues remain proven findings; they are
+only labelled.
 
 ## Own loop
 

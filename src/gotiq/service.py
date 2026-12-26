@@ -18,6 +18,14 @@ from gotiq.chains import normalize_powers
 from gotiq.coach import doubt_hints, render_explain, render_next, render_status
 from gotiq.coverage import route_coverage
 from gotiq.errors import HarnessError
+from gotiq.fingerprint import (
+    finding_fingerprint,
+    known_targets,
+    normalize_known_entry,
+    proof_hash,
+    proof_quality,
+    sibling_hint,
+)
 from gotiq.gates import (
     RISKS,
     SEVERITIES,
@@ -969,6 +977,83 @@ class Harness:
         )
         return self._edit_result(case, f"Added evidence {added['id']}.")
 
+    def _dedupe_proven(
+        self, case: dict[str, Any], hyp: dict[str, Any]
+    ) -> tuple[dict[str, Any], str]:
+        """Merge a same-fingerprint proof into the existing proven finding."""
+        fingerprint = finding_fingerprint(case, hyp)["fingerprint"]
+        match: dict[str, Any] | None = None
+        for other in case.get("hypotheses", []):
+            if not isinstance(other, dict) or other is hyp:
+                continue
+            if str(other.get("id")) == str(hyp.get("id")):
+                continue
+            if str(other.get("status", "")) != "proven":
+                continue
+            if finding_fingerprint(case, other)["fingerprint"] == fingerprint:
+                match = other
+                break
+        if match is None:
+            return hyp, ""
+        old_id = str(match.get("id"))
+        new_id = str(hyp.get("id"))
+        if proof_quality(case, hyp) > proof_quality(case, match):
+            for key in (
+                "proof",
+                "evidence_ids",
+                "severity",
+                "severity_reason",
+                "steps",
+                "fix",
+                "verification",
+                "cwe",
+                "cvss",
+                "file",
+                "line",
+            ):
+                value = hyp.get(key)
+                if value not in (None, "", []):
+                    match[key] = value
+            for key in ("grants", "needs"):
+                value = hyp.get(key)
+                if value:
+                    match[key] = list(value)
+            moved = {str(eid) for eid in hyp.get("evidence_ids", []) if isinstance(eid, str)}
+            for item in case.get("evidence", []):
+                if (
+                    isinstance(item, dict)
+                    and str(item.get("id")) in moved
+                    and str(item.get("hypothesis_id") or "") in ("", new_id)
+                ):
+                    item["hypothesis_id"] = old_id
+            report = case.get("report")
+            if isinstance(report, dict) and str(report.get("hypothesis_id") or "") == new_id:
+                report["hypothesis_id"] = old_id
+            hyp["status"] = "dropped"
+            hyp["duplicate_of"] = old_id
+            hyp["note"] = f"Duplicate of {old_id}: its stronger proof was merged into {old_id}."
+            self.store.append_audit(
+                case, "upgraded", f"{old_id}: merged stronger proof from {new_id}"
+            )
+            return (
+                match,
+                (
+                    f"{old_id} was upgraded with the stronger proof from {new_id}; "
+                    f"{new_id} was a duplicate and is dropped."
+                ),
+            )
+        hyp["status"] = "dropped"
+        hyp["duplicate_of"] = old_id
+        hyp["note"] = f"Duplicate of {old_id}: same or weaker proof."
+        self.store.append_audit(case, "duplicate", f"{new_id}: duplicate of {old_id}")
+        return (
+            match,
+            (
+                f"{new_id} duplicates {old_id} with the same or weaker proof; "
+                f"kept {old_id} and dropped {new_id}."
+            ),
+        )
+
     def _prove_hypothesis_in(
         self,
         case: dict[str, Any],
@@ -987,7 +1072,7 @@ class Harness:
         line: int | None = None,
         grants: list[str] | str | None = None,
         needs: list[str] | str | None = None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], str]:
         hyp = self._find_hypothesis(case, hypothesis_id)
         grant_list = normalize_powers(grants) if grants is not None else []
         need_list = normalize_powers(needs) if needs is not None else []
@@ -1046,8 +1131,10 @@ class Harness:
         if reason_text:
             hyp["severity_reason"] = reason_text
         hyp.update(extras)
-        self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
-        return hyp
+        final_hyp, dedupe_note = self._dedupe_proven(case, hyp)
+        if not dedupe_note:
+            self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
+        return final_hyp, dedupe_note
 
     def _apply_changed_data_status(self, case: dict[str, Any], hyp: dict[str, Any]) -> str:
         """Keep a changed-data proof that lacks clean before/after reads unconfirmed."""
@@ -1084,7 +1171,7 @@ class Harness:
         needs: list[str] | str | None = None,
     ) -> str:
         case = self._editable_case()
-        hyp = self._prove_hypothesis_in(
+        hyp, dedupe_note = self._prove_hypothesis_in(
             case,
             hypothesis_id,
             proof,
@@ -1109,17 +1196,22 @@ class Harness:
             return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
         gate = self.gate(case)
         proof_gate = evaluate_stage({**case, "stage": "prove"}, root=self.store.root)
-        message = f"Marked {hyp['id']} as proven."
+        message = dedupe_note or f"Marked {hyp['id']} as proven."
+        sibling = sibling_hint(case, hyp)
         if _proof_refused_for(proof_gate, str(hyp["id"])):
+            prefix = dedupe_note or f"Marked {hyp['id']} as proven"
             message = (
-                f"Marked {hyp['id']} as proven, but the proof is not accepted yet. "
+                f"{prefix}. The proof is not accepted yet. "
                 "Fix the blocker shown below, then run prove again."
             )
             return (
                 f"{message}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
-                f"{self._doubt_suffix(case)}"
+                f"{self._doubt_suffix(case)}\n{sibling}"
             )
-        return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
+        return (
+            f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
+            f"{self._doubt_suffix(case)}\n{sibling}"
+        )
 
     @_locked
     def record_finding(
@@ -1287,9 +1379,10 @@ class Harness:
 
         proof_index = -1
         proof_unconfirmed = ""
+        proven_hyp: dict[str, Any] | None = None
         if proof_text:
             ids = explicit_ids or added_ids
-            hyp = self._prove_hypothesis_in(
+            hyp, dedupe_note = self._prove_hypothesis_in(
                 case,
                 target_hid,
                 proof_text,
@@ -1312,8 +1405,12 @@ class Harness:
                 messages.append(
                     f"Marked {hyp['id']} as unconfirmed, not proven. {proof_unconfirmed}"
                 )
+            elif dedupe_note:
+                messages.append(dedupe_note)
+                proven_hyp = hyp
             else:
                 messages.append(f"Marked {hyp['id']} as proven.")
+                proven_hyp = hyp
 
         if report_fields:
             for key, raw in report_fields.items():
@@ -1335,6 +1432,9 @@ class Harness:
                     f"{self._doubt_suffix(case)}"
                 )
         body = "\n".join(messages)
+        sibling = sibling_hint(case, proven_hyp) if proven_hyp is not None else ""
+        if sibling:
+            body = f"{body}\n{sibling}"
         return f"{body}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
 
     @_locked
@@ -2142,6 +2242,137 @@ class Harness:
                 self.store.save_case(case)
         Store._atomic_write(target, content)
         return target
+
+    # ---- known issues --------------------------------------------------
+
+    def known_list(self) -> dict[str, Any]:
+        payload = self.store.load_known_payload()
+        issues = payload["issues"]
+        targets = payload["targets"] or known_targets(issues)
+        return {
+            "path": str(self.store.known_issues_path()),
+            "version": payload["version"],
+            "targets": targets,
+            "issues": issues,
+        }
+
+    def _merge_known(
+        self, existing: list[dict[str, Any]], incoming: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], int]:
+        merged = [
+            normalize_known_entry(item, source=f" #{index + 1}")
+            for index, item in enumerate(existing)
+        ]
+        added = 0
+        for entry in incoming:
+            key = (entry["fingerprint"], entry["proof_hash"])
+            found = False
+            for index, current in enumerate(merged):
+                if (current["fingerprint"], current["proof_hash"]) == key:
+                    merged[index] = entry
+                    found = True
+                    break
+            if not found:
+                merged.append(entry)
+                added += 1
+        return merged, added
+
+    @_locked
+    def known_add(self, hypothesis_id: str, note: str = "") -> str:
+        case = self._editable_case()
+        hyp = self._find_hypothesis(case, hypothesis_id)
+        if str(hyp.get("status", "")) != "proven":
+            raise HarnessError(
+                f"{hypothesis_id} is not proven. Only a proven finding can be added as a known issue."
+            )
+        note_text = note.strip() if isinstance(note, str) else ""
+        found = sorted(set(find_secret_patterns(note_text)))
+        if found:
+            raise HarnessError(
+                "known issue note looks like it contains a secret ("
+                + ", ".join(found)
+                + "). Remove the secret value first."
+            )
+        info = finding_fingerprint(case, hyp)
+        entry = normalize_known_entry(
+            {
+                "fingerprint": info["fingerprint"],
+                "proof_hash": proof_hash(hyp.get("proof")),
+                "parts": info["parts"],
+                "gaps": info["gaps"],
+                "title": str(hyp.get("title") or ""),
+                "bug_class": str(hyp.get("bug_class") or ""),
+                "target": str(hyp.get("target") or ""),
+                "note": note_text,
+            }
+        )
+        existing = self.store.load_known_payload()["issues"]
+        merged, added = self._merge_known(existing, [entry])
+        self.store.save_known_payload(
+            {"version": 1, "targets": known_targets(merged), "issues": merged}
+        )
+        case["known_issues"] = list(merged)
+        self.store.append_audit(case, "known_add", entry["fingerprint"])
+        self.store.save_case(case)
+        verb = "Added" if added else "Updated"
+        return f"{verb} known issue {entry['fingerprint']} for {hypothesis_id}."
+
+    @_locked
+    def known_import(self, file_path: str) -> str:
+        case = self._editable_case()
+        raw_path = file_path.strip() if isinstance(file_path, str) else ""
+        if not raw_path:
+            raise HarnessError("known import needs an explicit file path.")
+        path = Path(raw_path).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.is_file():
+            raise HarnessError(f"known issues import file not found: {path}")
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HarnessError(f"could not read known issues file {path}: {exc}") from None
+        if isinstance(data, list):
+            raw_issues: Any = data
+        elif isinstance(data, dict):
+            raw_issues = data.get("issues", data.get("known_issues"))
+        else:
+            raise HarnessError(
+                "known issues import file must hold a list or an object with issues."
+            )
+        if not isinstance(raw_issues, list):
+            raise HarnessError("known issues import file needs an issues list.")
+        if len(raw_issues) > 1000:
+            raise HarnessError("known issues import file has too many entries (limit 1000).")
+        incoming = [
+            normalize_known_entry(item, source=f" #{index + 1}")
+            for index, item in enumerate(raw_issues)
+        ]
+        for index, entry in enumerate(incoming):
+            found = sorted(
+                set(
+                    find_secret_patterns(entry["note"])
+                    + find_secret_patterns(entry["title"])
+                    + find_secret_patterns(entry["target"])
+                )
+            )
+            if found:
+                raise HarnessError(
+                    f"known issue #{index + 1} looks like it contains a secret ("
+                    + ", ".join(found)
+                    + "). Remove the secret value first."
+                )
+        if not incoming:
+            raise HarnessError("known issues import file has no issues.")
+        existing = self.store.load_known_payload()["issues"]
+        merged, added = self._merge_known(existing, incoming)
+        self.store.save_known_payload(
+            {"version": 1, "targets": known_targets(merged), "issues": merged}
+        )
+        case["known_issues"] = list(merged)
+        self.store.append_audit(case, "known_import", f"{added} new, {len(merged)} total")
+        self.store.save_case(case)
+        return f"Imported {len(incoming)} known issue(s): {added} new, {len(merged)} total."
 
 
 def _blocker_suffix(gate: GateResult) -> str:

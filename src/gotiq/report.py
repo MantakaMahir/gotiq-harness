@@ -9,7 +9,6 @@ the page.
 from __future__ import annotations
 
 import csv
-import hashlib
 import html
 import io
 import json
@@ -19,6 +18,10 @@ from typing import Any
 
 from gotiq import __version__, chains
 from gotiq.errors import HarnessError
+from gotiq.fingerprint import finding_fingerprint as _compute_fingerprint
+from gotiq.fingerprint import hash_parts as _hash_parts
+from gotiq.fingerprint import match_known as _match_known
+from gotiq.fingerprint import proof_hash as _proof_hash
 from gotiq.gates import SEVERITIES, hypothesis_fingerprint, report_recorded
 from gotiq.redact import MASKED_BY, mask_exchange_snapshot
 from gotiq.secretscan import mask_secret_matches
@@ -760,9 +763,19 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
         cvss_info = _optional_cvss(_pick_meta(report, hyp, is_reported, "cvss"))
         file_path = _optional_file(_pick_meta(report, hyp, is_reported, "file"))
         line_no = _optional_line(_pick_meta(report, hyp, is_reported, "line"))
+        fp_info = _compute_fingerprint(case, hyp)
+        proof_digest = _proof_hash(hyp.get("proof"))
+        known_entry = _match_known(case, fp_info["fingerprint"], proof_digest)
         items.append(
             {
                 "id": hid,
+                "fingerprint": fp_info["fingerprint"],
+                "fingerprint_parts": fp_info["parts"],
+                "fingerprint_gaps": fp_info["gaps"],
+                "proof_hash": proof_digest,
+                "known": known_entry is not None,
+                "expected": known_entry is not None,
+                "known_note": _text((known_entry or {}).get("note")),
                 "title": _text(hyp.get("title")),
                 "severity": severity,
                 "severity_reason": reason,
@@ -894,6 +907,16 @@ def _finding_section_lines(item: dict[str, Any]) -> list[str]:
     title = _md_inline(item["title"])
     lines = [f"### {_md_inline(item['id'])}: {title} ({_md_inline(item['severity'])})", ""]
     lines.append(f"- **Status:** {_md_inline(item.get('status', 'proven'))}")
+    if item.get("fingerprint"):
+        lines.append(f"- **Fingerprint:** {_md_inline(str(item['fingerprint']))}")
+    if item.get("fingerprint_gaps"):
+        lines.append(
+            "- **Fingerprint gaps:** "
+            + _md_inline(", ".join(str(gap) for gap in item["fingerprint_gaps"]))
+        )
+    if item.get("known"):
+        note = _md_inline(item.get("known_note") or "listed as a known issue")
+        lines.append(f"- **Known issue:** expected ({note})")
     reason = item.get("severity_reason")
     if reason:
         lines.append(f"- **Severity reason:** {_md_block(reason)}")
@@ -1423,7 +1446,7 @@ def _render_closed_html(case: dict[str, Any]) -> str:
 def _findings_table_html(items: list[dict[str, Any]]) -> str:
     parts = [
         (
-            "<table><thead><tr><th>ID</th><th>Severity</th><th>Status</th>"
+            "<table><thead><tr><th>ID</th><th>Severity</th><th>Status</th><th>Known</th>"
             "<th>Title</th><th>Reason</th></tr></thead><tbody>"
         )
     ]
@@ -1433,6 +1456,7 @@ def _findings_table_html(items: list[dict[str, Any]]) -> str:
             f"<td>{_html_text(item['id'])}</td>"
             f"<td>{_html_text(item['severity'])}</td>"
             f"<td>{_html_text(item.get('status', 'proven'))}</td>"
+            f"<td>{'known' if item.get('known') else 'new'}</td>"
             f"<td>{_html_text(item['title'])}</td>"
             f"<td>{_html_text(item['severity_reason'] or 'not recorded')}</td>"
             "</tr>"
@@ -1452,6 +1476,19 @@ def _finding_html(item: dict[str, Any]) -> str:
         '<ul class="finding-fields">',
         f"<li><strong>Status:</strong> {_html_text(item.get('status', 'proven'))}</li>",
     ]
+    if item.get("fingerprint"):
+        parts.append(
+            f"<li><strong>Fingerprint:</strong> {_html_text(str(item['fingerprint']))}</li>"
+        )
+    if item.get("fingerprint_gaps"):
+        parts.append(
+            "<li><strong>Fingerprint gaps:</strong> "
+            + _html_text(", ".join(str(gap) for gap in item["fingerprint_gaps"]))
+            + "</li>"
+        )
+    if item.get("known"):
+        note = _html_text(item.get("known_note") or "listed as a known issue")
+        parts.append(f"<li><strong>Known issue:</strong> expected ({note})</li>")
     reason = item.get("severity_reason")
     if reason:
         parts.append(
@@ -1729,15 +1766,16 @@ def render_report(case: dict[str, Any]) -> str:
                 "code decided it."
             ),
             "",
-            "| ID | Severity | Status | Title | Reason |",
-            "|---|---|---|---|---|",
+            "| ID | Severity | Status | Known | Title | Reason |",
+            "|---|---|---|---|---|---|",
         ]
         for item in items:
             safe_title = _md_inline(item["title"])
             safe_reason = _md_inline(item["severity_reason"])
+            known_label = "known" if item.get("known") else "new"
             lines.append(
                 f"| {_md_inline(item['id'])} | {_md_inline(item['severity'])} | "
-                f"{_md_inline(item.get('status', 'proven'))} | "
+                f"{_md_inline(item.get('status', 'proven'))} | {known_label} | "
                 f"{safe_title} | {safe_reason or 'not recorded'} |"
             )
         lines.append("")
@@ -2047,14 +2085,20 @@ def _cwe_tags(cwe: str) -> list[str]:
 
 
 def _finding_fingerprint(item: dict[str, Any]) -> str:
-    parts = [
-        str(item.get("cwe") or ""),
-        str(item.get("bug_class") or ""),
-        str(item.get("target") or ""),
-        str(item.get("title") or ""),
-    ]
-    masked = _mask("|".join(parts))
-    return hashlib.sha256(masked.encode("utf-8")).hexdigest()
+    fingerprint = _text(item.get("fingerprint"))
+    if fingerprint:
+        return fingerprint
+    parts = item.get("fingerprint_parts")
+    if isinstance(parts, dict) and parts:
+        return _hash_parts(parts)
+    return _hash_parts(
+        {
+            "class": item.get("bug_class", ""),
+            "host": "",
+            "route": item.get("target", ""),
+            "parameter": "",
+        }
+    )
 
 
 def _sarif_rule(rule_id: str, item: dict[str, Any], draft: bool) -> dict[str, Any]:
@@ -2167,6 +2211,13 @@ def sarif_report(case: dict[str, Any]) -> str:
             "has_physical_location": has_physical,
             "grants": item.get("grants", []),
             "needs": item.get("needs", []),
+            "fingerprint": item.get("fingerprint", ""),
+            "fingerprint_parts": item.get("fingerprint_parts", {}),
+            "fingerprint_gaps": item.get("fingerprint_gaps", []),
+            "proof_hash": item.get("proof_hash", ""),
+            "known": bool(item.get("known")),
+            "expected": bool(item.get("expected")),
+            "known_note": item.get("known_note", ""),
         }
         result: dict[str, Any] = {
             "ruleId": rule_id,

@@ -441,6 +441,18 @@ def render_next(
     coverage_hint = str(route_coverage(case).get("next_hint") or "")
     if coverage_hint:
         lines += [coverage_hint]
+    from gotiq.fingerprint import sibling_hint
+
+    seen_hints: set[str] = set()
+    for hyp in case.get("hypotheses", []):
+        if not isinstance(hyp, dict) or str(hyp.get("status", "")) != "proven":
+            continue
+        hint = sibling_hint(case, hyp)
+        if hint and hint not in seen_hints:
+            lines.append(hint)
+            seen_hints.add(hint)
+        if len(seen_hints) >= 5:
+            break
     lines += [
         "",
         f"Case file: {store.case_file(str(case.get('id', '')))}",

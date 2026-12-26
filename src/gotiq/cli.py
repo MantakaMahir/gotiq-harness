@@ -382,6 +382,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--reason", default="", help="why the endpoint cannot be tested safely")
 
+    kn = sub.add_parser("known", help="manage target-scoped known issues")
+    kn_sub = kn.add_subparsers(dest="known_command", required=True)
+    p = kn_sub.add_parser("list", help="list known issues")
+    _add_path(p)
+    p.add_argument("--json", action="store_true", help="print known issues as JSON")
+    p = kn_sub.add_parser("add", help="add a proven finding from the active case as known")
+    _add_path(p)
+    p.add_argument(
+        "--finding",
+        required=True,
+        metavar="HYPOTHESIS_ID",
+        help="proven hypothesis id, for example H-1",
+    )
+    p.add_argument("--note", default="", help="short note shown on matching findings")
+    p = kn_sub.add_parser("import", help="import known issues from an explicit JSON file")
+    _add_path(p)
+    p.add_argument("--file", required=True, help="path to a JSON file with known issues")
+
     p = sub.add_parser(
         "import-har",
         help="import a HAR file into the unified traffic log as via=har (sends nothing)",
@@ -936,6 +954,41 @@ def _cmd_surface(args: argparse.Namespace) -> int:
         ids = ep.get("request_ids")
         if isinstance(ids, list) and ids:
             line += "  requests=" + ",".join(str(item) for item in ids)
+        print(line)
+    return EXIT_OK
+
+
+def _cmd_known(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    action = getattr(args, "known_command", "")
+    if action == "add":
+        print(harness.known_add(args.finding, args.note))
+        return EXIT_OK
+    if action == "import":
+        print(harness.known_import(args.file))
+        return EXIT_OK
+    payload = harness.known_list()
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    issues = payload.get("issues") or []
+    if not issues:
+        print("No known issues recorded.")
+        return EXIT_OK
+    print(f"Known issues ({len(issues)}):")
+    targets = payload.get("targets") or []
+    if targets:
+        print("Targets: " + ", ".join(str(target) for target in targets))
+    for item in issues:
+        if not isinstance(item, dict):
+            continue
+        raw_parts = item.get("parts")
+        parts = raw_parts if isinstance(raw_parts, dict) else {}
+        route = parts.get("route") or item.get("target") or ""
+        title = item.get("title") or item.get("bug_class") or ""
+        line = f"  {item.get('fingerprint', '?')}  {route}  {title}".rstrip()
+        if item.get("note"):
+            line += f"  note={item['note']}"
         print(line)
     return EXIT_OK
 
@@ -1639,6 +1692,7 @@ def main(argv: list[str] | None = None) -> int:
         "surface": _cmd_surface,
         "retest": _cmd_retest,
         "import-har": _cmd_import_har,
+        "known": _cmd_known,
         "export": _cmd_export,
         "setup": _cmd_setup,
         "doctor": _cmd_doctor,
