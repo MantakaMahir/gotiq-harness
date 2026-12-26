@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from gotiq.errors import HarnessError
+from gotiq.proof import run_proof_script
 from gotiq.roe import (
     check_hours,
     enforce_roe,
@@ -369,3 +371,76 @@ def test_words_that_only_contain_a_forbidden_word_are_allowed(tmp_path):
     # The same names still count as tools in a command.
     assert _denied(case, tool="terminal", command="john hashes.txt")
     assert _denied(case, tool="terminal", command="hey -n 100 http://127.0.0.1:3009/")
+
+
+def test_base64_body_is_checked_like_a_text_body(http_server, tmp_path):
+    h = _ready(tmp_path, target=http_server.url, write=True, roe={"forbidden": ["sqlmap"]})
+    body = base64.b64encode(b'{"q":"sqlmap"}').decode()
+    with pytest.raises(HarnessError, match="forbidden technique 'sqlmap'"):
+        _http_request(h, method="POST", url="/api/orders", body_base64=body, headers={})
+    assert http_server.records == []
+    clean = base64.b64encode(b'{"q":"book"}').decode()
+    out = _http_request(h, method="POST", url="/api/orders", body_base64=clean, headers={})
+    assert "HTTP 201" in out
+
+
+def test_browser_checks_every_argument(tmp_path):
+    h = _ready(tmp_path, roe={"forbidden": ["sqlmap"]})
+    calls: list[str] = []
+    browser = SimpleNamespace(act=lambda action, **kwargs: calls.append(action) or "ok")
+    tools = {tool.name: tool for tool in build_tools(h, ToolOptions(browser=browser))}
+    with pytest.raises(HarnessError, match="forbidden technique 'sqlmap'"):
+        tools["browser"].handler(action="type", selector="#q", text="sqlmap", script="1")
+    assert calls == []
+    tools["browser"].handler(action="type", selector="#q", text="book")
+    assert calls == ["type"]
+
+
+def test_proof_scripts_follow_the_rules_of_engagement(tmp_path):
+    h = _ready(tmp_path, roe={"forbidden": ["sqlmap"]})
+    runs: list[str] = []
+
+    def run_python(script, timeout=0, env=None):
+        runs.append(script)
+        return SimpleNamespace(output="", exit_code=0, timed_out=False)
+
+    sandbox = SimpleNamespace(run_python=run_python)
+    with pytest.raises(HarnessError, match="forbidden technique 'sqlmap'"):
+        run_proof_script(h, script="import os\nos.system(\"s''qlmap\")\n", sandbox=sandbox)
+    assert runs == []
+    run_proof_script(h, script="print('hello')\n", sandbox=sandbox)
+    assert len(runs) == 2
+
+
+def test_websocket_send_follows_the_rules_of_engagement(tmp_path):
+    reset_rate_limits()
+    h = _ready(tmp_path, write=True, roe={"forbidden": ["sqlmap"]})
+    sent: list[bytes] = []
+    conn = SimpleNamespace(
+        sock=SimpleNamespace(sendall=sent.append, close=lambda: None, shutdown=lambda how: None),
+        buffer=b"",
+        ws_url="ws://127.0.0.1:3009/socket",
+        http_url="http://127.0.0.1:3009/socket",
+        identity="operator",
+        scrub_values=[],
+    )
+    options = ToolOptions(websocket_sessions={"default": conn})
+    tools = {tool.name: tool for tool in build_tools(h, options)}
+    for message in ("run sqlmap", "run %73qlmap"):
+        with pytest.raises(HarnessError, match="forbidden technique 'sqlmap'"):
+            tools["websocket"].handler(action="send", message=message)
+    assert sent == [] and h.case()["usage"]["http_requests"] == 0
+    assert "message sent" in tools["websocket"].handler(action="send", message="hello")
+    h.set_field("scope.roe", json.dumps({"max_requests_per_minute": 1}))
+    tools["websocket"].handler(action="send", message="hello")
+    with pytest.raises(HarnessError, match="max_requests_per_minute"):
+        tools["websocket"].handler(action="send", message="hello")
+    hour = (datetime.now(UTC).hour + 12) % 24
+    closed = {"start": f"{hour:02d}:00", "end": f"{hour:02d}:01", "utc_offset": "+00:00"}
+    h.set_field("scope.roe", json.dumps({"hours": closed}))
+    for action in ("send", "receive"):
+        with pytest.raises(HarnessError, match="outside allowed test hours"):
+            tools["websocket"].handler(action=action, message="hello")
+    assert len(sent) == 2
+    # Closing the connection is always possible.
+    assert "closed" in tools["websocket"].handler(action="close")

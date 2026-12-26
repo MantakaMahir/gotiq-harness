@@ -22,6 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from gotiq import canaries, traffic
 from gotiq.errors import HarnessError
+from gotiq.roe import enforce_roe
 from gotiq.store import clean_text, now_iso
 
 MAX_PROOF_SCRIPT_BYTES = 64 * 1024
@@ -502,6 +503,7 @@ def run_proof_script(
     if case.get("status") == "closed":
         raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
     proof_text = str(loaded["script"])
+    enforce_roe(case, tool="proof_script", command=proof_text, root=harness.store.root)
     script_sha = str(loaded["sha256"])
     proof_name = str(loaded.get("name", proof_id))
     linked = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
@@ -856,6 +858,7 @@ def run_script_retest(
     if case.get("status") == "closed":
         raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
     proof_text = str(loaded["script"])
+    enforce_roe(case, tool="proof_script", command=proof_text, root=harness.store.root)
     script_sha = str(loaded["sha256"])
     linked = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
     linked = linked or str(loaded.get("hypothesis_id") or "") or _reported_finding(case)

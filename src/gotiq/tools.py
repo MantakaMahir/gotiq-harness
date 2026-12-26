@@ -1724,6 +1724,13 @@ def _prepare_http_plan(
             "",
         )
     effective_method = override_method.strip().upper() if override_method else verb
+    decoded_body_text = (
+        body
+        if isinstance(body, str)
+        else raw_base64.decode("utf-8", errors="ignore")
+        if raw_base64 is not None
+        else ""
+    )
     from gotiq.roe import enforce_roe
 
     enforce_roe(
@@ -1732,7 +1739,7 @@ def _prepare_http_plan(
         action="batch" if batch else "request",
         method=effective_method,
         url=target_url,
-        text=body if isinstance(body, str) else "",
+        text=decoded_body_text,
         root=harness.store.root,
     )
     has_body = (isinstance(body, str) and bool(body)) or body_base64 is not None
@@ -1759,17 +1766,10 @@ def _prepare_http_plan(
                 "in their own terminal first. The agent cannot approve it."
             )
     request_path = scope_normalize_path(urlsplit(target_url).path) or ""
-    decoded_body_text = (
-        body
-        if isinstance(body, str)
-        else raw_base64.decode("utf-8", errors="ignore")
-        if raw_base64 is not None
-        else ""
-    )
     test_input = bool(
         access.traversal
         or _TEST_INPUT_URL.search(urllib.parse.unquote(target_url))
-        or (isinstance(decoded_body_text, str) and _TEST_INPUT_BODY.search(decoded_body_text))
+        or _TEST_INPUT_BODY.search(decoded_body_text)
         or (request_path and auto_skip_reason(request_path))
     )
     if test_input:
@@ -3124,6 +3124,24 @@ def _ws_open_connection(
         raise HarnessError(f"WebSocket connection failed: {type(exc).__name__}: {exc}") from None
 
 
+def _websocket_roe(
+    harness: Harness, case: dict[str, Any], conn: _WsConnection, action: str, message: str = ""
+) -> None:
+    """Apply the rules of engagement to an open connection, not only when it was opened."""
+    from gotiq.roe import enforce_roe
+
+    enforce_roe(
+        case,
+        tool="websocket",
+        action=action,
+        url=conn.ws_url,
+        text=message,
+        root=harness.store.root,
+        # Reading sends nothing, so it does not use up the request rate.
+        check_rate_limit=action == "send",
+    )
+
+
 def _websocket(
     harness: Harness,
     options: ToolOptions,
@@ -3413,6 +3431,7 @@ def _websocket(
                     "hypothesis or a recorded active-tests grant. Ask the user to run "
                     f"`{approve_cmd}` in their own terminal."
                 )
+            _websocket_roe(harness, case, conn, "send", message)
             used_count, request_id, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
             harness.store.save_case(case)
             case_id = str(case.get("id", ""))
@@ -3479,6 +3498,7 @@ def _websocket(
             for check in (scope_authorization(case), scope_rules(case)):
                 if not check.ok:
                     raise HarnessError(check.message)
+            _websocket_roe(harness, case, conn, "receive")
             used_count, request_id, limit, _budget_seconds_left = _ws_reserve_one(harness, case)
             harness.store.save_case(case)
             case_id = str(case.get("id", ""))
@@ -5119,7 +5139,7 @@ def _browser_act(
             harness.case(),
             tool="browser",
             action=action,
-            command=script or text or selector,
+            command="\n".join(part for part in (script, text, selector) if part),
             method="GET",
             url=url,
             root=harness.store.root,
