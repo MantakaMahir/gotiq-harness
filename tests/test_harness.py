@@ -857,6 +857,8 @@ def test_install_all_writes_valid_configs_and_keeps_existing_entries(tmp_path, c
     assert "other" in opencode["mcp"]["servers"]
     assert opencode["mcp"]["servers"]["gotiq"]["type"] == "local"
     assert opencode["mcp"]["servers"]["gotiq"]["command"] == expected_command
+    # Without this a slow start loses OpenCode's protocol probe and all tools with it.
+    assert opencode["mcp"]["servers"]["gotiq"]["protocol"] == "legacy"
 
     codex = (tmp_path / ".codex" / "config.toml").read_text(encoding="utf-8")
     assert 'model = "example"' in codex

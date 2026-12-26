@@ -285,7 +285,10 @@ def _install_copilot_config(root: Path, cmd: list[str]) -> str:
 def _install_opencode_config(root: Path, cmd: list[str]) -> list[str]:
     json_path = root / "opencode.json"
     jsonc_path = root / "opencode.jsonc"
-    entry = {"type": "local", "command": cmd}
+    # "legacy" skips OpenCode's protocol probe. When the probe times out on a busy
+    # machine, OpenCode starts a second handshake, which the server refuses, and the
+    # agent then has no Gotiq tools.
+    entry: dict[str, Any] = {"type": "local", "command": cmd, "protocol": "legacy"}
     if not json_path.exists() and jsonc_path.exists():
         snippet = json.dumps({"mcp": {"servers": {"gotiq": entry}}}, indent=2)
         return [

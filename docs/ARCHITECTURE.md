@@ -1094,7 +1094,8 @@ writes the skill file from package data and merges a `gotiq` entry into the
 host's project config where a format is known:
 
 - Claude Code: `.mcp.json` `mcpServers.gotiq`
-- OpenCode: `opencode.json` `mcp.servers.gotiq` (`type: "local"`, command array)
+- OpenCode: `opencode.json` `mcp.servers.gotiq` (`type: "local"`, command array,
+  `protocol: "legacy"` so a slow start cannot fail OpenCode's protocol probe)
 - Codex: `.codex/config.toml` `[mcp_servers.gotiq]` (project scope, trusted
   projects only)
 - Cursor: `.cursor/mcp.json` `mcpServers.gotiq`

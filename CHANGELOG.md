@@ -19,6 +19,12 @@ own alpha track.
 - Attack chains keep a proven power when an unrelated lead fails, and a finding
   that needs several others joins their chains.
 
+### Coding agents
+
+- `gotiq install opencode` now pins the MCP handshake. On a busy machine a slow
+  start could leave OpenCode without any Gotiq tools. Run the install again to
+  update an existing project.
+
 ### Knowledge packs
 
 - The library now has 56 built-in skill packs. Nine missing topics were added:
