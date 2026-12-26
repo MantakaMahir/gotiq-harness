@@ -15,6 +15,9 @@ own alpha track.
 - Reports say "fixed" only for a retest that Gotiq ran for the reported finding.
   Rate limits, server errors, an expired login or a changed proof script give
   `unclear`, not "fixed".
+- A finding that only read data is no longer refused because its text describes
+  editing the request, such as setting a header or changing an ID. A claim that
+  stored data was changed still needs recorded reads before and after.
 - Imported HAR traffic is a lead. It no longer counts as recorded proof.
 - Attack chains keep a proven power when an unrelated lead fails, and a finding
   that needs several others joins their chains.

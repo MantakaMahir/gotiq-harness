@@ -165,7 +165,7 @@ The suite is split across these files:
   `tests/test_phase4a_mcp.py`, `tests/test_phase5_reports.py`: phase
   regression suites for discovery, probes, browsers, first use and reports.
 
-The suite has 2261 tests. Tests must not reach the public internet. Use
+The suite has 2293 tests. Tests must not reach the public internet. Use
 the `http_server` and `model_server` fixtures and fake sandbox or browser
 backends; the suite needs neither Docker nor Playwright binaries. Real Docker
 and browser checks run in CI and are manual smoke tests before a release.
