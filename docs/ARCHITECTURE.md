@@ -1125,7 +1125,31 @@ traffic; it sends nothing and marks nothing. `gotiq_checker` wraps
 send normal, attack and control requests for at least two rounds through the HTTP
 safety path, keep the same scope, budget, approval and logging rules, return
 `confirmed`, `not_confirmed` or `unclear`, and record engine proof tied to request
-ids. `gotiq_canary` wraps `canary_tool`; its add action returns only the owner
+ids. Before a class says `confirmed` it rules out the harmless apps that react the
+same way:
+
+- `sqli`: the control is the UNION payload with every quote doubled, which a
+  database reads as plain text but a filter, a search page or an echo treats like
+  the attack. A boolean difference must also hold for four more pairs in random
+  order, and a busy database is not an injection.
+- `ssti`: the page must not also hold products the check never sent.
+- `path_traversal`: the missing-file control starts with the real path, so a page
+  about the file answers both the same. A `file_signature` that matches the
+  payload or an empty page is refused.
+- `timing`: rounds switch between two delays and the pause must grow with them.
+- `open_redirect`: only answers a browser follows count (301, 302, 303, 307, 308,
+  a `Refresh` header, or a meta refresh outside comments, scripts and text areas).
+- `path_bypass`: a 200 answer is not enough. The page must not be empty, an error
+  or a sign-in message, and must differ from two random missing paths written in
+  the same shape, one next to the approved path and one below it. A page with a
+  password field, an app shell or a refused control gives `unclear`.
+- `callback`, `ai_callback` and `ai_tool`: the control URL has the shape of an
+  issued token that the listener never issued. A callback proves that the target
+  sent a request, not that a command or an AI tool ran. `ai_tool` always needs its
+  per-run nonce, and a custom template without `{nonce}` is refused.
+- `ai_mcp`: the answer must be JSON-RPC 2.0 with named tools.
+
+`gotiq_canary` wraps `canary_tool`; its add action returns only the owner
 command, and the private `.gotiq/canaries.json` file stores hashes and metadata
 only. See "Planted canaries" below. `gotiq_import_har` wraps the same
 offline HAR importer as the own-loop tool. `gotiq_proof_script` and

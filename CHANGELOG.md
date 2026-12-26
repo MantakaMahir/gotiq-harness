@@ -49,6 +49,13 @@ own alpha track.
 
 ### Security
 
+- One approval covers one target. A test linked to a hypothesis must use the same
+  origin, method and path as its target, and `/` now means only the root page.
+  The HTTP tools, every checker and AI probe, retests and proof scripts share one
+  check, and a mismatch is refused before anything is sent.
+- Checkers no longer confirm on generic pages, login pages, error pages, fixed
+  pauses or pages that change on their own. `path_bypass` compares the answer with
+  random missing paths, and `ai_tool` always needs its per-run nonce.
 - Sandbox network access is limited to recorded scope. The container runs with
   no network of its own, and a relay in the Gotiq process checks scope before it
   opens each connection. DNS, other hosts, other ports, the host machine, the
