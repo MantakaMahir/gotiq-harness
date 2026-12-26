@@ -8,10 +8,11 @@ Price file (optional, user-edited JSON):
       }
     }
 
-It is read from the project (``.gotiq/prices.json``), the user config
-(``~/.config/gotiq/prices.json``) or ``GOTIQ_PRICES_FILE``, in that order. A
+The first readable file wins: ``GOTIQ_PRICES_FILE``, the project's
+``.gotiq/prices.json``, then the user config (``~/.config/gotiq/prices.json``). A
 model missing from the file has no price: its cost is reported as unknown and a
-cap cannot be enforced, so a cap with an unknown model is refused up front.
+cap cannot be enforced, so a cap with an unknown model is refused up front. The
+cost of a call is known only after it, so the last call can go a little over the cap.
 
 Model settings (optional, ``.gotiq/models.json``, ``~/.config/gotiq/models.json``
 or ``GOTIQ_MODELS_FILE``):

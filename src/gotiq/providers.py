@@ -346,6 +346,7 @@ class Provider:
         self.context_refresh: Callable[[], str] | None = None
         # Optional per-run hooks: a free hand-over note built from the case by code,
         # and an optional model summarizer that may only add what the case does not hold.
+        # The own loop sets only the note; no summarizer is wired up in this version.
         self.compaction_note: Callable[[], str] | None = None
         self.summarizer: Callable[[str], str] | None = None
         # Cost tracking and role ("root" or "helper") are attached by the loop.

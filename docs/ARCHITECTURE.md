@@ -333,7 +333,7 @@ Root run options:
 - `max_minutes` (time budget; the run stops with status `budget` and stop reason `time_budget`)
 - `min_interval_ms` (`--min-interval-ms`; request pacing, 0 means no delay)
 - `max_context_chars`, `keep_recent_turns` (context compaction; also `GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`)
-- `max_cost` (`--max-cost`; the run stops with status `budget` and stop reason `cost_budget` before the call that would exceed the cap; helpers stop at 90 percent)
+- `max_cost` (`--max-cost`; the run stops with status `budget` and stop reason `cost_budget` before the next call once the spend has reached the cap, so the last call can go a little over it; helpers stop at 90 percent)
 - `helper_model`, `fallback_models` (`--helper-model`, `--fallback-model`; also `.gotiq/models.json`)
 - `resumed_from` (set by `gotiq run --resume`)
 
@@ -386,9 +386,9 @@ the newest 6 turns kept; override per run or through
 Cost and model settings:
 
 The own loop counts cost per model call from the usage counts the provider
-returns. Prices come from an optional user-edited file, `.gotiq/prices.json`,
-the user config (`~/.config/gotiq/prices.json`) or `GOTIQ_PRICES_FILE`, in that
-order:
+returns. Prices come from an optional user-edited file. The first readable one
+wins: `GOTIQ_PRICES_FILE`, the project's `.gotiq/prices.json`, then the user
+config (`~/.config/gotiq/prices.json`):
 
 ```json
 {"models": {"model-name": {"input_per_million": 1.5, "output_per_million": 6.0}}}
