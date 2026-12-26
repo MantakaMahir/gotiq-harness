@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import stat
 import threading
 import time
@@ -542,6 +543,18 @@ class Store:
         config.update(changes)
         self._write_config(config)
         return config
+
+    def marker_token(self) -> str:
+        """Random per-project token for the optional client-name header."""
+        with self.edit_lock():
+            config = self.load_config()
+            raw = config.get("marker_token")
+            if isinstance(raw, str) and re.fullmatch(r"gotiq-[0-9a-f]{12}", raw):
+                return raw
+            token = "gotiq-" + secrets.token_hex(6)
+            config["marker_token"] = token
+            self._write_config(config)
+            return token
 
     def active_case_id(self) -> str:
         return str(self.load_config()["active_case"])

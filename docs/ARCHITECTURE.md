@@ -48,6 +48,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries, `fork()`, model fallback with rest periods and per-call usage tracking. |
 | `costs.py` | Money cap from the editable price file, per-call cost counting from usage (helpers stop at 90 percent of the cap) and model-per-role settings. Unknown-priced models are reported as unknown and refused when a cap is set. |
 | `roe.py` | Rules of engagement: test-hour windows with fixed UTC offsets, a shared per-minute request limiter and forbidden technique classes or words. One check used by HTTP, shell/Python, browser and shell relay paths. |
+| `marker.py` | Optional client-name header (`scope.marker`, off by default): validates the header name and attaches a random per-project token from `.gotiq/config.json` to HTTP, browser and sandbox paths. Never a fixed install id and never a secret. |
 | `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
 | `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, shortens old tool results first so turns stay, drops the oldest turn groups only when needed, and notes that earlier results were shortened. Pure, no mutation. |
 | `resume.py` | Resume a recorded run: resolve the run id (or `last`), check it belongs to this project and is not closed, and build a bounded text brief from the recorded state. Never switches the active case. |
@@ -636,6 +637,15 @@ patterns, and stops at 60 matches.
   of engagement" with the rule matched. Existing approvals and request budgets
   are unchanged. After the scope stage, changing `scope.roe` needs the terminal
   confirmation;
+- optional client-name header in `scope.marker`, off by default: `true` or
+  `{"enabled": true, "header": "X-Gotiq-Client"}`. The header value is a
+  random per-project token `gotiq-<12 hex>` generated on first use in
+  `.gotiq/config.json`, not a fixed install id. It is attached to every HTTP
+  request (single and batch), the browser context (`extra_http_headers`) and
+  the sandbox container as `GOTIQ_CLIENT_HEADER` and `GOTIQ_CLIENT_VALUE` so
+  shell tools can send it. Header names that change routing, credentials or
+  framing are refused. After the scope stage, changing `scope.marker` needs the
+  terminal confirmation;
 - only `http` and `https`, no credentials, no backslashes, whitespace or control
   characters, ASCII host names. A URL fragment is dropped before the scope check
   and never sent, so hash routes work in the browser while the request path stays

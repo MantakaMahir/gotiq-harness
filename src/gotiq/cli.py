@@ -849,7 +849,8 @@ def _set_needs_scope_confirmation(harness: Harness, field: str, raw_value: str) 
         "scope.budget",
         "scope.authorization",
         "scope.roe",
-    ) or canonical.startswith(("scope.budget.", "scope.allow.", "scope.roe.")):
+        "scope.marker",
+    ) or canonical.startswith(("scope.budget.", "scope.allow.", "scope.roe.", "scope.marker.")):
         return f"set {canonical}"
     if canonical == "scope.deny":
         from gotiq.store import parse_value

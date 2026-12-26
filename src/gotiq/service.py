@@ -697,6 +697,21 @@ class Harness:
                 prospective = dict(current_roe)
                 prospective[parts[2]] = parsed
                 validate_roe(prospective)
+        if canonical == "scope.marker" or canonical.startswith("scope.marker."):
+            from gotiq.marker import validate_marker
+
+            if canonical == "scope.marker":
+                validate_marker(parsed)
+            else:
+                if len(parts) != 3 or parts[2] not in ("enabled", "header"):
+                    raise HarnessError("scope.marker fields are: enabled, header.")
+                raw_scope = case.get("scope")
+                current_scope = raw_scope if isinstance(raw_scope, dict) else {}
+                raw_marker = current_scope.get("marker")
+                current_marker = raw_marker if isinstance(raw_marker, dict) else {}
+                prospective = dict(current_marker)
+                prospective[parts[2]] = parsed
+                validate_marker(prospective)
         if canonical == "scope.allow":
             from gotiq.scope import validate_allow_entries
 
@@ -711,6 +726,7 @@ class Harness:
             validate_identities(parsed)
         if canonical == "scope" and isinstance(parsed, dict):
             from gotiq.auth import validate_identities
+            from gotiq.marker import validate_marker
             from gotiq.roe import validate_roe
             from gotiq.scope import parse_deny_rules, validate_allow_entries
 
@@ -721,6 +737,8 @@ class Harness:
                 validate_identities(parsed.get("identities"))
             if "roe" in parsed:
                 validate_roe(parsed.get("roe"))
+            if "marker" in parsed:
+                validate_marker(parsed.get("marker"))
         if canonical == "retest.run" or canonical.startswith("retest.run."):
             raise HarnessError("retest.run is managed by the harness. Run `gotiq retest` instead.")
         if canonical == "retest" and isinstance(parsed, dict):

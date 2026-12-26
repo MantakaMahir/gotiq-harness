@@ -760,6 +760,12 @@ class ScopePolicy:
             return False
         return True
 
+    def marker_header(self) -> dict[str, str]:
+        """Optional client-name header for browser requests, or {} when off."""
+        from gotiq.marker import marker_headers
+
+        return marker_headers(self._current(), self._harness.store)
+
     def endpoints(self) -> list[tuple[str, int]]:
         case = self._current()
         if not case_traffic_ready(case):
@@ -866,6 +872,18 @@ class ShellNetworkPolicy:
         if not self._allowed(case):
             return False
         return self._roe_allows(case)
+
+    def marker_header(self) -> dict[str, str]:
+        """Optional client-name header for browser requests, or {} when off."""
+        from gotiq.marker import marker_headers
+
+        return marker_headers(self._current(), self._harness.store)
+
+    def marker_env(self) -> dict[str, str]:
+        """Optional client-name environment for the sandbox container, or {} when off."""
+        from gotiq.marker import marker_sandbox_env
+
+        return marker_sandbox_env(self._current(), self._harness.store)
 
     def endpoints(self) -> list[tuple[str, int]]:
         case = self._current()

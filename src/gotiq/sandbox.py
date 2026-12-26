@@ -243,6 +243,21 @@ class DockerSandbox:
             args += ["--network", "none"]
         for name, address in plan.hosts.items():
             args += ["--add-host", f"{name}:{address}"]
+        marker_getter = getattr(self.policy, "marker_env", None)
+        if callable(marker_getter):
+            try:
+                marker_env = marker_getter()
+            except Exception:
+                marker_env = {}
+            if isinstance(marker_env, dict):
+                for name, value in marker_env.items():
+                    if (
+                        isinstance(name, str)
+                        and re.fullmatch(r"[A-Za-z0-9_]+", name)
+                        and isinstance(value, str)
+                        and value
+                    ):
+                        args += ["-e", f"{name}={value}"]
         args += [self.image, "sleep", "infinity"]
         result = _call(args, timeout=60)
         if result.returncode != 0:

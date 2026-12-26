@@ -337,10 +337,19 @@ class BrowserSession:
             self._browser = self._playwright.chromium.launch(
                 headless=True, args=launch_args, proxy={"server": self._proxy.start()}
             )
-            self._context = self._browser.new_context(
-                viewport={"width": 1280, "height": 800},
-                user_agent="gotiq-browser/0.2",
-            )
+            context_kwargs: dict[str, Any] = {
+                "viewport": {"width": 1280, "height": 800},
+                "user_agent": "gotiq-browser/0.2",
+            }
+            marker_getter = getattr(self._scope, "marker_header", None)
+            if callable(marker_getter):
+                try:
+                    marker = marker_getter()
+                except Exception:
+                    marker = {}
+                if isinstance(marker, dict) and marker:
+                    context_kwargs["extra_http_headers"] = marker
+            self._context = self._browser.new_context(**context_kwargs)
             self._context.route("**/*", self._route)
             self._context.route_web_socket("**/*", self._web_socket)
             self._page = self._context.new_page()
