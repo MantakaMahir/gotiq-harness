@@ -531,3 +531,22 @@ def test_matrix_result_counts_as_an_access_test_in_coverage(matrix_env):
     assert users("GET /private", "idor") == ["alice", "bob"]
     # Refused without a login while the owner got in: a finished test with a clean result.
     assert users("GET /admin", "auth-bypass") == ["none"]
+
+
+# ---- the user cap also holds when users is left out --------------------------
+
+
+def test_matrix_user_cap_holds_when_users_is_omitted(matrix_env, tmp_path):
+    _h, server, base = matrix_env
+    extras = [_extra_user(i) for i in range(1, 12)]
+    h = _harness(tmp_path / "many", base, [_alice(base), *extras], budget=500)
+    public_id = _req(h, url="/public", identity="alice")
+    before = len(server.records)
+    with pytest.raises(HarnessError, match=r"11 other named users.*at most 8.*users=\["):
+        authmatrix.run_access_matrix(h, request_ids=[public_id])
+    assert len(server.records) == before
+    # Naming up to the cap passes the check and reaches the login step.
+    with pytest.raises(HarnessError, match="login failed for 'user1'"):
+        authmatrix.run_access_matrix(
+            h, request_ids=[public_id], users=[f"user{i}" for i in range(1, 9)]
+        )

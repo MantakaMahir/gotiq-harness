@@ -86,7 +86,14 @@ def _normalize_request_ids(raw: Any) -> list[str]:
 def _normalize_users(raw: Any, owner: str, case: dict[str, Any]) -> list[str]:
     names = auth.identity_names(case)
     if raw is None or raw == "":
-        return [name for name in names if name != owner]
+        others = [name for name in names if name != owner]
+        if len(others) > MAX_MATRIX_USERS:
+            raise HarnessError(
+                f"refused: this case has {len(others)} other named users and the access matrix "
+                f"compares at most {MAX_MATRIX_USERS}. Pass users=[...] with the ones to compare. "
+                "No requests were sent."
+            )
+        return others
     if isinstance(raw, str):
         text = raw.strip()
         if text.startswith("["):
