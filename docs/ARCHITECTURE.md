@@ -1381,9 +1381,9 @@ There is no rotation: the traffic log grows for the life of a project. Put
 - Browser asset requests are not counted in the HTTP request budget. Pacing and
   the `scope.budget.max_requests` counter apply to the HTTP tool and replay, not
   to browser page loads.
-- Subagents can make read-only HTTP requests through the shared scope and can
-  use the same sandbox, subject to the sandbox mount mode and the case rules.
-  They cannot edit the case or approve tests.
+- Subagents can make read-only HTTP requests through the shared scope. They have
+  no shell or Python tool, and each one has its own browser session. They cannot
+  edit the case or approve tests.
 - Context compaction uses a char-based size estimate (the JSON length of the
   message history), not a real token count, so it is approximate and can compact
   earlier or later than the model's true context limit.
@@ -1415,12 +1415,14 @@ There is no rotation: the traffic log grows for the life of a project. Put
 - `js_routes` reads text and does not run JavaScript. It misses paths that are
   built at run time, for example from a list of parts or a decoded string. Use the
   browser for those.
-- The API surface ledger only sees read-only endpoints in OpenAPI 3 or Swagger 2
-  JSON, `robots.txt` literal prefixes, same-origin sitemap `<loc>` URLs and GET
-  calls found by `js_routes`. SPA JavaScript bundles are read as text by
-  `js_routes` (it does not run JavaScript and misses paths built at run time);
-  YAML specs, HTML forms and hidden endpoints are not parsed. A `robots.txt`
-  Disallow prefix is a candidate, not proof of a route.
+- The API surface ledger only knows endpoints that Kaiken found or was given:
+  OpenAPI 3 or Swagger 2 JSON, GraphQL schemas, `robots.txt` literal prefixes,
+  same-origin sitemap `<loc>` URLs, links and forms found by `crawl_site`, browser
+  page loads, GET calls found by `js_routes`, imported HAR files, routes from
+  `kaiken source`, and write requests in the recorded traffic. JavaScript bundles
+  are read as text, so paths built at run time are missed. YAML specs and hidden
+  endpoints are not found. A `robots.txt` Disallow prefix is a candidate, not proof
+  of a route.
 - MCP `kaiken_surface_import` and `kaiken_surface_test` are written attestations
   from the host agent. Kaiken parses the supplied text and filters by scope, but
   it cannot verify a request the agent sent with its own HTTP tool. Use
