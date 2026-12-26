@@ -4755,6 +4755,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         test_plan: str,
         risk: str = "read_only",
         severity: str = "",
+        grants: Any = None,
+        needs: Any = None,
     ) -> str:
         return harness.add_hypothesis(
             title=title,
@@ -4765,6 +4767,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             test_plan=test_plan,
             risk=risk,
             severity=severity,
+            grants=grants,
+            needs=needs,
         )
 
     def prove(
@@ -4776,6 +4780,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         verification: str = "",
         severity: str = "",
         severity_reason: str = "",
+        grants: Any = None,
+        needs: Any = None,
     ) -> str:
         parsed_steps = parse_text_list(steps) if steps is not None else None
         return harness.prove_hypothesis(
@@ -4787,6 +4793,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             verification=verification,
             severity=severity,
             severity_reason=severity_reason,
+            grants=grants,
+            needs=needs,
         )
 
     def record_finding(
@@ -4807,6 +4815,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         verification: str = "",
         severity_reason: str = "",
         report: dict[str, Any] | None = None,
+        grants: Any = None,
+        needs: Any = None,
     ) -> str:
         return harness.record_finding(
             hypothesis_id=hypothesis_id,
@@ -4826,6 +4836,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             verification=verification,
             severity_reason=severity_reason,
             report=report,
+            grants=grants,
+            needs=needs,
         )
 
     def check() -> str:
@@ -4882,7 +4894,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "gotiq_add_hypothesis",
-            "Add a test hypothesis: target, bug class, why, impact, test plan, risk, optional severity if proven.",
+            "Add a test hypothesis: target, bug class, why, impact, test plan, risk, optional severity if proven, and optional grants/needs powers (comma-separated, up to 5 each).",
             _object_schema(
                 {
                     "title": {"type": "string"},
@@ -4896,6 +4908,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                         "type": "string",
                         "enum": ["critical", "high", "medium", "low", "info"],
                     },
+                    "grants": {"type": "string"},
+                    "needs": {"type": "string"},
                 },
                 ["title", "bug_class", "target", "why", "impact", "test_plan"],
             ),
@@ -4928,7 +4942,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         Tool(
             "gotiq_prove",
             "Mark a hypothesis proven with proof and existing evidence ids. Optional steps (lines or JSON), "
-            "fix, verification, severity and severity_reason (needed for high or critical).",
+            "fix, verification, severity and severity_reason (needed for high or critical), and optional "
+            "grants/needs powers (comma-separated, up to 5 each).",
             _object_schema(
                 {
                     "hypothesis_id": {"type": "string"},
@@ -4939,6 +4954,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "verification": {"type": "string"},
                     "severity": {"type": "string", "enum": list(SEVERITIES)},
                     "severity_reason": {"type": "string"},
+                    "grants": {"type": "string"},
+                    "needs": {"type": "string"},
                 },
                 ["hypothesis_id", "proof", "evidence_ids"],
             ),
@@ -4948,7 +4965,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "record_finding",
             "Record a finding in one call: optional lead fields (title, bug_class, target, why, impact, "
             "test_plan, risk), evidence entries (same fields as gotiq_add_evidence, including account), "
-            "proof fields (evidence_ids defaults to new evidence) and report fields. List fields accept "
+            "proof fields (evidence_ids defaults to new evidence), report fields and optional grants/needs "
+            "powers (comma-separated, up to 5 each). List fields accept "
             "plain text lines or a JSON list. Gates, scope, approvals and redaction rules are unchanged.",
             _object_schema(
                 {
@@ -4969,6 +4987,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "verification": {"type": "string"},
                     "severity_reason": {"type": "string"},
                     "report": {"type": "object"},
+                    "grants": {"type": "string"},
+                    "needs": {"type": "string"},
                 },
                 [],
             ),

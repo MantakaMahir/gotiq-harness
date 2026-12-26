@@ -400,11 +400,14 @@ def build_server(
         test_plan: str,
         risk: Literal["read_only", "active", "write"] = "read_only",
         severity: str = "",
+        grants: str = "",
+        needs: str = "",
     ) -> str:
         """Add a test hypothesis. risk active or write needs a recorded approval for its id.
 
         Set severity to the severity this lead would carry if proven; each proven finding
-        is reported with its own severity."""
+        is reported with its own severity. Optional grants and needs are comma-separated power
+        ids (at most 5 each); a proven finding grants its powers, an unproven one grants nothing."""
         return run(
             lambda: harness.add_hypothesis(
                 title=title,
@@ -415,6 +418,8 @@ def build_server(
                 test_plan=test_plan,
                 risk=risk,
                 severity=severity,
+                grants=grants,
+                needs=needs,
             )
         )
 
@@ -456,13 +461,15 @@ def build_server(
         verification: str = "",
         severity: Literal["", "critical", "high", "medium", "low", "info"] = "",
         severity_reason: str = "",
+        grants: str = "",
+        needs: str = "",
     ) -> str:
         """Mark a hypothesis proven with a one-sentence proof and linked evidence ids that
         already exist. evidence_ids and steps accept a JSON list or plain text lines (evidence ids
         also accept comma or space separated text). Optionally add steps, fix and verification so
         this finding is triage-ready on its own, the same way the primary report is. Set severity
         from what was proven. For high or critical, severity_reason says why it is not one level
-        lower."""
+        lower. grants and needs are optional comma-separated power ids (at most 5 each)."""
         return run(
             lambda: harness.prove_hypothesis(
                 hypothesis_id,
@@ -473,6 +480,8 @@ def build_server(
                 verification=verification,
                 severity=severity,
                 severity_reason=severity_reason,
+                grants=grants,
+                needs=needs,
             )
         )
 
@@ -495,13 +504,16 @@ def build_server(
         verification: str = "",
         severity_reason: str = "",
         report: dict[str, Any] | None = None,
+        grants: str = "",
+        needs: str = "",
     ) -> str:
         """Record a lead, evidence, proof and report fields in one call. Use existing
         hypothesis_id or the lead fields (title, bug_class, target, why, impact, test_plan, risk).
         evidence entries take the same fields as gotiq_add_evidence; a JSON string of the list is
         also accepted. proof fields work like gotiq_prove: evidence_ids defaults to new evidence,
         and steps and evidence_ids accept plain text lines or a JSON list. report sets report
-        fields in the same call. Gates, scope, approvals and redaction rules are unchanged."""
+        fields in the same call. grants and needs are optional comma-separated power ids (at most 5
+        each). Gates, scope, approvals and redaction rules are unchanged."""
         return run(
             lambda: harness.record_finding(
                 hypothesis_id=hypothesis_id,
@@ -521,6 +533,8 @@ def build_server(
                 verification=verification,
                 severity_reason=severity_reason,
                 report=report,
+                grants=grants,
+                needs=needs,
             )
         )
 

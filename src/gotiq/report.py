@@ -17,7 +17,7 @@ import math
 import re
 from typing import Any
 
-from gotiq import __version__
+from gotiq import __version__, chains
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, hypothesis_fingerprint, report_recorded
 from gotiq.redact import MASKED_BY, mask_exchange_snapshot
@@ -784,6 +784,8 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                 "file": file_path,
                 "line": line_no,
                 "evidence_ids": [str(x) for x in ids],
+                "grants": chains.stored_powers(hyp.get("grants")),
+                "needs": chains.stored_powers(hyp.get("needs")),
                 "evidence": evidence_items,
                 "recorded": any(item["recorded"] for item in evidence_items),
                 "evidence_statements": [item["statement"] for item in evidence_items],
@@ -923,6 +925,94 @@ def _finding_section_lines(item: dict[str, Any]) -> list[str]:
             lines += _render_evidence_block(ev, indent="  ")
     lines.append("")
     return lines
+
+
+def _chain_lines(case: dict[str, Any]) -> list[str]:
+    data = chains.report_data(case)
+    links = data.get("links") or []
+    if not links:
+        return []
+    lines = [
+        "## Chains",
+        "",
+        (
+            "Built only from proven findings. Every link cites a proven hypothesis and its "
+            "proof; unproven leads are excluded."
+        ),
+        "",
+    ]
+    for link in links:
+        title = _md_inline(link.get("title") or "")
+        proof = _md_block(link.get("proof") or "")
+        evidence = _md_inline(", ".join(link.get("evidence_ids") or []) or "none")
+        grants = _md_inline(
+            ", ".join(f"{power} ({chains.label_for(power)})" for power in link.get("grants") or [])
+        )
+        line = (
+            f"- **{_md_inline(link.get('finding_id', '?'))}** "
+            f"({_md_inline(link.get('severity', ''))}, proven): {title}. "
+            f"Engine proof: {proof} Evidence: {evidence}. Grants: {grants}."
+        )
+        if link.get("needs"):
+            line += f" Needs: {_md_inline(', '.join(link['needs']))}."
+        lines.append(line)
+    multi = [chain for chain in data.get("chains") or [] if len(chain.get("links", [])) > 1]
+    if multi:
+        lines += ["", "Proven chains:", ""]
+        for chain in multi:
+            parts = [
+                (
+                    f"{_md_inline(link['finding_id'])} "
+                    f"(proof: {_md_inline(link.get('proof') or '')}; "
+                    f"evidence: {_md_inline(', '.join(link.get('evidence_ids') or []))})"
+                )
+                for link in chain["links"]
+            ]
+            lines.append(
+                "- " + " -> ".join(parts) + f". Grants: {_md_inline(', '.join(chain['grants']))}."
+            )
+    lines.append("")
+    return lines
+
+
+def _chains_html(case: dict[str, Any]) -> str:
+    data = chains.report_data(case)
+    links = data.get("links") or []
+    if not links:
+        return ""
+    parts = [
+        '<section id="chains"><h2>Chains</h2>',
+        (
+            "<p>Built only from proven findings. Every link cites a proven hypothesis and its "
+            "proof; unproven leads are excluded.</p><ul>"
+        ),
+    ]
+    for link in links:
+        grants = ", ".join(
+            f"{power} ({chains.label_for(power)})" for power in link.get("grants") or []
+        )
+        parts.append(
+            f"<li><strong>{_html_text(link.get('finding_id', '?'))}</strong> "
+            f"({_html_text(link.get('severity', ''))}, proven): {_html_text(link.get('title', ''))}. "
+            f"Engine proof: {_html_text(link.get('proof', ''))} "
+            f"Evidence: {_html_text(', '.join(link.get('evidence_ids') or []))}. "
+            f"Grants: {_html_text(grants)}.</li>"
+        )
+    multi = [chain for chain in data.get("chains") or [] if len(chain.get("links", [])) > 1]
+    if multi:
+        parts.append("</ul><h3>Proven chains</h3><ul>")
+        for chain in multi:
+            steps = " -> ".join(
+                (
+                    f"{_html_text(link['finding_id'])} "
+                    f"(proof: {_html_text(link.get('proof') or '')}; "
+                    f"evidence: {_html_text(', '.join(link.get('evidence_ids') or []))})"
+                )
+                for link in chain["links"]
+            )
+            parts.append(f"<li>{steps}. Grants: {_html_text(', '.join(chain['grants']))}.</li>")
+    parts.append("</ul></section>")
+    return "".join(parts)
 
 
 def _honest_lines(case: dict[str, Any], items: list[dict[str, Any]]) -> list[str]:
@@ -1453,6 +1543,10 @@ def render_html(case: dict[str, Any]) -> str:
         lines.append("<p>No proven finding recorded.</p>")
     lines.append("</section>")
 
+    chains_html = _chains_html(case)
+    if chains_html:
+        lines.append(chains_html)
+
     if _text(report.get("root_cause")):
         lines.append('<section id="root-cause"><h2>Root cause</h2>')
         lines.append(f'<p class="text">{_html_text(report["root_cause"])}</p>')
@@ -1701,6 +1795,8 @@ def render_report(case: dict[str, Any]) -> str:
     for item in items:
         lines += _finding_section_lines(item)
 
+    lines += _chain_lines(case)
+
     if retest:
         outcome_display = _retest_display(retest.get("outcome")) or "not set"
         lines += ["## Retest"]
@@ -1842,6 +1938,7 @@ def findings_json(case: dict[str, Any]) -> str:
         "surface": summarize(case),
         "not_tested": _not_tested_items(case),
         "proof_strength": proof_strength,
+        "chains": chains.report_data(case),
         "findings": items,
     }
     return _mask(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
@@ -2068,6 +2165,8 @@ def sarif_report(case: dict[str, Any]) -> str:
             "file": item.get("file", ""),
             "line": item.get("line"),
             "has_physical_location": has_physical,
+            "grants": item.get("grants", []),
+            "needs": item.get("needs", []),
         }
         result: dict[str, Any] = {
             "ruleId": rule_id,

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
+from gotiq.chains import normalize_powers
 from gotiq.coach import doubt_hints, render_explain, render_next, render_status
 from gotiq.errors import HarnessError
 from gotiq.gates import (
@@ -709,10 +710,18 @@ class Harness:
         cvss: str = "",
         file: str = "",
         line: int | None = None,
+        grants: list[str] | str | None = None,
+        needs: list[str] | str | None = None,
     ) -> None:
         risk_text = self._require_text(risk, "risk")
         if risk_text not in RISKS:
             raise HarnessError(f"risk must be one of: {', '.join(RISKS)}")
+        grant_list = normalize_powers(grants) if grants is not None else []
+        need_list = normalize_powers(needs) if needs is not None else []
+        if grant_list:
+            hyp["grants"] = grant_list
+        if need_list:
+            hyp["needs"] = need_list
         for key, value in (
             ("title", title),
             ("bug_class", bug_class),
@@ -772,10 +781,14 @@ class Harness:
         cvss: str = "",
         file: str = "",
         line: int | None = None,
+        grants: list[str] | str | None = None,
+        needs: list[str] | str | None = None,
     ) -> dict[str, Any]:
         risk_text = self._require_text(risk, "risk")
         if risk_text not in RISKS:
             raise HarnessError(f"risk must be one of: {', '.join(RISKS)}")
+        grant_list = normalize_powers(grants)
+        need_list = normalize_powers(needs)
         severity_text = severity.strip().lower() if isinstance(severity, str) else ""
         if severity_text and severity_text not in SEVERITIES:
             raise HarnessError(f"severity must be one of: {', '.join(SEVERITIES)}")
@@ -783,7 +796,7 @@ class Harness:
         problem = target_problem(target_text)
         if problem:
             raise HarnessError(problem)
-        item = {
+        item: dict[str, Any] = {
             "title": self._require_text(title, "title"),
             "bug_class": self._require_text(bug_class, "bug_class"),
             "target": target_text,
@@ -795,6 +808,10 @@ class Harness:
         if severity_text:
             item["severity"] = severity_text
         item.update(_optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line))
+        if grant_list:
+            item["grants"] = grant_list
+        if need_list:
+            item["needs"] = need_list
         added = self.store.add_item(case, "hypotheses", item)
         self.store.append_audit(case, "add", f"hypothesis {added['id']}")
         return added
@@ -815,6 +832,8 @@ class Harness:
         cvss: str = "",
         file: str = "",
         line: int | None = None,
+        grants: list[str] | str | None = None,
+        needs: list[str] | str | None = None,
     ) -> str:
         case = self._editable_case()
         added = self._add_hypothesis_to(
@@ -831,6 +850,8 @@ class Harness:
             cvss=cvss,
             file=file,
             line=line,
+            grants=grants,
+            needs=needs,
         )
         return self._edit_result(case, f"Added hypothesis {added['id']}.")
 
@@ -961,8 +982,12 @@ class Harness:
         cvss: str = "",
         file: str = "",
         line: int | None = None,
+        grants: list[str] | str | None = None,
+        needs: list[str] | str | None = None,
     ) -> dict[str, Any]:
         hyp = self._find_hypothesis(case, hypothesis_id)
+        grant_list = normalize_powers(grants) if grants is not None else []
+        need_list = normalize_powers(needs) if needs is not None else []
         extras = _optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line)
         if "line" in extras and not ("file" in extras or _text_value(hyp.get("file"))):
             raise HarnessError(
@@ -993,8 +1018,14 @@ class Harness:
                 )
         hyp["status"] = "proven"
         hyp.pop("unconfirmed_reason", None)
+        hyp.pop("resolved_at", None)
+        hyp.pop("resolved_evidence_ids", None)
         hyp["proof"] = proof_text
         hyp["evidence_ids"] = list(dict.fromkeys(ids))
+        if grant_list:
+            hyp["grants"] = grant_list
+        if need_list:
+            hyp["needs"] = need_list
         # Optional triage fields, so an additional finding reads like the primary one.
         step_list = parse_text_list(steps)
         if step_list:
@@ -1046,6 +1077,8 @@ class Harness:
         cvss: str = "",
         file: str = "",
         line: int | None = None,
+        grants: list[str] | str | None = None,
+        needs: list[str] | str | None = None,
     ) -> str:
         case = self._editable_case()
         hyp = self._prove_hypothesis_in(
@@ -1062,6 +1095,8 @@ class Harness:
             cvss=cvss,
             file=file,
             line=line,
+            grants=grants,
+            needs=needs,
         )
         changed_problem = self._apply_changed_data_status(case, hyp)
         self.store.save_case(case)
@@ -1108,6 +1143,8 @@ class Harness:
         cvss: str = "",
         file: str = "",
         line: int | None = None,
+        grants: list[str] | str | None = None,
+        needs: list[str] | str | None = None,
     ) -> str:
         """Record a lead, evidence, proof and report fields in one transactional edit."""
         case = self._editable_case()
@@ -1201,6 +1238,8 @@ class Harness:
                     cvss="" if proof_text else cvss,
                     file="" if proof_text else file,
                     line=None if proof_text else line,
+                    grants=grants,
+                    needs=needs,
                 )
                 messages.append(f"Updated hypothesis {target_hid}.")
         elif lead_given:
@@ -1218,6 +1257,8 @@ class Harness:
                 cvss=cvss,
                 file=file,
                 line=line,
+                grants=grants,
+                needs=needs,
             )
             target_hid = str(added["id"])
             messages.append(f"Added hypothesis {target_hid}.")
@@ -1259,6 +1300,8 @@ class Harness:
                 cvss=cvss,
                 file=file,
                 line=line,
+                grants=grants,
+                needs=needs,
             )
             proof_index = len(messages)
             proof_unconfirmed = self._apply_changed_data_status(case, hyp)
@@ -1302,6 +1345,11 @@ class Harness:
         case = self._editable_case()
         hyp = self._find_hypothesis(case, hypothesis_id)
         hyp["status"] = status
+        hyp["resolved_at"] = now_iso()
+        raw_ids = hyp.get("evidence_ids")
+        hyp["resolved_evidence_ids"] = (
+            [str(eid) for eid in raw_ids] if isinstance(raw_ids, list) else []
+        )
         if status == "unconfirmed":
             hyp["unconfirmed_reason"] = (
                 note.strip() if note.strip() else "Marked unconfirmed by the agent."

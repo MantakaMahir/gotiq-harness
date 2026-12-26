@@ -8,6 +8,7 @@ import re
 import shlex
 from typing import Any
 
+from gotiq.chains import next_step_line
 from gotiq.gates import GateResult
 from gotiq.playbook import gate_labels, index_of, stage_by_id, stages
 from gotiq.store import Store
@@ -432,6 +433,9 @@ def render_next(
                 example = example_command(item.id, command=command, path=root)
                 if example:
                     lines.append(f"      Try: {example}")
+    chain_line = next_step_line(case)
+    if chain_line:
+        lines += ["", chain_line]
     lines += [
         "",
         f"Case file: {store.case_file(str(case.get('id', '')))}",

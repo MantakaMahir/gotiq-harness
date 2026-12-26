@@ -237,6 +237,16 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="severity if this lead proves out (optional)",
     )
+    p.add_argument(
+        "--grants",
+        default="",
+        help="powers this finding grants if proven, comma-separated (at most 5)",
+    )
+    p.add_argument(
+        "--needs",
+        default="",
+        help="powers this finding needs first, comma-separated (at most 5)",
+    )
 
     ev = sub.add_parser("evidence", help="manage evidence")
     ev_sub = ev.add_subparsers(dest="ev_command", required=True)
@@ -279,6 +289,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--severity", default="", choices=["", *SEVERITIES], help="rating of the proof")
     p.add_argument(
         "--severity-reason", default="", help="why it is not one level lower (high and critical)"
+    )
+    p.add_argument(
+        "--grants",
+        default="",
+        help="powers this finding grants, comma-separated (at most 5)",
+    )
+    p.add_argument(
+        "--needs",
+        default="",
+        help="powers this finding needs first, comma-separated (at most 5)",
     )
 
     p = sub.add_parser("resolve", help="resolve a lead without proof")
@@ -781,6 +801,8 @@ def _cmd_hypothesis_add(args: argparse.Namespace) -> int:
             test_plan=args.test_plan,
             risk=args.risk,
             severity=args.severity,
+            grants=getattr(args, "grants", ""),
+            needs=getattr(args, "needs", ""),
         )
     )
     return EXIT_OK
@@ -817,6 +839,8 @@ def _cmd_prove(args: argparse.Namespace) -> int:
             verification=args.verification,
             severity=args.severity,
             severity_reason=args.severity_reason,
+            grants=getattr(args, "grants", ""),
+            needs=getattr(args, "needs", ""),
         )
     )
     return EXIT_OK
