@@ -1334,12 +1334,12 @@ def test_export_formats_json_csv_sarif(tmp_path, capsys):
     assert driver["version"] == __version__
     assert driver["informationUri"] == "https://github.com/MantakaMahir/gotiq-harness"
     assert [rule["id"] for rule in driver["rules"]] == [
-        "broken access control",
-        "information disclosure",
+        "gotiq-broken-access-control",
+        "gotiq-information-disclosure",
     ]
     results = sarif["runs"][0]["results"]
     assert len(results) == 2
-    assert results[0]["ruleId"] == "broken access control"
+    assert results[0]["ruleId"] == "gotiq-broken-access-control"
     assert results[0]["level"] == "error"
     assert results[0]["message"]["text"].startswith("Any user can read any order")
     assert "changing user_id" in results[0]["message"]["text"]
@@ -1367,8 +1367,14 @@ def test_export_formats_json_csv_sarif(tmp_path, capsys):
         "severity",
         "status",
         "severity_reason",
+        "cwe",
+        "cvss",
+        "cvss_score",
+        "cvss_rating",
         "bug_class",
         "target",
+        "file",
+        "line",
         "impact",
         "proof",
         "steps",
@@ -1396,7 +1402,7 @@ def test_export_formats_json_csv_sarif(tmp_path, capsys):
     assert rows[1]["severity"] == "info"
     assert rows[1]["reported"] == "false"
 
-    override = tmp_path / "out.txt"
+    override = tmp_path / "out.html"
     assert (
         main(["export", "--path", str(tmp_path), "--out", str(override), "--format", "json"])
         == EXIT_OK

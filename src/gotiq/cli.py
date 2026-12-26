@@ -311,13 +311,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reason", default="", help="why the endpoint cannot be tested safely")
 
     p = sub.add_parser(
-        "export", help="write the report or findings (md, json, sarif, csv or coverage) to a file"
+        "export",
+        help="write the report or findings (md, html, json, sarif, csv or coverage) to a file",
     )
     _add_path(p)
     p.add_argument("--out", default="gotiq-report.md")
     p.add_argument(
         "--format",
-        choices=["md", "json", "sarif", "csv", "coverage"],
+        choices=["md", "html", "json", "sarif", "csv", "coverage"],
         default=None,
         help="output format (default: inferred from the file extension, otherwise md)",
     )
@@ -814,11 +815,27 @@ def _cmd_surface(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+EXPORT_SUFFIX_FORMATS = {
+    ".md": "md",
+    ".markdown": "md",
+    ".html": "html",
+    ".htm": "html",
+    ".json": "json",
+    ".sarif": "sarif",
+    ".csv": "csv",
+    ".coverage": "coverage",
+}
+
+
 def _cmd_export(args: argparse.Namespace) -> int:
-    fmt = args.format
-    if not fmt:
-        suffix = Path(args.out).suffix.lower()
-        fmt = {".json": "json", ".sarif": "sarif", ".csv": "csv"}.get(suffix, "md")
+    suffix = Path(args.out).suffix.lower()
+    if suffix and suffix not in EXPORT_SUFFIX_FORMATS:
+        accepted = ", ".join(sorted(EXPORT_SUFFIX_FORMATS))
+        raise HarnessError(
+            f"unknown export file extension {suffix!r} for {args.out}. Accepted extensions: "
+            f"{accepted}. Use --format md, html, json, sarif, csv or coverage with one of them."
+        )
+    fmt = args.format or EXPORT_SUFFIX_FORMATS.get(suffix, "md")
     target = _harness(args).export(args.out, fmt=fmt)
     print(f"Wrote {target}")
     return EXIT_OK

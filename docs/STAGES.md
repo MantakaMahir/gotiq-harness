@@ -64,6 +64,15 @@ assigns `id` (`H-1`, `H-2`, ...) and starts `status` as `open`.
 | `status` | `open`, `proven`, `unconfirmed`, `not_reproduced`, `inconclusive`, `dropped` | Set by `prove` or `resolve`. A changed-data proof without clean before and after reads stays `unconfirmed`; `resolve --status unconfirmed` moves a doubtful proven finding back. |
 | `proof` | text | Set by `prove`: one sentence that states what was shown. |
 | `evidence_ids` | list of ids | Set by `prove`; every id must exist. |
+| `severity` | enum | Optional rating from `hypothesis add` or `prove`: `critical`, `high`, `medium`, `low`, `info`. |
+| `severity_reason` | text | Set by `prove`: why a `high` or `critical` finding is not one level lower. |
+| `steps` | list of text | Optional steps to reproduce set by `prove`. |
+| `fix` | text | Optional fix set by `prove`. |
+| `verification` | text | Optional verification set by `prove`. |
+| `cwe` | text | Optional CWE id such as `CWE-79`; pattern validated, never inferred. |
+| `cvss` | text | Optional CVSS v3.1 base vector; score and rating are computed by code. |
+| `file` | text | Optional real source file path, for example `src/app.py`; never invented. |
+| `line` | integer | Optional positive line number for `file`; needs `file`. |
 
 ### Evidence item
 
@@ -132,18 +141,46 @@ the owner approves disclosure.
 }
 ```
 
-Optional: `root_cause` (text). `severity` must be one of `critical`, `high`,
-`medium`, `low`, `info`. Report text and cited evidence are scanned for common
-secret patterns (private keys, cloud keys, tokens, JWTs). A report rendered
-before the report gate passes carries a DRAFT banner and withholds unredacted
-evidence summaries. The report is rated by its worst proven finding; every
-proven finding appears worst first with its own effective severity (the higher of
-its own rating and the report rating for the reported hypothesis) and its
-`severity_reason`. Every proven finding also needs `steps`, `fix` and
-`verification`, either on the report for the reported hypothesis or on the
-hypothesis itself for additional findings. A report is recorded only when every
-gate through the report stage passes (scope, map, pick, prove and report; skipped
-optional stages are honoured).
+Optional report fields: `root_cause` (text), `coverage` (list of what was and
+was not tested), `cwe` (a CWE id such as `CWE-79`), `cvss` (a CVSS v3.1 base
+vector such as `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`), `file` (a real
+source path such as `src/app.py`) and `line` (a positive whole number; needs
+`file`). Gotiq validates `cwe` against the `CWE-<positive number>` pattern and
+never invents a mapping when it is absent. It parses `cvss` base metrics itself
+and computes the base score and rating (`cvss_score`, `cvss_rating`); malformed
+vectors and agent-supplied `cvss_score` or `cvss_rating` fields are refused. The
+same optional `cwe`, `cvss`, `file` and `line` fields can be stored on a
+hypothesis through `prove_hypothesis` or `record_finding`; report fields win for
+the reported finding.
+
+`severity` must be one of `critical`, `high`, `medium`, `low`, `info`. Report
+text and cited evidence are scanned for common secret patterns (private keys,
+cloud keys, tokens, JWTs). A report rendered before the report gate passes is a
+draft: it carries a prominent DRAFT banner, withholds unredacted evidence
+summaries and references, and lists every proven finding worst first, both the
+reported hypothesis and every additional proven finding. The report is rated by
+its worst proven finding; every proven finding appears worst first with its own
+effective severity (the higher of its own rating and the report rating for the
+reported hypothesis) and its `severity_reason`. Every proven finding also needs
+`steps`, `fix` and `verification`, either on the report for the reported
+hypothesis or on the hypothesis itself for additional findings. A report is
+recorded only when every gate through the report stage passes (scope, map, pick,
+prove and report; skipped optional stages are honoured).
+
+The Markdown, HTML and JSON header shows the target URL or name (not only the
+case title), created and updated dates, authorisation text, Gotiq version and a
+plain state: `draft`, `complete`, `closed` or `fixed and verified`. Raw stage and
+status wording is secondary and shown for drafts only.
+
+Markdown and HTML reports always include a `Proof strength and limits` block. It
+states each finding's proof strength (`recorded by Gotiq, conclusion by code`,
+`recorded by Gotiq, conclusion by the agent`, or `agent statement, not verified
+by Gotiq`) and whether recorded attack and control requests are linked for
+traffic comparison. Its `What was not tested` list carries coverage notes and
+API surface ledger counts, skipped, not reached and reached-but-not-tested
+endpoints. JSON exports carry the same data in `proof_strength` and `not_tested`.
+Markdown and HTML escape target-derived text in titles, summaries, steps and
+evidence snippets so target text cannot change the page.
 
 ### Fix object
 
@@ -374,10 +411,27 @@ gotiq export --out findings.sarif
 ```
 
 Add `--path <project>` to any command to work in another folder. Use
-`gotiq mode pro` to hide coaching text. `gotiq export` infers JSON, CSV or SARIF
-from the file extension and otherwise writes Markdown, or takes
-`--format md|json|csv|sarif|coverage`. The coverage report needs
-`--format coverage`, because a `.json` file exports findings by default.
+`gotiq mode pro` to hide coaching text. `gotiq export` infers Markdown (`.md`),
+HTML (`.html`), JSON (`.json`), SARIF (`.sarif`), CSV (`.csv`) or coverage
+(`.coverage`) from the file extension, or takes
+`--format md|html|json|sarif|csv|coverage`. The coverage report needs
+`--format coverage` with a `.json` file, because a `.json` file exports findings
+by default, or a `.coverage` file. Unknown extensions such as `.pdf`, `.txt` and
+`.exe` are refused with a clear message instead of writing Markdown under that
+name. The HTML report is one self-contained file with A4 print CSS, no remote
+assets or scripts, escaped target text, masked secrets, the header, the honest
+block, evidence blocks and coverage limits, with findings worst first.
+
+SARIF 2.1.0 uses fixed rule ids: the CWE id (`CWE-79`) when a finding records a
+CWE, otherwise a deterministic sanitized `gotiq-` rule id from the bug class.
+Rules carry `shortDescription`, `fullDescription`, `helpUri`, `help` and
+`properties.tags`; when CVSS is known they also carry `properties.security-severity`
+computed from the code-calculated base score. Results carry `partialFingerprints`.
+A result has `physicalLocation` with `artifactLocation.uri` and `region.startLine`
+only when a real `file` and `line` are recorded. Web findings without them use
+`logicalLocations` and set `has_physical_location` false. GitHub code scanning
+needs a physical location, so this SARIF is not for GitHub ingestion without
+one; the run properties and rule help state that limit.
 
 ## Own-loop checks
 

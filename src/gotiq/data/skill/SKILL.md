@@ -104,7 +104,7 @@ incomplete instead of treating them as clean.
 | Mark an endpoint tested after your own request | `gotiq_surface_test` | - |
 | Skip one untested endpoint, or all remaining when the budget is spent | `gotiq_surface_skip` | `gotiq surface --skip EP-1 --reason "..."` |
 | Summarize coverage for the case | `gotiq_coverage` | `gotiq export --format coverage` |
-| Export md, json, csv, sarif or coverage | - | `gotiq export --out findings.sarif` |
+| Export md, html, json, csv, sarif or coverage | - | `gotiq export --out findings.html` |
 | List built-in skill packs and read the guide | `gotiq_skill` (empty name) | `gotiq skills list` |
 | Show one skill pack | `gotiq_skill(name)` | `gotiq skills show NAME` |
 | Check the Docker sandbox | - | `gotiq sandbox status` |
@@ -202,9 +202,18 @@ incomplete instead of treating them as clean.
   example `gotiq_set("evidence.E-1.redacted", "true")`.
 - Report object: `title`, `severity` (`critical`, `high`, `medium`, `low`, `info`),
   `summary`, `steps` (list of strings), `impact`, `fix`, `verification`,
-  `hypothesis_id`, `evidence_ids` (list), `private` (must stay true). Every proven
-  finding needs steps, fix and verification (on the report for the reported
-  hypothesis, on the hypothesis for additional findings).
+  `hypothesis_id`, `evidence_ids` (list), `private` (must stay true). Optional:
+  `coverage` (list of what was and was not tested), `root_cause`, `cwe`
+  (`CWE-79` pattern validated), `cvss` (CVSS v3.1 base vector; score and rating
+  computed by code, never set `cvss_score` or `cvss_rating`), `file` and `line`
+  (real location only; `line` needs `file`). Every proven finding needs steps,
+  fix and verification (on the report for the reported hypothesis, on the
+  hypothesis for additional findings). A draft report lists every proven finding
+  worst first, carries the DRAFT banner and withholds unredacted evidence.
+- Exports: `md`, `html`, `json`, `sarif`, `csv` and `coverage`; unknown file
+  extensions are refused. HTML is self-contained with A4 print CSS. SARIF uses
+  CWE rule ids when known and emits `physicalLocation` only for a real recorded
+  file and line; GitHub code scanning needs a physical location.
 - Fix object: `proposal`, `owner`, optional `applied` (true/false), `link`.
 - Retest object: `security_property`, `revision`, `outcome` (`reproduced`,
   `partially_reproduced`, `not_reproduced`, `not_run` or `inconclusive`),

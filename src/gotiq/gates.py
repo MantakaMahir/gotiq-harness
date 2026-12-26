@@ -1303,8 +1303,38 @@ def _triage_problems(case: dict[str, Any]) -> list[str]:
     return problems
 
 
+def _finding_metadata_problems(case: dict[str, Any]) -> list[str]:
+    """Validate optional cwe, cvss, file and line fields without weakening old checks."""
+    from gotiq.report import normalize_finding_field
+
+    problems: list[str] = []
+    objects: list[tuple[str, dict[str, Any]]] = [("report", _dict(case.get("report")))]
+    for hyp in _hypotheses(case):
+        objects.append((f"{hyp.get('id', 'hypothesis')}", hyp))
+    for owner, item in objects:
+        for key in ("cvss_score", "cvss_rating"):
+            if key in item:
+                problems.append(
+                    f"{owner}.{key} is computed by Gotiq from cvss; remove it and set cvss instead"
+                )
+        normalized: dict[str, Any] = {}
+        for key in ("cwe", "cvss", "file", "line"):
+            if key not in item:
+                continue
+            try:
+                normalized[key] = normalize_finding_field(key, item[key])
+            except HarnessError as exc:
+                problems.append(f"{owner}.{key}: {exc}")
+        if "line" in normalized and not _has_text(normalized.get("file") or item.get("file")):
+            problems.append(f"{owner}.line needs {owner}.file")
+    return problems
+
+
 def report_fields(case: dict[str, Any]) -> CheckResult:
     report = _dict(case.get("report"))
+    metadata = _finding_metadata_problems(case)
+    if metadata:
+        return CheckResult("report.fields", False, "; ".join(metadata) + ".")
     problems: list[str] = []
     if not _has_text(report.get("title")):
         problems.append("title")

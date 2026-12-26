@@ -34,7 +34,14 @@ from gotiq.playbook import (
     validate_mode,
 )
 from gotiq.redact import mask_exchange_snapshot
-from gotiq.report import render_report
+from gotiq.report import (
+    normalize_cwe,
+    normalize_file,
+    normalize_finding_field,
+    normalize_line,
+    parse_cvss_vector,
+    render_report,
+)
 from gotiq.secretscan import find_secret_patterns
 from gotiq.store import (
     RESERVED_FIELDS,
@@ -247,13 +254,42 @@ def _json_string_scalar(raw: Any) -> bool:
 def _normalize_report_lists(value: dict[str, Any]) -> dict[str, Any]:
     out = dict(value)
     for key, raw in value.items():
-        if key == "evidence_ids" and isinstance(raw, str):
+        if key in ("cvss_score", "cvss_rating"):
+            raise HarnessError(
+                f"report.{key} is computed by Gotiq from cvss; set report.cvss instead."
+            )
+        if key in ("cwe", "cvss", "file", "line"):
+            out[key] = normalize_finding_field(key, raw)
+        elif key == "evidence_ids" and isinstance(raw, str):
             out[key] = parse_evidence_ids(raw)
         elif key in ("steps", "coverage") and isinstance(raw, str):
             out[key] = parse_text_list(raw)
         elif key == "private" and not isinstance(raw, bool):
             raise HarnessError("report.private must be true or false.")
+    if "line" in out and not _text_value(out.get("file")):
+        raise HarnessError("report.line needs report.file, for example report.file src/app.py.")
     return out
+
+
+def _text_value(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _optional_finding_metadata(
+    *, cwe: Any = "", cvss: Any = "", file: Any = "", line: Any = None
+) -> dict[str, Any]:
+    data: dict[str, Any] = {}
+    if cwe not in ("", None):
+        data["cwe"] = normalize_cwe(cwe)
+    if cvss not in ("", None):
+        data["cvss"] = parse_cvss_vector(cvss)["vector"]
+    if file not in ("", None):
+        data["file"] = normalize_file(file)
+    if line not in (None, ""):
+        data["line"] = normalize_line(line)
+    if "line" in data and "file" not in data:
+        raise HarnessError("line requires file, for example prove with file='src/app.py', line=42.")
+    return data
 
 
 def _plain(value: Any) -> str:
@@ -534,6 +570,22 @@ class Harness:
             raise HarnessError("title must be text.")
         if canonical == "report" and isinstance(parsed, dict):
             parsed = _normalize_report_lists(parsed)
+        if root == "report" and len(parts) == 2:
+            report_key = parts[1]
+            if report_key in ("cvss_score", "cvss_rating"):
+                raise HarnessError(
+                    f"report.{report_key} is computed by Gotiq from cvss; set report.cvss instead."
+                )
+            if report_key in ("cwe", "cvss", "file", "line"):
+                normalized = normalize_finding_field(report_key, parsed)
+                current_report = case.get("report")
+                prospective = dict(current_report) if isinstance(current_report, dict) else {}
+                prospective[report_key] = normalized
+                if "line" in prospective and not _text_value(prospective.get("file")):
+                    raise HarnessError(
+                        "report.line needs report.file, for example report.file src/app.py."
+                    )
+                parsed = normalized
         if canonical == "scope.allow":
             from gotiq.scope import validate_allow_entries
 
@@ -632,6 +684,10 @@ class Harness:
         risk: str = "read_only",
         severity: str = "",
         severity_reason: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> None:
         risk_text = self._require_text(risk, "risk")
         if risk_text not in RISKS:
@@ -651,6 +707,13 @@ class Harness:
                     if problem:
                         raise HarnessError(problem)
                 hyp[key] = field_text
+        extras = _optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line)
+        if "line" in extras and not ("file" in extras or _text_value(hyp.get("file"))):
+            raise HarnessError(
+                "line requires file, for example prove with file='src/app.py', line=42."
+            )
+        for key, value in extras.items():
+            hyp[key] = value
         if isinstance(hyp.get("target"), str):
             problem = target_problem(hyp["target"])
             if problem:
@@ -684,6 +747,10 @@ class Harness:
         test_plan: str,
         risk: str = "read_only",
         severity: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> dict[str, Any]:
         risk_text = self._require_text(risk, "risk")
         if risk_text not in RISKS:
@@ -706,6 +773,7 @@ class Harness:
         }
         if severity_text:
             item["severity"] = severity_text
+        item.update(_optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line))
         added = self.store.add_item(case, "hypotheses", item)
         self.store.append_audit(case, "add", f"hypothesis {added['id']}")
         return added
@@ -722,6 +790,10 @@ class Harness:
         test_plan: str,
         risk: str = "read_only",
         severity: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         case = self._editable_case()
         added = self._add_hypothesis_to(
@@ -734,6 +806,10 @@ class Harness:
             test_plan=test_plan,
             risk=risk,
             severity=severity,
+            cwe=cwe,
+            cvss=cvss,
+            file=file,
+            line=line,
         )
         return self._edit_result(case, f"Added hypothesis {added['id']}.")
 
@@ -854,8 +930,17 @@ class Harness:
         verification: str = "",
         severity: str = "",
         severity_reason: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> dict[str, Any]:
         hyp = self._find_hypothesis(case, hypothesis_id)
+        extras = _optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line)
+        if "line" in extras and not ("file" in extras or _text_value(hyp.get("file"))):
+            raise HarnessError(
+                "line requires file, for example prove with file='src/app.py', line=42."
+            )
         proof_text = self._require_text(proof, "proof")
         severity_text = severity.strip().lower() if isinstance(severity, str) else ""
         if severity_text and severity_text not in SEVERITIES:
@@ -899,6 +984,7 @@ class Harness:
         reason_text = severity_reason.strip() if isinstance(severity_reason, str) else ""
         if reason_text:
             hyp["severity_reason"] = reason_text
+        hyp.update(extras)
         self.store.append_audit(case, "proved", f"{hypothesis_id}: {proof_text[:120]}")
         return hyp
 
@@ -929,6 +1015,10 @@ class Harness:
         verification: str = "",
         severity: str = "",
         severity_reason: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         case = self._editable_case()
         hyp = self._prove_hypothesis_in(
@@ -941,6 +1031,10 @@ class Harness:
             verification=verification,
             severity=severity,
             severity_reason=severity_reason,
+            cwe=cwe,
+            cvss=cvss,
+            file=file,
+            line=line,
         )
         changed_problem = self._apply_changed_data_status(case, hyp)
         self.store.save_case(case)
@@ -983,6 +1077,10 @@ class Harness:
         verification: str = "",
         severity_reason: str = "",
         report: dict[str, Any] | None = None,
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         """Record a lead, evidence, proof and report fields in one transactional edit."""
         case = self._editable_case()
@@ -1072,6 +1170,10 @@ class Harness:
                     risk=risk,
                     severity="" if proof_text else severity,
                     severity_reason="" if proof_text else severity_reason,
+                    cwe="" if proof_text else cwe,
+                    cvss="" if proof_text else cvss,
+                    file="" if proof_text else file,
+                    line=None if proof_text else line,
                 )
                 messages.append(f"Updated hypothesis {target_hid}.")
         elif lead_given:
@@ -1085,6 +1187,10 @@ class Harness:
                 test_plan=test_plan,
                 risk=risk,
                 severity=severity,
+                cwe=cwe,
+                cvss=cvss,
+                file=file,
+                line=line,
             )
             target_hid = str(added["id"])
             messages.append(f"Added hypothesis {target_hid}.")
@@ -1122,6 +1228,10 @@ class Harness:
                 verification=verification,
                 severity=severity,
                 severity_reason=severity_reason,
+                cwe=cwe,
+                cvss=cvss,
+                file=file,
+                line=line,
             )
             proof_index = len(messages)
             proof_unconfirmed = self._apply_changed_data_status(case, hyp)

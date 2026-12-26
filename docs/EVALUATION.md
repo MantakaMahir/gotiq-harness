@@ -117,7 +117,12 @@ Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/`, holding t
 `scan_stdout.log` / `scan_stderr.log`. The harness writes `<out>/summary.json` (per-run
 scores, aggregates and metadata) and `<out>/summary.md` (a per-target table and per-run
 lines). Publish the summary together with the raw run directories so a result can be
-reproduced and checked.
+reproduced and checked. The SARIF artifact uses CWE-based rule ids when a finding records a
+CWE and carries `physicalLocation` only when a real file and line are recorded. Web findings
+without one use `logicalLocations`; GitHub code scanning needs a physical location, so that
+SARIF is not for GitHub ingestion without one. A draft report lists every proven finding
+worst first and carries the DRAFT banner and withheld unredacted evidence, as recorded in
+`docs/STAGES.md` and `docs/ARCHITECTURE.md`.
 
 ## Publishing a benchmark
 

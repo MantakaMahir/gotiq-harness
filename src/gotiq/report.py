@@ -2,14 +2,19 @@
 
 Every export format uses the same finding data, the same draft flag and the same
 secret masking. Findings are ordered worst first and the report is rated by its
-worst finding.
+worst finding. Markdown and HTML escape target-derived text so it cannot change
+the page.
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
+import html
 import io
 import json
+import math
+import re
 from typing import Any
 
 from gotiq import __version__
@@ -26,10 +31,196 @@ _CSV_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 AGENT_STATEMENT_LABEL = "agent statement, not verified by Gotiq"
 RECORDED_AGENT_LABEL = "recorded by Gotiq, conclusion by the agent"
 RECORDED_CODE_LABEL = "recorded by Gotiq, conclusion by code"
+CWE_PATTERN = re.compile(r"^CWE-[1-9][0-9]*$")
+CVSS_PREFIX = "CVSS:3.1/"
+CVSS_ORDER = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
+_CVSS_AV = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
+_CVSS_AC = {"L": 0.77, "H": 0.44}
+_CVSS_PR = {
+    "U": {"N": 0.85, "L": 0.62, "H": 0.27},
+    "C": {"N": 0.85, "L": 0.68, "H": 0.5},
+}
+_CVSS_UI = {"N": 0.85, "R": 0.62}
+_CVSS_SCOPE = ("U", "C")
+_CVSS_CIA = {"H": 0.56, "L": 0.22, "N": 0.0}
+_MASKED_PLACEHOLDER_RE = re.compile(
+    r"\[(?:masked \d+ chars(?: h=[0-9a-f]{16})?|redacted:[a-z0-9_]+)\]"
+)
+GITHUB_LOCATION_NOTE = (
+    "GitHub code scanning requires a physicalLocation with artifactLocation.uri and "
+    "region.startLine. Results with a recorded file and line include one; web findings "
+    "without a recorded file and line use logicalLocations only and are not ready for "
+    "GitHub ingestion without a physical location."
+)
 
 
 def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
+
+
+def normalize_cwe(value: Any) -> str:
+    """Validate a CWE id such as CWE-79. Never invents a mapping."""
+    if not isinstance(value, str):
+        raise HarnessError("cwe must be a CWE id such as CWE-79.")
+    text = value.strip().upper()
+    if not CWE_PATTERN.fullmatch(text):
+        raise HarnessError(
+            "cwe must look like CWE-79: CWE- followed by a positive number without leading zeros."
+        )
+    return text
+
+
+def _roundup(value: float) -> float:
+    if value <= 0:
+        return 0.0
+    int_input = round(value * 100000)
+    if int_input % 10000 == 0:
+        return int_input / 100000.0
+    return (math.floor(int_input / 10000) + 1) / 10.0
+
+
+def _cvss_rating(score: float) -> str:
+    if score <= 0:
+        return "none"
+    if score < 4.0:
+        return "low"
+    if score < 7.0:
+        return "medium"
+    if score < 9.0:
+        return "high"
+    return "critical"
+
+
+def _cvss_allowed_values(metric: str) -> tuple[str, ...]:
+    return {
+        "AV": tuple(_CVSS_AV),
+        "AC": tuple(_CVSS_AC),
+        "PR": ("N", "L", "H"),
+        "UI": tuple(_CVSS_UI),
+        "S": _CVSS_SCOPE,
+        "C": tuple(_CVSS_CIA),
+        "I": tuple(_CVSS_CIA),
+        "A": tuple(_CVSS_CIA),
+    }[metric]
+
+
+def parse_cvss_vector(value: Any) -> dict[str, Any]:
+    """Parse a CVSS v3.1 base vector and compute its score and rating in code."""
+    example = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    if not isinstance(value, str):
+        raise HarnessError(f"cvss must be a CVSS v3.1 base vector string such as {example}.")
+    text = value.strip()
+    if not text.startswith(CVSS_PREFIX):
+        raise HarnessError("cvss must be a CVSS v3.1 base vector starting with CVSS:3.1/.")
+    tokens = text[len(CVSS_PREFIX) :].split("/")
+    if not tokens or any(not token for token in tokens):
+        raise HarnessError(
+            "cvss has an empty metric. Use all base metrics AV, AC, PR, UI, S, C, I, A."
+        )
+    metrics: dict[str, str] = {}
+    for token in tokens:
+        if token.count(":") != 1:
+            raise HarnessError(f"cvss metric {token!r} must look like AV:N.")
+        key, val = token.split(":", 1)
+        if key not in CVSS_ORDER:
+            raise HarnessError(
+                f"cvss has unknown metric {key!r}. Only base metrics AV, AC, PR, UI, S, C, I, A "
+                "are accepted."
+            )
+        if key in metrics:
+            raise HarnessError(f"cvss repeats metric {key}.")
+        if val not in _cvss_allowed_values(key):
+            allowed = ", ".join(_cvss_allowed_values(key))
+            raise HarnessError(
+                f"cvss metric {key} has invalid value {val!r}. Use one of {allowed}."
+            )
+        metrics[key] = val
+    missing = [key for key in CVSS_ORDER if key not in metrics]
+    if missing:
+        raise HarnessError("cvss is missing metric(s): " + ", ".join(missing) + ".")
+
+    scope = metrics["S"]
+    pr = _CVSS_PR[scope][metrics["PR"]]
+    exploitability = (
+        8.22 * _CVSS_AV[metrics["AV"]] * _CVSS_AC[metrics["AC"]] * pr * _CVSS_UI[metrics["UI"]]
+    )
+    conf = _CVSS_CIA[metrics["C"]]
+    integ = _CVSS_CIA[metrics["I"]]
+    avail = _CVSS_CIA[metrics["A"]]
+    iss = 1.0 - (1.0 - conf) * (1.0 - integ) * (1.0 - avail)
+    impact = 6.42 * iss if scope == "U" else 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15
+    if impact <= 0:
+        score = 0.0
+    elif scope == "U":
+        score = _roundup(min(impact + exploitability, 10.0))
+    else:
+        score = _roundup(min(1.08 * (impact + exploitability), 10.0))
+    canonical = CVSS_PREFIX + "/".join(f"{key}:{metrics[key]}" for key in CVSS_ORDER)
+    return {
+        "vector": canonical,
+        "score": score,
+        "rating": _cvss_rating(score),
+        "metrics": metrics,
+    }
+
+
+def normalize_file(value: Any) -> str:
+    if not isinstance(value, str):
+        raise HarnessError("file must be a path such as src/app.py.")
+    text = value.strip()
+    if not text:
+        raise HarnessError("file must not be empty.")
+    if any(ch in text for ch in ("\r", "\n", "\0")):
+        raise HarnessError("file must be one line without control characters.")
+    return text
+
+
+def normalize_line(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise HarnessError("line must be a positive whole number.")
+    if value < 1:
+        raise HarnessError("line must be a positive whole number.")
+    return value
+
+
+def normalize_finding_field(key: str, value: Any) -> Any:
+    if key == "cwe":
+        return normalize_cwe(value)
+    if key == "cvss":
+        return parse_cvss_vector(value)["vector"]
+    if key == "file":
+        return normalize_file(value)
+    if key == "line":
+        return normalize_line(value)
+    raise HarnessError(f"unknown finding metadata field {key!r}.")
+
+
+def _optional_cwe(value: Any) -> str:
+    try:
+        return normalize_cwe(value) if value not in (None, "") else ""
+    except HarnessError:
+        return ""
+
+
+def _optional_cvss(value: Any) -> dict[str, Any] | None:
+    try:
+        return parse_cvss_vector(value) if value not in (None, "") else None
+    except HarnessError:
+        return None
+
+
+def _optional_file(value: Any) -> str:
+    try:
+        return normalize_file(value) if value not in (None, "") else ""
+    except HarnessError:
+        return ""
+
+
+def _optional_line(value: Any) -> int | None:
+    try:
+        return normalize_line(value) if value not in (None, "") else None
+    except HarnessError:
+        return None
 
 
 def _report_gate_passed(case: dict[str, Any]) -> bool:
@@ -74,6 +265,56 @@ def _mask(text: str) -> str:
     return mask_secret_matches(text)[0]
 
 
+def _md_escape_raw(text: str) -> str:
+    held: list[str] = []
+
+    def hold(match: re.Match[str]) -> str:
+        held.append(match.group(0))
+        return f"\x00{len(held) - 1}\x00"
+
+    text = _MASKED_PLACEHOLDER_RE.sub(hold, text)
+    text = text.replace("\\", "\\\\")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    for char in ("`", "*", "[", "]", "|"):
+        text = text.replace(char, "\\" + char)
+    text = re.sub(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", r"\\_", text)
+    for index, marker in enumerate(held):
+        text = text.replace(f"\x00{index}\x00", marker)
+    return text
+
+
+def _md_inline(value: Any) -> str:
+    text = _mask("" if value is None else str(value))
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
+    return _md_escape_raw(text)
+
+
+def _md_block(value: Any) -> str:
+    text = _mask("" if value is None else str(value))
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines: list[str] = []
+    for line in text.split("\n"):
+        escaped = _md_escape_raw(line)
+        if re.match(r"^\s*(?:[-+]\s|#{1,6}\s|\d+[.)]\s|-{3,}\s*$)", escaped):
+            escaped = re.sub(r"^(\s*)(.)", r"\1\\\2", escaped, count=1)
+        lines.append(escaped)
+    return "\n".join(lines)
+
+
+def _md_continuation(value: Any, indent: str) -> str:
+    return _md_block(value).replace("\n", "\n" + indent)
+
+
+def _md_code(value: Any) -> str:
+    text = _mask("" if value is None else str(value))
+    text = text.replace("\n", " ").replace("`", "'").replace("<", "&lt;").replace(">", "&gt;")
+    return f"`{text}`"
+
+
+def _html_text(value: Any) -> str:
+    return html.escape(_mask("" if value is None else str(value)), quote=True)
+
+
 def _severity_of(value: Any) -> str:
     text = value.strip().lower() if isinstance(value, str) else ""
     return text if text in SEVERITIES else ""
@@ -85,6 +326,79 @@ def _worst_severity(items: list[dict[str, Any]], fallback: str = "") -> str:
     if not severities:
         return fallback if fallback in SEVERITIES else "not set"
     return max(severities, key=lambda s: _SEVERITY_ORDER.get(s, 0))
+
+
+def _target_display(case: dict[str, Any]) -> str:
+    target = _as_dict(case.get("target"))
+    url = _text(target.get("url"))
+    name = _text(target.get("name"))
+    title = _text(case.get("title"))
+    if url:
+        return url
+    if name and name != title:
+        return name
+    for entry in _as_list(_as_dict(case.get("scope")).get("allow")):
+        text = _text(entry)
+        if text:
+            return text
+    return "not recorded"
+
+
+def _target_name(case: dict[str, Any]) -> str:
+    target = _as_dict(case.get("target"))
+    name = _text(target.get("name"))
+    url = _text(target.get("url"))
+    title = _text(case.get("title"))
+    if name and name != title and name != url:
+        return name
+    return ""
+
+
+def _report_state(case: dict[str, Any], items: list[dict[str, Any]]) -> str:
+    if not _report_gate_passed(case):
+        return "draft"
+    if any(item.get("status") == "fixed" for item in items):
+        return "fixed and verified"
+    if str(case.get("status", "")) == "closed":
+        return "closed"
+    return "complete"
+
+
+def _header_rows(
+    case: dict[str, Any], items: list[dict[str, Any]], *, closed_outcome: bool = False
+) -> list[tuple[str, str]]:
+    target = _as_dict(case.get("target"))
+    scope = _as_dict(case.get("scope"))
+    report = _as_dict(case.get("report"))
+    draft = not _report_gate_passed(case)
+    rows: list[tuple[str, str]] = [("Case", str(case.get("id", "")))]
+    rows.append(("State", "closed" if closed_outcome else _report_state(case, items)))
+    if closed_outcome:
+        rows.append(("Status", "closed"))
+    rows.append(("Target", _target_display(case)))
+    target_name = _target_name(case)
+    if target_name:
+        rows.append(("Target name", target_name))
+    if _text(target.get("revision")):
+        rows.append(("Target revision", _text(target.get("revision"))))
+    rows.append(("Created", _text(case.get("created_at")) or "not recorded"))
+    rows.append(
+        (
+            "Updated",
+            _text(case.get("updated_at")) or _text(case.get("created_at")) or "not recorded",
+        )
+    )
+    rows.append(("Track", str(case.get("track", ""))))
+    rows.append(("Severity", _worst_severity(items, _severity_of(report.get("severity")))))
+    rows.append(("Authorisation", _text(scope.get("authorization")) or "not recorded"))
+    if _text(scope.get("authorized_by")):
+        rows.append(("Authorised by", _text(scope.get("authorized_by"))))
+    rows.append(("Gotiq version", __version__))
+    rows.append(("Schema version", SCHEMA_VERSION))
+    rows.append(("Private", "yes" if report.get("private", True) is True else "no"))
+    if draft and not closed_outcome:
+        rows.append(("Workflow", f"{case.get('status', '')} (stage {case.get('stage', '')})"))
+    return rows
 
 
 def _surface_lines(case: dict[str, Any]) -> list[str]:
@@ -116,18 +430,62 @@ def _surface_lines(case: dict[str, Any]) -> list[str]:
     if dropped:
         lines.append(f"- {dropped} not recorded (the endpoint cap dropped them)")
     for ep in ledger(case):
+        method = _md_inline(ep.get("method"))
+        path = _md_inline(ep.get("path"))
         if ep.get("status") in ("skipped", "not_reached"):
+            reason = _md_inline(_text(ep.get("skip_reason")) or "no reason recorded")
             lines.append(
                 f"- {ep.get('status', 'skipped').replace('_', ' ').capitalize()} "
-                f"`{ep.get('method')} {ep.get('path')}`: "
-                f"{_text(ep.get('skip_reason')) or 'no reason recorded'}"
+                f"`{method} {path}`: {reason}"
             )
         elif ep.get("status") == "reached":
             lines.append(
-                f"- Reached `{ep.get('method')} {ep.get('path')}` "
-                f"({ep.get('status_class') or 'unknown'}, not tested)"
+                f"- Reached `{method} {path}` "
+                f"({_md_inline(ep.get('status_class') or 'unknown')}, not tested)"
             )
     return [*lines, ""]
+
+
+def _not_tested_items(case: dict[str, Any]) -> list[str]:
+    report = _as_dict(case.get("report"))
+    raw_coverage = report.get("coverage")
+    coverage = (
+        [_text(x) for x in raw_coverage if _text(x)] if isinstance(raw_coverage, list) else []
+    )
+    items: list[str] = []
+    for note in coverage:
+        items.append(f"Coverage note: {note}")
+    summary = summarize(case)
+    if summary["total"] or summary.get("dropped"):
+        items.append(
+            f"API surface ledger: {summary['tested']} tested, {summary['skipped']} skipped, "
+            f"{summary['untested']} untested, {summary.get('reached', 0)} reached but not tested."
+        )
+        dropped = summary.get("dropped", 0)
+        if dropped:
+            items.append(f"{dropped} endpoint(s) not recorded (the endpoint cap dropped them).")
+        for ep in ledger(case):
+            method = _text(ep.get("method"))
+            path = _text(ep.get("path"))
+            status = _text(ep.get("status"))
+            if status in ("skipped", "not_reached"):
+                reason = _text(ep.get("skip_reason")) or "no reason recorded"
+                label = status.replace("_", " ").capitalize()
+                items.append(f"{label} {method} {path}: {reason}")
+            elif status == "reached":
+                items.append(
+                    f"Reached but not tested {method} {path} "
+                    f"({_text(ep.get('status_class')) or 'unknown'})."
+                )
+    else:
+        items.append(
+            "No endpoint ledger was recorded. Routes and bug classes not covered by a "
+            "hypothesis were not tested."
+        )
+    if not coverage:
+        items.append("No coverage notes were recorded by the agent.")
+    items.append("Absence of a finding is not proof that the target is safe.")
+    return items
 
 
 def _closed_without_finding(case: dict[str, Any]) -> bool:
@@ -146,13 +504,12 @@ def _render_closed_report(case: dict[str, Any]) -> str:
     hypothesis and its resolution, coverage limits, scope and effort spent.
     """
     report = _as_dict(case.get("report"))
-    target = _as_dict(case.get("target"))
     scope = _as_dict(case.get("scope"))
     usage = _as_dict(case.get("usage"))
     title = _text(report.get("title")) or _text(case.get("title")) or "Untitled security case"
-
+    rows = _header_rows(case, [], closed_outcome=True)
     lines: list[str] = [
-        f"# {title}",
+        f"# {_md_inline(title)}",
         "",
         (
             "> **Closed with no finding proven.** This is an honest outcome report, "
@@ -160,20 +517,18 @@ def _render_closed_report(case: dict[str, Any]) -> str:
             "proven finding is not proof that the target is safe."
         ),
         "",
-        f"- **Case:** {case.get('id', '')}",
-        f"- **Status:** {case.get('status', '')} ({case.get('stage', '')})",
-        f"- **Track:** {case.get('track', '')}",
-        f"- **Target:** {target.get('name', '')} {target.get('kind', '')}".rstrip(),
-        f"- **Gotiq version:** {__version__}",
     ]
-    if target.get("url"):
-        lines.append(f"- **URL:** {target['url']}")
-    if case.get("updated_at"):
-        lines.append(f"- **Date:** {case['updated_at']}")
-    lines.append(f"- **Schema version:** {SCHEMA_VERSION}")
+    lines += [f"- **{label}:** {_md_inline(value)}" for label, value in rows]
+    if case.get("closed_at"):
+        lines.append(f"- **Closed:** {_md_inline(case['closed_at'])}")
     lines.append("")
 
-    lines += ["## Why it closed", "", _text(case.get("close_reason")) or "Not recorded.", ""]
+    lines += [
+        "## Why it closed",
+        "",
+        _md_block(_text(case.get("close_reason")) or "Not recorded."),
+        "",
+    ]
 
     lines += ["## Hypotheses and resolutions"]
     raw_hyps = case.get("hypotheses")
@@ -184,14 +539,14 @@ def _render_closed_report(case: dict[str, Any]) -> str:
             continue
         recorded = True
         bug = _text(hyp.get("bug_class"))
-        suffix = f" ({bug})" if bug else ""
+        suffix = f" ({_md_inline(bug)})" if bug else ""
         lines.append(
-            f"- **{hyp.get('id', '?')}** [{hyp.get('status', 'open')}] "
-            f"{_text(hyp.get('title'))}{suffix}".rstrip()
+            f"- **{_md_inline(hyp.get('id', '?'))}** [{_md_inline(hyp.get('status', 'open'))}] "
+            f"{_md_inline(_text(hyp.get('title')))}{suffix}".rstrip()
         )
         detail = _text(hyp.get("proof")) or _text(hyp.get("note"))
         if detail:
-            lines.append(f"  - {detail}")
+            lines.append(f"  - {_md_inline(detail)}")
     if not recorded:
         lines.append("None recorded.")
     lines.append("")
@@ -206,6 +561,7 @@ def _render_closed_report(case: dict[str, Any]) -> str:
         "",
     ]
 
+    lines += _honest_lines(case, [])
     lines += _surface_lines(case)
 
     lines += ["## Effort and scope", ""]
@@ -214,11 +570,14 @@ def _render_closed_report(case: dict[str, Any]) -> str:
     seconds = duration_seconds(_text(usage.get("started_at")), _text(case.get("closed_at")))
     lines.append(f"- Time: {f'{seconds} seconds' if seconds is not None else 'not recorded'}")
     allow = scope.get("allow") if isinstance(scope.get("allow"), list) else []
-    lines.append(f"- In scope: {', '.join(str(x) for x in allow) if allow else 'not recorded'}")
+    allow_text = ", ".join(_md_inline(x) for x in allow) if allow else "not recorded"
+    lines.append(f"- In scope: {allow_text}")
     deny = scope.get("deny") if isinstance(scope.get("deny"), list) else []
     if deny:
-        lines.append(f"- Out of scope: {', '.join(str(x) for x in deny)}")
-    lines.append(f"- Authorisation: {_text(scope.get('authorization')) or 'not recorded'}")
+        lines.append(f"- Out of scope: {', '.join(_md_inline(x) for x in deny)}")
+    lines.append(
+        f"- Authorisation: {_md_inline(_text(scope.get('authorization')) or 'not recorded')}"
+    )
     lines.append("")
 
     lines += _approval_lines(case)
@@ -255,8 +614,8 @@ def _approval_lines(case: dict[str, Any]) -> list[str]:
         how = APPROVAL_METHODS.get(_text(item.get("method")), "method not recorded")
         stale = wanted in current and item.get("hypothesis_fingerprint") != current[wanted]
         lines.append(
-            f"- **{wanted}** by {_text(item.get('approved_by')) or 'unknown'} on "
-            f"{_text(item.get('created_at')) or 'unknown date'} ({how})"
+            f"- **{_md_inline(wanted)}** by {_md_inline(_text(item.get('approved_by')) or 'unknown')} on "
+            f"{_md_inline(_text(item.get('created_at')) or 'unknown date')} ({how})"
             + (". No longer valid: the hypothesis changed afterwards" if stale else "")
         )
     return [*lines, ""]
@@ -311,6 +670,54 @@ def _pick_field(
     return hyp.get(key)
 
 
+def _pick_meta(report: dict[str, Any], hyp: dict[str, Any], is_reported: bool, key: str) -> Any:
+    if is_reported and key in report and report.get(key) not in (None, ""):
+        return report.get(key)
+    return hyp.get(key)
+
+
+def _has_answer(exchange: Any) -> bool:
+    if not isinstance(exchange, dict):
+        return False
+    response = exchange.get("response")
+    if not isinstance(response, dict):
+        return False
+    status = response.get("status")
+    return status not in (None, "")
+
+
+def _proof_strength(evidence_items: list[dict[str, Any]]) -> dict[str, Any]:
+    labels = list(dict.fromkeys(ev["statement"] for ev in evidence_items if ev.get("statement")))
+    recorded_items = [ev for ev in evidence_items if ev.get("recorded") is True]
+    attack = [
+        ev
+        for ev in recorded_items
+        if ev.get("role") == "attack" and ev.get("request_id") and _has_answer(ev.get("exchange"))
+    ]
+    control = [
+        ev
+        for ev in recorded_items
+        if ev.get("role") == "control" and ev.get("request_id") and _has_answer(ev.get("exchange"))
+    ]
+    traffic = any(a["request_id"] != c["request_id"] for a in attack for c in control)
+    return {
+        "labels": labels,
+        "recorded": bool(recorded_items),
+        "recorded_by_code": any(ev["statement"] == RECORDED_CODE_LABEL for ev in recorded_items),
+        "recorded_by_agent": any(ev["statement"] == RECORDED_AGENT_LABEL for ev in recorded_items),
+        "agent_statement": any(
+            ev.get("statement") == AGENT_STATEMENT_LABEL for ev in evidence_items
+        ),
+        "traffic_comparison": traffic,
+        "summary": "; ".join(labels) if labels else "no evidence linked",
+        "traffic_summary": (
+            "recorded attack and control requests linked for comparison"
+            if traffic
+            else "not verified by a recorded attack and control traffic comparison"
+        ),
+    }
+
+
 def _retest_display(value: Any) -> str:
     text = _text(value)
     return "not run" if text.lower().replace(" ", "_") == "not_run" else text
@@ -349,6 +756,10 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
         raw_steps = _pick_field(report, hyp, is_reported, "steps")
         steps = [str(s) for s in raw_steps] if isinstance(raw_steps, list) else []
         reason = _text(_pick_field(report, hyp, is_reported, "severity_reason"))
+        cwe = _optional_cwe(_pick_meta(report, hyp, is_reported, "cwe"))
+        cvss_info = _optional_cvss(_pick_meta(report, hyp, is_reported, "cvss"))
+        file_path = _optional_file(_pick_meta(report, hyp, is_reported, "file"))
+        line_no = _optional_line(_pick_meta(report, hyp, is_reported, "line"))
         items.append(
             {
                 "id": hid,
@@ -366,10 +777,17 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
                 "steps": steps,
                 "fix": _text(_pick_field(report, hyp, is_reported, "fix")),
                 "verification": _text(_pick_field(report, hyp, is_reported, "verification")),
+                "cwe": cwe,
+                "cvss": cvss_info["vector"] if cvss_info else "",
+                "cvss_score": cvss_info["score"] if cvss_info else None,
+                "cvss_rating": cvss_info["rating"] if cvss_info else "",
+                "file": file_path,
+                "line": line_no,
                 "evidence_ids": [str(x) for x in ids],
                 "evidence": evidence_items,
                 "recorded": any(item["recorded"] for item in evidence_items),
                 "evidence_statements": [item["statement"] for item in evidence_items],
+                "proof_strength": _proof_strength(evidence_items),
                 "_order": index,
             }
         )
@@ -386,45 +804,54 @@ def _render_exchange_lines(exchange: Any) -> list[str]:
     lines: list[str] = []
     request = exchange.get("request")
     if isinstance(request, dict):
-        method = _text(request.get("method")) or "?"
-        url = _text(request.get("url"))
-        lines.append(f"    - Recorded request: {method} {url}")
+        method = _md_inline(_text(request.get("method")) or "?")
+        url = _md_inline(_text(request.get("url")))
+        lines.append(f"    - Recorded request: {method} {url}".rstrip())
         headers = request.get("headers")
         if isinstance(headers, dict) and headers:
-            lines.append(f"      - Request headers: {json.dumps(headers, ensure_ascii=False)}")
+            lines.append(
+                f"      - Request headers: {_md_inline(json.dumps(headers, ensure_ascii=False))}"
+            )
         body = _text(request.get("body"))
         if body:
-            lines.append(f"      - Request body: {body[:1000]}")
+            lines.append(
+                f"      - Request body: {_md_block(body[:1000]).replace(chr(10), chr(10) + '        ')}"
+            )
     response = exchange.get("response")
     if isinstance(response, dict):
-        lines.append(f"    - Recorded response: {response.get('status', 'no status')}")
+        lines.append(f"    - Recorded response: {_md_inline(response.get('status', 'no status'))}")
         headers = response.get("headers")
         if isinstance(headers, dict) and headers:
-            lines.append(f"      - Response headers: {json.dumps(headers, ensure_ascii=False)}")
+            lines.append(
+                f"      - Response headers: {_md_inline(json.dumps(headers, ensure_ascii=False))}"
+            )
         body = _text(response.get("body"))
         if body:
-            lines.append(f"      - Response body: {body[:1500]}")
+            lines.append(
+                f"      - Response body: {_md_block(body[:1500]).replace(chr(10), chr(10) + '        ')}"
+            )
     if _text(exchange.get("error")):
-        lines.append(f"    - Recorded error: {_text(exchange.get('error'))}")
+        lines.append(f"    - Recorded error: {_md_inline(_text(exchange.get('error')))}")
     return lines
 
 
 def _render_evidence_block(item: dict[str, Any], indent: str = "") -> list[str]:
-    eid = item["id"]
-    kind = item["kind"]
+    eid = _md_inline(item["id"])
+    kind = _md_inline(item["kind"])
     if not item["redacted"]:
         return [
             f"{indent}- **{eid}** ({kind}, NOT MARKED REDACTED): summary withheld until redacted."
         ]
     label = "redacted, marked by the agent"
-    head = f"{indent}- **{eid}** ({kind}, {label}): {item['summary'] or 'no summary'}"
+    summary = _md_inline(item["summary"] or "no summary")
+    head = f"{indent}- **{eid}** ({kind}, {label}): {summary}"
     lines = [head]
     if item.get("recorded"):
-        request_id = item.get("request_id") or "recorded"
-        role = item.get("role") or "normal"
+        request_id = _md_inline(item.get("request_id") or "recorded")
+        role = _md_inline(item.get("role") or "normal")
         lines.append(f"{indent}  - Recorded by Gotiq: {request_id}, role {role}")
         if item.get("account"):
-            lines.append(f"{indent}  - Test account: {item['account']}")
+            lines.append(f"{indent}  - Test account: {_md_inline(item['account'])}")
         lines.append(f"{indent}  - {item.get('statement') or RECORDED_AGENT_LABEL}")
         exchange = item.get("exchange")
         snapshot_masked = (
@@ -437,36 +864,59 @@ def _render_evidence_block(item: dict[str, Any], indent: str = "") -> list[str]:
     else:
         lines.append(f"{indent}  - {AGENT_STATEMENT_LABEL}")
     if item.get("reference"):
-        lines.append(f"{indent}  - Reference: {item['reference']}")
+        lines.append(f"{indent}  - Reference: {_md_inline(item['reference'])}")
     lines += _render_exchange_lines(item.get("exchange"))
     return lines
 
 
+def _metadata_lines(item: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    if item.get("cwe"):
+        lines.append(f"- **CWE:** {_md_inline(item['cwe'])}")
+    if item.get("cvss"):
+        score = item.get("cvss_score")
+        rating = _text(item.get("cvss_rating"))
+        score_text = f"{score:.1f}" if isinstance(score, (int, float)) else "not scored"
+        lines.append(
+            f"- **CVSS v3.1:** {score_text} {_md_inline(rating)} (`{_md_inline(item['cvss'])}`)"
+        )
+    if item.get("file"):
+        location = _md_inline(item["file"])
+        if item.get("line"):
+            location += f":{item['line']}"
+        lines.append(f"- **Location:** {location}")
+    return lines
+
+
 def _finding_section_lines(item: dict[str, Any]) -> list[str]:
-    lines = [f"### {item['id']}: {item['title']} ({item['severity']})", ""]
-    lines.append(f"- **Status:** {item.get('status', 'proven')}")
+    title = _md_inline(item["title"])
+    lines = [f"### {_md_inline(item['id'])}: {title} ({_md_inline(item['severity'])})", ""]
+    lines.append(f"- **Status:** {_md_inline(item.get('status', 'proven'))}")
     reason = item.get("severity_reason")
     if reason:
-        lines.append(f"- **Severity reason:** {reason}")
+        lines.append(f"- **Severity reason:** {_md_block(reason)}")
     elif item["severity"] in ("critical", "high"):
         lines.append("- **Severity reason:** not recorded (high and critical need a reason)")
     if item.get("retest_outcome"):
-        lines.append(f"- **Retest outcome:** {_retest_display(item['retest_outcome'])}")
+        lines.append(f"- **Retest outcome:** {_md_inline(_retest_display(item['retest_outcome']))}")
     if item["bug_class"]:
-        lines.append(f"- **Bug class:** {item['bug_class']}")
+        lines.append(f"- **Bug class:** {_md_inline(item['bug_class'])}")
     if item["target"]:
-        lines.append(f"- **Target:** {item['target']}")
+        lines.append(f"- **Target:** {_md_inline(item['target'])}")
+    lines += _metadata_lines(item)
     if item["impact"]:
-        lines.append(f"- **Impact:** {item['impact']}")
+        lines.append(f"- **Impact:** {_md_block(item['impact'])}")
     if item["proof"]:
-        lines.append(f"- **Proof:** {item['proof']}")
+        lines.append(f"- **Proof:** {_md_block(item['proof'])}")
     if item["steps"]:
         lines.append("- **Steps to reproduce:**")
-        lines += [f"  {i}. {step}" for i, step in enumerate(item["steps"], 1)]
+        lines += [
+            f"  {i}. {_md_continuation(step, '     ')}" for i, step in enumerate(item["steps"], 1)
+        ]
     if item["fix"]:
-        lines.append(f"- **Fix:** {item['fix']}")
+        lines.append(f"- **Fix:** {_md_block(item['fix'])}")
     if item["verification"]:
-        lines.append(f"- **Verification:** {item['verification']}")
+        lines.append(f"- **Verification:** {_md_block(item['verification'])}")
     if item["evidence"]:
         lines.append("- **Evidence:**")
         for ev in item["evidence"]:
@@ -475,11 +925,499 @@ def _finding_section_lines(item: dict[str, Any]) -> list[str]:
     return lines
 
 
-def render_report(case: dict[str, Any]) -> str:
-    if _closed_without_finding(case):
-        return _render_closed_report(case)
+def _honest_lines(case: dict[str, Any], items: list[dict[str, Any]]) -> list[str]:
+    lines = ["## Proof strength and limits", "", "### Proof strength", ""]
+    if items:
+        lines.append("| Finding | Evidence strength | Traffic comparison/control |")
+        lines.append("|---|---|---|")
+        for item in items:
+            strength = item.get("proof_strength") or _proof_strength(item.get("evidence", []))
+            safe_id = _md_inline(item["id"])
+            safe_strength = _md_inline(strength["summary"])
+            safe_traffic = _md_inline(strength["traffic_summary"])
+            lines.append(f"| {safe_id} | {safe_strength} | {safe_traffic} |")
+    else:
+        lines.append(
+            "No finding was proven, so there is no proof strength to rate. "
+            "Nothing in this report is verified by Gotiq."
+        )
+    lines += ["", "### What was not tested", ""]
+    for note in _not_tested_items(case):
+        lines.append(f"- {_md_continuation(note, '  ')}")
+    lines.append("")
+    return lines
+
+
+def _surface_html(case: dict[str, Any]) -> str:
+    summary = summarize(case)
+    if not summary["total"] and not summary.get("dropped"):
+        return ""
+    parts = [
+        '<section id="api-surface">',
+        "<h2>API surface coverage</h2>",
+        (
+            "<p>Read-only endpoints found in the target's API docs. Tested means a valid 2xx "
+            "answer (JSON when the spec expects JSON), not that the endpoint is safe.</p>"
+        ),
+        "<ul>",
+        f"<li>Tested: {summary['tested']}</li>",
+    ]
+    if summary.get("reached", 0):
+        parts.append(f"<li>Reached, not tested: {summary['reached']}</li>")
+    if summary.get("not_reached", 0):
+        parts.append(f"<li>Not reached, budget spent: {summary['not_reached']}</li>")
+    parts.append(f"<li>Skipped: {summary['skipped']}</li>")
+    parts.append(f"<li>Untested: {summary['untested']}</li>")
+    if summary.get("auto_skipped", 0):
+        parts.append(f"<li>Skipped automatically (state-changing): {summary['auto_skipped']}</li>")
+    dropped = summary.get("dropped", 0)
+    if dropped:
+        parts.append(f"<li>{dropped} not recorded (the endpoint cap dropped them)</li>")
+    parts.append("</ul>")
+    rows: list[str] = []
+    for ep in ledger(case):
+        status = str(ep.get("status", ""))
+        if status == "skipped":
+            rows.append(
+                f"<li>Skipped <code>{_html_text(ep.get('method'))} {_html_text(ep.get('path'))}</code>: "
+                f"{_html_text(_text(ep.get('skip_reason')) or 'no reason recorded')}</li>"
+            )
+        elif status == "not_reached":
+            rows.append(
+                f"<li>Not reached <code>{_html_text(ep.get('method'))} {_html_text(ep.get('path'))}</code>: "
+                f"{_html_text(_text(ep.get('skip_reason')) or 'no reason recorded')}</li>"
+            )
+        elif status == "reached":
+            rows.append(
+                f"<li>Reached <code>{_html_text(ep.get('method'))} {_html_text(ep.get('path'))}</code> "
+                f"({_html_text(ep.get('status_class') or 'unknown')}, not tested)</li>"
+            )
+    if rows:
+        parts.append("<ul>" + "".join(rows) + "</ul>")
+    parts.append("</section>")
+    return "\n".join(parts)
+
+
+def _approvals_html(case: dict[str, Any]) -> str:
+    raw = case.get("approvals")
+    approvals = [a for a in raw if isinstance(a, dict)] if isinstance(raw, list) else []
+    if not approvals:
+        return ""
+    raw_hyps = case.get("hypotheses")
+    hyps = raw_hyps if isinstance(raw_hyps, list) else []
+    current = {str(h.get("id")): hypothesis_fingerprint(h) for h in hyps if isinstance(h, dict)}
+    rows: list[str] = []
+    for item in approvals:
+        wanted = _text(item.get("scope"))
+        how = APPROVAL_METHODS.get(_text(item.get("method")), "method not recorded")
+        stale = wanted in current and item.get("hypothesis_fingerprint") != current[wanted]
+        tail = " No longer valid: the hypothesis changed afterwards." if stale else ""
+        rows.append(
+            "<li>"
+            f"<strong>{_html_text(wanted)}</strong> by "
+            f"{_html_text(_text(item.get('approved_by')) or 'unknown')} on "
+            f"{_html_text(_text(item.get('created_at')) or 'unknown date')} "
+            f"({_html_text(how)}).{tail}"
+            "</li>"
+        )
+    return (
+        '<section id="approvals">\n<h2>Approvals</h2>\n<ul>' + "".join(rows) + "</ul>\n</section>"
+    )
+
+
+def _evidence_html(item: dict[str, Any]) -> str:
+    eid = _html_text(item["id"])
+    kind = _html_text(item["kind"])
+    if not item["redacted"]:
+        return (
+            f'<li class="evidence"><strong>{eid}</strong> '
+            f"({kind}, NOT MARKED REDACTED): summary withheld until redacted.</li>"
+        )
+    parts = [
+        (
+            f'<li class="evidence"><strong>{eid}</strong> '
+            f"({kind}, redacted, marked by the agent): "
+            f"{_html_text(item['summary'] or 'no summary')}"
+        )
+    ]
+    inner: list[str] = []
+    if item.get("recorded"):
+        inner.append(
+            f"Recorded by Gotiq: {_html_text(item.get('request_id') or 'recorded')}, "
+            f"role {_html_text(item.get('role') or 'normal')}"
+        )
+        if item.get("account"):
+            inner.append(f"Test account: {_html_text(item['account'])}")
+        inner.append(str(item.get("statement") or RECORDED_AGENT_LABEL))
+        exchange = item.get("exchange")
+        snapshot_masked = (
+            item.get("snapshot_masked") is True
+            or item.get("masked_by") == MASKED_BY
+            or (isinstance(exchange, dict) and exchange.get("masked_by") == MASKED_BY)
+        )
+        if snapshot_masked:
+            inner.append(f"Snapshot masked by {MASKED_BY}")
+    else:
+        inner.append(AGENT_STATEMENT_LABEL)
+    if item.get("reference"):
+        inner.append(f"Reference: {_html_text(item['reference'])}")
+    exchange = item.get("exchange")
+    if isinstance(exchange, dict):
+        exchange = mask_exchange_snapshot(exchange)
+        request = exchange.get("request")
+        if isinstance(request, dict):
+            inner.append(
+                f"Recorded request: {_html_text(request.get('method') or '?')} "
+                f"{_html_text(request.get('url'))}"
+            )
+            headers = request.get("headers")
+            if isinstance(headers, dict) and headers:
+                inner.append(
+                    "Request headers: " + _html_text(json.dumps(headers, ensure_ascii=False))
+                )
+            body = _text(request.get("body"))
+            if body:
+                inner.append("Request body: " + _html_text(body[:1000]))
+        response = exchange.get("response")
+        if isinstance(response, dict):
+            inner.append(f"Recorded response: {_html_text(response.get('status', 'no status'))}")
+            headers = response.get("headers")
+            if isinstance(headers, dict) and headers:
+                inner.append(
+                    "Response headers: " + _html_text(json.dumps(headers, ensure_ascii=False))
+                )
+            body = _text(response.get("body"))
+            if body:
+                inner.append("Response body: " + _html_text(body[:1500]))
+        if _text(exchange.get("error")):
+            inner.append("Recorded error: " + _html_text(exchange.get("error")))
+    if inner:
+        parts.append(
+            '<ul class="evidence-detail">' + "".join(f"<li>{x}</li>" for x in inner) + "</ul>"
+        )
+    parts.append("</li>")
+    return "".join(parts)
+
+
+def _metadata_html(item: dict[str, Any]) -> str:
+    rows: list[str] = []
+    if item.get("cwe"):
+        rows.append(f"<dt>CWE</dt><dd>{_html_text(item['cwe'])}</dd>")
+    if item.get("cvss"):
+        score = item.get("cvss_score")
+        score_text = f"{score:.1f}" if isinstance(score, (int, float)) else "not scored"
+        rows.append(
+            "<dt>CVSS v3.1</dt><dd>"
+            f"{_html_text(score_text)} {_html_text(item.get('cvss_rating'))} "
+            f"(<code>{_html_text(item['cvss'])}</code>)</dd>"
+        )
+    if item.get("file"):
+        location = _html_text(item["file"])
+        if item.get("line"):
+            location += f":{_html_text(item['line'])}"
+        rows.append(f"<dt>Location</dt><dd><code>{location}</code></dd>")
+    if not rows:
+        return ""
+    return '<dl class="finding-meta">' + "".join(rows) + "</dl>"
+
+
+_HTML_CSS = """
+@page { size: A4; margin: 16mm 14mm; }
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto;
+  padding: 24px;
+  max-width: 200mm;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 11pt;
+  line-height: 1.45;
+  color: #1b1b1b;
+  background: #ffffff;
+}
+h1 { font-size: 22pt; line-height: 1.2; margin: 0 0 12px; }
+h2 { font-size: 15pt; margin: 26px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #c8c8c8; }
+h3 { font-size: 12.5pt; margin: 18px 0 6px; }
+h4 { font-size: 11pt; margin: 12px 0 4px; }
+p { margin: 6px 0 10px; }
+.text { white-space: pre-wrap; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; }
+th, td { border: 1px solid #b8b8b8; padding: 6px 8px; text-align: left; vertical-align: top; }
+th { background: #f0f0f0; font-weight: 600; }
+code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 9pt; }
+code { word-break: break-word; }
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #f7f7f7;
+  border: 1px solid #d5d5d5;
+  padding: 8px;
+  margin: 6px 0;
+}
+.draft-banner {
+  border: 2px solid #8a0000;
+  background: #fff1f1;
+  color: #5a0000;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  font-weight: 600;
+}
+.closed-banner {
+  border: 2px solid #555555;
+  background: #f4f4f4;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  font-weight: 600;
+}
+.meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0 18px; }
+.meta dt { font-weight: 600; }
+.meta dd { margin: 0; word-break: break-word; }
+.finding { break-inside: avoid; page-break-inside: avoid; margin-bottom: 18px; }
+.finding-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0; }
+.finding-meta dt { font-weight: 600; }
+.finding-meta dd { margin: 0; }
+.finding-fields { margin: 6px 0; padding-left: 20px; }
+.finding-fields li { margin: 4px 0; }
+.evidence { margin: 6px 0 10px; }
+.evidence-detail { margin: 4px 0 0; padding-left: 20px; }
+.evidence-detail li { margin: 2px 0; word-break: break-word; }
+footer { margin-top: 28px; padding-top: 10px; border-top: 1px solid #c8c8c8; font-size: 9.5pt; color: #444; }
+@media print {
+  body { max-width: none; padding: 0; font-size: 10.5pt; }
+  h2, h3 { break-after: avoid; page-break-after: avoid; }
+  .finding, tr, .evidence { break-inside: avoid; page-break-inside: avoid; }
+  .draft-banner, .closed-banner { break-inside: avoid; }
+}
+""".strip()
+
+
+def _meta_html(
+    case: dict[str, Any], items: list[dict[str, Any]], *, closed_outcome: bool = False
+) -> str:
+    rows = _header_rows(case, items, closed_outcome=closed_outcome)
+    parts = ['<dl class="meta">']
+    parts += [f"<dt>{_html_text(label)}</dt><dd>{_html_text(value)}</dd>" for label, value in rows]
+    if closed_outcome and case.get("closed_at"):
+        parts.append(f"<dt>Closed</dt><dd>{_html_text(case['closed_at'])}</dd>")
+    parts.append("</dl>")
+    return "\n".join(parts)
+
+
+def _html_head(title: str) -> list[str]:
+    return [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{_html_text(title)}</title>",
+        f"<style>\n{_HTML_CSS}\n</style>",
+        "</head>",
+        "<body>",
+        '<main class="report">',
+    ]
+
+
+def _honest_html(case: dict[str, Any], items: list[dict[str, Any]]) -> str:
+    parts = [
+        '<section id="proof-strength">',
+        "<h2>Proof strength and limits</h2>",
+        "<h3>Proof strength</h3>",
+    ]
+    if items:
+        parts.append(
+            "<table><thead><tr><th>Finding</th><th>Evidence strength</th>"
+            "<th>Traffic comparison/control</th></tr></thead><tbody>"
+        )
+        for item in items:
+            strength = item.get("proof_strength") or _proof_strength(item.get("evidence", []))
+            parts.append(
+                "<tr>"
+                f"<td>{_html_text(item['id'])}</td>"
+                f"<td>{_html_text(strength['summary'])}</td>"
+                f"<td>{_html_text(strength['traffic_summary'])}</td>"
+                "</tr>"
+            )
+        parts.append("</tbody></table>")
+    else:
+        parts.append(
+            "<p>No finding was proven, so there is no proof strength to rate. "
+            "Nothing in this report is verified by Gotiq.</p>"
+        )
+    parts.append("<h3>What was not tested</h3><ul>")
+    for note in _not_tested_items(case):
+        parts.append(f"<li>{_html_text(note)}</li>")
+    parts.append("</ul></section>")
+    return "\n".join(parts)
+
+
+def _render_closed_html(case: dict[str, Any]) -> str:
     report = _as_dict(case.get("report"))
-    target = _as_dict(case.get("target"))
+    scope = _as_dict(case.get("scope"))
+    usage = _as_dict(case.get("usage"))
+    title = _text(report.get("title")) or _text(case.get("title")) or "Untitled security case"
+    lines = _html_head(title)
+    lines.append(f"<h1>{_html_text(title)}</h1>")
+    lines.append(
+        '<div class="closed-banner" role="note">'
+        "<strong>Closed with no finding proven.</strong> This is an honest outcome report, "
+        "not a vulnerability report and not a clean bill of health. Absence of a proven "
+        "finding is not proof that the target is safe.</div>"
+    )
+    lines.append(_meta_html(case, [], closed_outcome=True))
+    lines.append('<section id="why-closed"><h2>Why it closed</h2>')
+    lines.append(
+        f'<p class="text">{_html_text(_text(case.get("close_reason")) or "Not recorded.")}</p>'
+    )
+    lines.append("</section>")
+    lines.append('<section id="hypotheses"><h2>Hypotheses and resolutions</h2>')
+    raw_hyps = case.get("hypotheses")
+    hyps: list[Any] = raw_hyps if isinstance(raw_hyps, list) else []
+    rows: list[str] = []
+    for hyp in hyps:
+        if not isinstance(hyp, dict):
+            continue
+        bug = _text(hyp.get("bug_class"))
+        suffix = f" ({_html_text(bug)})" if bug else ""
+        detail = _text(hyp.get("proof")) or _text(hyp.get("note"))
+        detail_html = f'<div class="text">{_html_text(detail)}</div>' if detail else ""
+        rows.append(
+            "<li>"
+            f"<strong>{_html_text(hyp.get('id', '?'))}</strong> "
+            f"[{_html_text(hyp.get('status', 'open'))}] "
+            f"{_html_text(_text(hyp.get('title')))}{suffix}{detail_html}"
+            "</li>"
+        )
+    if rows:
+        lines.append("<ul>" + "".join(rows) + "</ul>")
+    else:
+        lines.append("<p>None recorded.</p>")
+    lines.append("</section>")
+    lines.append('<section id="coverage"><h2>Coverage</h2>')
+    lines.append(
+        "<p>Only the hypotheses above were examined. See the close reason for what was not "
+        "checked. This run did not look beyond what is listed here.</p>"
+    )
+    lines.append("</section>")
+    lines.append(_honest_html(case, []))
+    surface = _surface_html(case)
+    if surface:
+        lines.append(surface)
+    lines.append('<section id="effort"><h2>Effort and scope</h2><ul>')
+    lines.append(f"<li>HTTP requests: {_html_text(_count(usage.get('http_requests')))}</li>")
+    lines.append(f"<li>Model turns: {_html_text(_count(usage.get('turns')))}</li>")
+    seconds = duration_seconds(_text(usage.get("started_at")), _text(case.get("closed_at")))
+    time_text = f"{seconds} seconds" if seconds is not None else "not recorded"
+    lines.append(f"<li>Time: {_html_text(time_text)}</li>")
+    allow = scope.get("allow") if isinstance(scope.get("allow"), list) else []
+    allow_text = ", ".join(str(x) for x in allow) if allow else "not recorded"
+    lines.append(f"<li>In scope: {_html_text(allow_text)}</li>")
+    deny = scope.get("deny") if isinstance(scope.get("deny"), list) else []
+    if deny:
+        lines.append(f"<li>Out of scope: {_html_text(', '.join(str(x) for x in deny))}</li>")
+    lines.append(
+        f"<li>Authorisation: {_html_text(_text(scope.get('authorization')) or 'not recorded')}</li>"
+    )
+    lines.append("</ul></section>")
+    approvals = _approvals_html(case)
+    if approvals:
+        lines.append(approvals)
+    lines.append(
+        "<footer>Generated by Gotiq. Keep this report private until disclosure is approved.</footer>"
+    )
+    lines.append("</main>")
+    lines.append("</body>")
+    lines.append("</html>")
+    return _mask("\n".join(lines) + "\n")
+
+
+def _findings_table_html(items: list[dict[str, Any]]) -> str:
+    parts = [
+        (
+            "<table><thead><tr><th>ID</th><th>Severity</th><th>Status</th>"
+            "<th>Title</th><th>Reason</th></tr></thead><tbody>"
+        )
+    ]
+    for item in items:
+        parts.append(
+            "<tr>"
+            f"<td>{_html_text(item['id'])}</td>"
+            f"<td>{_html_text(item['severity'])}</td>"
+            f"<td>{_html_text(item.get('status', 'proven'))}</td>"
+            f"<td>{_html_text(item['title'])}</td>"
+            f"<td>{_html_text(item['severity_reason'] or 'not recorded')}</td>"
+            "</tr>"
+        )
+    parts.append("</tbody></table>")
+    return "\n".join(parts)
+
+
+def _finding_html(item: dict[str, Any]) -> str:
+    parts = [
+        f'<section class="finding" id="finding-{_html_text(item["id"])}">',
+        (
+            f"<h3>{_html_text(item['id'])}: {_html_text(item['title'])} "
+            f"({_html_text(item['severity'])})</h3>"
+        ),
+        _metadata_html(item),
+        '<ul class="finding-fields">',
+        f"<li><strong>Status:</strong> {_html_text(item.get('status', 'proven'))}</li>",
+    ]
+    reason = item.get("severity_reason")
+    if reason:
+        parts.append(
+            f'<li><strong>Severity reason:</strong> <span class="text">{_html_text(reason)}</span></li>'
+        )
+    elif item["severity"] in ("critical", "high"):
+        parts.append(
+            "<li><strong>Severity reason:</strong> not recorded "
+            "(high and critical need a reason)</li>"
+        )
+    if item.get("retest_outcome"):
+        parts.append(
+            f"<li><strong>Retest outcome:</strong> "
+            f"{_html_text(_retest_display(item['retest_outcome']))}</li>"
+        )
+    if item["bug_class"]:
+        parts.append(f"<li><strong>Bug class:</strong> {_html_text(item['bug_class'])}</li>")
+    if item["target"]:
+        parts.append(f"<li><strong>Target:</strong> {_html_text(item['target'])}</li>")
+    if item["impact"]:
+        parts.append(
+            f'<li><strong>Impact:</strong> <span class="text">{_html_text(item["impact"])}</span></li>'
+        )
+    if item["proof"]:
+        parts.append(
+            f'<li><strong>Proof:</strong> <span class="text">{_html_text(item["proof"])}</span></li>'
+        )
+    parts.append("</ul>")
+    if item["steps"]:
+        parts.append("<h4>Steps to reproduce</h4><ol>")
+        for step in item["steps"]:
+            parts.append(f'<li class="text">{_html_text(step)}</li>')
+        parts.append("</ol>")
+    if item["fix"]:
+        parts.append(
+            f'<p><strong>Fix:</strong> <span class="text">{_html_text(item["fix"])}</span></p>'
+        )
+    if item["verification"]:
+        parts.append(
+            f"<p><strong>Verification:</strong> "
+            f'<span class="text">{_html_text(item["verification"])}</span></p>'
+        )
+    if item["evidence"]:
+        parts.append("<h4>Evidence</h4><ul>")
+        for ev in item["evidence"]:
+            parts.append(_evidence_html(ev))
+        parts.append("</ul>")
+    parts.append("</section>")
+    return "\n".join(parts)
+
+
+def render_html(case: dict[str, Any]) -> str:
+    """Self-contained HTML report that prints on A4. No remote assets or scripts."""
+    if _closed_without_finding(case):
+        return _render_closed_html(case)
+    report = _as_dict(case.get("report"))
     scope = _as_dict(case.get("scope"))
     fix = _as_dict(case.get("fix"))
     retest = _as_dict(case.get("retest"))
@@ -488,9 +1426,187 @@ def render_report(case: dict[str, Any]) -> str:
     title = _text(report.get("title")) or _text(case.get("title")) or "Untitled security case"
     draft = not _report_gate_passed(case)
     items = findings(case)
-    worst = _worst_severity(items, _severity_of(report.get("severity")))
-    state = "draft" if draft else ("complete" if str(case.get("status")) == "open" else "closed")
-    lines: list[str] = [f"# {title}", ""]
+    lines = _html_head(title)
+    lines.append(f"<h1>{_html_text(title)}</h1>")
+    if draft:
+        lines.append(
+            '<div class="draft-banner" role="alert">'
+            "<strong>DRAFT: gates not passed.</strong> This is working material, not a proven "
+            "finding. Do not share or publish it.</div>"
+        )
+    lines.append(_meta_html(case, items))
+    lines.append('<section id="summary"><h2>Summary</h2>')
+    lines.append(
+        f'<p class="text">{_html_text(_text(report.get("summary")) or "Not recorded.")}</p>'
+    )
+    lines.append("</section>")
+
+    lines.append('<section id="findings"><h2>Findings</h2>')
+    if items:
+        lines.append(
+            "<p>Worst first. Every proven finding is listed with its own severity and reason. "
+            "Recorded requests are recorded by Gotiq; the conclusion is the agent's unless "
+            "code decided it.</p>"
+        )
+        lines.append(_findings_table_html(items))
+    else:
+        lines.append("<p>No proven finding recorded.</p>")
+    lines.append("</section>")
+
+    if _text(report.get("root_cause")):
+        lines.append('<section id="root-cause"><h2>Root cause</h2>')
+        lines.append(f'<p class="text">{_html_text(report["root_cause"])}</p>')
+        lines.append("</section>")
+    if _text(fix.get("link")):
+        lines.append('<section id="fix-link"><h2>Fix link</h2>')
+        lines.append(f"<p>Change: {_html_text(fix['link'])}</p>")
+        lines.append("</section>")
+
+    if not items:
+        lines.append('<section id="draft-details">')
+        lines.append("<h2>Steps to reproduce</h2>")
+        steps = report.get("steps")
+        if isinstance(steps, list) and steps:
+            lines.append("<ol>")
+            for step in steps:
+                lines.append(f'<li class="text">{_html_text(step)}</li>')
+            lines.append("</ol>")
+        else:
+            lines.append("<p>Not recorded.</p>")
+        lines.append("<h2>Impact</h2>")
+        lines.append(
+            f'<p class="text">{_html_text(_text(report.get("impact")) or "Not recorded.")}</p>'
+        )
+        lines.append("<h2>Fix</h2>")
+        lines.append(
+            f'<p class="text">{_html_text(_text(report.get("fix")) or _text(fix.get("proposal")) or "Not recorded.")}</p>'
+        )
+        lines.append("<h2>Verification</h2>")
+        lines.append(
+            f'<p class="text">{_html_text(_text(report.get("verification")) or "Not recorded.")}</p>'
+        )
+        lines.append("<h2>Evidence</h2>")
+        ids = report.get("evidence_ids") if isinstance(report.get("evidence_ids"), list) else []
+        if ids:
+            lines.append("<ul>")
+            for eid in ids:
+                source_item = evidence.get(str(eid))
+                if source_item is None:
+                    lines.append(f"<li>{_html_text(eid)} (missing)</li>")
+                else:
+                    lines.append(_evidence_html(_evidence_rendered(source_item)))
+            lines.append("</ul>")
+        else:
+            lines.append("<p>Not linked.</p>")
+        lines.append("</section>")
+
+    for item in items:
+        lines.append(_finding_html(item))
+
+    if retest:
+        outcome_display = _retest_display(retest.get("outcome")) or "not set"
+        lines.append('<section id="retest"><h2>Retest</h2><ul>')
+        lines.append(f"<li>Outcome: {_html_text(outcome_display)}</li>")
+        if outcome_display == "not run":
+            reason = _text(retest.get("reason")) or _text(retest.get("notes"))
+            lines.append(f"<li>Reason: {_html_text(reason or 'not recorded')}</li>")
+            if _text(retest.get("security_property")):
+                lines.append(
+                    f"<li>Security property: {_html_text(retest['security_property'])}</li>"
+                )
+            if _text(retest.get("revision")):
+                lines.append(f"<li>Revision tested: {_html_text(retest['revision'])}</li>")
+            lines.append("<li>Original proof of concept still works: not run</li>")
+            lines.append("<li>Security property passed: not run</li>")
+            if isinstance(retest.get("evidence_ids"), list) and retest["evidence_ids"]:
+                lines.append(
+                    "<li>Retest evidence: "
+                    + _html_text(", ".join(str(x) for x in retest["evidence_ids"]))
+                    + "</li>"
+                )
+            if _text(retest.get("notes")) and _text(retest.get("notes")) != reason:
+                lines.append(f"<li>Notes: {_html_text(retest['notes'])}</li>")
+        else:
+            lines.append(
+                f"<li>Security property: "
+                f"{_html_text(_text(retest.get('security_property')) or 'not set')}</li>"
+            )
+            lines.append(
+                f"<li>Revision tested: {_html_text(_text(retest.get('revision')) or 'not set')}</li>"
+            )
+            poc = retest.get("poc_passed")
+            prop = retest.get("property_passed")
+            lines.append(
+                "<li>Original proof of concept still works: "
+                f"{_html_text(poc if isinstance(poc, bool) else 'not set')}</li>"
+            )
+            lines.append(
+                "<li>Security property passed: "
+                f"{_html_text(prop if isinstance(prop, bool) else 'not set')}</li>"
+            )
+            if isinstance(retest.get("evidence_ids"), list) and retest["evidence_ids"]:
+                lines.append(
+                    "<li>Retest evidence: "
+                    + _html_text(", ".join(str(x) for x in retest["evidence_ids"]))
+                    + "</li>"
+                )
+            if _text(retest.get("notes")):
+                lines.append(f"<li>Notes: {_html_text(retest['notes'])}</li>")
+        lines.append("</ul></section>")
+
+    lines.append(_honest_html(case, items))
+
+    coverage = report.get("coverage")
+    if isinstance(coverage, list) and any(_text(x) for x in coverage):
+        lines.append('<section id="coverage-limits"><h2>Coverage and limits</h2>')
+        lines.append(
+            "<p>What was and was not tested. Absence of a finding below is not a clean bill "
+            "of health.</p><ul>"
+        )
+        for note in coverage:
+            if _text(note):
+                lines.append(f'<li class="text">{_html_text(note)}</li>')
+        lines.append("</ul></section>")
+
+    surface = _surface_html(case)
+    if surface:
+        lines.append(surface)
+
+    lines.append('<section id="scope"><h2>Scope</h2><ul>')
+    allow = scope.get("allow") if isinstance(scope.get("allow"), list) else []
+    allow_text = ", ".join(str(x) for x in allow) if allow else "not recorded"
+    lines.append(f"<li>In scope: {_html_text(allow_text)}</li>")
+    lines.append(
+        f"<li>Authorisation: {_html_text(_text(scope.get('authorization')) or 'not recorded')}</li>"
+    )
+    lines.append("</ul></section>")
+
+    approvals = _approvals_html(case)
+    if approvals:
+        lines.append(approvals)
+
+    lines.append(
+        "<footer>Generated by Gotiq. Keep this report private until disclosure is approved.</footer>"
+    )
+    lines.append("</main>")
+    lines.append("</body>")
+    lines.append("</html>")
+    return _mask("\n".join(lines) + "\n")
+
+
+def render_report(case: dict[str, Any]) -> str:
+    if _closed_without_finding(case):
+        return _render_closed_report(case)
+    report = _as_dict(case.get("report"))
+    scope = _as_dict(case.get("scope"))
+    fix = _as_dict(case.get("fix"))
+    retest = _as_dict(case.get("retest"))
+    evidence = _evidence(case)
+
+    title = _text(report.get("title")) or _text(case.get("title")) or "Untitled security case"
+    draft = not _report_gate_passed(case)
+    items = findings(case)
+    lines: list[str] = [f"# {_md_inline(title)}", ""]
     if draft:
         lines += [
             (
@@ -499,26 +1615,15 @@ def render_report(case: dict[str, Any]) -> str:
             ),
             "",
         ]
-    lines.append(f"- **Case:** {case.get('id', '')}")
-    lines.append(f"- **Status:** {case.get('status', '')} ({case.get('stage', '')})")
-    lines.append(f"- **State:** {state}")
-    lines.append(f"- **Track:** {case.get('track', '')}")
-    lines.append(f"- **Severity:** {worst}")
-    lines.append(f"- **Target:** {target.get('name', '')} {target.get('kind', '')}".rstrip())
-    if target.get("url"):
-        lines.append(f"- **URL:** {target['url']}")
-    if target.get("revision"):
-        lines.append(f"- **Revision:** {target['revision']}")
-    lines.append(f"- **Authorisation:** {_text(scope.get('authorization')) or 'not recorded'}")
-    lines.append(
-        f"- **Date:** {case.get('updated_at') or case.get('created_at') or 'not recorded'}"
-    )
-    lines.append(f"- **Gotiq version:** {__version__}")
-    lines.append(f"- **Schema version:** {SCHEMA_VERSION}")
-    lines.append(f"- **Private:** {'yes' if report.get('private', True) is True else 'no'}")
+    lines += [f"- **{label}:** {_md_inline(value)}" for label, value in _header_rows(case, items)]
     lines.append("")
 
-    lines += ["## Summary", "", _text(report.get("summary")) or "Not recorded.", ""]
+    lines += [
+        "## Summary",
+        "",
+        _md_block(_text(report.get("summary")) or "Not recorded."),
+        "",
+    ]
 
     if items:
         lines += [
@@ -534,10 +1639,11 @@ def render_report(case: dict[str, Any]) -> str:
             "|---|---|---|---|---|",
         ]
         for item in items:
-            safe_title = item["title"].replace("|", "\\|").replace("\n", " ")
-            safe_reason = item["severity_reason"].replace("|", "\\|").replace("\n", " ")
+            safe_title = _md_inline(item["title"])
+            safe_reason = _md_inline(item["severity_reason"])
             lines.append(
-                f"| {item['id']} | {item['severity']} | {item.get('status', 'proven')} | "
+                f"| {_md_inline(item['id'])} | {_md_inline(item['severity'])} | "
+                f"{_md_inline(item.get('status', 'proven'))} | "
                 f"{safe_title} | {safe_reason or 'not recorded'} |"
             )
         lines.append("")
@@ -545,28 +1651,38 @@ def render_report(case: dict[str, Any]) -> str:
         lines += ["## Findings", "", "No proven finding recorded.", ""]
 
     if _text(report.get("root_cause")):
-        lines += ["## Root cause", "", _text(report.get("root_cause")), ""]
+        lines += ["## Root cause", "", _md_block(report["root_cause"]), ""]
     if _text(fix.get("link")):
-        lines += ["## Fix link", "", f"Change: {fix['link']}", ""]
+        lines += ["## Fix link", "", f"Change: {_md_inline(fix['link'])}", ""]
 
     if not items:
         # Draft with no proven finding: keep showing the report fields as recorded.
         lines += ["## Steps to reproduce"]
         steps = report.get("steps")
         if isinstance(steps, list) and steps:
-            lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
+            lines += [f"{i}. {_md_continuation(step, '   ')}" for i, step in enumerate(steps, 1)]
         else:
             lines.append("Not recorded.")
         lines.append("")
 
-        lines += ["## Impact", "", _text(report.get("impact")) or "Not recorded.", ""]
+        lines += [
+            "## Impact",
+            "",
+            _md_block(_text(report.get("impact")) or "Not recorded."),
+            "",
+        ]
         lines += [
             "## Fix",
             "",
-            _text(report.get("fix")) or _text(fix.get("proposal")) or "Not recorded.",
+            _md_block(_text(report.get("fix")) or _text(fix.get("proposal")) or "Not recorded."),
             "",
         ]
-        lines += ["## Verification", "", _text(report.get("verification")) or "Not recorded.", ""]
+        lines += [
+            "## Verification",
+            "",
+            _md_block(_text(report.get("verification")) or "Not recorded."),
+            "",
+        ]
 
         lines += ["## Evidence"]
         ids = report.get("evidence_ids") if isinstance(report.get("evidence_ids"), list) else []
@@ -574,7 +1690,7 @@ def render_report(case: dict[str, Any]) -> str:
             for eid in ids:
                 source_item = evidence.get(str(eid))
                 if source_item is None:
-                    lines.append(f"- {eid} (missing)")
+                    lines.append(f"- {_md_inline(eid)} (missing)")
                 else:
                     rendered = _evidence_rendered(source_item)
                     lines += _render_evidence_block(rendered)
@@ -588,42 +1704,51 @@ def render_report(case: dict[str, Any]) -> str:
     if retest:
         outcome_display = _retest_display(retest.get("outcome")) or "not set"
         lines += ["## Retest"]
-        lines.append(f"- Outcome: {outcome_display}")
+        lines.append(f"- Outcome: {_md_inline(outcome_display)}")
         if outcome_display == "not run":
             reason = _text(retest.get("reason")) or _text(retest.get("notes"))
-            lines.append(f"- Reason: {reason or 'not recorded'}")
+            lines.append(f"- Reason: {_md_inline(reason or 'not recorded')}")
             if _text(retest.get("security_property")):
-                lines.append(f"- Security property: {_text(retest.get('security_property'))}")
+                lines.append(f"- Security property: {_md_inline(retest['security_property'])}")
             if _text(retest.get("revision")):
-                lines.append(f"- Revision tested: {_text(retest.get('revision'))}")
+                lines.append(f"- Revision tested: {_md_inline(retest['revision'])}")
             lines.append("- Original proof of concept still works: not run")
             lines.append("- Security property passed: not run")
             if isinstance(retest.get("evidence_ids"), list) and retest["evidence_ids"]:
                 lines.append(
-                    "- Retest evidence: " + ", ".join(str(x) for x in retest["evidence_ids"])
+                    "- Retest evidence: "
+                    + _md_inline(", ".join(str(x) for x in retest["evidence_ids"]))
                 )
             if _text(retest.get("notes")) and _text(retest.get("notes")) != reason:
-                lines.append(f"- Notes: {_text(retest['notes'])}")
+                lines.append(f"- Notes: {_md_inline(retest['notes'])}")
         else:
             lines.append(
-                f"- Security property: {_text(retest.get('security_property')) or 'not set'}"
+                f"- Security property: "
+                f"{_md_inline(_text(retest.get('security_property')) or 'not set')}"
             )
-            lines.append(f"- Revision tested: {_text(retest.get('revision')) or 'not set'}")
+            lines.append(
+                f"- Revision tested: {_md_inline(_text(retest.get('revision')) or 'not set')}"
+            )
             poc = retest.get("poc_passed")
             prop = retest.get("property_passed")
             lines.append(
-                f"- Original proof of concept still works: {poc if isinstance(poc, bool) else 'not set'}"
+                f"- Original proof of concept still works: "
+                f"{_md_inline(poc if isinstance(poc, bool) else 'not set')}"
             )
             lines.append(
-                f"- Security property passed: {prop if isinstance(prop, bool) else 'not set'}"
+                f"- Security property passed: "
+                f"{_md_inline(prop if isinstance(prop, bool) else 'not set')}"
             )
             if isinstance(retest.get("evidence_ids"), list) and retest["evidence_ids"]:
                 lines.append(
-                    "- Retest evidence: " + ", ".join(str(x) for x in retest["evidence_ids"])
+                    "- Retest evidence: "
+                    + _md_inline(", ".join(str(x) for x in retest["evidence_ids"]))
                 )
             if _text(retest.get("notes")):
-                lines.append(f"- Notes: {_text(retest['notes'])}")
+                lines.append(f"- Notes: {_md_inline(retest['notes'])}")
         lines.append("")
+
+    lines += _honest_lines(case, items)
 
     coverage = report.get("coverage")
     if isinstance(coverage, list) and any(_text(x) for x in coverage):
@@ -636,15 +1761,18 @@ def render_report(case: dict[str, Any]) -> str:
             ),
             "",
         ]
-        lines += [f"- {_text(x)}" for x in coverage if _text(x)]
+        lines += [f"- {_md_continuation(_text(x), '  ')}" for x in coverage if _text(x)]
         lines.append("")
 
     lines += _surface_lines(case)
 
     lines += ["## Scope", ""]
     allow = scope.get("allow") if isinstance(scope.get("allow"), list) else []
-    lines.append(f"- In scope: {', '.join(str(x) for x in allow) if allow else 'not recorded'}")
-    lines.append(f"- Authorisation: {_text(scope.get('authorization')) or 'not recorded'}")
+    allow_text = ", ".join(_md_inline(x) for x in allow) if allow else "not recorded"
+    lines.append(f"- In scope: {allow_text}")
+    lines.append(
+        f"- Authorisation: {_md_inline(_text(scope.get('authorization')) or 'not recorded')}"
+    )
     lines.append("")
 
     lines += _approval_lines(case)
@@ -670,10 +1798,14 @@ def _target_payload(case: dict[str, Any]) -> dict[str, Any]:
 
 def _export_meta(case: dict[str, Any]) -> dict[str, Any]:
     target = _target_payload(case)
+    items = findings(case)
     return {
         "schema_version": SCHEMA_VERSION,
         "version": __version__,
         "generated_at": _text(case.get("updated_at")) or now_iso(),
+        "created_at": _text(case.get("created_at")),
+        "updated_at": _text(case.get("updated_at")) or _text(case.get("created_at")),
+        "state": _report_state(case, items),
         "draft": not _report_gate_passed(case),
         "target": target,
         "authorisation": _text(_as_dict(case.get("scope")).get("authorization")),
@@ -687,6 +1819,10 @@ def findings_json(case: dict[str, Any]) -> str:
         [_text(x) for x in raw_coverage if _text(x)] if isinstance(raw_coverage, list) else []
     )
     meta = _export_meta(case)
+    items = findings(case)
+    proof_strength = [
+        {"finding_id": item["id"], **(item.get("proof_strength") or {})} for item in items
+    ]
     payload = {
         "case_id": case.get("id", ""),
         "title": case.get("title", ""),
@@ -696,12 +1832,17 @@ def findings_json(case: dict[str, Any]) -> str:
         "version": meta["version"],
         "generated_at": meta["generated_at"],
         "date": meta["generated_at"],
+        "created_at": meta["created_at"],
+        "updated_at": meta["updated_at"],
+        "state": meta["state"],
         "draft": meta["draft"],
         "target": meta["target"],
         "authorisation": meta["authorisation"],
         "coverage": coverage,
         "surface": summarize(case),
-        "findings": findings(case),
+        "not_tested": _not_tested_items(case),
+        "proof_strength": proof_strength,
+        "findings": items,
     }
     return _mask(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
@@ -719,8 +1860,14 @@ CSV_COLUMNS = [
     "severity",
     "status",
     "severity_reason",
+    "cwe",
+    "cvss",
+    "cvss_score",
+    "cvss_rating",
     "bug_class",
     "target",
+    "file",
+    "line",
     "impact",
     "proof",
     "steps",
@@ -743,6 +1890,7 @@ def findings_csv(case: dict[str, Any]) -> str:
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(CSV_COLUMNS)
     for item in findings(case):
+        score = item.get("cvss_score")
         writer.writerow(
             [
                 _csv_safe(item["id"]),
@@ -750,8 +1898,14 @@ def findings_csv(case: dict[str, Any]) -> str:
                 _csv_safe(item["severity"]),
                 _csv_safe(item["status"]),
                 _csv_safe(item["severity_reason"]),
+                _csv_safe(item["cwe"]),
+                _csv_safe(item["cvss"]),
+                _csv_safe("" if score is None else f"{score:.1f}"),
+                _csv_safe(item["cvss_rating"]),
                 _csv_safe(item["bug_class"]),
                 _csv_safe(item["target"]),
+                _csv_safe(item["file"]),
+                _csv_safe("" if item["line"] is None else str(item["line"])),
                 _csv_safe(item["impact"]),
                 _csv_safe(item["proof"]),
                 _csv_safe("\n".join(item["steps"])),
@@ -779,6 +1933,78 @@ def findings_csv(case: dict[str, Any]) -> str:
     return _mask(buffer.getvalue())
 
 
+def _sarif_rule_id(item: dict[str, Any]) -> str:
+    if item.get("cwe"):
+        return str(item["cwe"])
+    slug = re.sub(r"[^a-z0-9]+", "-", str(item.get("bug_class") or "").lower()).strip("-")
+    return f"gotiq-{slug}" if slug else "gotiq-security-finding"
+
+
+def _cwe_number(cwe: str) -> str:
+    return cwe.split("-", 1)[1]
+
+
+def _cwe_tags(cwe: str) -> list[str]:
+    number = _cwe_number(cwe)
+    return ["security", "gotiq", cwe, f"external/cwe/cwe-{int(number):03d}"]
+
+
+def _finding_fingerprint(item: dict[str, Any]) -> str:
+    parts = [
+        str(item.get("cwe") or ""),
+        str(item.get("bug_class") or ""),
+        str(item.get("target") or ""),
+        str(item.get("title") or ""),
+    ]
+    masked = _mask("|".join(parts))
+    return hashlib.sha256(masked.encode("utf-8")).hexdigest()
+
+
+def _sarif_rule(rule_id: str, item: dict[str, Any], draft: bool) -> dict[str, Any]:
+    cwe = str(item.get("cwe") or "")
+    bug_class = str(item.get("bug_class") or "")
+    if cwe and bug_class:
+        label = f"{cwe}: {bug_class}"
+    elif cwe:
+        label = cwe
+    elif bug_class:
+        label = bug_class
+    else:
+        label = "Security finding"
+    help_uri = (
+        f"https://cwe.mitre.org/data/definitions/{int(_cwe_number(cwe))}.html"
+        if cwe
+        else "https://github.com/MantakaMahir/gotiq-harness"
+    )
+    help_text = (
+        "Review this finding in the Gotiq report, verify the recorded request and response, "
+        "and apply the fix. " + GITHUB_LOCATION_NOTE
+    )
+    if cwe:
+        help_text += f" CWE reference: {help_uri}"
+    properties: dict[str, Any] = {
+        "tags": _cwe_tags(cwe) if cwe else ["security", "gotiq"],
+        "draft": draft,
+    }
+    if cwe:
+        properties["cwe"] = cwe
+    return {
+        "id": rule_id,
+        "name": rule_id,
+        "shortDescription": {"text": label},
+        "fullDescription": {
+            "text": (
+                f"{label}. Gotiq finding for rule {rule_id}. "
+                "SARIF results include a physicalLocation only when a real file and line are "
+                "recorded; web findings use logicalLocations only."
+            )
+        },
+        "helpUri": help_uri,
+        "help": {"text": help_text},
+        "properties": properties,
+    }
+
+
 def sarif_report(case: dict[str, Any]) -> str:
     """SARIF 2.1.0 for proven findings, with draft state and fixed findings marked."""
     items = findings(case)
@@ -793,15 +2019,21 @@ def sarif_report(case: dict[str, Any]) -> str:
         "info": "note",
     }
     for item in items:
-        rule_id = item["bug_class"] or "security-finding"
+        rule_id = _sarif_rule_id(item)
         if rule_id not in rules:
-            rules[rule_id] = {
-                "id": rule_id,
-                "name": rule_id,
-                "shortDescription": {"text": rule_id},
-                "properties": {"draft": meta["draft"]},
-            }
-        message = item["title"] or "Proven security finding"
+            rules[rule_id] = _sarif_rule(rule_id, item, meta["draft"])
+        rule = rules[rule_id]
+        score = item.get("cvss_score")
+        if isinstance(score, (int, float)):
+            rule_props = rule["properties"]
+            existing = rule_props.get("security-severity")
+            existing_score = float(existing) if isinstance(existing, str) else -1.0
+            if float(score) > existing_score:
+                rule_props["security-severity"] = f"{float(score):.1f}"
+                rule_props["cvss"] = item.get("cvss", "")
+                rule_props["cvss_score"] = score
+                rule_props["cvss_rating"] = item.get("cvss_rating", "")
+        message = _text(item["title"]) or "Proven security finding"
         if item["proof"]:
             message += f": {item['proof']}"
         if item["severity_reason"]:
@@ -810,26 +2042,40 @@ def sarif_report(case: dict[str, Any]) -> str:
         if statements:
             unique = list(dict.fromkeys(statements))
             message += " | Evidence: " + "; ".join(unique)
-        location: dict[str, Any] = {
-            "logicalLocations": [{"fullyQualifiedName": item["target"] or "target"}]
+        if item.get("file"):
+            physical: dict[str, Any] = {"artifactLocation": {"uri": item["file"]}}
+            if item.get("line"):
+                physical["region"] = {"startLine": item["line"]}
+            location: dict[str, Any] = {"physicalLocation": physical}
+        else:
+            location = {"logicalLocations": [{"fullyQualifiedName": item["target"] or "target"}]}
+        has_physical = bool(item.get("file"))
+        properties: dict[str, Any] = {
+            "case_id": case.get("id", ""),
+            "hypothesis_id": item["id"],
+            "severity": item["severity"],
+            "severity_reason": item["severity_reason"],
+            "reported": item["reported"],
+            "status": item["status"],
+            "retest_outcome": item["retest_outcome"],
+            "draft": meta["draft"],
+            "evidence_ids": item["evidence_ids"],
+            "evidence_statements": item.get("evidence_statements", []),
+            "cwe": item.get("cwe", ""),
+            "cvss": item.get("cvss", ""),
+            "cvss_score": item.get("cvss_score"),
+            "cvss_rating": item.get("cvss_rating", ""),
+            "file": item.get("file", ""),
+            "line": item.get("line"),
+            "has_physical_location": has_physical,
         }
         result: dict[str, Any] = {
             "ruleId": rule_id,
             "level": level_map.get(item["severity"], "note"),
             "message": {"text": message},
             "locations": [location],
-            "properties": {
-                "case_id": case.get("id", ""),
-                "hypothesis_id": item["id"],
-                "severity": item["severity"],
-                "severity_reason": item["severity_reason"],
-                "reported": item["reported"],
-                "status": item["status"],
-                "retest_outcome": item["retest_outcome"],
-                "draft": meta["draft"],
-                "evidence_ids": item["evidence_ids"],
-                "evidence_statements": item.get("evidence_statements", []),
-            },
+            "partialFingerprints": {"gotiqFinding/v1": _finding_fingerprint(item)},
+            "properties": properties,
         }
         if item["status"] == "fixed":
             result["baselineState"] = "absent"
@@ -860,6 +2106,7 @@ def sarif_report(case: dict[str, Any]) -> str:
                     "schema_version": meta["schema_version"],
                     "generated_at": meta["generated_at"],
                     "case_id": case.get("id", ""),
+                    "github_code_scanning_note": GITHUB_LOCATION_NOTE,
                 },
                 "results": results,
             }
@@ -872,6 +2119,8 @@ def export_content(case: dict[str, Any], fmt: str = "md") -> str:
     clean = (fmt or "md").strip().lower()
     if clean in ("md", "markdown"):
         return render_report(case)
+    if clean == "html":
+        return render_html(case)
     if clean == "json":
         return findings_json(case)
     if clean == "sarif":
@@ -882,4 +2131,6 @@ def export_content(case: dict[str, Any], fmt: str = "md") -> str:
         from gotiq.coverage import export_coverage
 
         return _mask(export_coverage(case))
-    raise HarnessError(f"unknown export format {fmt!r}. Use md, json, sarif, csv or coverage.")
+    raise HarnessError(
+        f"unknown export format {fmt!r}. Use md, json, sarif, csv, html or coverage."
+    )

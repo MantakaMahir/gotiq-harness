@@ -741,7 +741,7 @@ def test_cli_scan_returns_findings_exit_code_and_writes_exports(
         sarif = json.loads((run_dir / "artifacts" / "findings.sarif").read_text(encoding="utf-8"))
         result = sarif["runs"][0]["results"][0]
         assert sarif["version"] == "2.1.0"
-        assert result["ruleId"] == "broken access control"
+        assert result["ruleId"] == "gotiq-broken-access-control"
         assert result["level"] == "error"
         assert result["properties"]["case_id"] == findings_data["case_id"]
         assert result["properties"]["severity"] == "high"

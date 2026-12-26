@@ -24,7 +24,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `playbook.py` + `data/playbook.json` | The 8 stages, checklists, coaching and gate ids. Data, not code. |
 | `gates.py` | One pure checker function per gate id. Decides pass, blocker or warning from the case alone. |
 | `coach.py` | Plain-text status, next-step checklist, stage explanations and the shared `case_brief` used by the loop and subagents. |
-| `report.py` | Renders the Markdown report, findings JSON, CSV, SARIF 2.1.0 and coverage export. Draft banner and redaction withholding before the report gate passes. |
+| `report.py` | Renders the Markdown, self-contained print-ready HTML, findings JSON, CSV, SARIF 2.1.0 and coverage exports. Escapes target-derived text, validates CWE and CVSS v3.1 metadata and computes CVSS scores, builds the clear client header and the honest proof-strength and limits block, and marks drafts before the report gate passes. |
 | `coverage.py` | Coverage report over the case: API surface counts, hypotheses, evidence, report coverage notes and completeness. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
@@ -194,16 +194,56 @@ entry points; map and pick warn when no request is recorded yet; the report
 warns when most of the budget is left and lists skipped or refused items with
 one next idea each.
 
-Reports rendered before the report gate passes carry a DRAFT banner and withhold
-unredacted evidence summaries and references. Every proven finding is listed
-worst first with its own effective severity (the higher of its own rating and
-the report rating for the reported hypothesis) and its reason; the report header
-is rated by the worst finding and `findings()` orders the data the same way for
-JSON, CSV and SARIF. All formats carry the tool version, schema version,
-generated timestamp, target and `draft` flag; fixed findings export as `fixed`
-and SARIF marks them `baselineState: absent` with a suppression. Secret matches
-are masked in every export, unredacted evidence summaries are withheld, and CSV
-cells starting with a formula character are prefixed with a quote.
+Reports rendered before the report gate passes are drafts: they carry a
+prominent DRAFT banner, withhold unredacted evidence summaries and references,
+and list every proven finding worst first (the reported hypothesis and every
+additional proven finding), never only the reported hypothesis. Every proven
+finding has its own effective severity (the higher of its own rating and the
+report rating for the reported hypothesis) and reason; the report header is
+rated by the worst finding and `findings()` orders the data the same way for
+JSON, CSV and SARIF. The Markdown, HTML and JSON header shows the target URL or
+name, created and updated dates, authorisation text, Gotiq version and a plain
+state (`draft`, `complete`, `closed` or `fixed and verified`); raw stage and
+status wording is secondary and shown for drafts only.
+
+Markdown and HTML escape target-derived text in titles, summaries, steps,
+coverage notes and evidence snippets so target text cannot change the page.
+Secret masking runs before escaping and is preserved in every format. Every
+Markdown and HTML report includes a `Proof strength and limits` block: it states
+each finding's proof strength (`recorded by Gotiq, conclusion by code`,
+`recorded by Gotiq, conclusion by the agent`, or `agent statement, not verified
+by Gotiq`) and whether recorded attack and control requests are linked for
+traffic comparison, then lists what was not tested from coverage notes and the
+API surface ledger, including skipped and reached-but-not-tested endpoints. JSON
+exports carry `proof_strength`, `not_tested`, `created_at`, `updated_at` and
+`state`. The HTML export is one self-contained document with A4 print CSS, no
+remote assets or scripts, and the same header, findings, evidence, honest block
+and coverage limits as Markdown.
+
+Optional `cwe`, `cvss`, `file` and `line` fields live on the report object or a
+hypothesis. `service.py` validates them on edit and `gates.py` rejects malformed
+values at the report gate without changing existing gates. CWE ids must match
+`CWE-<positive number>` and are never invented; CVSS must be a complete CVSS
+v3.1 base vector parsed in code, with score and rating computed by Gotiq and
+agent-supplied score or rating fields refused; a line needs a real file. SARIF
+2.1.0 uses fixed rule ids based on CWE (`CWE-79`) or a deterministic sanitized
+`gotiq-` bug-class id, with `shortDescription`, `fullDescription`, `helpUri`,
+`help`, `properties.tags`, and `properties.security-severity` from the computed
+CVSS score when known. Results carry `partialFingerprints`. A result includes
+`physicalLocation` with `artifactLocation.uri` and `region.startLine` only when
+a real `file` and `line` are recorded; otherwise it uses `logicalLocations` and
+sets `has_physical_location` false. GitHub code scanning requires a physical
+location, so this SARIF is not for GitHub ingestion without one, as the run
+properties and rule help state.
+
+All formats carry the tool version, schema version, generated timestamp, target
+and `draft` flag; fixed findings export as `fixed` and SARIF marks them
+`baselineState: absent` with a suppression. Secret matches are masked in every
+export, unredacted evidence summaries are withheld, and CSV cells starting with
+a formula character are prefixed with a quote. `gotiq export` accepts `md`,
+`html`, `json`, `sarif`, `csv` and `coverage`, infers the format from `.md`,
+`.html`, `.json`, `.sarif`, `.csv` or `.coverage`, and refuses unknown file
+extensions with a clear message.
 
 ## Own loop
 
