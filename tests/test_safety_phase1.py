@@ -212,7 +212,7 @@ def test_test_input_needs_approved_hypothesis_or_grant(tmp_path):
         h = _case(tmp_path, [server.url])
         with pytest.raises(HarnessError, match="test input"):
             _http_request(h, url="/item?id=1'%20OR%201=1--")
-        with pytest.raises(HarnessError, match="test input"):
+        with pytest.raises(HarnessError, match="suggests it changes data"):
             _http_request(h, url="/account/delete?id=5")
         assert server.records == []
         out = _http_request(h, url="/item?id=1")
