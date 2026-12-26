@@ -592,6 +592,14 @@ def build_server(
             )
         )
 
+    @mcp.tool(annotations=records)
+    def gotiq_request_scope(target: str, reason: str) -> str:
+        """Ask a person to add a target to scope.allow with a clear reason when the current
+        scope blocks your next step. This only records a pending request: a person must answer
+        it in their own terminal with `gotiq answer-scope`, and the agent cannot approve or
+        deny it. Do not test the target until the request is approved."""
+        return run(lambda: harness.request_scope(target, reason))
+
     @mcp.tool(annotations=reads)
     def gotiq_list_cases() -> str:
         """List cases in this project with status, stage, track and mode."""

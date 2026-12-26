@@ -87,6 +87,7 @@ incomplete instead of treating them as clean.
 | Resolve a lead without proof | `gotiq_resolve` | `gotiq resolve ID --status not_reproduced` |
 | List objects the test created (accounts, records) | `gotiq_record_created` | `gotiq record-created "label" --url URL` |
 | Probe accepted body fields on a created object | `gotiq_body_fields` | `gotiq body-fields REQ-1` |
+| Ask a person to widen scope with a reason | `gotiq_request_scope` | `gotiq request-scope TARGET --reason TEXT` |
 | Ask for a person's approval | `gotiq_approve` (returns the command for the user) | The user runs `gotiq approve SCOPE --reason "..." --by NAME` |
 | List cases in this project | `gotiq_list_cases` | `gotiq cases` |
 | Create another case | `gotiq_new_case` | `gotiq new --title "..."` |

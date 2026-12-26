@@ -420,6 +420,15 @@ def created_match(case: dict[str, Any], url: str) -> dict[str, Any] | None:
     return None
 
 
+def scope_request_summary(case: dict[str, Any], *, limit: int = 20) -> list[dict[str, Any]]:
+    """Scope requests recorded on the case, oldest first, bounded."""
+    raw = case.get("scope_requests")
+    if not isinstance(raw, list):
+        return []
+    out = [item for item in raw if isinstance(item, dict)]
+    return out[-limit:] if limit > 0 else out
+
+
 def created_summary_lines(case: dict[str, Any], *, limit: int = 20) -> list[str]:
     """One line per object the test created, for status, close and report summaries."""
     items = case.get("created")
@@ -2341,6 +2350,139 @@ class Harness:
         endpoint.update(status="tested", skip_reason="", test_reference=text)
         self.store.append_audit(case, "test_surface", f"{wanted}: {text[:120]}")
         return self._edit_result(case, f"Marked {wanted} tested.")
+
+    @_locked
+    def request_scope(self, target: str, reason: str) -> str:
+        """Record an agent's request for a person to add a target to scope.allow."""
+        case = self._editable_case()
+        target_text = " ".join(self._require_text(target, "target").split())
+        from gotiq.scope import validate_allow_entries
+
+        validate_allow_entries([target_text], root=self.store.root)
+        reason_text = " ".join(self._require_text(reason, "reason").split())
+        if len(reason_text) > MAX_REASON_CHARS:
+            raise HarnessError(f"reason must be at most {MAX_REASON_CHARS} characters.")
+        if find_secret_patterns(reason_text):
+            raise HarnessError("reason looks like it contains a secret. Remove it first.")
+        raw_scope = case.get("scope")
+        allow = raw_scope.get("allow") if isinstance(raw_scope, dict) else None
+        if isinstance(allow, list) and target_text in allow:
+            raise HarnessError(f"{target_text} is already in scope.allow.")
+        for existing in scope_request_summary(case, limit=0):
+            if existing.get("status") == "pending" and existing.get("target") == target_text:
+                raise HarnessError(
+                    f"a pending scope request for {target_text} already exists: "
+                    f"{existing.get('id', '?')}. Ask a person to answer it."
+                )
+        item = {
+            "target": target_text,
+            "reason": reason_text,
+            "source": "agent",
+            "status": "pending",
+        }
+        added = self.store.add_item(case, "scope_requests", item, allow_reserved=True)
+        self.store.append_audit(case, "scope_request", f"{added.get('id')}: {target_text[:160]}")
+        return self._edit_result(
+            case,
+            f"Recorded scope request {added.get('id')} for {target_text}. A person must answer "
+            f"it in their own terminal (gotiq answer-scope {added.get('id')} --decision "
+            "approve|deny --by NAME --reason TEXT); the agent cannot approve or deny it, and "
+            "must not test the target until it is approved.",
+        )
+
+    def scope_request_request(self, request_id: str) -> tuple[str, str]:
+        """What a person is asked to decide on a scope request, and a digest for that text."""
+        case = self.case()
+        entry = self._find_scope_request(case, request_id)
+        raw_scope = case.get("scope")
+        limits = raw_scope if isinstance(raw_scope, dict) else {}
+        allow = limits.get("allow")
+        allow_text = "; ".join(_plain(v) for v in allow) if isinstance(allow, list) else "none"
+        status = _plain(entry.get("status") or "pending")
+        lines = [
+            f"Scope request {_plain(entry.get('id'))}: {status}",
+            f"Target: {_plain(entry.get('target'))}",
+            f"Reason: {_plain(entry.get('reason'))}",
+            f"Current scope allow: {allow_text or 'none'}",
+        ]
+        if entry.get("decided_by"):
+            lines.append(f"Decided by: {_plain(entry.get('decided_by'))}")
+        if entry.get("decision_reason"):
+            lines.append(f"Decision reason: {_plain(entry.get('decision_reason'))}")
+        text = f"Case {case.get('id')}: {_plain(case.get('title'))}\n  " + "\n  ".join(lines)
+        return text, hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def _find_scope_request(self, case: dict[str, Any], request_id: str) -> dict[str, Any]:
+        wanted = request_id.strip().upper() if isinstance(request_id, str) else ""
+        for entry in scope_request_summary(case, limit=0):
+            if str(entry.get("id", "")).upper() == wanted:
+                return entry
+        raise HarnessError(
+            f"no scope request {request_id!r} found (pending ids are listed in `gotiq status` "
+            "and `gotiq next`)."
+        )
+
+    @_locked
+    def answer_scope_request(
+        self,
+        request_id: str,
+        *,
+        decision: str,
+        approved_by: str,
+        reason: str = "",
+        shown: str = "",
+    ) -> str:
+        """Record a person's decision on a scope request (person-only in the CLI path)."""
+        case = self._editable_case()
+        entry = self._find_scope_request(case, request_id)
+        wanted = decision.strip().lower() if isinstance(decision, str) else ""
+        if wanted in ("approve", "approved"):
+            status = "approved"
+        elif wanted in ("deny", "denied"):
+            status = "denied"
+        else:
+            raise HarnessError("decision must be approve or deny.")
+        if entry.get("status") != "pending":
+            raise HarnessError(
+                f"scope request {entry.get('id', '?')} is already answered "
+                f"({entry.get('status', '?')})."
+            )
+        if shown and shown != self.scope_request_request(str(entry.get("id", "")))[1]:
+            raise HarnessError(
+                "the scope request or scope changed while you were reading. Nothing was "
+                "recorded. Run the command again to see the current text."
+            )
+        by_text = self._require_text(approved_by, "decided_by (who approved or denied this?)")
+        reason_text = self._require_text(reason, "reason")
+        target = _plain(entry.get("target"))
+        if status == "approved":
+            raw_scope = case.get("scope")
+            allow = raw_scope.get("allow") if isinstance(raw_scope, dict) else None
+            current = list(allow) if isinstance(allow, list) else []
+            if target not in current:
+                current.append(target)
+                self._apply_set(case, "scope.allow", current)
+            message = (
+                f"Scope request {entry.get('id', '?')} approved by {by_text}. "
+                f"Added {target} to scope.allow."
+            )
+        else:
+            message = (
+                f"Scope request {entry.get('id', '?')} denied by {by_text}. "
+                f"{target} was not added to scope.allow."
+            )
+        entry.update(
+            status=status,
+            decided_by=by_text,
+            decision_reason=reason_text,
+            answered_at=now_iso(),
+        )
+        self.store.append_audit(
+            case,
+            "scope_request_answer",
+            f"{entry.get('id', '?')} {status} by {by_text}: {reason_text[:120]}",
+        )
+        return self._edit_result(case, message)
 
     def approval_request(self, scope: str) -> tuple[str, str]:
         """What a person is asked to approve, and a digest that ties their answer to it."""

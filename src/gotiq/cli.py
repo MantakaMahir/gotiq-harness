@@ -393,6 +393,24 @@ def build_parser() -> argparse.ArgumentParser:
     _add_proxy(p)
     _add_tls_cert(p)
 
+    p = sub.add_parser(
+        "request-scope",
+        help="ask a person to add a target to scope.allow (records a pending request)",
+    )
+    _add_path(p)
+    p.add_argument("target", help="in-scope entry to request, for example http://host:port/api")
+    p.add_argument("--reason", required=True, help="why the target is needed")
+
+    p = sub.add_parser(
+        "answer-scope",
+        help="person-only answer to a scope request (approve or deny)",
+    )
+    _add_path(p)
+    p.add_argument("request_id", help="scope request id, for example SR-1")
+    p.add_argument("--decision", choices=["approve", "deny"], required=True)
+    p.add_argument("--by", required=True, help="name of the person answering")
+    p.add_argument("--reason", required=True, help="why approved or denied")
+
     p = sub.add_parser("close", help="close the case with an honest reason")
     _add_path(p)
     p.add_argument("--reason", required=True)
@@ -1044,6 +1062,44 @@ def _cmd_body_fields(args: argparse.Namespace) -> int:
             hypothesis_id=args.hypothesis,
             proxy=args.proxy,
             tls_cert=args.tls_cert,
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_request_scope(args: argparse.Namespace) -> int:
+    print(_harness(args).request_scope(args.target, args.reason))
+    return EXIT_OK
+
+
+def _cmd_answer_scope(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    ident = args.request_id.strip().upper()
+    text, digest = harness.scope_request_request(ident)
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise HarnessError(
+            "a scope request needs a person at a terminal. Run this command yourself in an "
+            "interactive terminal; it does not work from a script or an agent's shell."
+        )
+    print(
+        f"{text}\n\nDecision: {args.decision} {ident}\nDecided by: {args.by}\nReason: {args.reason}\n"
+    )
+    expected = f"{args.decision} {ident}"
+    try:
+        typed = input(
+            f"Type {expected} to {args.decision} this scope request, or press Enter to cancel: "
+        )
+    except EOFError:
+        typed = ""
+    if typed.strip().lower() != expected.lower():
+        raise HarnessError("not answered. Nothing was recorded.")
+    print(
+        harness.answer_scope_request(
+            ident,
+            decision=args.decision,
+            approved_by=args.by,
+            reason=args.reason,
+            shown=digest,
         )
     )
     return EXIT_OK
@@ -1841,6 +1897,8 @@ def main(argv: list[str] | None = None) -> int:
         "advance": _cmd_advance,
         "record-created": _cmd_record_created,
         "body-fields": _cmd_body_fields,
+        "request-scope": _cmd_request_scope,
+        "answer-scope": _cmd_answer_scope,
         "close": _cmd_close,
         "report": _cmd_report,
         "surface": _cmd_surface,

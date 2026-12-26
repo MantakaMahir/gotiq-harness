@@ -5466,6 +5466,21 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             ),
         ),
         Tool(
+            "request_scope",
+            "Ask a person to add a target to scope.allow with a clear reason when the current "
+            "scope blocks your next step. This only records a pending request: a person must "
+            "answer it in their own terminal, and the agent cannot approve or deny it. Do not "
+            "test the target until the request is approved.",
+            _object_schema(
+                {
+                    "target": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                ["target", "reason"],
+            ),
+            lambda target, reason: harness.request_scope(target, reason),
+        ),
+        Tool(
             "body_fields",
             "Probe which body fields a route accepts on an object the test created (cite its "
             "creating request id). Needs http-write approval. Removes each field in turn, adds "

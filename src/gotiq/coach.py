@@ -305,7 +305,36 @@ def case_brief(case: dict[str, Any]) -> str:
             lines += [f"- {label(ep)}" for ep in remaining[:MAX_BRIEF_ENDPOINTS]]
             if len(remaining) > MAX_BRIEF_ENDPOINTS:
                 lines.append(f"- ... and {len(remaining) - MAX_BRIEF_ENDPOINTS} more")
+    lines += _scope_brief_lines(case)
     return "\n".join(lines)
+
+
+def _scope_brief_lines(case: dict[str, Any]) -> list[str]:
+    from gotiq.service import scope_request_summary
+
+    rows = scope_request_summary(case, limit=10)
+    if not rows:
+        return []
+    lines = ["Scope requests:"]
+    for entry in rows:
+        ident = _cut(entry.get("id", "?"), 20)
+        target = _cut(entry.get("target", ""), 200)
+        reason = _cut(entry.get("reason", ""), 160)
+        status = str(entry.get("status", "pending"))
+        if status == "pending":
+            lines.append(
+                f"- Scope request {ident} pending a person's answer: {target} "
+                f"(reason: {reason}). Do not test it until approved; the agent cannot answer."
+            )
+        elif status == "approved":
+            by = _cut(entry.get("decided_by", ""), 80) or "a person"
+            lines.append(f"- Scope request {ident} approved by {by}: {target} is now in scope.")
+        else:
+            by = _cut(entry.get("decided_by", ""), 80) or "a person"
+            lines.append(
+                f"- Scope request {ident} denied by {by}: {target} is not in scope; do not test it."
+            )
+    return lines
 
 
 def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
@@ -324,6 +353,7 @@ def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
         reason = case.get("close_reason", "")
         lines.append(f"Gate: CLOSED ({reason})" if reason else "Gate: CLOSED")
         lines += _created_status_lines(case)
+        lines += _scope_status_lines(case, "gotiq", "")
         return "\n".join(lines)
     blockers = len(gate.blockers)
     warnings = len(gate.warnings)
@@ -356,8 +386,70 @@ def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
     if hint:
         lines.append(hint)
     lines += _created_status_lines(case)
+    lines += _scope_status_lines(case, command, path)
     lines += doubt_hints(case, command=command, path=str(store.root))
     return "\n".join(lines)
+
+
+def _scope_status_lines(case: dict[str, Any], command: str, path: str) -> list[str]:
+    from gotiq.service import scope_request_summary
+
+    rows = scope_request_summary(case, limit=20)
+    if not rows:
+        return []
+    lines = ["Scope requests:"]
+    for entry in rows:
+        ident = _cut(entry.get("id", "?"), 20)
+        target = _cut(entry.get("target", ""), 200)
+        reason = _cut(entry.get("reason", ""), 160)
+        status = str(entry.get("status", "pending"))
+        line = f"  - {ident} [{status}] {target} (reason: {reason})"
+        if status == "pending":
+            path_flag = f" --path {path}" if path else ""
+            line += (
+                f". A person must run `{command} answer-scope {ident}{path_flag} "
+                "--decision approve|deny --by NAME --reason TEXT`"
+            )
+        elif entry.get("decided_by"):
+            line += f" by {_cut(entry.get('decided_by'), 80)}"
+        lines.append(line)
+    return lines
+
+
+def _scope_next_lines(case: dict[str, Any], command: str, path: str) -> list[str]:
+    from gotiq.service import scope_request_summary
+
+    rows = scope_request_summary(case, limit=20)
+    if not rows:
+        return []
+    lines: list[str] = []
+    for entry in rows:
+        ident = _cut(entry.get("id", "?"), 20)
+        target = _cut(entry.get("target", ""), 200)
+        reason = _cut(entry.get("reason", ""), 160)
+        status = str(entry.get("status", "pending"))
+        if status == "pending":
+            lines += [
+                f"Scope request {ident} is pending a person's answer: {target}",
+                f"  Reason: {reason}",
+                (
+                    f"  A person must run: {command} answer-scope {ident} --path {path} "
+                    "--decision approve --by NAME --reason TEXT (or --decision deny)"
+                ),
+                ("  The agent cannot answer it and must not test the target until it is approved."),
+            ]
+        elif status == "approved":
+            by = _cut(entry.get("decided_by", ""), 80) or "a person"
+            lines.append(
+                f"Scope request {ident} approved by {by}: {target} is now in scope. Continue "
+                "with it."
+            )
+        else:
+            by = _cut(entry.get("decided_by", ""), 80) or "a person"
+            lines.append(
+                f"Scope request {ident} denied by {by}: {target} is not in scope; do not test it."
+            )
+    return lines
 
 
 def _created_status_lines(case: dict[str, Any]) -> list[str]:
@@ -464,6 +556,10 @@ def render_next(
             seen_hints.add(hint)
         if len(seen_hints) >= 5:
             break
+
+    scope_next = _scope_next_lines(case, command, path)
+    if scope_next:
+        lines += ["", *scope_next]
     lines += [
         "",
         f"Case file: {store.case_file(str(case.get('id', '')))}",

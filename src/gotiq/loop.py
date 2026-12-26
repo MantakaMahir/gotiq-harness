@@ -451,6 +451,14 @@ def _open_work_lines(harness: Harness, case: dict[str, Any]) -> list[str]:
     used = usage.get("http_requests", 0) if isinstance(usage, dict) else 0
     if isinstance(max_requests, (int, float)) and not isinstance(max_requests, bool):
         lines.append(f"HTTP requests used: {int(used)}/{int(max_requests)}")
+    from gotiq.service import scope_request_summary
+
+    for entry in scope_request_summary(case, limit=0):
+        if entry.get("status") == "pending":
+            lines.append(
+                f"Scope request {entry.get('id', '?')} pending a person's answer: "
+                f"{entry.get('target', '')} (do not test it until approved)"
+            )
     return lines
 
 
