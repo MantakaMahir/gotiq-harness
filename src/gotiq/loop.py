@@ -1083,6 +1083,13 @@ def run_loop(
         if listener is not None:
             with contextlib.suppress(Exception):
                 listener.stop()
+        sessions = getattr(tool_options, "websocket_sessions", None)
+        if isinstance(sessions, dict) and sessions:
+            from gotiq.tools import _websocket
+
+            for name in list(sessions):
+                with contextlib.suppress(Exception):
+                    _websocket(pinned, tool_options, action="close", session=name)
         with contextlib.suppress(Exception):
             browser_manager.close()
         with contextlib.suppress(Exception):

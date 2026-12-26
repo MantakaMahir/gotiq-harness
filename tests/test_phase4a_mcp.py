@@ -1148,6 +1148,10 @@ def test_mcp_tool_surface_is_41_with_grouped_toolbox(tmp_path):
         replay_schema = by_name["gotiq_http_replay"].input_schema
         assert {"body_base64", "cookie_jar", "identity"} <= set(replay_schema["properties"])
         assert replay_schema["properties"]["identity"].get("default") == ""
+        js_routes_schema = by_name["gotiq_js_routes"].input_schema
+        assert "identity" in js_routes_schema["properties"]
+        surface_desc = by_name["gotiq_surface"].description.lower()
+        assert "skipped" in surface_desc and "mutation" in surface_desc
         assert "GraphQL" in by_name["gotiq_surface_import"].description
         for name in (
             "gotiq_http_body",
@@ -1226,12 +1230,31 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
     assert default_args.oob_network is False
     assert default_args.lab_approvals is False
     assert default_args.tls_cert == ""
+    assert default_args.proxy == ""
+    assert default_args.min_interval_ms == 0
+    assert default_args.header_env == []
     enabled_args = parser.parse_args(
-        ["mcp", "--lab-approvals", "--oob-network", "--tls-cert", "cert.pem", str(tmp_path)]
+        [
+            "mcp",
+            "--lab-approvals",
+            "--oob-network",
+            "--tls-cert",
+            "cert.pem",
+            "--proxy",
+            "http://127.0.0.1:8080",
+            "--min-interval-ms",
+            "25",
+            "--header-env",
+            "Authorization=AUTH_TOKEN",
+            str(tmp_path),
+        ]
     )
     assert enabled_args.oob_network is True
     assert enabled_args.lab_approvals is True
     assert enabled_args.tls_cert == "cert.pem"
+    assert enabled_args.proxy == "http://127.0.0.1:8080"
+    assert enabled_args.min_interval_ms == 25
+    assert enabled_args.header_env == ["Authorization=AUTH_TOKEN"]
 
     calls: dict = {}
 
@@ -1243,16 +1266,91 @@ def test_cli_mcp_parser_has_oob_network_and_cleanup_on_exit(tmp_path, monkeypatc
         def cleanup(self):
             calls["cleanup"] = calls.get("cleanup", 0) + 1
 
-    def fake_build_server(root, *, lab_approvals=False, oob_network=False, tls_cert=""):
-        calls["build"] = (Path(root), lab_approvals, oob_network, tls_cert)
+    def fake_build_server(
+        root,
+        *,
+        lab_approvals=False,
+        oob_network=False,
+        tls_cert="",
+        default_headers=None,
+        secret_header_names=frozenset(),
+        proxy="",
+        min_interval_ms=0,
+    ):
+        calls["build"] = {
+            "root": Path(root),
+            "lab_approvals": lab_approvals,
+            "oob_network": oob_network,
+            "tls_cert": tls_cert,
+            "default_headers": default_headers,
+            "secret_header_names": secret_header_names,
+            "proxy": proxy,
+            "min_interval_ms": min_interval_ms,
+        }
         return FakeServer()
 
+    monkeypatch.setenv("AUTH_TOKEN", "Bearer secret-value")
     monkeypatch.setattr("gotiq.mcp_server.build_server", fake_build_server)
     with pytest.raises(RuntimeError, match="server stopped"):
         _cmd_mcp(enabled_args)
     assert calls["ran"] is True
     assert calls["cleanup"] == 1
-    assert calls["build"] == (tmp_path, True, True, "cert.pem")
+    assert calls["build"] == {
+        "root": tmp_path,
+        "lab_approvals": True,
+        "oob_network": True,
+        "tls_cert": "cert.pem",
+        "default_headers": {"Authorization": "Bearer secret-value"},
+        "secret_header_names": frozenset({"authorization"}),
+        "proxy": "http://127.0.0.1:8080",
+        "min_interval_ms": 25,
+    }
+
+
+def test_mcp_shared_options_pass_header_env_proxy_pacer_and_js_routes_identity(
+    tmp_path, monkeypatch
+):
+    from gotiq import tools as tools_module
+
+    captured: dict = {}
+
+    def fake_http_request(harness, **kwargs):
+        captured["http"] = kwargs
+        return "ok"
+
+    def fake_js_routes(harness, **kwargs):
+        captured["js"] = kwargs
+        return "{}"
+
+    monkeypatch.setattr(tools_module, "_http_request", fake_http_request)
+    monkeypatch.setattr(tools_module, "_js_routes", fake_js_routes)
+
+    async def scenario() -> None:
+        server = build_server(
+            tmp_path,
+            default_headers={"Authorization": "Bearer operator-secret"},
+            secret_header_names=frozenset({"authorization"}),
+            proxy="http://127.0.0.1:8080",
+            min_interval_ms=25,
+        )
+        async with Client(server) as client:
+            await _init(client)
+            await _set_scope(client, ["http://127.0.0.1:3000"])
+            is_error, text = await _call(client, "gotiq_http_request", {"url": "/x"})
+            assert is_error is False, text
+            is_error, text = await _call(
+                client, "gotiq_js_routes", {"url": "/", "identity": "none"}
+            )
+            assert is_error is False, text
+
+    asyncio.run(scenario())
+    http_opts = captured["http"]
+    assert http_opts["default_headers"] == {"Authorization": "Bearer operator-secret"}
+    assert http_opts["secret_header_names"] == frozenset({"authorization"})
+    assert http_opts["proxy"] == "http://127.0.0.1:8080"
+    assert http_opts["pacer"] is not None
+    assert http_opts["pacer"].min_interval_ms == 25
+    assert captured["js"]["identity"] == "none"
 
 
 def test_mcp_tool_list_size_is_measured_and_bounded(tmp_path):

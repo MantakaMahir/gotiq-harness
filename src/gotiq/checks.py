@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from gotiq.redact import mask_sensitive_text, mask_sensitive_url
-from gotiq.secretscan import find_secret_patterns, mask_secret_matches
+from gotiq.secretscan import SECRET_PATTERNS, find_secret_patterns, mask_secret_matches
 
 MAX_LEADS = 500
 MAX_DEFAULT_LEADS = 40
@@ -26,7 +26,29 @@ API_LIKE_PATH = re.compile(
     re.I,
 )
 SOURCE_MAP = re.compile(r"sourceMappingURL\s*=\s*([^\s'\"<>]{1,300})", re.I)
+SECRET_MARKER = re.compile(r"\[redacted:([a-z0-9_]+)\]")
 COOKIE_FLAG_NAMES = ("secure", "httponly", "samesite")
+
+
+def source_map_scan(text: str) -> tuple[str, bool]:
+    """Return the source map reference in text and whether any .js.map is mentioned."""
+    if not isinstance(text, str) or not text:
+        return "", False
+    match = SOURCE_MAP.search(text)
+    reference = match.group(1).strip() if match else ""
+    return reference, ".js.map" in text
+
+
+def secret_pattern_names(text: str) -> list[str]:
+    """Secret pattern names in text, including markers left by earlier masking."""
+    if not isinstance(text, str) or not text:
+        return []
+    names = find_secret_patterns(text)
+    for match in SECRET_MARKER.finditer(text):
+        name = match.group(1)
+        if name in SECRET_PATTERNS and name not in names:
+            names.append(name)
+    return names
 
 
 def _request(entry: dict[str, Any]) -> dict[str, Any]:
@@ -202,13 +224,14 @@ def _check_source_maps(entry: dict[str, Any]) -> list[dict[str, str]]:
     if path.lower().endswith(".map") and isinstance(status, int) and 200 <= status < 300:
         leads.append(_lead("source_maps", entry, f"source map file answered {status}"))
     source_map_header = _header(resp, "sourcemap").strip()
+    stored_ref = str(resp.get("source_map_ref") or "").strip()
     body = str(resp.get("body") or "")[:MAX_BODY_SCAN]
-    match = SOURCE_MAP.search(body)
-    reference = source_map_header or (match.group(1).strip() if match else "")
+    body_ref, body_mentions_map = source_map_scan(body)
+    reference = source_map_header or stored_ref or body_ref
     if reference:
         safe_ref = mask_sensitive_text(reference, None)
         leads.append(_lead("source_maps", entry, f"response points at source map {safe_ref!r}"))
-    elif not leads and ".js.map" in body:
+    elif not leads and (bool(resp.get("source_map_mentioned")) or body_mentions_map):
         leads.append(_lead("source_maps", entry, "response body references a .js.map source map"))
     return leads
 
@@ -216,7 +239,13 @@ def _check_source_maps(entry: dict[str, Any]) -> list[dict[str, str]]:
 def _check_secrets(entry: dict[str, Any]) -> list[dict[str, str]]:
     resp = _response(entry)
     body = str(resp.get("body") or "")[:MAX_BODY_SCAN]
-    names = find_secret_patterns(body)
+    names = secret_pattern_names(body)
+    stored_names = resp.get("secret_patterns")
+    if isinstance(stored_names, list):
+        for item in stored_names:
+            name = str(item)
+            if name in SECRET_PATTERNS and name not in names:
+                names.append(name)
     excerpt = ""
     if names:
         masked_body = mask_secret_matches(body)[0]
@@ -228,7 +257,7 @@ def _check_secrets(entry: dict[str, Any]) -> list[dict[str, str]]:
     for key, value in _header_pairs(resp):
         if key in ("content-length", "date", "server", "content-type"):
             continue
-        found = find_secret_patterns(value)
+        found = secret_pattern_names(value)
         for name in found:
             label = f"header {key}:{name}"
             if label not in header_hits and len(header_hits) < 10:

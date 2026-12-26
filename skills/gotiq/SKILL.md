@@ -429,8 +429,9 @@ fields set a validated custom reply or redirect), `gotiq_sandbox` for the
 read-only Docker sandbox (network off until a person records `shell-network`),
 and `gotiq_skill` for the "Which tool, when" guide and all 46 packs. Record a
 lead, evidence, proof and report fields in one call with
-`gotiq_record_finding`. `gotiq mcp --tls-cert PATH` trusts one certificate for
-HTTPS tools and pins its SPKI hash in Chromium. If you must use your own HTTP
+`gotiq_record_finding`. `gotiq mcp --tls-cert PATH` trusts one PEM or DER
+certificate for HTTPS tools and pins its SPKI hash in Chromium; `--header-env`,
+`--proxy` and `--min-interval-ms` match the `run` and `scan` options. If you must use your own HTTP
 tool, pass fetched API docs (including GraphQL introspection JSON or SDL),
 `robots.txt` or sitemap text to `gotiq_surface_import`; GraphQL queries stay
 untested and mutations stay skipped for approval. Mark each requested endpoint

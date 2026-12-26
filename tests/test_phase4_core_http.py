@@ -231,11 +231,17 @@ class _CoreHandler(BaseHTTPRequestHandler):
                 ("Content-Type", "text/plain"),
                 ("Set-Cookie", f"session={SESSION_SECRET}; HttpOnly; Path=/"),
                 ("Set-Cookie", f"theme={COOKIE_THEME}; Path=/"),
+                ("Set-Cookie", "securecookie=SECUREVALUE123; Path=/app; Secure"),
+                ("Set-Cookie", "pathcookie=PATHVALUE456; Path=/app"),
                 ("X-Debug-Token", DEBUG_TOKEN),
                 ("Access-Control-Allow-Origin", "*"),
                 ("Content-Security-Policy", "default-src 'self'"),
             ]
             self._send(200, headers, b"headers body")
+            return
+        if path in ("/app/application", "/app/x"):
+            cookie = self.headers.get("Cookie") or ""
+            self._send(200, {"Content-Type": "text/plain"}, cookie.encode())
             return
         if path == "/login" and method == "POST":
             if b"alice" in body:
@@ -324,6 +330,15 @@ class _CoreHandler(BaseHTTPRequestHandler):
                 "<p>api_key=SUPERSECRETDIFFVALUE999</p></body></html>"
             )
             self._send(200, {"Content-Type": "text/html; charset=utf-8"}, html.encode())
+            return
+        if path == "/secret-diff":
+            variant = record["query"].get("v", ["1"])[0]
+            value = "AKIAABCDEFGHIJKLMNOP" if variant == "1" else "AKIAABCDEFGHIJKLMNOQ"
+            self._send(
+                200,
+                {"Content-Type": "application/json"},
+                json.dumps({"value": value, "same": True}).encode(),
+            )
             return
         if path in ("/trace", "/propfind"):
             self._send(
@@ -579,7 +594,7 @@ def test_response_headers_keep_duplicates_mask_values_and_history_search(tmp_pat
     log_path = h.store.evidence_path()
     entry = json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])
     items = entry["response"]["headers_list"]
-    assert [name for name, _ in items].count("Set-Cookie") == 2
+    assert [name for name, _ in items].count("Set-Cookie") == 4
     assert all(SESSION_SECRET not in value and COOKIE_THEME not in value for _, value in items)
     assert all(DEBUG_TOKEN not in value for _, value in items)
     assert all(
@@ -626,6 +641,18 @@ def test_cookie_jar_round_trip_list_clear_and_identity_none_refusal(tmp_path, co
     assert cookies["theme"]["value"] == f"[masked {len(COOKIE_THEME)} chars]"
     assert SESSION_SECRET not in listed.__str__()
     assert SESSION_SECRET[:2] + "[" not in listed.__str__()
+
+    # Secure cookies are not sent over HTTP; Path matches only on a segment boundary.
+    scoped = _http_request(h, url="/headers", cookie_jar="scoped")
+    assert scoped.startswith("HTTP 200")
+    other = _http_request(h, url="/app/application", cookie_jar="scoped")
+    assert other.startswith("HTTP 200")
+    assert "pathcookie" not in other and "securecookie" not in other
+    inside = _http_request(h, url="/app/x", cookie_jar="scoped")
+    assert inside.startswith("HTTP 200")
+    sent = core_server.records[-1]["headers"]["cookie"]
+    assert "pathcookie=PATHVALUE456" in sent
+    assert "securecookie=SECUREVALUE123" not in sent
 
     cleared = json.loads(_http_cookies(h, action="clear", jar="lab"))
     assert cleared["cleared"] == "lab"
@@ -788,6 +815,22 @@ def test_tls_cert_flag_trusts_only_the_named_cert_for_http(tmp_path):
 
         with pytest.raises(HarnessError, match="TLS certificate"):
             _http_request(h, url="/api/orders", tls_cert=str(tmp_path / "missing.pem"))
+    finally:
+        target.close()
+
+
+def test_tls_cert_accepts_der_certificate_for_http(tmp_path):
+    _cert1, _cert2, target = _tls_fixture(tmp_path)
+    der1 = tmp_path / "cert1.der"
+    der1.write_bytes(ssl.PEM_cert_to_DER_cert(CERT1_PEM))
+    der2 = tmp_path / "cert2.der"
+    der2.write_bytes(ssl.PEM_cert_to_DER_cert(CERT2_PEM))
+    try:
+        h = _harness(tmp_path / "case-der", [target.url], budget=10)
+        ok = _http_request(h, url="/api/orders?id=1", tls_cert=str(der1))
+        assert ok.startswith("HTTP 200")
+        wrong = _http_request(h, url="/api/orders?id=1", tls_cert=str(der2))
+        assert "failed" in wrong.lower() and "certificate" in wrong.lower()
     finally:
         target.close()
 
@@ -1366,6 +1409,63 @@ def test_http_diff_adds_masked_html_changed_lines(tmp_path, core_server):
     text = json.dumps(lines)
     assert "Report 1" in text and "Report 2" in text
     assert "SUPERSECRETDIFFVALUE999" not in text
+
+
+def test_http_diff_sees_a_difference_hidden_by_secret_masking(tmp_path, core_server):
+    h = _harness(tmp_path, [core_server.url], budget=5)
+    _http_request(h, url="/secret-diff?v=1")
+    _http_request(h, url="/secret-diff?v=2")
+    result = json.loads(_http_diff(h, baseline_id="REQ-1", comparison_id="REQ-2"))
+    assert result["body_equal"] is False
+    assert result["response_changed"] is True
+    assert "AKIAABCDEFGHIJKLMNOP" not in json.dumps(result)
+
+
+def test_own_loop_closes_websocket_sessions_on_exit(tmp_path, monkeypatch):
+    from gotiq import loop as loop_module
+    from gotiq.providers import ModelTurn, Provider
+
+    class OneTurn(Provider):
+        def __init__(self):
+            super().__init__("test-model")
+
+        def first_turn(self, *, system, user, tools):
+            return ModelTurn(text="Done.")
+
+        def next_turn(self, *, results, tools):
+            return ModelTurn(text="Done.")
+
+    closed = {"sock": False}
+
+    class FakeSock:
+        def shutdown(self, how):
+            closed["sock"] = True
+
+        def close(self):
+            closed["sock"] = True
+
+    captured: dict = {}
+    original_build = loop_module.build_tools
+
+    def capture_build(harness, options=None):
+        opts = options
+        opts.websocket_sessions["default"] = SimpleNamespace(sock=FakeSock())
+        captured["options"] = opts
+        return original_build(harness, opts)
+
+    monkeypatch.setattr(loop_module, "build_tools", capture_build)
+    h = _harness(tmp_path, ["http://127.0.0.1:9"], budget=5)
+    run_loop(
+        h,
+        OneTurn(),
+        "Just finish.",
+        max_turns=1,
+        sandbox_enabled=False,
+        browser_enabled=False,
+        allow_agents=False,
+    )
+    assert captured["options"].websocket_sessions == {}
+    assert closed["sock"] is True
 
 
 def test_replay_restores_identity_cookie_jar_and_operator_default_headers(tmp_path, core_server):

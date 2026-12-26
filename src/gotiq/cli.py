@@ -520,6 +520,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="let the MCP callback listener bind a non-loopback address when public_url is given. "
         "Loopback only by default",
     )
+    p.add_argument(
+        "--min-interval-ms",
+        type=_interval_ms,
+        default=0,
+        help="minimum ms between HTTP requests (0-10000)",
+    )
+    p.add_argument(
+        "--header-env",
+        action="append",
+        default=[],
+        metavar="HEADER=ENV_VAR",
+        help="attach HEADER to in-scope requests, reading its value from ENV_VAR "
+        "(repeatable; the value never lands in the case, logs or output)",
+    )
+    _add_proxy(p)
     _add_tls_cert(p)
 
     sub.add_parser("version", help="print the version")
@@ -1298,12 +1313,17 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         raise HarnessError(
             'the MCP server needs one more package: install the mcp extra, for example `uv tool install ".[mcp]"` in the Gotiq repo'
         ) from exc
+    default_headers, secret_header_names = resolve_header_env(getattr(args, "header_env", []) or [])
     try:
         server = build_server(
             Path(args.path),
             lab_approvals=args.lab_approvals,
             oob_network=args.oob_network,
             tls_cert=args.tls_cert,
+            default_headers=default_headers,
+            secret_header_names=secret_header_names,
+            proxy=getattr(args, "proxy", ""),
+            min_interval_ms=getattr(args, "min_interval_ms", 0),
         )
     except ImportError as exc:
         raise HarnessError(

@@ -204,8 +204,18 @@ def diff_exchanges(baseline: dict[str, Any], comparison: dict[str, Any]) -> dict
     first_body = first_resp.get("body")
     second_body = second_resp.get("body")
     same_body = body_equal(first_body, second_body)
+    first_digest = first_resp.get("body_digest")
+    second_digest = second_resp.get("body_digest")
+    digests_differ = (
+        isinstance(first_digest, str)
+        and isinstance(second_digest, str)
+        and bool(first_digest)
+        and bool(second_digest)
+        and first_digest != second_digest
+    )
+    body_equal_result = same_body and not digests_differ
     location_changed = _location(first_resp) != _location(second_resp)
-    response_changed = first_status != second_status or location_changed or not same_body
+    response_changed = first_status != second_status or location_changed or not body_equal_result
 
     matches = request_matches(baseline, comparison)
     credentials = credentials_class(first_req.get("headers"), second_req.get("headers"))
@@ -229,7 +239,9 @@ def diff_exchanges(baseline: dict[str, Any], comparison: dict[str, Any]) -> dict
         "status_codes": {"baseline": first_status, "comparison": second_status},
         "request_matches": matches,
         "credentials": credentials,
-        "body_equal": same_body,
+        "body_equal": body_equal_result,
+        "masked_bodies_equal": same_body,
+        "body_digests_differ": digests_differ,
         "changed_json_fields": changed_json_fields(first_body, second_body),
         "content_length": {
             "baseline": len(_body(first_body)),

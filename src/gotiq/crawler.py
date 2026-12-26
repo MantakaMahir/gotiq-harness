@@ -460,6 +460,9 @@ def crawl(
         if cleaned:
             query_params.add((path or "/", cleaned, source))
 
+    for key in _query_names(start):
+        add_param(urlsplit(start).path or "/", key, "start")
+
     def add_endpoint(method: str, path: str) -> None:
         clean_method = (method or "GET").strip().upper()[:20] or "GET"
         template_path = _template_path(path or "/")

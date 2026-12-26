@@ -464,8 +464,10 @@ Over MCP the same toolbox is available through grouped tools:
   jar management. `gotiq_crawl` and `gotiq_traffic_checks` expose the crawler
   and passive checks. `gotiq_surface_import` accepts GraphQL introspection JSON
   or SDL too, recording queries untested and mutations skipped for approval.
-  `gotiq mcp --tls-cert PATH` forwards one certificate to the HTTPS tools and
-  pins its SPKI hash in Chromium.
+  `gotiq mcp --tls-cert PATH` forwards one PEM or DER certificate to the HTTPS
+  tools and pins its SPKI hash in Chromium. `gotiq mcp` also takes
+  `--header-env HEADER=ENV_VAR`, `--proxy URL` and `--min-interval-ms N` for
+  operator headers, proxy routing and request pacing.
 - `gotiq_sandbox` runs a shell command in the Docker sandbox at `/workspace`
   (command, session, timeout 1 to 600 seconds, relative workdir). The project
   mounts read-only, no host environment is passed, network is off until a person

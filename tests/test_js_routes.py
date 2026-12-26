@@ -201,6 +201,20 @@ def spa(tmp_path):
     server.server_close()
 
 
+def test_base_unknown_routes_are_marked_in_output_and_not_tracked(spa):
+    h, server = spa
+    server.files["/_next/static/chunks/pages/account-4.js"] = (
+        "text/javascript",
+        'const API=getBase();fetch(API + "/api/orders");',
+    )
+    result = json.loads(_js_routes(h))
+    items = {item["path"]: item for item in result["api"]}
+    assert items["/api/orders"].get("base_unknown") is True
+    assert "base URL" in result.get("base_url_note", "") or "base_unknown" in json.dumps(result)
+    tracked = {ep["path"] for ep in h.surface_summary()["endpoints"]}
+    assert "/api/orders" not in tracked
+
+
 def test_inventory_of_a_next_style_app(spa):
     h, server = spa
     result = json.loads(_js_routes(h))

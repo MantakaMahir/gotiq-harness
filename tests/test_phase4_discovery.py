@@ -290,6 +290,22 @@ def test_crawler_maps_pages_links_forms_and_query_parameters():
     assert secret not in blob and "HIDDEN_SECRET_VALUE" not in blob
 
 
+def test_crawler_records_start_query_parameters():
+    base = "http://app.test"
+    pages = {
+        base + "/app?startparam=1": _outcome(base + "/app?startparam=1", 200, "<title>App</title>")
+    }
+    result = crawler.crawl(
+        base + "/app?startparam=1",
+        _Site(pages).fetch,
+        max_pages=2,
+        max_depth=1,
+        extra_paths=(),
+    )
+    params = {(p["path"], p["name"], p["source"]) for p in result["query_parameters"]}
+    assert ("/app", "startparam", "start") in params
+
+
 def test_crawler_same_origin_caps_depth_pages_and_extra_paths():
     base = "http://app.test"
     pages = {

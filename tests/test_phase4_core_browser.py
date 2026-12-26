@@ -848,6 +848,161 @@ def test_checks_output_is_bounded_and_passive_tool_does_not_spend_or_mark(tmp_pa
     assert "No recorded HTTP traffic" in empty or "Lead, not proof" in empty
 
 
+def test_checks_on_real_recorded_traffic_find_body_secrets_and_tail_source_map(tmp_path):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from gotiq.service import Harness
+    from gotiq.tools import _http_request, _traffic_checks
+
+    secret_value = "AKIAABCDEFGHIJKLMNOP"
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"
+    big_js = "// pad\n" + ("var a=1;\n" * 7500) + "//# sourceMappingURL=app.js.map\n"
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            if self.path == "/leak":
+                body = ('{"debug":"' + secret_value + '","jwt":"' + jwt + '","ok":true}').encode()
+                ctype = "application/json"
+            else:
+                body = big_js.encode()
+                ctype = "application/javascript"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        h = Harness(tmp_path)
+        h.init(name="Real checks")
+        h.set_field("scope.authorization", "Self-owned local lab")
+        h.set_field("scope.allow", json.dumps([base]))
+        h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+        h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+        assert _http_request(h, url="/leak").startswith("HTTP 200")
+        assert _http_request(h, url="/app.js").startswith("HTTP 200")
+        out = _traffic_checks(h, limit=40)
+        assert "secrets" in out and "/leak" in out
+        assert "source_maps" in out and "/app.js" in out
+        assert secret_value not in out and jwt not in out
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_response_header_values_with_secret_patterns_are_masked(tmp_path):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from gotiq.service import Harness
+    from gotiq.tools import _http_request
+
+    secret_value = "AKIAABCDEFGHIJKLMNOP"
+    note = "password=secretpass123"
+    token = "tokensecret1234567890"
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("X-Trace-Id", secret_value)
+            self.send_header("X-Note", note)
+            self.send_header("Location", f"/reset?token={token}")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        h = Harness(tmp_path)
+        h.init(name="Header masking")
+        h.set_field("scope.authorization", "Self-owned local lab")
+        h.set_field("scope.allow", json.dumps([base]))
+        h.set_field("scope.budget", json.dumps({"max_requests": 5}))
+        h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+        out = _http_request(h, url="/")
+        assert out.startswith("HTTP 200")
+        log = h.store.evidence_path().read_text(encoding="utf-8")
+        for secret in (secret_value, "secretpass123", token):
+            assert secret not in out
+            assert secret not in log
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_crawl_site_skips_out_of_scope_links_and_keeps_going(tmp_path):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from gotiq.service import Harness
+    from gotiq.tools import _crawl_site
+
+    pages = {
+        "/app": (
+            '<a href="/outside">Out</a><a href="/app/second">Two</a><a href="/app/third">Three</a>'
+        ),
+        "/app/second": "<title>Second</title>",
+        "/app/third": "<title>Third</title>",
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path not in pages:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            data = pages[path].encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        h = Harness(tmp_path)
+        h.init(name="Scoped crawl")
+        h.set_field("scope.authorization", "Self-owned local lab")
+        h.set_field("scope.allow", json.dumps([base + "/app"]))
+        h.set_field("scope.budget", json.dumps({"max_requests": 10}))
+        h.set_field("scope.rules", json.dumps(["read-only payloads only"]))
+        out = json.loads(_crawl_site(h, url="/app", max_pages=5, max_depth=1, extra_paths=()))
+        urls = {page["url"] for page in out["pages"]}
+        assert base + "/app" in urls
+        assert base + "/app/second" in urls and base + "/app/third" in urls
+        assert base + "/outside" not in urls
+        assert out["pages_fetched"] == 3
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 # ---- 4.6 crawl_site tool and 4.7 GraphQL through sweep ---------------------
 
 

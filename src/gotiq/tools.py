@@ -626,18 +626,32 @@ def _headers_dict_from_items(items: list[tuple[str, str]]) -> dict[str, str]:
     return out
 
 
+def _mask_header_value(
+    name: str,
+    value: Any,
+    secret_header_names: frozenset[str],
+    hash_key: str,
+) -> str:
+    """Mask one header value by name, configured secrets and known secret patterns."""
+    text_name = str(name)
+    single = {text_name: "" if value is None else str(value)}
+    red = redact_headers(single, secret_header_names, hash_key)
+    masked = mask_sensitive_headers(red, hash_key)
+    result = str(masked.get(text_name, ""))
+    if result:
+        result = mask_sensitive_text(result, hash_key=hash_key)
+    return result
+
+
 def _masked_header_items(
     items: list[tuple[str, str]],
     secret_header_names: frozenset[str],
     hash_key: str,
 ) -> list[list[str]]:
-    masked: list[list[str]] = []
-    for name, value in items:
-        single = {str(name): str(value)}
-        red = redact_headers(single, secret_header_names, hash_key)
-        masked_single = mask_sensitive_headers(red, hash_key)
-        masked.append([str(name), str(masked_single.get(str(name), ""))])
-    return masked
+    return [
+        [str(name), _mask_header_value(name, value, secret_header_names, hash_key)]
+        for name, value in items
+    ]
 
 
 def _cookie_file_path(harness: Harness) -> Path:
@@ -758,9 +772,13 @@ def _jar_cookie_header(
             and not (domain and (host == domain or host.endswith("." + domain)))
         ):
             continue
-        cookie_path = str(record.get("path") or "/")
-        if cookie_path != "/" and not path.startswith(cookie_path):
+        if bool(record.get("secure")) and parsed.scheme != "https":
             continue
+        cookie_path = str(record.get("path") or "/")
+        if cookie_path != "/":
+            base = cookie_path.rstrip("/")
+            if not base or (path != base and not path.startswith(base + "/")):
+                continue
         value = _cookie_decrypt(harness, token)
         parts.append(f"{name}={value}")
         values.append(value)
@@ -878,7 +896,14 @@ def _tls_context(tls_cert: str) -> ssl.SSLContext:
     if not path.is_file():
         raise HarnessError(f"TLS certificate file not found: {tls_cert}")
     try:
-        return ssl.create_default_context(cafile=str(path))
+        raw = path.read_bytes()
+        if b"-----BEGIN CERTIFICATE-----" in raw:
+            return ssl.create_default_context(cafile=str(path))
+        # create_default_context(cafile=...) only reads PEM; accept DER bytes too.
+        pem = ssl.DER_cert_to_PEM_cert(raw)
+        context = ssl.create_default_context()
+        context.load_verify_locations(cadata=pem)
+        return context
     except (ssl.SSLError, OSError, ValueError) as exc:
         raise HarnessError(f"TLS certificate could not be loaded: {exc}") from None
 
@@ -1169,24 +1194,21 @@ def _sanitize_http_log_entry(harness: Harness, entry: dict[str, Any]) -> dict[st
             out["url"] = mask_sensitive_url(out["url"], hash_key=key)
         headers = out.get("headers")
         if isinstance(headers, dict):
-            out["headers"] = mask_sensitive_headers(
-                redact_headers(headers, hash_key=key), hash_key=key
-            )
+            out["headers"] = {
+                str(name): _mask_header_value(name, value, frozenset(), key)
+                for name, value in headers.items()
+            }
         raw_list = out.get("headers_list")
         if isinstance(raw_list, list):
             cleaned_list: list[list[str]] = []
             for item in raw_list:
                 if isinstance(item, (list, tuple)) and len(item) == 2:
                     name, value = str(item[0]), str(item[1])
-                    red = redact_headers({name: value}, hash_key=key)
-                    masked = mask_sensitive_headers(red, hash_key=key)
-                    cleaned_list.append([name, str(masked.get(name, ""))])
+                    cleaned_list.append([name, _mask_header_value(name, value, frozenset(), key)])
                 elif isinstance(item, dict) and "name" in item:
                     name = str(item.get("name"))
                     value = str(item.get("value", ""))
-                    red = redact_headers({name: value}, hash_key=key)
-                    masked = mask_sensitive_headers(red, hash_key=key)
-                    cleaned_list.append([name, str(masked.get(name, ""))])
+                    cleaned_list.append([name, _mask_header_value(name, value, frozenset(), key)])
             out["headers_list"] = cleaned_list
         if isinstance(out.get("body"), str):
             out["body"] = mask_sensitive_text(out["body"], hash_key=key, strong_only=request)
@@ -1736,9 +1758,10 @@ def _prepare_http_plan(
                 parsed_json = False
         if parsed_json:
             clean_headers["Content-Type"] = "application/json"
-    logged_headers = mask_sensitive_headers(
-        redact_headers(clean_headers, secret_header_names, hash_key), hash_key
-    )
+    logged_headers = {
+        str(name): _mask_header_value(name, value, secret_header_names, hash_key)
+        for name, value in clean_headers.items()
+    }
     if body_base64 is not None:
         data: bytes | None = raw_base64 if raw_base64 is not None else b""
         digest = hashlib.sha256(data or b"").hexdigest()
@@ -1973,12 +1996,17 @@ def _send_http_plan(
                 _store_response_cookies(
                     harness, case_id, plan.cookie_jar, set_cookie_headers, plan.target_url
                 )
-    masked_response_headers = mask_sensitive_headers(
-        redact_headers(cleaned_resp_headers, plan.secret_header_names, hash_key), hash_key
-    )
+    masked_response_headers = {
+        name: _mask_header_value(name, value, plan.secret_header_names, hash_key)
+        for name, value in cleaned_resp_headers.items()
+    }
     masked_response_header_list = _masked_header_items(
         cleaned_resp_items, plan.secret_header_names, hash_key
     )
+    source_map_ref, source_map_mentioned = checks.source_map_scan(resp_text)
+    body_digest = hmac.new(
+        hash_key.encode("utf-8"), resp_text.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
     log_entry: dict[str, Any] = {
         "id": request_id,
         "case": case_id,
@@ -1995,9 +2023,19 @@ def _send_http_plan(
             "body_file": body_file,
             "body_stored_chars": len(logged_resp_text),
             "body_stored_truncated": stored_truncated,
+            "body_digest": body_digest,
             "cookie_flags": _cookie_flag_summary(resp_header_items),
         },
     }
+    secret_names = checks.secret_pattern_names(resp_text)
+    if secret_names:
+        log_entry["response"]["secret_patterns"] = secret_names
+    if source_map_ref:
+        log_entry["response"]["source_map_ref"] = mask_sensitive_text(
+            source_map_ref, hash_key=hash_key
+        )
+    if source_map_mentioned:
+        log_entry["response"]["source_map_mentioned"] = True
     all_notes = [note for note in (read_error, store_note) if note]
     if all_notes:
         combined_error = "; ".join(all_notes)
@@ -2414,17 +2452,19 @@ def _ws_append_log(
     if not hash_key:
         hash_key = harness.store.redact_key()
     secrets = scrub_values or []
-    request_headers = mask_sensitive_headers(
-        redact_headers(headers or {}, secret_header_names, hash_key), hash_key
-    )
+    request_headers = {
+        str(name): _mask_header_value(name, value, secret_header_names, hash_key)
+        for name, value in (headers or {}).items()
+    }
     request_body = body
     if isinstance(request_body, str) and request_body:
         request_body = mask_sensitive_text(
             scrub_secret_values(request_body, secrets), hash_key=hash_key
         )
-    response_masked = mask_sensitive_headers(
-        redact_headers(response_headers or {}, frozenset(), hash_key), hash_key
-    )
+    response_masked = {
+        str(name): _mask_header_value(name, value, frozenset(), hash_key)
+        for name, value in (response_headers or {}).items()
+    }
     logged_response = response_body
     if isinstance(logged_response, str) and logged_response:
         logged_response = mask_sensitive_text(
@@ -3335,6 +3375,11 @@ def _http_diff(harness: Harness, *, baseline_id: Any, comparison_id: Any) -> str
     baseline = _find_http_entry(harness, baseline_id if isinstance(baseline_id, str) else "")
     comparison = _find_http_entry(harness, comparison_id if isinstance(comparison_id, str) else "")
     result = diff_exchanges(baseline, comparison)
+    if result.get("body_digests_differ") and result.get("masked_bodies_equal"):
+        result["note"] = (
+            "Masked bodies look equal but the raw bodies differ in masked secret values "
+            "(keyed body digests differ)."
+        )
     if not result.get("body_equal") and not result.get("changed_json_fields"):
         raw_first = baseline.get("response")
         raw_second = comparison.get("response")
@@ -3706,7 +3751,7 @@ def _route_summary(
     """Merge the hints of all scripts into one compact, bounded result."""
     case = harness.case()
     targets, denied = scope_targets(case), deny_rules(case)
-    api: dict[tuple[str, str], str] = {}
+    api: dict[tuple[str, str], tuple[str, bool]] = {}
     pages: dict[str, None] = {}
     hosts: dict[str, dict[str, Any]] = {}
     maps: list[str] = []
@@ -3720,7 +3765,13 @@ def _route_summary(
             if route.kind == "page":
                 pages[route.path] = None
                 continue
-            api.setdefault((route.method, route.path), name)
+            key = (route.method, route.path)
+            unknown_base = bool(route.base_unknown or route.kind == "base-unknown")
+            existing = api.get(key)
+            if existing is None:
+                api[key] = (name, unknown_base)
+            elif existing[1] and not unknown_base:
+                api[key] = (name, False)
             if route.method == "GET" and route.kind in ("fetch", "client"):
                 (fetched if route.kind == "fetch" else clients)[route.path] = None
         for host, paths in hints.hosts.items():
@@ -3729,12 +3780,16 @@ def _route_summary(
         if hints.source_map:
             maps.append(hints.source_map)
     known = {jsroutes.shape(path) for method, path in api if method}
-    listed = [
-        {"method": method or "?", "path": path, "source": api[(method, path)]}
-        for method in sorted({method for method, _ in api}, reverse=True)
-        for path in jsroutes.merge([p for m, p in api if m == method])
-        if method or jsroutes.shape(path) not in known
-    ]
+    listed: list[dict[str, Any]] = []
+    for method in sorted({method for method, _ in api}, reverse=True):
+        for path in jsroutes.merge([p for m, p in api if m == method]):
+            if not method and jsroutes.shape(path) in known:
+                continue
+            source, base_unknown = api.get((method, path), ("", False))
+            item = {"method": method or "?", "path": path, "source": source}
+            if base_unknown:
+                item["base_unknown"] = True
+            listed.append(item)
     listed.sort(key=lambda item: item["path"])
     known |= {jsroutes.shape(path) for _, path in api}
     page_routes = [p for p in jsroutes.merge(list(pages)) if jsroutes.shape(p) not in known]
@@ -3761,13 +3816,22 @@ def _route_summary(
         for host, item in ranked[:15]
     ]
     foreign = [host for host, _ in ranked if host in api_hosts]
+    unknown_bases = any(item.get("base_unknown") for item in listed)
+    notes: list[str] = []
     if foreign:
         # axios.create({baseURL}) sends .get("/x") to that host, not to this site.
-        result["base_url_note"] = (
+        notes.append(
             f"The code calls {', '.join(foreign[:3])}. Client paths such as .get('/x') may belong "
             "to that host. Hosts outside recorded scope were not contacted; ask the user before "
             "adding one."
         )
+    if unknown_bases:
+        notes.append(
+            "Paths marked base_unknown: true are joined with a base URL that could not be "
+            "resolved in the code, so they may belong to another host and were not tracked."
+        )
+    if notes:
+        result["base_url_note"] = " ".join(notes)
     if maps:
         result["source_maps"] = list(dict.fromkeys(maps))[:10]
     if track:
@@ -3833,6 +3897,7 @@ def _crawl_site(
         raise HarnessError("url must be an http(s) URL or an absolute path")
     stop_error = ""
     fetched = 0
+    scope_skips: list[str] = []
 
     def fetch(target: str) -> Any:
         nonlocal stop_error, fetched
@@ -3851,7 +3916,15 @@ def _crawl_site(
                 tls_cert=tls_cert,
             )
         except HarnessError as exc:
-            stop_error = str(exc)
+            message = str(exc)
+            lowered = message.lower()
+            scope_refusal = message.startswith("refused:") and not (
+                "budget" in lowered or "case is closed" in lowered
+            )
+            if scope_refusal:
+                scope_skips.append(target)
+                return SimpleNamespace(url=target, status=None, headers={}, body="")
+            stop_error = message
             return SimpleNamespace(url=target, status=None, headers={}, body="")
         fetched += 1
         return outcome
@@ -3899,6 +3972,9 @@ def _crawl_site(
         )
     endpoints = result["endpoints"]
     notes = list(result["notes"][:20])
+    if scope_skips:
+        skipped = ", ".join(mask_sensitive_url(item, None) for item in scope_skips[:5])
+        notes.append(f"skipped {len(scope_skips)} out-of-scope link(s): {skipped}")
     if stop_error:
         notes.append(f"stopped early: {stop_error}")
     output: dict[str, Any] = {

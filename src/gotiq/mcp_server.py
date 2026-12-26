@@ -82,6 +82,10 @@ def build_server(
     lab_approvals: bool = False,
     oob_network: bool = False,
     tls_cert: str = "",
+    default_headers: dict[str, str] | None = None,
+    secret_header_names: frozenset[str] = frozenset(),
+    proxy: str = "",
+    min_interval_ms: int = 0,
 ):
     from mcp.server import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
@@ -97,9 +101,18 @@ def build_server(
     def shared_options() -> Any:
         nonlocal tool_options
         if tool_options is None:
+            from gotiq.pacing import RequestPacer
             from gotiq.tools import ToolOptions
 
-            tool_options = ToolOptions(tls_cert=tls_cert, oob_allow_network=oob_network)
+            pacer = RequestPacer(min_interval_ms)
+            tool_options = ToolOptions(
+                pacer=pacer,
+                default_headers=dict(default_headers or {}),
+                secret_header_names=secret_header_names,
+                proxy=proxy,
+                tls_cert=tls_cert,
+                oob_allow_network=oob_network,
+            )
         return tool_options
 
     def case_scope_locked(case: dict[str, Any]) -> bool:
@@ -807,8 +820,9 @@ def build_server(
     @mcp.tool(annotations=reads)
     def gotiq_surface() -> str:
         """Show API endpoint coverage as JSON: counts (including reached and dropped)
-        and every read-only endpoint discovered from API docs with its status
-        (untested, tested, reached or skipped)."""
+        and every endpoint discovered from API docs or traffic with its status
+        (untested, tested, reached or skipped). Write endpoints and GraphQL mutations
+        are listed as skipped, needs approval, and are never auto-probed."""
         return run(lambda: _json(harness.surface_summary()))
 
     @mcp.tool(annotations=records)
@@ -857,7 +871,11 @@ def build_server(
 
     @mcp.tool(annotations=networks)
     def gotiq_js_routes(
-        url: str = "/", scripts: list[str] | None = None, max_scripts: int = 12, track: bool = True
+        url: str = "/",
+        scripts: list[str] | None = None,
+        max_scripts: int = 12,
+        track: bool = True,
+        identity: Literal["operator", "none", "custom"] = "operator",
     ) -> str:
         """List the API paths, page routes and API hosts named in a page's JavaScript. Fetches the
         page and its in-scope scripts under the gotiq_http_request rules (one budget request each)
@@ -878,7 +896,7 @@ def build_server(
                 default_headers=opts.default_headers,
                 secret_header_names=opts.secret_header_names,
                 proxy=opts.proxy,
-                identity="operator",
+                identity=identity,
                 tls_cert=tls_cert,
             )
         )

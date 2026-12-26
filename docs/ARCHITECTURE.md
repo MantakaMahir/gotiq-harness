@@ -749,6 +749,8 @@ browser, removes the sandbox container, closes WebSocket sessions and stops the
 listener. `gotiq mcp --tls-cert PATH` passes one PEM or DER certificate to the
 shared tool options and browser manager so HTTPS tools trust it and Chromium pins
 its SPKI hash; helpers receive the same `tls_cert` through their tool options.
+`--header-env HEADER=ENV_VAR`, `--proxy URL` and `--min-interval-ms N` fill the
+same default headers, proxy and shared `RequestPacer` on the shared tool options.
 
 Every HTTP response, sandbox output and browser page text is labelled untrusted
 data in the tool result and prompt.
@@ -788,7 +790,8 @@ The MCP command uses `GOTIQ_BIN` if set, otherwise
 the host config tied to the same install, avoids picking up a stale `gotiq`
 binary from `PATH`, and stops a hostile project folder from shadowing the
 `gotiq` or `mcp` modules. The generated host configs start `gotiq mcp <project>`
-with no extra flag. `--lab-approvals`, `--oob-network` and `--tls-cert PATH`
+with no extra flag. `--lab-approvals`, `--oob-network`, `--tls-cert PATH`,
+`--header-env`, `--proxy` and `--min-interval-ms`
 are opt-in operator flags and are not needed for a default startup.
 
 The repo also keeps a copy of the skill at `skills/gotiq/SKILL.md` for the
