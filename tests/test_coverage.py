@@ -190,7 +190,10 @@ def test_export_coverage_is_json_and_wired_into_export_content():
     assert text.endswith("\n")
     parsed = json.loads(text)
     assert parsed["surface"]["total"] == 3
-    assert export_content(case, "coverage") == text
+    again = json.loads(export_content(case, "coverage"))
+    # The two exports can fall in different seconds.
+    assert again.pop("generated_at") >= parsed.pop("generated_at")
+    assert again == parsed
     with pytest.raises(Exception, match="coverage"):
         export_content(case, "nope")
 
