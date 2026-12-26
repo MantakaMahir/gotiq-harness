@@ -1,0 +1,188 @@
+"""Harmless apps that answer oddly. No checker class may call any of them confirmed.
+
+Each class also has a real bug next to it, so the stricter check still finds real problems.
+"""
+
+from __future__ import annotations
+
+import html
+import itertools
+import json
+import re
+import sqlite3
+import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from gotiq.checkers import run_checker
+from gotiq.service import Harness
+from gotiq.tools import ToolOptions
+
+PASSWD = "root:x:0:0:root:/root:/bin/bash\n"
+# app(path, value) -> (status, body) or (status, body, headers)
+App = Callable[[str, str], tuple]
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        return
+
+    def do_GET(self) -> None:
+        parts = urlsplit(self.path)
+        query = parse_qs(parts.query, keep_blank_values=True)
+        self.server.records.append(self.path)  # type: ignore[attr-defined]
+        status, body, *rest = self.server.app(  # type: ignore[attr-defined]
+            parts.path, query.get("q", [""])[0]
+        )
+        data = body.encode("utf-8")
+        self.send_response(status)
+        for name, value in (rest[0] if rest else {}).items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@pytest.fixture
+def lab(tmp_path):
+    """Run one checker against one small app and return its result."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.records = []  # type: ignore[attr-defined]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    harness = Harness(tmp_path)
+    harness.init(track="bounty", mode="pro")
+    harness.set_field("scope.authorization", "Self-owned local test range")
+    harness.set_field("scope.allow", [base])
+    harness.set_field("scope.budget", {"max_requests": 200})
+    harness.set_field("scope.rules", ["Read-only tests on the local lab"])
+    harness.approve("active-tests", "Lab active tests approved", approved_by="Owner")
+
+    def run(app: App, checker: str, path: str = "/item?q=1", *, options=None, **kwargs) -> dict:
+        server.app = app  # type: ignore[attr-defined]
+        server.records.clear()  # type: ignore[attr-defined]
+        if checker != "path_bypass":
+            kwargs.setdefault("param", "q")
+        opts = options or ToolOptions()
+        return json.loads(run_checker(harness, opts, checker=checker, url=base + path, **kwargs))
+
+    run.harness, run.records, run.base = harness, server.records, base  # type: ignore[attr-defined]
+    try:
+        yield run
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+# ---- SQL injection ----------------------------------------------------------
+
+
+def _quote_filter(path: str, value: str) -> tuple:
+    if "'" in value:
+        return 400, "Request blocked: this looks like SQL syntax."
+    return 200, f"Results for {html.escape(value)}"
+
+
+def _sql_help_search(path: str, value: str) -> tuple:
+    if "'" in value:
+        return 200, "<h1>Help</h1>You have an error in your SQL syntax: how to fix it"
+    return 200, "<h1>Help</h1>No articles"
+
+
+def _strips_punctuation(path: str, value: str) -> tuple:
+    return 200, "You searched for " + re.sub(r"['|]", "", value)
+
+
+def _search_syntax(path: str, value: str) -> tuple:
+    if value.count("'") % 2:
+        return 400, "Unclosed quotation mark in your search"
+    return 200, "No results"
+
+
+def _typed_parameter(path: str, value: str) -> tuple:
+    # A safe, parameterised query on a number column. The database refuses the text as a number.
+    if not value.isdigit():
+        return 500, f'invalid input syntax for type integer: "{value}"'
+    return 200, "One result"
+
+
+@pytest.mark.parametrize(
+    "app", [_quote_filter, _sql_help_search, _strips_punctuation, _search_syntax, _typed_parameter]
+)
+def test_sqli_is_not_confirmed_by_a_page_that_reacts_to_quotes(lab, app):
+    assert lab(app, "sqli")["verdict"] == "not_confirmed"
+
+
+@pytest.mark.parametrize("period", [2, 3, 4, 5, 6])
+def test_sqli_is_not_confirmed_by_a_page_that_rotates_its_content(lab, period):
+    tips = itertools.cycle(f"<p>Tip number {chr(65 + i)}</p>" for i in range(period))
+    assert lab(lambda path, value: (200, next(tips)), "sqli")["verdict"] != "confirmed"
+
+
+def test_sqli_is_not_confirmed_by_a_length_limit(lab):
+    # The false condition may not be longer than the true one, or a limit alone tells them apart.
+    seen: set[int] = set()
+
+    def app(path: str, value: str) -> tuple:
+        if " AND " in value:
+            seen.add(len(value))
+        return (400, "Value too long") if len(value) > 40 else (200, "ok")
+
+    assert lab(app, "sqli")["verdict"] != "confirmed"
+    assert len(seen) == 1
+
+
+def _database(value: str) -> list[tuple]:
+    """A real injectable query: the value is joined into the SQL text."""
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE items (id TEXT, name TEXT)")
+    db.execute("INSERT INTO items VALUES ('1', 'alpha')")
+    try:
+        return db.execute(f"SELECT name FROM items WHERE id = '{value}'").fetchall()
+    finally:
+        db.close()
+
+
+def test_sqli_real_database_error_still_confirms(lab):
+    def app(path: str, value: str) -> tuple:
+        try:
+            return 200, json.dumps(_database(value))
+        except sqlite3.Error as exc:
+            return 500, f"sqlite3.OperationalError: {exc}"
+
+    result = lab(app, "sqli")
+    assert result["verdict"] == "confirmed" and "error-based" in result["reason"]
+
+
+def test_sqli_real_blind_database_still_confirms(lab):
+    def app(path: str, value: str) -> tuple:
+        try:
+            rows = _database(value)
+        except sqlite3.Error:
+            rows = []
+        return 200, "<li>In stock</li>" if rows else "<p>Nothing here</p>"
+
+    result = lab(app, "sqli")
+    assert result["verdict"] == "confirmed" and "boolean" in result["reason"]
+    assert len(result["requests"]) == 20
+
+
+def test_sqli_real_union_answer_still_confirms(lab):
+    def app(path: str, value: str) -> tuple:
+        try:
+            return 200, json.dumps([row for row in _database(value) if row[0] != "alpha"])
+        except sqlite3.Error:
+            return 200, "[]"
+
+    result = lab(app, "sqli")
+    assert result["verdict"] == "confirmed" and "UNION" in result["reason"]
+
+
+def test_sqli_is_not_confirmed_by_a_busy_database(lab):
+    answers = itertools.cycle(["ok", "sqlite3.OperationalError: database is locked"] + ["ok"] * 4)
+    assert lab(lambda path, value: (200, next(answers)), "sqli")["verdict"] != "confirmed"

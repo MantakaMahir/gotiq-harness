@@ -218,7 +218,8 @@ class _VulnHandler(BaseHTTPRequestHandler):
         if value == "1":
             self._send(200, json.dumps({"rows": ["alpha", "beta"]}))
             return
-        if "'" in value:
+        # A database reads a doubled quote as a plain quote inside the text.
+        if "'" in value.replace("''", ""):
             self._send(
                 500,
                 "You have an error in your SQL syntax; check the manual near your query",

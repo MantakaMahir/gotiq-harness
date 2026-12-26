@@ -56,15 +56,25 @@ PLACEHOLDER = "\u00a7"
 
 _SQL_ERROR_RE = re.compile(
     r"(?:you have an error in your sql|sql syntax|mysql_fetch|mysqli?_|"
-    r"sqlite3?\.(?:operational|programming)error|sqlite_error|unrecognized token:|"
+    r"sqlite3?\.(?:operational|programming)error|sqlite_error|"
+    r"unrecognized token: ?(?:\\*\"|&quot;|&#34;)|"
     r"near \"[^\"]{1,40}\": syntax error|ora-\d{5}|postgresql.{0,40}error|pg_query|psql:|"
-    r"sqlstate\[|pdoexception|doctrine\\\\?dbal|unclosed quotation mark|"
+    r"sqlstate\[|pdoexception|doctrine\\\\?dbal|"
+    r"unclosed quotation mark (?:after|before) the character string|"
     r"quoted string not properly terminated|syntax error at or near|"
     r"invalid input syntax for|microsoft ole db|warning:\s*mysql|"
     r"sql command not properly ended|supplied argument is not a valid|"
     r"column count doesn't match value count|"
     r"the used select statements have a different number of columns|"
     r"unknown column|no such column|ambiguous column name)",
+    re.IGNORECASE,
+)
+
+
+# A busy database also answers with SQL errors, but no input caused them.
+_SQL_BUSY_RE = re.compile(
+    r"database (?:table )?is locked|deadlock found|lock wait timeout|too many connections|"
+    r"server has gone away",
     re.IGNORECASE,
 )
 
@@ -420,13 +430,51 @@ class _Checker:
 # ---- SQL injection ----------------------------------------------------------
 
 
+BOOLEAN_REPEATS = 4
+
+
+def _has_sql_error(step: _Step) -> bool:
+    body = step.body or ""
+    return bool(_SQL_ERROR_RE.search(body)) and not _SQL_BUSY_RE.search(body)
+
+
 class SQLiChecker(_Checker):
-    """Error, boolean and UNION probes with random markers and non-SQL controls."""
+    """Error, boolean and UNION probes with random markers.
+
+    The control is the UNION payload with every quote doubled. A database reads that as plain
+    text, while a filter, a search page or an echo reacts to it like it reacts to the attack.
+    """
 
     name = "sqli"
 
     def planned_requests(self) -> int:
-        return 6 * self.rounds
+        return 6 * self.rounds + 2 * BOOLEAN_REPEATS
+
+    def _boolean_values(self, orig: str) -> tuple[str, str, list[str]]:
+        """A true and a false condition of the same length, and their random parts."""
+        marker, other = ("gq" + secrets.token_hex(6) for _ in range(2))
+        true = f"{orig}' AND '{marker}'='{marker}'-- "
+        false = f"{orig}' AND '{marker}'='{other}'-- "
+        return true, false, [true, false, marker, other]
+
+    def _boolean_repeats(self, orig: str, normal: _Step) -> tuple[bool, str]:
+        """More true and false pairs in random order, so changing pages cannot look like a bug."""
+        for _ in range(BOOLEAN_REPEATS):
+            true, false, tokens = self._boolean_values(orig)
+            pair = [("attack", "boolean true", true), ("control", "boolean false", false)]
+            if secrets.randbelow(2):
+                pair.reverse()
+            for purpose, label, value in pair:
+                step = self._send(self.rounds, purpose, f"{label} repeat", self._url_with(value))
+                if not _answered(step):
+                    return False, "a request got no usable answer (network failure or rate limit)"
+                same = _fingerprint(step, tokens) == _fingerprint(normal, [orig])
+                if same != (purpose == "attack"):
+                    return False, (
+                        "boolean-based SQL injection difference did not hold when more pairs were "
+                        "sent in random order; the page changes on its own"
+                    )
+        return True, ""
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         orig = _original_value(self.url, self.param, self.value)
@@ -435,16 +483,15 @@ class SQLiChecker(_Checker):
         unclear_baseline = ""
         for r in range(self.rounds):
             marker = "gq" + secrets.token_hex(6)
-            marker_false = marker + "x"
+            quoted = "gq" + secrets.token_hex(6)
             error_payload = orig + "'"
-            plain_payload = orig + marker
-            bool_true = f"{orig}' AND '{marker}'='{marker}'"
-            bool_false = f"{orig}' AND '{marker}'='{marker_false}'"
+            plain_payload = f"{orig}'' UNION SELECT ''{quoted[:7]}''||''{quoted[7:]}''-- "
+            bool_true, bool_false, bool_tokens = self._boolean_values(orig)
             union_payload = f"{orig}' UNION SELECT '{marker[:7]}'||'{marker[7:]}'-- "
 
             normal = self._send(r, "normal", "baseline", self._url_with(orig))
             error = self._send(r, "attack", "error quote", self._url_with(error_payload))
-            plain = self._send(r, "control", "non-SQL marker", self._url_with(plain_payload))
+            plain = self._send(r, "control", "doubled quotes", self._url_with(plain_payload))
             btrue = self._send(r, "attack", "boolean true", self._url_with(bool_true))
             bfalse = self._send(r, "control", "boolean false", self._url_with(bool_false))
             union = self._send(r, "attack", "union marker", self._url_with(union_payload))
@@ -461,13 +508,13 @@ class SQLiChecker(_Checker):
 
             error_ok = bool(
                 _answered(error)
-                and _SQL_ERROR_RE.search(error.body or "")
+                and _has_sql_error(error)
                 and not _SQL_ERROR_RE.search(normal.body or "")
                 and not _SQL_ERROR_RE.search(plain.body or "")
             )
             f_normal = _fingerprint(normal, [orig])
-            f_true = _fingerprint(btrue, [bool_true, marker])
-            f_false = _fingerprint(bfalse, [bool_false, marker_false, marker])
+            f_true = _fingerprint(btrue, bool_tokens)
+            f_false = _fingerprint(bfalse, bool_tokens)
             boolean_ok = bool(
                 _answered(btrue)
                 and _answered(bfalse)
@@ -482,6 +529,7 @@ class SQLiChecker(_Checker):
                 and marker in (union.body or "")
                 and marker not in (normal.body or "")
                 and marker not in (plain.body or "")
+                and quoted not in (plain.body or "")
             )
             rounds.append(
                 {
@@ -502,7 +550,7 @@ class SQLiChecker(_Checker):
                     "union": union,
                 }
             )
-        details = {"rounds": rounds}
+        details: dict[str, Any] = {"rounds": rounds}
         if unclear_baseline:
             return "unclear", unclear_baseline, details, None
         for technique, label in (
@@ -512,6 +560,11 @@ class SQLiChecker(_Checker):
         ):
             flags = [bool(item[technique]) for item in rounds]
             if all(flags):
+                if technique == "boolean":
+                    held, problem = self._boolean_repeats(orig, steps_by_round[-1]["normal"])
+                    details["boolean_repeats_held"] = held
+                    if not held:
+                        return "unclear", problem, details, None
                 decisive: list[_Step] = []
                 for steps in steps_by_round:
                     if technique == "error":
