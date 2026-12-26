@@ -412,7 +412,9 @@ def _closed_and_reopened(
         if _text(hyp.get("status")) not in FAILED_STATUSES:
             continue
         grants = stored_powers(hyp.get("grants"))
-        if not grants:
+        # Only a failed chain step closes a power. A failed lead with no needs says
+        # nothing about reaching the same power from something already proven.
+        if not grants or not stored_powers(hyp.get("needs")):
             continue
         new_ids = _new_evidence_since_resolution(hyp, by_id)
         if new_ids:
@@ -446,6 +448,7 @@ def _available_and_links(
         proven.append((hyp, grants, needs))
     available: dict[str, list[str]] = {}
     satisfied: set[str] = set()
+    ordered_links: list[tuple[dict[str, Any], list[str], list[str]]] = []
     changed = True
     while changed:
         changed = False
@@ -456,15 +459,15 @@ def _available_and_links(
             if not all(need in available for need in needs):
                 continue
             satisfied.add(hid)
+            ordered_links.append((hyp, grants, needs))
             for grant in grants:
                 ids = available.setdefault(grant, [])
                 if hid not in ids:
                     ids.append(hid)
                     changed = True
     links: list[dict[str, Any]] = []
-    for hyp, grants, needs in proven:
-        if str(hyp.get("id", "")) not in satisfied:
-            continue
+    # In the order they became reachable, so a step never comes before what feeds it.
+    for hyp, grants, needs in ordered_links:
         links.append(
             {
                 "finding_id": str(hyp.get("id", "")),
@@ -498,15 +501,14 @@ def _build_chains(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 placed = True
                 break
         if not placed:
-            # Needs were granted by another proven link not in this chain yet.
-            for chain in chains:
-                granted = {power for item in chain for power in item["grants"]}
-                if needs & granted:
-                    chain.append(link)
-                    placed = True
-                    break
-        if not placed:
-            chains.append([link])
+            # The needs come from several chains, so this link joins them into one.
+            feeding = [
+                chain
+                for chain in chains
+                if needs & {power for item in chain for power in item["grants"]}
+            ]
+            chains = [chain for chain in chains if all(chain is not used for used in feeding)]
+            chains.append([*(item for chain in feeding for item in chain), link])
     result: list[dict[str, Any]] = []
     for chain in chains:
         grants: list[str] = []
@@ -623,6 +625,8 @@ def analyze(case: dict[str, Any]) -> dict[str, Any]:
     hyps = _hypotheses(case)
     available, links = _available_and_links(case, hyps, by_id)
     closed, reopened = _closed_and_reopened(hyps, by_id)
+    # A proven power stays proven when another lead for the same power failed.
+    closed = [power for power in closed if power not in available]
     closed_set = set(closed)
     paths, next_step = _shortest_paths(available, closed_set)
     return {

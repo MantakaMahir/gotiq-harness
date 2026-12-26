@@ -364,3 +364,34 @@ def test_gates_still_run_with_grants_present(tmp_path):
     )
     gate = evaluate_stage(case)
     assert gate.passed or all(not c.ok for c in gate.checks if c.id != "prove.proven")
+
+
+def test_failed_lead_does_not_cancel_a_proven_power():
+    case = _case(
+        hyps=[
+            _proven("H-1", grants=["make_server_request"]),
+            _open("H-2", grants=["make_server_request"], needs=["read_file"]),
+            _open("H-3", grants=["reach_internal_service"]),
+        ],
+        evidence=_evidence(["E-1"]),
+    )
+    case["hypotheses"][1]["status"] = "not_reproduced"
+    # H-3 failed on its own; it was never a step from H-1.
+    case["hypotheses"][2]["status"] = "not_reproduced"
+    analysis = chains.analyze(case)
+    assert analysis["closed"] == []
+    assert analysis["next_step"]["from"] == "make_server_request"
+    assert analysis["next_step"]["to"] == "reach_internal_service"
+
+
+def test_link_that_needs_two_findings_joins_them_in_order():
+    case = _case(
+        hyps=[
+            _proven("H-1", needs=["read_file", "hold_user_login"], grants=["control_admin"]),
+            _proven("H-2", grants=["read_file"]),
+            _proven("H-3", grants=["hold_user_login"]),
+        ],
+        evidence=_evidence(["E-1", "E-2", "E-3"]),
+    )
+    found = chains.analyze(case)["chains"]
+    assert [chain["finding_ids"] for chain in found] == [["H-2", "H-3", "H-1"]]
