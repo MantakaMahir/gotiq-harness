@@ -114,7 +114,11 @@ own alpha track.
   `gotiq_traffic_checks` (passive, read-only). Grouping them into an existing
   tool would blur those side effects and approval rules. Own-loop tools are 38
   (41 with subagents, 43 with stop_agent and message_agent); the read-only
-  subagent belt is 24.
+  subagent belt is 24. The Phase 6 additions (proof scripts, harness retest, HAR
+  import, named-user login and access matrix) measure 41 tools / 33,381 chars ->
+  46 tools / 38,594 chars (+5,213, +15.6%), with instructions unchanged at 668
+  chars; own-loop tools are 43 (46 with subagents, 48 with stop_agent and
+  message_agent).
 - MCP server exposes 41 tools (was 35). New tools `gotiq_http_body`,
   `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_crawl`
   and `gotiq_traffic_checks`. `gotiq_http_request` and `gotiq_http_replay`

@@ -1365,8 +1365,9 @@ def test_mcp_tool_list_size_is_measured_and_bounded(tmp_path):
         tools = asyncio.run(server.list_tools())
     payload = json.dumps([tool.model_dump(mode="json", exclude_none=True) for tool in tools])
     assert len(tools) == 46
-    assert len(payload) <= 38000, len(payload)
+    assert len(payload) <= 40000, len(payload)
     assert len(INSTRUCTIONS) <= 700, len(INSTRUCTIONS)
     changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "19,832" in changelog and "26,172" in changelog and "33,087" in changelog
     assert "30 tools" in changelog and "35 tools" in changelog and "41 tools" in changelog
+    assert "46 tools" in changelog and "38,594" in changelog
