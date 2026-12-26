@@ -46,7 +46,7 @@ def test_playbook_map_stage_has_attacker_and_critical_prompts():
     checklist = " ".join(stage.get("checklist", [])).lower()
     assert "attacker" in checklist and "critical" in checklist
     # The playbook still has the same gate count as docs/PLAN.md.
-    assert len(CHECKERS) == 31
+    assert len(CHECKERS) == 33
     all_gates = [gate for stage_item in load_playbook()["stages"] for gate in stage_item["gates"]]
     assert not any("threat" in str(gate.get("id", "")) for gate in all_gates)
     # Skill docs mention the threat model fields too and the two copies match.

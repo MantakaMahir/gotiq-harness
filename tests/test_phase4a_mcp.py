@@ -1380,3 +1380,4 @@ def test_mcp_tool_list_size_is_measured_and_bounded(tmp_path):
     assert "46 tools" in changelog and "38,594" in changelog
     assert "49 tools" in changelog and "44,031" in changelog
     assert "52 tools" in changelog and "46,813" in changelog
+    assert "53 tools" in changelog and "47,838" in changelog

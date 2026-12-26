@@ -124,7 +124,12 @@ own alpha track.
   stop_agent and message_agent). The created-object, body-field and
   scope-request additions measure 49 tools / 44,031 chars -> 52 tools / 46,813
   chars (+2,782, +6.3%), with instructions unchanged at 668 chars; own-loop
-  tools are 49 (52 with subagents, 54 with stop_agent and message_agent).
+  tools are 49 (52 with subagents, 54 with stop_agent and message_agent). The
+  blind verify and source-route additions measure 52 tools / 46,813 chars ->
+  53 tools / 47,838 chars (+1,025, +2.2%), with instructions unchanged at 668
+  chars; own-loop tools are 50 (53 with subagents, 55 with stop_agent and
+  message_agent), and the gate list grows to 33 checks with prove.verify and
+  report.verify.
 - MCP server exposes 41 tools (was 35). New tools `gotiq_http_body`,
   `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_crawl`
   and `gotiq_traffic_checks`. `gotiq_http_request` and `gotiq_http_replay`
