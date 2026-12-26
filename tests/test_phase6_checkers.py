@@ -49,8 +49,52 @@ class _VulnHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/ssti":
             value = query.get("name", [""])[0]
             self._ssti(value)
+        elif parsed.path == "/file":
+            self._file(query.get("file", [""])[0], self.path)
+        elif parsed.path == "/file_safe":
+            # Bad app: resolves the missing control path to the same file too.
+            value = query.get("file", [""])[0]
+            if ".." in value or "%2e" in self.path.lower():
+                self._send(200, PASSWD)
+            else:
+                self._send(200, "report body")
+        elif parsed.path == "/file_encoded_only":
+            self._file_encoded_only(query.get("file", [""])[0], self.path)
+        elif parsed.path == "/custom_file":
+            value = query.get("file", [""])[0]
+            if value.endswith("/srv/secret.txt"):
+                self._send(200, "CUSTOM-FILE-MARKER-12345")
+            elif "gq-missing" in value:
+                self._send(404, "missing")
+            else:
+                self._send(200, "index page")
         else:
             self._send(404, "not found")
+
+    def _file(self, value: str, raw_path: str) -> None:
+        decoded = unquote(value)
+        if decoded.endswith("/etc/passwd") or decoded == "/etc/passwd":
+            self._send(200, PASSWD)
+        elif "gq-missing" in decoded:
+            self._send(404, "missing file")
+        elif decoded == "report.txt":
+            self._send(200, "report body")
+        else:
+            self._send(200, "unknown file")
+
+    def _file_encoded_only(self, value: str, raw_path: str) -> None:
+        decoded = unquote(value)
+        if ".." in decoded and decoded.endswith("/etc/passwd"):
+            if "%2f" in raw_path.lower():
+                self._send(200, PASSWD)
+            else:
+                self._send(403, "blocked by filter")
+        elif "gq-missing" in decoded:
+            self._send(404, "missing file")
+        elif decoded == "report.txt":
+            self._send(200, "report body")
+        else:
+            self._send(200, "unknown file")
 
     def _ssti(self, value: str) -> None:
         curly = re.fullmatch(r"\{\{(\d+)\*(\d+)\}\}", value)
@@ -373,3 +417,63 @@ def test_ssti_planned_budget_is_checked_before_spending(tmp_path, vuln_server):
     with pytest.raises(HarnessError, match="needs 24 request"):
         _run(h, checker="ssti", url=f"{base}/ssti?name=bob", param="name")
     assert h.case()["usage"]["http_requests"] == 0
+
+
+# ---- path traversal ---------------------------------------------------------
+
+
+def test_path_traversal_confirmed_with_raw_and_encoded_payloads(tmp_path, vuln_server):
+    base, server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="path_traversal", url=f"{base}/file?file=report.txt", param="file")
+    assert result["verdict"] == "confirmed"
+    assert "path traversal" in result["reason"].lower()
+    assert len(server.records) == 8  # normal, raw, encoded, missing per round
+    assert any("file=../../" in record for record in server.records)
+    assert any("%2e%2e%2f" in record.lower() for record in server.records)
+    roles = [item["role"] for item in h.case()["evidence"]]
+    assert roles.count("attack") == 1 and roles.count("control") == 1
+
+
+def test_path_traversal_encoded_variant_confirms_when_raw_is_blocked(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(
+        h,
+        checker="path_traversal",
+        url=f"{base}/file_encoded_only?file=report.txt",
+        param="file",
+    )
+    assert result["verdict"] == "confirmed"
+    assert "encoded" in result["reason"].lower()
+
+
+def test_path_traversal_not_confirmed_when_missing_file_answers_same(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(
+        h, checker="path_traversal", url=f"{base}/file_safe?file=report.txt", param="file"
+    )
+    assert result["verdict"] == "not_confirmed"
+
+
+def test_path_traversal_custom_file_needs_signature(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    with pytest.raises(HarnessError, match="file_signature is required"):
+        _run(
+            h,
+            checker="path_traversal",
+            url=f"{base}/custom_file?file=index.html",
+            param="file",
+            file_path="/srv/secret.txt",
+        )
+    result = _run(
+        h,
+        checker="path_traversal",
+        url=f"{base}/custom_file?file=index.html",
+        param="file",
+        file_path="/srv/secret.txt",
+        file_signature="CUSTOM-FILE-MARKER-[0-9]+",
+    )
+    assert result["verdict"] == "confirmed"
