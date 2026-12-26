@@ -13,19 +13,15 @@ import re
 from typing import Any
 
 from gotiq.errors import HarnessError
+from gotiq.redact import SECRET_HEADER_NAMES
 
 DEFAULT_MARKER_HEADER = "X-Gotiq-Client"
 MARKER_TOKEN_RE = re.compile(r"^gotiq-[0-9a-f]{12}\Z")
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}\Z")
-# Headers that change routing, credentials or framing must never be used as a marker.
+# Headers that change routing, identity, credentials or framing must never be a marker.
 _FORBIDDEN_HEADERS = frozenset(
     {
         "HOST",
-        "AUTHORIZATION",
-        "COOKIE",
-        "SET-COOKIE",
-        "CONTENT-LENGTH",
-        "CONTENT-TYPE",
         "TRANSFER-ENCODING",
         "CONNECTION",
         "KEEP-ALIVE",
@@ -33,13 +29,34 @@ _FORBIDDEN_HEADERS = frozenset(
         "TE",
         "TRAILER",
         "EXPECT",
-        "X-ORIGINAL-URL",
-        "X-REWRITE-URL",
-        "X-ORIGINAL-URI",
-        "X-FORWARDED-URI",
-        "X-FORWARDED-PATH",
-        "X-FORWARDED-PREFIX",
-        "X-FORWARDED-HOST",
+        "RANGE",
+        "MAX-FORWARDS",
+        "CACHE-CONTROL",
+        "PRAGMA",
+        "VIA",
+        "ORIGIN",
+        "REFERER",
+        "FORWARDED",
+        "FORWARDED-FOR",
+        "X-FORWARDED",
+        "X-REAL-IP",
+        "CLIENT-IP",
+        "X-CLIENT-IP",
+        "TRUE-CLIENT-IP",
+        "FASTLY-CLIENT-IP",
+        "X-CLUSTER-CLIENT-IP",
+        "X-ORIGINATING-IP",
+        "X-REMOTE-IP",
+        "X-REMOTE-ADDR",
+        "REMOTE-USER",
+        "X-REMOTE-USER",
+        "X-USER",
+        "X-USER-ID",
+        "X-HOST",
+        "X-URL-SCHEME",
+        "FRONT-END-HTTPS",
+        "X-REQUESTED-WITH",
+        "X-MIDDLEWARE-SUBREQUEST",
         "X-HTTP-PATH-OVERRIDE",
         "X-HTTP-METHOD-OVERRIDE",
         "X-METHOD-OVERRIDE",
@@ -48,6 +65,19 @@ _FORBIDDEN_HEADERS = frozenset(
         "X_METHOD_OVERRIDE",
         "X_HTTP_METHOD",
     }
+)
+_FORBIDDEN_PREFIXES = (
+    "PROXY-",
+    "SEC-",
+    "CONTENT-",
+    "ACCEPT",
+    "ACCESS-CONTROL-",
+    "IF-",
+    "CF-",
+    "X-AMZ-",
+    "X-FORWARDED-",
+    "X-ORIGINAL-",
+    "X-REWRITE-",
 )
 
 
@@ -59,10 +89,14 @@ def _validate_header_name(header: Any) -> str:
         )
     cleaned = header.strip()
     upper = cleaned.upper()
-    if upper in _FORBIDDEN_HEADERS or upper.startswith("PROXY-"):
+    if (
+        upper in _FORBIDDEN_HEADERS
+        or upper.startswith(_FORBIDDEN_PREFIXES)
+        or cleaned.lower() in SECRET_HEADER_NAMES
+    ):
         raise HarnessError(
             f"scope.marker.header cannot be {cleaned!r}: that header changes routing, "
-            "credentials or framing. Use a custom name such as X-Gotiq-Client."
+            "identity, credentials or framing. Use a custom name such as X-Gotiq-Client."
         )
     return cleaned
 
@@ -113,6 +147,15 @@ def marker_headers(case: dict[str, Any], store: Any) -> dict[str, str]:
     if not enabled:
         return {}
     return {header: store.marker_token()}
+
+
+def apply_marker(case: dict[str, Any], store: Any, *header_maps: dict[str, str]) -> None:
+    """Set the marker on request headers. It replaces the same name in any letter case."""
+    for name, value in marker_headers(case, store).items():
+        for headers in header_maps:
+            for existing in [key for key in headers if key.lower() == name.lower()]:
+                del headers[existing]
+            headers[name] = value
 
 
 def marker_sandbox_env(case: dict[str, Any], store: Any) -> dict[str, str]:

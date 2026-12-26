@@ -667,8 +667,10 @@ patterns, and stops at 60 matches.
   `.gotiq/config.json`, not a fixed install id. It is attached to every HTTP
   request (single and batch), the browser context (`extra_http_headers`) and
   the sandbox container as `GOTIQ_CLIENT_HEADER` and `GOTIQ_CLIENT_VALUE` so
-  shell tools can send it. Header names that change routing, credentials or
-  framing are refused. After the scope stage, changing `scope.marker` needs the
+  shell tools can send it. Header names that change routing, client identity
+  (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Origin`, `Referer` and similar),
+  credentials or framing are refused. The marker replaces a request header with
+  the same name in any letter case, so it is sent once. After the scope stage, changing `scope.marker` needs the
   terminal confirmation;
 - only `http` and `https`, no credentials, no backslashes, whitespace or control
   characters, ASCII host names. A URL fragment is dropped before the scope check

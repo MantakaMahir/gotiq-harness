@@ -1851,11 +1851,9 @@ def _prepare_http_plan(
         request_log["body_bytes"] = len(data or b"")
         request_log["body_sha256"] = hashlib.sha256(data or b"").hexdigest()
     wire_headers = dict(clean_headers)
-    from gotiq.marker import marker_headers
+    from gotiq.marker import apply_marker
 
-    for marker_name, marker_value in marker_headers(case, harness.store).items():
-        wire_headers[marker_name] = marker_value
-        logged_headers[marker_name] = marker_value
+    apply_marker(case, harness.store, wire_headers, logged_headers)
     if not any(name.lower() == "user-agent" for name in wire_headers):
         wire_headers["User-Agent"] = f"gotiq-harness/{__version__}"
     if not any(name.lower() == "accept-encoding" for name in wire_headers):
@@ -3316,10 +3314,9 @@ def _websocket(
             handshake_headers["Connection"] = "Upgrade"
             handshake_headers["Sec-WebSocket-Key"] = ws_key
             handshake_headers["Sec-WebSocket-Version"] = "13"
-            from gotiq.marker import marker_headers
+            from gotiq.marker import apply_marker
 
-            for marker_name, marker_value in marker_headers(case, harness.store).items():
-                handshake_headers[marker_name] = marker_value
+            apply_marker(case, harness.store, handshake_headers)
             if not any(name.lower() == "user-agent" for name in handshake_headers):
                 handshake_headers["User-Agent"] = f"gotiq-harness/{__version__}"
         sent = (http_url, handshake_headers)

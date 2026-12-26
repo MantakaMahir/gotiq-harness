@@ -11,7 +11,7 @@ from types import ModuleType
 import pytest
 
 from gotiq.errors import HarnessError
-from gotiq.marker import DEFAULT_MARKER_HEADER, marker_settings, validate_marker
+from gotiq.marker import DEFAULT_MARKER_HEADER, apply_marker, marker_settings, validate_marker
 from gotiq.scope import ScopePolicy, ShellNetworkPolicy
 from gotiq.service import Harness
 from gotiq.tools import _http_batch, _http_request
@@ -251,3 +251,71 @@ def test_sandbox_container_gets_marker_env(tmp_path, monkeypatch):
     sandbox2.start()
     run_args = next(call for call in calls if call[:2] == ["docker", "run"])
     assert not any(str(arg).startswith("GOTIQ_CLIENT_") for arg in run_args)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "X-Forwarded-For",
+        "x-forwarded-for",
+        "X-Forwarded-Proto",
+        "X-Forwarded-Port",
+        "Forwarded",
+        "X-Real-IP",
+        "X-Client-IP",
+        "True-Client-IP",
+        "CF-Connecting-IP",
+        "X-Remote-User",
+        "X-Original-Host",
+        "X-Host",
+        "Via",
+        "Origin",
+        "Referer",
+        "Sec-WebSocket-Key",
+        "Sec-Fetch-Site",
+        "Content-Encoding",
+        "Accept-Encoding",
+        "Proxy-Authorization",
+        "X-Api-Key",
+        "X-Csrf-Token",
+        "X-Middleware-Subrequest",
+        "Host",
+        "Cookie",
+    ],
+)
+def test_marker_refuses_routing_identity_and_credential_headers(tmp_path, header):
+    with pytest.raises(HarnessError, match="cannot be"):
+        validate_marker({"enabled": True, "header": header})
+    # A case saved by an older version sends no marker instead of a risky one.
+    case = {"scope": {"marker": {"enabled": True, "header": header}}}
+    assert marker_settings(case) == (False, DEFAULT_MARKER_HEADER)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["X-Gotiq-Client", "X-Test-Name", "X-Bug-Bounty", "X-HackerOne-Research", "Pentest-Id"],
+)
+def test_marker_accepts_plain_custom_names(header):
+    validate_marker({"enabled": True, "header": header})
+    assert marker_settings({"scope": {"marker": {"header": header}}}) == (True, header)
+
+
+def test_marker_replaces_the_same_header_in_any_letter_case(http_server, tmp_path):
+    h = _ready(tmp_path, target=http_server.url, marker=True)
+    _http_request(h, method="GET", url="/", headers={"x-GOTIQ-client": "spoofed", "X-Other": "1"})
+    headers = http_server.records[-1]["headers"]
+    assert re.fullmatch(r"gotiq-[0-9a-f]{12}", headers["x-gotiq-client"])
+    assert headers["x-other"] == "1"
+    logged = json.loads(h.store.evidence_path().read_text(encoding="utf-8").splitlines()[-1])
+    names = [name for name in logged["request"]["headers"] if name.lower() == "x-gotiq-client"]
+    assert names == [DEFAULT_MARKER_HEADER]
+    # The WebSocket handshake writes every entry as its own line, so it needs one name only.
+    handshake = {"x-gotiq-client": "spoofed", "X-GOTIQ-CLIENT": "again", "Host": "h"}
+    apply_marker(h.case(), h.store, handshake)
+    assert sorted(name.lower() for name in handshake) == ["host", "x-gotiq-client"]
+    assert handshake[DEFAULT_MARKER_HEADER] == headers["x-gotiq-client"]
+    # With the option off nothing is touched.
+    h.set_field("scope.marker", "false")
+    own = {"x-gotiq-client": "mine"}
+    apply_marker(h.case(), h.store, own)
+    assert own == {"x-gotiq-client": "mine"}
