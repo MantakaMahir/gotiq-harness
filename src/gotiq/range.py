@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import socket
 import socketserver
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -171,7 +173,9 @@ OPENAPI_SPEC: dict[str, Any] = {
 class _RangeHTTPServer(ThreadingHTTPServer):
     """Threading HTTP server carrying the range's mutable state and mode."""
 
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second process bind the same port and share
+    # requests silently. Keep it off there and ask for exclusive address use.
+    allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
     request_queue_size = 128
 
@@ -191,6 +195,12 @@ class _RangeHTTPServer(ThreadingHTTPServer):
         self.coupon_lock = threading.Lock()
 
     def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+            except OSError:
+                pass
         # HTTPServer.server_bind calls socket.getfqdn(), which can block on
         # reverse DNS for 127.0.0.1 on some hosts (macOS CI). The range is
         # loopback only, so skip that lookup.
@@ -424,7 +434,15 @@ def make_range_server(port: int = 0, mode: str = "vulnerable") -> RangeServer:
     """
     if mode not in VALID_MODES:
         raise ValueError(f"unknown mode {mode!r}; expected one of {', '.join(VALID_MODES)}")
-    server = _RangeHTTPServer(("127.0.0.1", port), _RangeHandler, mode)
+    try:
+        server = _RangeHTTPServer(("127.0.0.1", port), _RangeHandler, mode)
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        raise OSError(
+            exc.errno,
+            f"practice range cannot bind 127.0.0.1:{port}: {reason}. "
+            "Stop the other server on that port or use --port 0 for a free port.",
+        ) from exc
     return RangeServer(server, mode)
 
 
@@ -439,7 +457,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    server = make_range_server(port=args.port, mode=args.mode)
+    try:
+        server = make_range_server(port=args.port, mode=args.mode)
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
     print("!! intentionally vulnerable local range - do NOT expose off localhost !!")
     print(f"   mode:  {server.mode}")
     print(f"   url:   {server.url}")

@@ -17,6 +17,7 @@ from gotiq.cli import (
     main,
 )
 from gotiq.doctor import FAIL, run_checks
+from gotiq.range import make_range_server
 from gotiq.service import Harness
 
 
@@ -143,6 +144,23 @@ def test_setup_refuses_missing_project_folder(tmp_path, capsys):
     assert main(["setup", "--path", str(missing)]) == EXIT_ERROR
     assert not missing.exists()
     assert "does not exist" in capsys.readouterr().err
+
+
+# ---- 5.10 second range on the same port ------------------------------------
+
+
+def test_second_range_on_same_port_errors_clearly():
+    with make_range_server(mode="vulnerable") as first:
+        with pytest.raises(OSError) as exc:
+            make_range_server(port=first.port, mode="fixed")
+        message = str(exc.value)
+        assert "cannot bind" in message
+        assert str(first.port) in message
+        # The first range keeps serving its own mode.
+        from urllib.request import urlopen
+
+        body = json.loads(urlopen(first.url + "/", timeout=5).read().decode("utf-8"))
+        assert body["mode"] == "vulnerable"
 
 
 # ---- helpers used by the remaining tests -----------------------------------
