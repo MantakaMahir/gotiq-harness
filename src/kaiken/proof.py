@@ -369,6 +369,9 @@ def _run_mode(
         "KAIKEN_CONTROL": "1" if mode == "control" else "0",
         "KAIKEN_VARIANT": variant,
     }
+    # Scripts saved before 0.8.0 read the old names. Without them such a script stays quiet,
+    # and a quiet script in a retest reads as "the bug is gone".
+    env.update({name.replace("KAIKEN_", "GOTIQ_", 1): value for name, value in env.items()})
     result: dict[str, Any] = {
         "mode": mode,
         "variant": variant,
