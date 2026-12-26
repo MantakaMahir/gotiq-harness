@@ -559,6 +559,39 @@ def build_server(
             )
         )
 
+    @mcp.tool(annotations=networks)
+    def gotiq_body_fields(
+        request_id: str,
+        limit: int = 60,
+        identity: Literal["operator", "none", "custom"] = "operator",
+        hypothesis_id: str = "",
+        body: str | None = None,
+    ) -> str:
+        """Probe which body fields a route accepts on an object the test created. Cite the
+        recorded creating request id (its 201 or created reply is in the created list). Needs
+        http-write approval. Removes each field in turn, adds likely fields such as role, owner
+        and is_admin next to a random control field, and changes types. Hard cap 60 requests.
+        Same scope, budget, pacing and logging as gotiq_http_request. Results are a lead, not proof."""
+        from gotiq.tools import _body_fields_probe
+
+        mark_network()
+        opts = shared_options()
+        return run(
+            lambda: _body_fields_probe(
+                harness,
+                request_id=request_id,
+                limit=limit,
+                identity=identity,
+                hypothesis_id=hypothesis_id,
+                body=body,
+                pacer=opts.pacer,
+                default_headers=opts.default_headers,
+                secret_header_names=opts.secret_header_names,
+                proxy=opts.proxy,
+                tls_cert=tls_cert,
+            )
+        )
+
     @mcp.tool(annotations=reads)
     def gotiq_list_cases() -> str:
         """List cases in this project with status, stage, track and mode."""

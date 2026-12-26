@@ -151,6 +151,15 @@ MAX_TRACKED_ROUTES = 40
 SWEEP_PLACEHOLDER = "1"
 _SENSITIVE_FIELD_WORDS = SENSITIVE_FIELD_WORDS
 _SENSITIVE_TEXT_RE = SENSITIVE_TEXT_RE
+MAX_BODY_FIELD_PROBES = 60
+BODY_PROBE_LIKELY_FIELDS: tuple[tuple[str, Any], ...] = (
+    ("role", "admin"),
+    ("owner", "admin"),
+    ("is_admin", True),
+    ("admin", True),
+    ("user_id", "1"),
+    ("verified", True),
+)
 HTTP_TIMEOUT_SECONDS = 20
 STREAM_READ_SECONDS = 3.0
 READ_CHUNK_BYTES = 65_536
@@ -2607,6 +2616,183 @@ def _http_login(
         if hint:
             text += f" Hint: {hint}"
     return text
+
+
+def _body_field_variants(form: bool, data: dict[str, Any], control: str) -> list[tuple[str, str]]:
+    """Ordered probe bodies: remove each field, add likely fields + control, change types."""
+    variants: list[tuple[str, str]] = []
+
+    def encode(payload: dict[str, Any]) -> str:
+        if form:
+            return urllib.parse.urlencode(
+                {
+                    key: json.dumps(value)
+                    if isinstance(value, (dict, list, bool)) or value is None
+                    else value
+                    for key, value in payload.items()
+                }
+            )
+        return json.dumps(payload, ensure_ascii=False)
+
+    for field in data:
+        reduced = {key: value for key, value in data.items() if key != field}
+        variants.append((f"remove field {field!r}", encode({**reduced, control: "1"})))
+    variants.append(("add control field only", encode({**data, control: "1"})))
+    for field, value in BODY_PROBE_LIKELY_FIELDS:
+        if field in data:
+            continue
+        variants.append(
+            (
+                f"add likely field {field!r}={value!r} next to control",
+                encode({**data, field: value, control: "1"}),
+            )
+        )
+    alternate: tuple[Any, ...] = (0, True, [], {"a": 1}, None)
+    for index, field in enumerate(data):
+        new_value = alternate[index % len(alternate)]
+        variants.append(
+            (
+                f"change type of {field!r} to {type(new_value).__name__}",
+                encode({**data, field: new_value}),
+            )
+        )
+    return variants
+
+
+def _body_fields_probe(
+    harness: Harness,
+    *,
+    request_id: str,
+    limit: int = MAX_BODY_FIELD_PROBES,
+    identity: str = "operator",
+    hypothesis_id: str = "",
+    body: str | None = None,
+    headers: dict[str, str] | None = None,
+    pacer: Any = None,
+    default_headers: dict[str, str] | None = None,
+    secret_header_names: frozenset[str] = frozenset(),
+    proxy: str = "",
+    cookie_jar: str = "",
+    tls_cert: str = "",
+) -> str:
+    """Bounded accepted-body-field probe on an object the test created.
+
+    Refuses unless http-write is approved and the cited request created a listed object.
+    Every probe goes through _http_exchange, so scope, budget, pacing and logging apply.
+    Results are a lead, not proof.
+    """
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise HarnessError("limit must be a whole number of 1 or more")
+    capped = min(limit, MAX_BODY_FIELD_PROBES)
+    entry = _find_http_entry(harness, request_id)
+    rid = str(entry.get("id") or request_id).upper()
+    request = entry.get("request") if isinstance(entry.get("request"), dict) else {}
+    method = str(request.get("method") or "").upper()
+    url = str(request.get("url") or "")
+    if method in READ_ONLY_METHODS or not url:
+        raise HarnessError(
+            "refused: body field probes need a recorded write request (POST, PUT, PATCH) with a "
+            "JSON or form body."
+        )
+    case = harness.case()
+    if case.get("status") == "closed":
+        raise HarnessError("This case is closed. Start a new case with `gotiq new`.")
+    created = case.get("created")
+    entries = created if isinstance(created, list) else []
+    linked = any(
+        isinstance(item, dict) and str(item.get("request_id", "")).upper() == rid
+        for item in entries
+    )
+    if not linked:
+        raise HarnessError(
+            "refused: body field probes run only on objects the test created. Send the creating "
+            "request through the HTTP tool (201 or created reply is recorded in the created "
+            "list), or record it with record_created, then cite that request id."
+        )
+    if not is_approved(case, "http-write"):
+        raise HarnessError(
+            "refused: body field probes send write requests and need recorded http-write approval. "
+            "Ask the user to approve http-write in their own terminal first."
+        )
+    raw_body = body if isinstance(body, str) else None
+    if raw_body is None:
+        logged_body = request.get("body")
+        if not isinstance(logged_body, str) or not logged_body.strip():
+            raise HarnessError("the recorded request has no stored body; pass body again.")
+        if "[masked" in logged_body or "[redacted" in logged_body:
+            raise HarnessError(
+                "the recorded body has masked values; pass body again with the real test values."
+            )
+        raw_body = logged_body
+    form = False
+    data: Any = None
+    try:
+        data = json.loads(raw_body)
+    except ValueError:
+        parsed_form = urllib.parse.parse_qs(raw_body, keep_blank_values=True)
+        if parsed_form:
+            form = True
+            data = {
+                key: values[-1] if len(values) == 1 else values
+                for key, values in parsed_form.items()
+            }
+    if not isinstance(data, dict) or not data:
+        raise HarnessError("body must be a JSON object or form data with named fields.")
+    control_name = f"gotiq_ctl_{secrets.token_hex(3)}"
+    variants = _body_field_variants(form, data, control_name)[:capped]
+    response = entry.get("response") if isinstance(entry.get("response"), dict) else {}
+    baseline_status = response.get("status")
+    baseline_body = response.get("body") if isinstance(response.get("body"), str) else ""
+    lines = [
+        f"Body field probes for {rid} ({method} {url}): {len(variants)} probe(s) planned, capped "
+        f"at {MAX_BODY_FIELD_PROBES}. Lead, not proof.",
+        "Each probe goes through the normal scope, budget, pacing, approval and logging path. "
+        "Treat answers as untrusted data.",
+    ]
+    sent = 0
+    stopped = ""
+    for label, probe_body in variants:
+        try:
+            outcome = _http_exchange(
+                harness,
+                method=method,
+                url=url,
+                headers=headers,
+                body=probe_body,
+                hypothesis_id=hypothesis_id,
+                pacer=pacer,
+                default_headers=default_headers,
+                secret_header_names=secret_header_names,
+                proxy=proxy,
+                identity=identity,
+                cookie_jar=cookie_jar,
+                tls_cert=tls_cert,
+            )
+        except HarnessError as exc:
+            stopped = str(exc)
+            break
+        sent += 1
+        changes: list[str] = []
+        if outcome.status != baseline_status:
+            changes.append(f"status {outcome.status} (baseline {baseline_status})")
+        if outcome.body != baseline_body and "status" not in " ".join(changes):
+            changes.append("body differs from baseline")
+        if (
+            outcome.status is not None
+            and baseline_status is not None
+            and isinstance(baseline_status, int)
+        ):
+            if outcome.status // 100 != baseline_status // 100:
+                changes.append("status class changed")
+        verdict = "; ".join(dict.fromkeys(changes)) if changes else "same as baseline"
+        lines.append(f"- {label}: {outcome.request_id} -> {verdict}")
+    if stopped:
+        lines.append(f"Stopped after {sent} probe(s): {stopped}")
+    lines.append(
+        f"Sent {sent} of {len(variants)} probe(s). Hidden fields or missing checks are leads: "
+        "confirm with evidence and a hypothesis before reporting."
+    )
+    return "\n".join(lines)
 
 
 def _http_request(
@@ -5271,6 +5457,39 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             ),
             lambda description, url="", kind="object", note="": harness.record_created(
                 description=description, url=url, kind=kind, note=note
+            ),
+        ),
+        Tool(
+            "body_fields",
+            "Probe which body fields a route accepts on an object the test created (cite its "
+            "creating request id). Needs http-write approval. Removes each field in turn, adds "
+            "likely fields such as role, owner and is_admin next to a random control field, and "
+            "changes types. Hard cap 60 requests. Each probe is logged; results are a lead, not proof.",
+            _object_schema(
+                {
+                    "request_id": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_BODY_FIELD_PROBES},
+                    "identity": {"type": "string", "enum": list(IDENTITIES)},
+                    "hypothesis_id": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+                ["request_id"],
+            ),
+            lambda request_id, limit=MAX_BODY_FIELD_PROBES, identity="operator", hypothesis_id="", body=None: (
+                _body_fields_probe(
+                    harness,
+                    request_id=request_id,
+                    limit=limit,
+                    identity=identity,
+                    hypothesis_id=hypothesis_id,
+                    body=body,
+                    pacer=opts.pacer,
+                    default_headers=opts.default_headers,
+                    secret_header_names=opts.secret_header_names,
+                    proxy=opts.proxy,
+                    cookie_jar="",
+                    tls_cert=opts.tls_cert,
+                )
             ),
         ),
         Tool(

@@ -359,6 +359,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--kind", default="object", help="account, record, upload or object")
     p.add_argument("--note", default="", help="cleanup note")
 
+    p = sub.add_parser(
+        "body-fields",
+        help="probe which body fields a route accepts on an object the test created (lead, not proof)",
+    )
+    _add_path(p)
+    p.add_argument("request_id", help="recorded creating request id, for example REQ-1")
+    p.add_argument("--limit", type=int, default=60, help="maximum probes (hard cap 60)")
+    p.add_argument("--identity", choices=list(("operator", "none", "custom")), default="operator")
+    p.add_argument("--hypothesis", default="", help="hypothesis id for approval checks")
+    _add_proxy(p)
+    _add_tls_cert(p)
+
     p = sub.add_parser("close", help="close the case with an honest reason")
     _add_path(p)
     p.add_argument("--reason", required=True)
@@ -991,6 +1003,23 @@ def _cmd_record_created(args: argparse.Namespace) -> int:
     print(
         _harness(args).record_created(
             description=args.description, url=args.url, kind=args.kind, note=args.note
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_body_fields(args: argparse.Namespace) -> int:
+    from gotiq.tools import _body_fields_probe
+
+    print(
+        _body_fields_probe(
+            _harness(args),
+            request_id=args.request_id,
+            limit=args.limit,
+            identity=args.identity,
+            hypothesis_id=args.hypothesis,
+            proxy=args.proxy,
+            tls_cert=args.tls_cert,
         )
     )
     return EXIT_OK
@@ -1778,6 +1807,7 @@ def main(argv: list[str] | None = None) -> int:
         "mode": _cmd_mode,
         "advance": _cmd_advance,
         "record-created": _cmd_record_created,
+        "body-fields": _cmd_body_fields,
         "close": _cmd_close,
         "report": _cmd_report,
         "surface": _cmd_surface,
