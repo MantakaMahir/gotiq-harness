@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -68,8 +69,24 @@ class _VulnHandler(BaseHTTPRequestHandler):
                 self._send(404, "missing")
             else:
                 self._send(200, "index page")
+        elif parsed.path in ("/timing", "/timing_pg", "/timing_flaky", "/timing_safe"):
+            self._timing(query.get("id", [""])[0], parsed.path)
         else:
             self._send(404, "not found")
+
+    def _timing(self, value: str, path: str) -> None:
+        if path == "/timing_safe":
+            self._send(200, "ok")
+            return
+        match = re.search(r"(?:SLEEP|pg_sleep)\((\d+(?:\.\d+)?)\)", value, re.IGNORECASE)
+        delay = float(match.group(1)) if match else 0.0
+        if path == "/timing_flaky" and delay > 0:
+            self.server.timing_calls += 1  # type: ignore[attr-defined]
+            if self.server.timing_calls > 1:  # type: ignore[attr-defined]
+                delay = 0.0
+        if delay > 0:
+            time.sleep(delay)
+        self._send(200, "ok")
 
     def _file(self, value: str, raw_path: str) -> None:
         decoded = unquote(value)
@@ -145,6 +162,7 @@ class _VulnHandler(BaseHTTPRequestHandler):
 def vuln_server():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _VulnHandler)
     server.records = []  # type: ignore[attr-defined]
+    server.timing_calls = 0  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host, port = server.server_address[:2]
@@ -477,3 +495,64 @@ def test_path_traversal_custom_file_needs_signature(tmp_path, vuln_server):
         file_signature="CUSTOM-FILE-MARKER-[0-9]+",
     )
     assert result["verdict"] == "confirmed"
+
+
+# ---- timing -----------------------------------------------------------------
+
+
+def test_timing_confirmed_only_when_delay_repeats(tmp_path, vuln_server):
+    base, server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="timing", url=f"{base}/timing?id=1", param="id", delay=0.6)
+    assert result["verdict"] == "confirmed"
+    assert "timing" in result["reason"].lower() or "delay" in result["reason"].lower()
+    assert len(server.records) == 6  # normal, delayed attack, zero-delay control per round
+    assert "SLEEP(0.6)" in unquote(server.records[1])
+    assert "SLEEP(0)" in unquote(server.records[2])
+    rounds = result["details"]["rounds"]
+    assert len(rounds) == 2
+    assert all(item["pass"] for item in rounds)
+    assert all(item["attack_seconds"] >= item["control_seconds"] + 0.3 for item in rounds)
+
+
+def test_timing_confirmed_with_custom_template(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(
+        h,
+        checker="timing",
+        url=f"{base}/timing_pg?id=1",
+        param="id",
+        delay=0.6,
+        template="{orig}'; SELECT pg_sleep({delay})-- ",
+    )
+    assert result["verdict"] == "confirmed"
+
+
+def test_timing_single_slow_answer_is_unclear(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="timing", url=f"{base}/timing_flaky?id=1", param="id", delay=0.6)
+    assert result["verdict"] == "unclear"
+
+
+def test_timing_not_confirmed_when_answers_stay_fast(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="timing", url=f"{base}/timing_safe?id=1", param="id", delay=0.5)
+    assert result["verdict"] == "not_confirmed"
+
+
+def test_timing_rejects_template_without_delay_and_bad_delay(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    with pytest.raises(HarnessError, match=r"\{delay\}"):
+        _run(
+            h,
+            checker="timing",
+            url=f"{base}/timing?id=1",
+            param="id",
+            template="only plain text",
+        )
+    with pytest.raises(HarnessError, match="delay must be"):
+        _run(h, checker="timing", url=f"{base}/timing?id=1", param="id", delay=9)

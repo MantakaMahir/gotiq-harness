@@ -793,12 +793,156 @@ class PathTraversalChecker(_Checker):
         )
 
 
+# ---- timing -----------------------------------------------------------------
+
+
+DEFAULT_TIMING_TEMPLATE = "{orig}' AND SLEEP({delay})-- "
+MIN_TIMING_DELAY = 0.5
+MAX_TIMING_DELAY = 5.0
+
+
+class TimingChecker(_Checker):
+    """Alternating delayed attack and zero-delay control; the delay must repeat."""
+
+    name = "timing"
+
+    def __init__(
+        self,
+        harness: Any,
+        options: ToolOptions,
+        *,
+        value: str = "",
+        template: str = "",
+        delay: float = 2.0,
+        margin: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.value = value.strip() if isinstance(value, str) else ""
+        template_text = template if isinstance(template, str) and template.strip() else ""
+        if not template_text:
+            template_text = DEFAULT_TIMING_TEMPLATE
+        if "{delay}" not in template_text:
+            raise HarnessError(
+                "timing template must contain {delay} so the control can use a zero delay"
+            )
+        if len(template_text) > 300:
+            raise HarnessError("timing template must be at most 300 characters")
+        self.template = template_text
+        if isinstance(delay, bool) or not isinstance(delay, (int, float)):
+            raise HarnessError(
+                f"delay must be a number from {MIN_TIMING_DELAY} to {MAX_TIMING_DELAY} seconds"
+            )
+        delay_value = float(delay)
+        if not MIN_TIMING_DELAY <= delay_value <= MAX_TIMING_DELAY:
+            raise HarnessError(
+                f"delay must be a number from {MIN_TIMING_DELAY} to {MAX_TIMING_DELAY} seconds"
+            )
+        self.delay = delay_value
+        if margin is None:
+            margin_value = max(0.3, delay_value * 0.4)
+        else:
+            if isinstance(margin, bool) or not isinstance(margin, (int, float)):
+                raise HarnessError("margin must be a number of seconds")
+            margin_value = float(margin)
+            if not 0.05 <= margin_value < delay_value:
+                raise HarnessError("margin must be at least 0.05 seconds and smaller than delay")
+        self.margin = margin_value
+        self.tolerance = max(0.75, delay_value * 0.6)
+        super().__init__(harness, options, **kwargs)
+
+    def _render(self, orig: str, delay_text: str) -> str:
+        return self.template.replace("{orig}", orig).replace("{delay}", delay_text)
+
+    def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
+        orig = _original_value(self.url, self.param, self.value)
+        attack_value = self._render(orig, f"{self.delay:g}")
+        control_value = self._render(orig, "0")
+        details: dict[str, Any] = {
+            "delay_seconds": self.delay,
+            "margin_seconds": self.margin,
+            "tolerance_seconds": self.tolerance,
+            "rounds": [],
+        }
+        passes: list[bool] = []
+        slower: list[bool] = []
+        trios: list[tuple[_Step, _Step, _Step]] = []
+        unclear = ""
+        for r in range(self.rounds):
+            normal = self._send(r, "normal", "baseline", self._url_with(orig))
+            attack = self._send(r, "attack", "delayed payload", self._url_with(attack_value))
+            control = self._send(r, "control", "zero-delay control", self._url_with(control_value))
+            trios.append((normal, attack, control))
+            if not _answered(normal) or not _answered(attack) or not _answered(control):
+                unclear = "a request got no usable answer (network failure, timeout or rate limit)"
+                continue
+            attack_seconds = attack.elapsed
+            control_seconds = control.elapsed
+            normal_seconds = normal.elapsed
+            delta_control = attack_seconds - control_seconds
+            delta_normal = attack_seconds - normal_seconds
+            is_slower = delta_control >= self.margin and delta_normal >= self.margin
+            follows = is_slower and abs(delta_control - self.delay) <= self.tolerance
+            passes.append(follows)
+            slower.append(is_slower)
+            details["rounds"].append(
+                {
+                    "round": r + 1,
+                    "attack_seconds": round(attack_seconds, 3),
+                    "control_seconds": round(control_seconds, 3),
+                    "normal_seconds": round(normal_seconds, 3),
+                    "delta_seconds": round(delta_control, 3),
+                    "pass": follows,
+                }
+            )
+        if unclear:
+            return "unclear", unclear, details, None
+        if all(passes):
+            decisive = [step for trio in trios for step in trio]
+            return (
+                "confirmed",
+                (
+                    f"timing injection confirmed: the answer followed the requested "
+                    f"{self.delay:g}s delay against the zero-delay control in {self.rounds} rounds "
+                    f"with a {self.margin:g}s margin"
+                ),
+                details,
+                decisive,
+            )
+        if any(passes):
+            return (
+                "unclear",
+                "timing difference appeared in some rounds but not all; repeats did not agree",
+                details,
+                None,
+            )
+        if any(slower):
+            return (
+                "unclear",
+                (
+                    "attack was slower than the controls by more than the margin but did not "
+                    "match the requested delay consistently; cannot attribute it to the payload"
+                ),
+                details,
+                None,
+            )
+        return (
+            "not_confirmed",
+            (
+                f"attack response time did not follow the requested {self.delay:g}s delay "
+                f"beyond the {self.margin:g}s margin in {self.rounds} rounds"
+            ),
+            details,
+            None,
+        )
+
+
 # ---- registry ---------------------------------------------------------------
 
 CHECKERS: dict[str, type[_Checker]] = {
     "sqli": SQLiChecker,
     "ssti": SSTIChecker,
     "path_traversal": PathTraversalChecker,
+    "timing": TimingChecker,
 }
 
 
@@ -837,5 +981,11 @@ def run_checker(
     if name == "path_traversal":
         kwargs["file_path"] = extra.get("file_path", "/etc/passwd")
         kwargs["file_signature"] = extra.get("file_signature", "")
+    if name == "timing":
+        kwargs["template"] = extra.get("template", "")
+        kwargs["delay"] = extra.get("delay", 2.0)
+        kwargs["margin"] = extra.get("margin")
+        if kwargs["delay"] is None:
+            kwargs["delay"] = 2.0
     result = cls(harness, options_obj, **kwargs).execute()
     return json.dumps(result, indent=2, ensure_ascii=False)
