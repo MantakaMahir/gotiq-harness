@@ -74,7 +74,9 @@ def _find_proof(case: dict[str, Any], proof_id: str) -> dict[str, Any]:
     for item in _list_proofs(case):
         if isinstance(item, dict) and str(item.get("id", "")).upper() == wanted:
             return item
-    raise HarnessError(f"no proof script {proof_id!r}. Use proof script list first.")
+    raise HarnessError(
+        f"no proof script {proof_id!r}. Run `kaiken proof list` to see saved scripts."
+    )
 
 
 def save_script(
