@@ -561,7 +561,7 @@ class BrowserSession:
                 dialog.accept()
             else:
                 dialog.dismiss()
-        self._add_event(f"Dialog ({kind}, {action}): {self._mask_event_text(self._scrub(message))}")
+        self._add_event(f"Dialog ({kind}, {action}): {self._mask_event_text(message)}")
 
     def _on_console(self, message: Any) -> None:
         kind = "log"
@@ -569,10 +569,10 @@ class BrowserSession:
         with contextlib.suppress(Exception):
             kind = str(getattr(message, "type", "") or "log")[:20]
             text = getattr(message, "text", "")
-        self._add_event(f"Console {kind}: {self._mask_event_text(self._scrub(text))}")
+        self._add_event(f"Console {kind}: {self._mask_event_text(text)}")
 
     def _on_page_error(self, error: Any) -> None:
-        self._add_event(f"Page error: {self._mask_event_text(self._scrub(error))}")
+        self._add_event(f"Page error: {self._mask_event_text(error)}")
 
     def _take_events_report(self) -> str:
         with self._events_lock:
