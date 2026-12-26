@@ -11,10 +11,12 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from kaiken.agents import CHILD_TURNS, MAX_AGENTS, AgentPool
 from kaiken.bounding import bound_output
@@ -23,7 +25,7 @@ from kaiken.coach import case_brief
 from kaiken.context import build_handover_note, load_compaction_settings
 from kaiken.costs import CostTracker, PriceBook, load_model_settings
 from kaiken.errors import HarnessError, ProviderError
-from kaiken.gates import report_recorded
+from kaiken.gates import _traffic_entries, report_recorded
 from kaiken.pacing import RequestPacer
 from kaiken.playbook import validate_approach
 from kaiken.providers import (
@@ -35,14 +37,14 @@ from kaiken.providers import (
     clean_tool_arguments,
     describe_malformed_arguments,
 )
-from kaiken.redact import redact_tool_arguments
+from kaiken.redact import is_identity_header, redact_tool_arguments
 from kaiken.sandbox import SandboxManager
 from kaiken.scope import ScopePolicy, ShellNetworkPolicy
 from kaiken.service import Harness
 from kaiken.skills import skill_index
 from kaiken.store import duration_seconds, now_iso, read_jsonl
 from kaiken.surface import untested
-from kaiken.tools import Tool, ToolOptions, build_tools
+from kaiken.tools import Tool, ToolOptions, _body_signals, build_tools
 from kaiken.traffic import record_shell_event
 
 MAX_TOOLS_PER_TURN = 8
@@ -447,6 +449,200 @@ def _open_leads(case: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+# The traffic anomaly sweep scans at most this many recorded exchanges and reports
+# at most this many anomalies, so the nudge stays bounded on a long scan.
+_ANOMALY_SCAN_CAP = 500
+_ANOMALY_REPORT_CAP = 12
+# Standard credential-bearing headers that is_identity_header does not already name.
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "x-api-key", "x-auth-token"})
+# Conservative framework stack-trace / error-page shapes, only applied to 5xx bodies.
+_STACK_TRACE_RE = re.compile(
+    r"Traceback \(most recent call last\)"
+    r'|File "[^"]+", line \d+, in '
+    r"|\n\s+at [\w.$<>/]+[(:]"
+    r"|java\.[\w.]+(?:Exception|Error)\b"
+    r"|goroutine \d+ \["
+    r"|System\.[\w.]+Exception"
+    r"|(?:Fatal error|Parse error):.{0,200}?\bon line \d+"
+)
+
+
+def _cited_request_ids(case: dict[str, Any]) -> set[str]:
+    """REQ-ids already linked to any hypothesis through its cited evidence.
+
+    A response the model already turned into a lead or finding is handled, so the
+    sweep must not re-surface it.
+    """
+    raw_evidence = case.get("evidence")
+    evidence_by_id = {
+        str(item.get("id")): item
+        for item in (raw_evidence if isinstance(raw_evidence, list) else [])
+        if isinstance(item, dict) and item.get("id")
+    }
+    cited: set[str] = set()
+    raw_hyps = case.get("hypotheses")
+    for hyp in raw_hyps if isinstance(raw_hyps, list) else []:
+        if not isinstance(hyp, dict):
+            continue
+        raw_ids = hyp.get("evidence_ids")
+        for eid in raw_ids if isinstance(raw_ids, list) else []:
+            ev = evidence_by_id.get(str(eid))
+            if isinstance(ev, dict):
+                rid = str(ev.get("request_id", "")).strip().upper()
+                if rid:
+                    cited.add(rid)
+    return cited
+
+
+def _entry_id(entry: dict[str, Any]) -> str:
+    return str(entry.get("id", "")).strip().upper()
+
+
+def _entry_status(entry: dict[str, Any]) -> int | None:
+    response = entry.get("response")
+    if not isinstance(response, dict):
+        return None
+    status = response.get("status")
+    return status if isinstance(status, int) and not isinstance(status, bool) else None
+
+
+def _entry_method_path(entry: dict[str, Any]) -> tuple[str, str]:
+    """(METHOD, path without query) for grouping, or ('', '')."""
+    request = entry.get("request")
+    if not isinstance(request, dict):
+        return "", ""
+    method = str(request.get("method", "")).strip().upper()
+    url = str(request.get("url", ""))
+    try:
+        path = urlsplit(url).path or "/"
+    except ValueError:
+        path = url
+    return method, path
+
+
+def _identity_signature(entry: dict[str, Any]) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """What identifies the caller: the recorded identity plus identity/credential headers.
+
+    Header values stay masked; a keyed digest keeps two different secrets distinct,
+    so this compares who sent a request without reading any secret value.
+    """
+    raw_request = entry.get("request")
+    request = raw_request if isinstance(raw_request, dict) else {}
+    identity = str(request.get("identity", "")).strip()
+    raw_headers = request.get("headers")
+    headers = raw_headers if isinstance(raw_headers, dict) else {}
+    marks: list[tuple[str, str]] = []
+    for name, value in headers.items():
+        lname = str(name).strip().lower()
+        if lname in _CREDENTIAL_HEADERS or is_identity_header(str(name)):
+            marks.append((lname, str(value)))
+    return identity, tuple(sorted(marks))
+
+
+def _single_response_anomaly(entry: dict[str, Any]) -> str:
+    """A short reason this one recorded response looks anomalous, or ''."""
+    response = entry.get("response")
+    body = str(response.get("body", "")) if isinstance(response, dict) else ""
+    if not body:
+        return ""
+    status = _entry_status(entry)
+    signals, _records = _body_signals(body)
+    if "directory-listing" in signals:
+        return "directory listing"
+    is_json = body.lstrip()[:1] in ("{", "[")
+    if is_json and status is not None and 200 <= status < 300:
+        fields = [s for s in signals if s != "directory-listing"]
+        if fields:
+            return "sensitive fields in 2xx body: " + ",".join(fields[:4])
+    if status is not None and 500 <= status < 600 and _STACK_TRACE_RE.search(body):
+        return f"{status} server error with a stack trace"
+    return ""
+
+
+def _traffic_anomalies(case: dict[str, Any], traffic: list[dict[str, Any]]) -> list[str]:
+    """High-signal recorded responses not yet linked to a hypothesis, with a short reason.
+
+    Deterministic and shape-based: directory listings, sensitive-looking 2xx JSON
+    bodies, 5xx stack traces, and the same path answering 2xx to one caller and
+    401/403 to another. Reports request ids and reasons only, never bodies or values.
+    """
+    cited = _cited_request_ids(case)
+    scanned = [
+        entry
+        for entry in traffic[:_ANOMALY_SCAN_CAP]
+        if isinstance(entry, dict) and str(entry.get("scope_status", "")) != "out_of_scope"
+    ]
+    items: list[str] = []
+    flagged: set[str] = set()
+    # Single-response categories, in recorded order.
+    for entry in scanned:
+        rid = _entry_id(entry)
+        if not rid or rid in cited or rid in flagged:
+            continue
+        reason = _single_response_anomaly(entry)
+        if reason:
+            items.append(f"{rid} ({reason})")
+            flagged.add(rid)
+    # Cross-identity: same method+path answered 2xx to one caller and 401/403 to another.
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for entry in scanned:
+        rid = _entry_id(entry)
+        if not rid or rid in cited:
+            continue
+        method, path = _entry_method_path(entry)
+        if not method or not path:
+            continue
+        groups.setdefault((method, path), []).append(entry)
+    for (_method, path), entries in groups.items():
+        allowed = [e for e in entries if (_entry_status(e) or 0) // 100 == 2]
+        denied = [e for e in entries if _entry_status(e) in (401, 403)]
+        if not allowed or not denied:
+            continue
+        pair = next(
+            (
+                (ok, no)
+                for ok in allowed
+                for no in denied
+                if _identity_signature(ok) != _identity_signature(no)
+            ),
+            None,
+        )
+        if pair is None:
+            continue
+        ok_entry, no_entry = pair
+        if _entry_id(ok_entry) in flagged or _entry_id(no_entry) in flagged:
+            continue
+        items.append(
+            f"{_entry_id(ok_entry)} vs {_entry_id(no_entry)} (same path {path} returns "
+            f"{_entry_status(ok_entry)} then {_entry_status(no_entry)} across identities)"
+        )
+        flagged.add(_entry_id(ok_entry))
+        flagged.add(_entry_id(no_entry))
+    return items[:_ANOMALY_REPORT_CAP]
+
+
+def _traffic_anomaly_items(harness: Harness, case: dict[str, Any]) -> list[str]:
+    """Run the anomaly sweep against the case's recorded traffic. Never raises."""
+    try:
+        traffic = _traffic_entries(case, harness.store.root)
+    except Exception:
+        return []
+    return _traffic_anomalies(case, traffic)
+
+
+def _traffic_anomaly_line(harness: Harness, case: dict[str, Any]) -> str:
+    """One specific nudge line naming recorded responses the model left unaddressed."""
+    items = _traffic_anomaly_items(harness, case)
+    if not items:
+        return ""
+    return (
+        "Unaddressed anomalies in recorded traffic: "
+        + ", ".join(items)
+        + ". Turn each into a lead and prove or rule it out, or state why it is not "
+        "a finding, before you finish."
+    )
+
+
 def _open_work_lines(harness: Harness, case: dict[str, Any]) -> list[str]:
     """Short list of what is still open, for the one-turn nudge to a stopped model."""
     lines: list[str] = []
@@ -461,6 +657,9 @@ def _open_work_lines(harness: Harness, case: dict[str, Any]) -> list[str]:
             lines.append(f"Current stage: {stage} (gate passes; advance to the next stage)")
     except Exception:
         lines.append(f"Current stage: {stage}")
+    anomaly_line = _traffic_anomaly_line(harness, case)
+    if anomaly_line:
+        lines.append(anomaly_line)
     leads = _open_leads(case)
     if leads:
         shown = ", ".join(
@@ -495,6 +694,9 @@ def _open_work_lines(harness: Harness, case: dict[str, Any]) -> list[str]:
 def _report_leftovers(harness: Harness, case: dict[str, Any]) -> list[str]:
     """Open leads, untested endpoints and unused request budget after a recorded report."""
     out: list[str] = []
+    anomaly_line = _traffic_anomaly_line(harness, case)
+    if anomaly_line:
+        out.append(anomaly_line)
     leads = _open_leads(case)
     if leads:
         shown = ", ".join(
