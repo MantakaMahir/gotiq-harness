@@ -73,7 +73,7 @@ Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
 | `src/kaiken/skills.py` | built-in knowledge pack loader and index |
 | `src/kaiken/agents.py` | read-only subagent pool |
 | `src/kaiken/scan.py` | autonomous scan planning, case setup and thresholds |
-| `src/kaiken/report.py` | Markdown, JSON, CSV, SARIF and coverage exports |
+| `src/kaiken/report.py` | Markdown, HTML, JSON, CSV, SARIF and coverage exports |
 | `src/kaiken/mcp_server.py` | MCP server |
 | `src/kaiken/install.py` | skill and project-scoped MCP config writers |
 | `src/kaiken/data/skill/SKILL.md` | host skill copied by `kaiken install` |
@@ -88,8 +88,9 @@ Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
    unique `id` and a short `label` for checklists and the stage table.
 2. Implement `def your_gate(case: dict[str, Any]) -> CheckResult` in
    `src/kaiken/gates.py` and register it in `CHECKERS`. The checker supplies the
-   `message` and `level` (`block` or `warn`) through `CheckResult`.
-3. Keep checkers pure: read only from `case`, no I/O.
+   `message` and `level` (`blocker` or `warn`) through `CheckResult`.
+3. Keep checkers read-only. They read the case, and a few also read the recorded
+   traffic log. They never change anything and never send a request.
 4. Write the message so the model or person knows the next action, not only
    that something failed.
 5. Add tests for pass, block and warn paths in `tests/test_harness.py`.
@@ -155,6 +156,9 @@ The suite is split across these files:
   JavaScript route discovery.
 - `tests/test_eval.py`, `tests/test_benchmark.py`: evaluation harness and the
   generated benchmark table.
+- `tests/test_checkers_harmless.py`, `tests/test_target_fit.py`: harmless apps that
+  no checker may call vulnerable, and the rule that one approval covers one target.
+- `tests/test_old_case_folder.py`: case folders from before the rename to Kaiken.
 - `tests/test_phase3.py`, `tests/test_phase3b.py`, `tests/test_phase3c_core.py`,
   `tests/test_phase3c_discovery.py`, `tests/test_phase3c_gates.py`,
   `tests/test_phase3d.py`, `tests/test_phase3d_tail.py`,
@@ -164,6 +168,9 @@ The suite is split across these files:
   `tests/test_phase4a_gates.py`, `tests/test_phase4a_loop.py`,
   `tests/test_phase4a_mcp.py`, `tests/test_phase5_reports.py`: phase
   regression suites for discovery, probes, browsers, first use and reports.
+- `tests/test_phase6_*.py`: one file per feature, such as named users, the access
+  matrix, checkers, canaries, AI checks, proof scripts, the second check, chains,
+  cost caps, rules of engagement and source routes.
 
 The suite has 2293 tests. Tests must not reach the public internet. Use
 the `http_server` and `model_server` fixtures and fake sandbox or browser
