@@ -235,6 +235,7 @@ def test_sandbox_container_gets_marker_env(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(sb, "_call", fake_call)
+    monkeypatch.setattr(sb, "docker_available", lambda: (True, "ok"))
     monkeypatch.setattr(sb, "image_exists", lambda image: True)
     sandbox = sb.DockerSandbox(tmp_path, policy=policy)
     sandbox.start()
