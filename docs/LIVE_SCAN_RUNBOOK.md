@@ -184,14 +184,16 @@ uv run kaiken surface --path $eng
   requests and with different answers. Recorded evidence says `recorded by
   Kaiken, conclusion by the agent` unless code decided the result. Fixed findings
   export as fixed.
-- **Redaction.** Evidence is unredacted until marked otherwise. `http.jsonl`
-  masks common secret headers, but bodies and custom headers may hold tokens,
-  cookies or personal data. Only the case owner marks evidence redacted. Share
+- **Redaction.** Evidence is unredacted until marked otherwise. The agent can mark
+  evidence redacted, so check it yourself before you share. `http.jsonl` masks
+  common secret headers, and secrets in bodies by field name and pattern. Tokens in
+  unusual fields or custom headers, and personal data, can still be there. Share
   the reviewed report only, not the raw `.kaiken` folder. Every export masks
   secret matches and CSV cells that look like formulas are quoted.
-- **Surface coverage.** `kaiken surface` and `coverage.json` list the read-only
-  API endpoints found in API docs, `robots.txt`, sitemaps and the site's
-  JavaScript. Untested and reached-but-not-tested endpoints block the report
+- **Surface coverage.** `kaiken surface` and `coverage.json` list the endpoints
+  found in API docs, GraphQL schemas, `robots.txt`, sitemaps, crawled pages and
+  their forms, browser page loads, the site's JavaScript, HAR files, source routes
+  and recorded writes. Untested and reached-but-not-tested endpoints block the report
   gate, and dropped endpoints are counted. The report and coverage also show how
   many were skipped automatically as state-changing; read those skip reasons.
   The scan sweeps them with `surface_sweep` (or
