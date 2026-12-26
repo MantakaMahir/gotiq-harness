@@ -3252,6 +3252,15 @@ def _websocket(
                     "No valid HTTP targets in scope. Add an http(s) URL to scope.allow first."
                 )
             http_url, ws_url, access = _ws_urls(url, targets, denied)
+            from gotiq.roe import enforce_roe
+
+            enforce_roe(
+                case,
+                tool="websocket",
+                action="connect",
+                url=ws_url or http_url,
+                root=harness.store.root,
+            )
             if (
                 access.traversal or _TEST_INPUT_URL.search(urllib.parse.unquote(http_url))
             ) and not _has_wide_grant(case, ("active-tests", "write-tests")):
@@ -3346,6 +3355,10 @@ def _websocket(
             handshake_headers["Connection"] = "Upgrade"
             handshake_headers["Sec-WebSocket-Key"] = ws_key
             handshake_headers["Sec-WebSocket-Version"] = "13"
+            from gotiq.marker import marker_headers
+
+            for marker_name, marker_value in marker_headers(case, harness.store).items():
+                handshake_headers[marker_name] = marker_value
             if not any(name.lower() == "user-agent" for name in handshake_headers):
                 handshake_headers["User-Agent"] = f"gotiq-harness/{__version__}"
         if options.pacer is not None:

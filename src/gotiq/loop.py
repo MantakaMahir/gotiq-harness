@@ -665,7 +665,7 @@ def run_loop(
         raise HarnessError("max_cost must be a positive number of US dollars")
     price_book = PriceBook.load(pinned.store.root, price_file)
     if cap is not None:
-        for wanted_model in [provider.model, helper_name]:
+        for wanted_model in [provider.model, helper_name, *chain]:
             if wanted_model and price_book.price(wanted_model) is None:
                 raise HarnessError(
                     f"no price for model {wanted_model!r}, so the ${float(cap):.2f} cost cap "

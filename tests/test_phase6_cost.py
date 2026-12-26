@@ -143,6 +143,21 @@ def test_loop_refuses_cap_with_unknown_price_before_calls(tmp_path):
     assert provider.calls == 0
 
 
+def test_loop_refuses_cap_with_unknown_fallback_price_before_calls(tmp_path):
+    _write_prices(
+        tmp_path,
+        {"big": {"input_per_million": 10.0, "output_per_million": 0.0}},
+    )
+    path = tmp_path / ".gotiq" / "models.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"fallbacks": ["mystery"]}), encoding="utf-8")
+    h = _ready_case(tmp_path)
+    provider = ScriptedProvider("big")
+    with pytest.raises(HarnessError, match="no price"):
+        run_loop(h, provider, "x", max_turns=2, max_cost=1.0)
+    assert provider.calls == 0
+
+
 def test_loop_without_cap_reports_unknown_cost(tmp_path):
     h = _ready_case(tmp_path)
     result = run_loop(h, ScriptedProvider("mystery"), "x", max_turns=2)
