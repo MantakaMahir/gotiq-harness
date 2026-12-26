@@ -94,9 +94,7 @@ def validate_reply(
         raise HarnessError("reply location must be a string")
     if location:
         if len(location) > MAX_REDIRECT_CHARS:
-            raise HarnessError(
-                f"reply location must be at most {MAX_REDIRECT_CHARS} characters"
-            )
+            raise HarnessError(f"reply location must be at most {MAX_REDIRECT_CHARS} characters")
         if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in location):
             raise HarnessError("reply location must not contain spaces or control characters")
         lowered = location.lower()

@@ -867,7 +867,11 @@ def parse_sitemap(text: str, document_url: str) -> list[dict[str, Any]]:
 def doc_source(kind: str, document_url: str) -> str:
     """Short source label stored with discovered endpoints."""
     parts = _split(document_url)
-    label = kind if kind in ("robots", "sitemap", "javascript", "graphql") else "openapi"
+    label = (
+        kind
+        if kind in ("robots", "sitemap", "javascript", "graphql", "browser", "crawl")
+        else "openapi"
+    )
     return f"{label}:" + ((parts.path if parts else "") or "/")[:MAX_PATH_CHARS]
 
 

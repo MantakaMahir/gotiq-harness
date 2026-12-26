@@ -30,10 +30,21 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from gotiq import jsroutes
 from gotiq.egress import Policy, ScopeProxy
 from gotiq.errors import HarnessError
 from gotiq.install import GITHUB_INSTALL_COMMAND
-from gotiq.scope import METHOD_OVERRIDE_HEADERS, time_budget_error
+from gotiq.oob import active_loopback_endpoints
+from gotiq.redact import mask_sensitive_text, mask_sensitive_url
+from gotiq.scope import (
+    METHOD_OVERRIDE_HEADERS,
+    READ_ONLY_METHODS,
+    deny_rules,
+    in_scope,
+    scope_targets,
+    time_budget_error,
+)
+from gotiq.surface import doc_source, is_template, normalize_path
 from gotiq.untrusted import break_fake_markers, wrap_untrusted
 
 BROWSER_INSTALL_HINT = (
@@ -46,6 +57,122 @@ MAX_EVAL_CHARS = 8_000
 MAX_BLOCKED_SHOWN = 10
 MAX_BLOCKED_KEPT = 200
 HANG_SECONDS = 20.0  # on top of the action's own timeout
+MAX_EVENT_ITEMS = 30
+MAX_EVENT_CHARS = 300
+MAX_EVENTS_BLOCK_CHARS = 4_000
+MAX_OBSERVED_KEPT = 200
+MAX_OBSERVED_SHOWN = 15
+MAX_STATIC_SHOWN = 8
+MAX_ELEMENT_ITEMS = 80
+MAX_ELEMENT_CHARS = 4_000
+STATIC_RESOURCE_TYPES = frozenset({"script", "stylesheet", "image", "font", "media", "imageset"})
+STATIC_PATH = re.compile(
+    r"\.(?:m?js|css|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|otf|mp[34]|webm|pdf)$",
+    re.I,
+)
+API_LIKE_PATH = re.compile(
+    r"^/(?:[\w.-]+/){0,3}(?:api|rest|graphql|gql|rpc|trpc|ajax|v\d{1,2}|wp-json)(?:/|$)", re.I
+)
+_ELEMENT_QUERY = """() => {
+    const nodes = Array.from(document.querySelectorAll(
+        'a,button,input,textarea,select,[role=button]'
+    ));
+    const first = (el) => {
+        const tag = el.tagName.toLowerCase();
+        const role = (el.getAttribute('role') || '').toLowerCase();
+        return (tag === 'input' || tag === 'button' || tag === 'textarea'
+            || tag === 'select' || role === 'button') ? 0 : 1;
+    };
+    const ordered = nodes.map((el, index) => ({el, index}))
+        .sort((a, b) => first(a.el) - first(b.el) || a.index - b.index)
+        .map((item) => item.el);
+    return {
+        total: nodes.length,
+        elements: ordered.slice(0, 80).map((el) => ({
+            tag: el.tagName.toLowerCase(),
+            type: el.getAttribute('type') || '',
+            id: el.id || '',
+            name: el.getAttribute('name') || '',
+            text: (el.innerText || el.value || el.getAttribute('aria-label') || '')
+                .trim().slice(0, 80),
+            href: (el.getAttribute('href') || '').slice(0, 200)
+        }))
+    };
+}"""
+_ELEMENT_PRIORITY = {"input": 0, "button": 0, "textarea": 0, "select": 0}
+
+
+class _CallbackAwarePolicy:
+    """Let the browser reach the run's own loopback callback listener only.
+
+    Every other URL, host and port goes through the wrapped scope policy. The
+    listener endpoint is allowed only while that listener is running and the
+    case still passes the base policy's traffic checks. Methods still go through
+    the base policy, so writes still need the http-write approval.
+    """
+
+    def __init__(self, base: Any) -> None:
+        self._base = base
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._base, name)
+
+    def _ready(self) -> bool:
+        try:
+            return bool(self._base.allows_method("GET"))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _callback_endpoint(host: str, port: int) -> bool:
+        normalized = str(host).strip("[]").lower().rstrip(".")
+        if normalized not in ("127.0.0.1", "localhost", "::1"):
+            return False
+        return (normalized, int(port)) in active_loopback_endpoints()
+
+    def _callback_url(self, url: str) -> bool:
+        try:
+            parts = urlsplit(url)
+            if parts.scheme.lower() != "http":
+                return False
+            port = parts.port or 80
+            host = (parts.hostname or "").lower()
+        except ValueError:
+            return False
+        return self._callback_endpoint(host, port)
+
+    def allows_url(self, url: str) -> bool:
+        if self._callback_url(url):
+            return self._ready()
+        return bool(self._base.allows_url(url))
+
+    def allows_endpoint(self, host: str, port: int) -> bool:
+        if self._callback_endpoint(host, port):
+            return self._ready()
+        return bool(self._base.allows_endpoint(host, port))
+
+    def allows_method(self, method: str) -> bool:
+        return bool(self._base.allows_method(method))
+
+
+def _element_priority(item: dict[str, Any]) -> int:
+    tag = str(item.get("tag") or "").lower()
+    return 0 if tag in _ELEMENT_PRIORITY else 1
+
+
+def _sanitize_element(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return None
+    return {
+        "tag": str(item.get("tag") or "").lower()[:20],
+        "type": str(item.get("type") or "")[:30],
+        "id": str(item.get("id") or "")[:80],
+        "name": str(item.get("name") or "")[:80],
+        "text": str(item.get("text") or "")[:80],
+        "href": str(item.get("href") or "")[:200],
+    }
+
+
 LAUNCH_ARGS = [
     "--disable-dev-shm-usage",
     # WebRTC would otherwise send UDP around the proxy.
@@ -168,12 +295,19 @@ class BrowserSession:
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir)
         self.policy = policy
+        self._scope = _CallbackAwarePolicy(policy)
         self.timeout_ms = timeout_ms
         self.tls_cert = tls_cert
         self._tls_pin = cert_spki_pin(tls_cert) if tls_cert else ""
         self.blocked: list[str] = []
         self._shown = 0
         self._lock = threading.RLock()
+        self._events_lock = threading.Lock()
+        self._events: list[str] = []
+        self._events_dropped = 0
+        self._observed: list[dict[str, str]] = []
+        self._observed_dropped = 0
+        self._dialog_mode = "dismiss"
         self._worker: _Worker | None = None
         self._proxy: ScopeProxy | None = None
         self._playwright: Any = None
@@ -193,7 +327,7 @@ class BrowserSession:
         try:
             sync_playwright = module.sync_playwright
             self._playwright = sync_playwright().start()
-            self._proxy = ScopeProxy(self.policy, on_block=self._note)
+            self._proxy = ScopeProxy(self._scope, on_block=self._note)
             launch_args = list(LAUNCH_ARGS)
             if self._tls_pin:
                 launch_args.append(f"--ignore-certificate-errors-spki-list={self._tls_pin}")
@@ -208,6 +342,7 @@ class BrowserSession:
             self._context.route_web_socket("**/*", self._web_socket)
             self._page = self._context.new_page()
             self._guard_redirects(self._page)
+            self._attach_page_events(self._page)
             self._page.set_default_timeout(self.timeout_ms)
             self._started = True
         except HarnessError:
@@ -228,11 +363,11 @@ class BrowserSession:
         if url.startswith(("about:", "data:", "blob:")):
             return True
         try:
-            blocker = getattr(self.policy, "path_override_blocked", None)
+            blocker = getattr(self._scope, "path_override_blocked", None)
             if callable(blocker) and blocker(headers):
                 self._note(f"{method} {url} (path override header refused by path rules)")
                 return False
-            if not self.policy.allows_url(url):
+            if not self._scope.allows_url(url):
                 self._note(f"{method} {url} (outside recorded scope, denied or budget spent)")
                 return False
             override = isinstance(headers, dict) and any(
@@ -244,10 +379,10 @@ class BrowserSession:
                 except ValueError:
                     query_keys = []
                 override = any(str(key).lower() == "_method" for key in query_keys)
-            if override and not self.policy.allows_method("DELETE"):
+            if override and not self._scope.allows_method("DELETE"):
                 self._note(f"{method} {url} (method-override needs a recorded http-write approval)")
                 return False
-            if not self.policy.allows_method(method):
+            if not self._scope.allows_method(method):
                 self._note(f"{method} {url} (needs a recorded http-write approval)")
                 return False
         except Exception:
@@ -258,18 +393,272 @@ class BrowserSession:
     def _route(self, route: Any) -> None:
         request = route.request
         url = str(request.url or "")
+        method = str(request.method or "GET").upper()
         headers: Any = None
         with contextlib.suppress(Exception):
             headers = dict(request.headers)
-        allowed = self._permits(str(request.method), url, headers)
+        allowed = self._permits(method, url, headers)
         if allowed and request.is_navigation_request() and not self._on_our_page(request):
             # Only this session's page has the redirect guard, and only it is visible.
             self._note(f"popup {url} (open it with goto instead)")
             allowed = False
         if allowed:
+            self._note_observed(method, url, request)
             route.continue_()
         else:
             route.abort("blockedbyclient")
+
+    def _note_observed(self, method: str, url: str, request: Any) -> None:
+        if not url.startswith(("http://", "https://")):
+            return
+        resource_type = ""
+        with contextlib.suppress(Exception):
+            resource_type = str(getattr(request, "resource_type", "") or "")
+        with self._events_lock:
+            if len(self._observed) >= MAX_OBSERVED_KEPT:
+                self._observed_dropped += 1
+                return
+            self._observed.append(
+                {"method": method, "url": url, "resource_type": resource_type[:30]}
+            )
+
+    def _attach_page_events(self, page: Any) -> None:
+        add = getattr(page, "on", None)
+        if not callable(add):
+            return
+        for event, handler in (
+            ("dialog", self._on_dialog),
+            ("console", self._on_console),
+            ("pageerror", self._on_page_error),
+        ):
+            with contextlib.suppress(Exception):
+                add(event, handler)
+
+    @staticmethod
+    def _mask_event_text(value: Any) -> str:
+        text = str(value if value is not None else "")
+        masked = mask_sensitive_text(text, None)
+        masked = re.sub(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}", r"\1 [masked]", masked)
+        if len(masked) > MAX_EVENT_CHARS:
+            masked = masked[:MAX_EVENT_CHARS] + "... [truncated]"
+        return break_fake_markers(masked)
+
+    def _add_event(self, line: str) -> None:
+        with self._events_lock:
+            if len(self._events) >= MAX_EVENT_ITEMS:
+                self._events_dropped += 1
+                return
+            self._events.append(line)
+
+    def _on_dialog(self, dialog: Any) -> None:
+        kind = "dialog"
+        message: Any = ""
+        with contextlib.suppress(Exception):
+            kind = str(getattr(dialog, "type", "") or "dialog")[:30]
+            message = getattr(dialog, "message", "") or ""
+        action = "accepted" if self._dialog_mode == "accept" else "dismissed"
+        with contextlib.suppress(Exception):
+            if self._dialog_mode == "accept":
+                dialog.accept()
+            else:
+                dialog.dismiss()
+        self._add_event(f"Dialog ({kind}, {action}): {self._mask_event_text(message)}")
+
+    def _on_console(self, message: Any) -> None:
+        kind = "log"
+        text: Any = ""
+        with contextlib.suppress(Exception):
+            kind = str(getattr(message, "type", "") or "log")[:20]
+            text = getattr(message, "text", "")
+        self._add_event(f"Console {kind}: {self._mask_event_text(text)}")
+
+    def _on_page_error(self, error: Any) -> None:
+        self._add_event(f"Page error: {self._mask_event_text(error)}")
+
+    def _take_events_report(self) -> str:
+        with self._events_lock:
+            items = list(self._events)
+            dropped = self._events_dropped
+            self._events = []
+            self._events_dropped = 0
+        if not items and not dropped:
+            return ""
+        lines: list[str] = []
+        used = 0
+        hidden = 0
+        for line in items:
+            if used + len(line) + 1 > MAX_EVENTS_BLOCK_CHARS:
+                hidden += 1
+                continue
+            lines.append(line)
+            used += len(line) + 1
+        hidden += dropped
+        if hidden:
+            lines.append(f"... and {hidden} more event(s) not shown")
+        body = "\n".join(lines)
+        return (
+            "\n\nBrowser events since the last action (untrusted target text):\n"
+            + wrap_untrusted(body, "browser events")
+        )
+
+    def _take_observed_report(self) -> tuple[str, str]:
+        with self._events_lock:
+            raw = list(self._observed)
+            dropped = self._observed_dropped
+            self._observed = []
+            self._observed_dropped = 0
+        if not raw:
+            return "", ""
+        report, candidates, page_url = self._summarize_observed(raw, dropped)
+        surface_note = self._record_surface(page_url, candidates)
+        return report, surface_note
+
+    def _page_origin(self) -> str:
+        try:
+            url = str(self._page.url or "") if self._page is not None else ""
+        except Exception:
+            url = ""
+        origin = jsroutes.origin_of(url)
+        return origin if origin and origin != "null" else ""
+
+    def _summarize_observed(
+        self, raw: list[dict[str, str]], dropped: int
+    ) -> tuple[str, list[dict[str, Any]], str]:
+        page_url = ""
+        with contextlib.suppress(Exception):
+            page_url = str(self._page.url or "") if self._page is not None else ""
+        page_origin = self._page_origin()
+        useful: list[dict[str, str]] = []
+        static: list[dict[str, str]] = []
+        other = 0
+        for item in raw:
+            url = str(item.get("url") or "")
+            try:
+                parts = urlsplit(url)
+                _ = parts.port
+            except ValueError:
+                continue
+            if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+                continue
+            origin = jsroutes.origin_of(url)
+            if page_origin and origin != page_origin:
+                other += 1
+                continue
+            kind = str(item.get("resource_type") or "").lower()
+            if kind in STATIC_RESOURCE_TYPES or STATIC_PATH.search(parts.path or ""):
+                static.append(item)
+            else:
+                useful.append(item)
+        # Deduplicate with the same helper the JS route reader uses.
+        merged = jsroutes.merge_observed(
+            [],
+            [{"method": item["method"], "url": item["url"]} for item in useful],
+            page_origin=page_origin,
+        )
+        shown_paths = {(route.method, route.path) for route in merged[:MAX_OBSERVED_SHOWN]}
+        display: list[str] = []
+        first: dict[tuple[str, str], dict[str, str]] = {}
+        for item in useful:
+            key = (item["method"], jsroutes.clean_path(urlsplit(item["url"]).path))
+            first.setdefault(key, item)
+        for method, path in sorted(shown_paths, key=lambda pair: (pair[1], pair[0])):
+            item = first.get((method, path)) or {"url": path, "resource_type": ""}
+            masked = mask_sensitive_url(str(item.get("url") or path), None)
+            try:
+                parts = urlsplit(masked)
+                shown = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+            except ValueError:
+                shown = mask_sensitive_url(path, None)
+            kind = str(item.get("resource_type") or "") or "request"
+            display.append(f"- {method} {shown}  ({kind})")
+        lines = [
+            f"Page-load requests observed (untrusted target text): {len(merged)} same-origin"
+            + (f", {len(static)} static asset(s)" if static else "")
+            + (f", {other} other-origin" if other else "")
+            + ".",
+            *display,
+        ]
+        hidden_useful = max(0, len(merged) - len(display))
+        if hidden_useful:
+            lines.append(f"... and {hidden_useful} more same-origin request(s) not shown")
+        static_paths: list[str] = []
+        for item in static:
+            try:
+                path = urlsplit(item["url"]).path or "/"
+            except ValueError:
+                path = "/"
+            if path not in static_paths and len(static_paths) < MAX_STATIC_SHOWN:
+                static_paths.append(path)
+        if static_paths:
+            more = len(static) - len(static_paths)
+            suffix = f" and {more} more" if more > 0 else ""
+            lines.append("Static assets (not API candidates): " + ", ".join(static_paths) + suffix)
+        if dropped:
+            lines.append(f"... and {dropped} more request(s) were dropped at the cap")
+        body = "\n".join(lines)
+        if len(body) > 2_000:
+            body = body[:2_000] + "\n... [observed requests truncated]"
+        origin = page_origin or self._origin_of_first(raw)
+        candidates: list[dict[str, Any]] = []
+        if origin:
+            read_only = READ_ONLY_METHODS
+            for route in merged:
+                method = route.method.upper()
+                path = normalize_path(route.path)
+                if not path or method not in read_only:
+                    continue
+                item = first.get((route.method, route.path), {})
+                kind = str(item.get("resource_type") or "").lower()
+                api_like = kind in ("fetch", "xhr", "eventsource") or bool(
+                    API_LIKE_PATH.match(route.path)
+                )
+                if not api_like or route.path == "/" or STATIC_PATH.search(route.path):
+                    continue
+                candidates.append(
+                    {
+                        "method": method,
+                        "path": path,
+                        "url": origin + path,
+                        "template": is_template(path),
+                    }
+                )
+        candidates = candidates[:40]
+        report = "\n\nPage-load requests (untrusted data):\n" + wrap_untrusted(
+            body, "page requests"
+        )
+        return report, candidates, page_url
+
+    @staticmethod
+    def _origin_of_first(raw: list[dict[str, str]]) -> str:
+        for item in raw:
+            origin = jsroutes.origin_of(str(item.get("url") or ""))
+            if origin and origin != "null":
+                return origin
+        return ""
+
+    def _record_surface(self, page_url: str, candidates: list[dict[str, Any]]) -> str:
+        if not candidates:
+            return ""
+        harness = getattr(self._scope, "_harness", None)
+        if harness is None or not hasattr(harness, "record_surface"):
+            return ""
+        try:
+            case = harness.case()
+            targets, denied = scope_targets(case), deny_rules(case)
+            usable = [ep for ep in candidates if in_scope(ep["url"], targets, denied)][:40]
+            if not usable:
+                return ""
+            counts = harness.record_surface(
+                discovered=usable, source=doc_source("browser", page_url)
+            )
+        except (HarnessError, OSError):
+            return ""
+        if counts.get("added"):
+            return (
+                f"\nAdded {counts['added']} read-only API candidate(s) from page requests to the "
+                "surface ledger as untested. Use surface_sweep or http_request to test them."
+            )
+        return ""
 
     def _on_our_page(self, request: Any) -> bool:
         try:
@@ -335,28 +724,53 @@ class BrowserSession:
             else ""
         )
         try:
-            elements = page.evaluate(
-                """() => Array.from(document.querySelectorAll(
-                    'a,button,input,textarea,select,[role=button]'
-                )).slice(0, 80).map(el => ({
-                    tag: el.tagName.toLowerCase(),
-                    type: el.getAttribute('type') || '',
-                    id: el.id || '',
-                    name: el.getAttribute('name') || '',
-                    text: (el.innerText || el.value || el.getAttribute('aria-label') || '')
-                        .trim().slice(0, 80),
-                    href: el.getAttribute('href') || ''
-                }))"""
-            )
-            controls = json.dumps(elements, ensure_ascii=False)[:4_000]
+            raw_elements = page.evaluate(_ELEMENT_QUERY)
         except Exception:
-            controls = "[]"
+            raw_elements = []
+        controls, omission = self._format_elements(raw_elements)
+        element_note = f"\n{omission}" if omission else ""
         return (
             f"URL: {break_fake_markers(url)}\nTitle: {break_fake_markers(title)}\n\n"
             f"Page text (untrusted data):\n{wrap_untrusted(shown + note, 'page text')}\n\n"
             f"Interactive elements (untrusted data):\n"
-            f"{wrap_untrusted(controls, 'page elements')}"
+            f"{wrap_untrusted(controls, 'page elements')}{element_note}"
         )
+
+    def _format_elements(self, raw: Any) -> tuple[str, str]:
+        total = 0
+        items: list[Any] = []
+        if isinstance(raw, dict):
+            raw_items = raw.get("elements")
+            if isinstance(raw_items, list):
+                items = raw_items
+            raw_total = raw.get("total")
+            if isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total >= 0:
+                total = raw_total
+        elif isinstance(raw, list):
+            items = raw
+        clean = [item for item in (_sanitize_element(entry) for entry in items) if item is not None]
+        total = max(total, len(clean))
+        clean.sort(key=_element_priority)
+        shown: list[dict[str, Any]] = []
+        for item in clean[:MAX_ELEMENT_ITEMS]:
+            candidate = [*shown, item]
+            if len(json.dumps(candidate, ensure_ascii=False)) > MAX_ELEMENT_CHARS:
+                break
+            shown = candidate
+        controls = mask_sensitive_text(json.dumps(shown, ensure_ascii=False), None)
+        omitted = max(0, total - len(shown))
+        if omitted <= 0:
+            return controls + (
+                "\n... [element list cut at the output size limit]"
+                if len(clean) > len(shown)
+                else ""
+            ), ""
+        omission = (
+            f"{omitted} elements left out ({len(shown)} of {total} shown; "
+            f"cap {MAX_ELEMENT_ITEMS} elements and {MAX_ELEMENT_CHARS} chars). "
+            "Use evaluate with a narrower selector for more."
+        )
+        return controls, omission
 
     def act(
         self,
@@ -367,6 +781,7 @@ class BrowserSession:
         text: str = "",
         script: str = "",
         timeout: int = 0,
+        dialog: str = "dismiss",
     ) -> str:
         if not isinstance(action, str) or action not in {
             "goto",
@@ -390,20 +805,27 @@ class BrowserSession:
             raise HarnessError("timeout must be an integer number of milliseconds")
         if timeout and not 100 <= timeout <= 60_000:
             raise HarnessError("timeout must be between 100 and 60000 milliseconds")
+        if not isinstance(dialog, str) or dialog not in ("accept", "dismiss"):
+            raise HarnessError("dialog must be accept or dismiss")
         if action == "goto":
             if not isinstance(url, str) or not url.startswith(("http://", "https://")):
                 raise HarnessError("goto needs an http(s) url")
             check_url = url.split("#", 1)[0] or url
-            if not self.policy.allows_url(check_url):
+            if not self._scope.allows_url(check_url):
                 raise HarnessError(f"refused: {url} is outside recorded scope or denied")
 
         def work() -> str:
             self._ensure()
+            self._dialog_mode = dialog
             try:
                 shown = self._perform(action, url, selector, text, script, timeout)
             except HarnessError as exc:
-                raise HarnessError(f"{exc}{self._blocked_note()}") from None
-            return shown + self._blocked_note()
+                raise HarnessError(
+                    f"{exc}{self._take_events_report()}{self._blocked_note()}"
+                ) from None
+            events_report = self._take_events_report()
+            observed_report, surface_note = self._take_observed_report()
+            return shown + events_report + observed_report + surface_note + self._blocked_note()
 
         with self._lock:
             if self._worker is None:

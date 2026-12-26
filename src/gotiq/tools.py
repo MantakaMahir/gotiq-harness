@@ -3750,7 +3750,12 @@ def _oob_reply_spec(
     reply_location: Any = "",
 ) -> dict[str, Any] | None:
     """Build a reply dict from tool arguments, or None for the default 'ok'."""
-    if reply_status is None and not reply_content_type and reply_body is None and not reply_location:
+    if (
+        reply_status is None
+        and not reply_content_type
+        and reply_body is None
+        and not reply_location
+    ):
         return None
     return {
         "status": reply_status,
@@ -4681,15 +4686,17 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "reply_location": {"type": "string"},
                 }
             ),
-            lambda bind_host="127.0.0.1", port=0, public_url="", reply_status=None, reply_content_type="", reply_body=None, reply_location="": _oob_start(
-                opts,
-                bind_host=bind_host,
-                port=port,
-                public_url=public_url,
-                reply_status=reply_status,
-                reply_content_type=reply_content_type,
-                reply_body=reply_body,
-                reply_location=reply_location,
+            lambda bind_host="127.0.0.1", port=0, public_url="", reply_status=None, reply_content_type="", reply_body=None, reply_location="": (
+                _oob_start(
+                    opts,
+                    bind_host=bind_host,
+                    port=port,
+                    public_url=public_url,
+                    reply_status=reply_status,
+                    reply_content_type=reply_content_type,
+                    reply_body=reply_body,
+                    reply_location=reply_location,
+                )
             ),
         ),
         Tool(
@@ -4705,13 +4712,15 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "reply_location": {"type": "string"},
                 }
             ),
-            lambda label="", reply_status=None, reply_content_type="", reply_body=None, reply_location="": _oob_new_url(
-                opts,
-                label=label,
-                reply_status=reply_status,
-                reply_content_type=reply_content_type,
-                reply_body=reply_body,
-                reply_location=reply_location,
+            lambda label="", reply_status=None, reply_content_type="", reply_body=None, reply_location="": (
+                _oob_new_url(
+                    opts,
+                    label=label,
+                    reply_status=reply_status,
+                    reply_content_type=reply_content_type,
+                    reply_body=reply_body,
+                    reply_location=reply_location,
+                )
             ),
         ),
         Tool(
