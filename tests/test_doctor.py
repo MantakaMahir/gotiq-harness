@@ -139,6 +139,20 @@ def test_browser_detected_via_find_spec(project, no_keys, monkeypatch):
     assert _by_id(run_checks(project))["browser"].status == WARN
 
 
+def test_install_hints_pin_to_running_version(offline):
+    from kaiken import __version__
+    from kaiken.install import GITHUB_INSTALL_COMMAND
+
+    # The browser and mcp-extra fix hints reuse the pinned GitHub command, so
+    # they install the version the user already runs.
+    browser = doctor._check_browser()
+    mcp_extra = doctor._check_mcp_extra()
+    for result in (browser, mcp_extra):
+        assert result.status == WARN
+        assert GITHUB_INSTALL_COMMAND in result.fix
+        assert f"@v{__version__}" in result.fix
+
+
 def test_git_hygiene_warns_without_gitignore_entry(project, no_keys, offline):
     (project / ".git").mkdir()
     warn = _by_id(run_checks(project))["git_hygiene"]

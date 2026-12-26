@@ -213,6 +213,17 @@ def test_proof_script_is_stored_bounded_retrievable_and_reserved(tmp_path):
         h.save_proof_script("print(1)\n", name="bad name/../../x")
 
 
+def test_missing_proof_id_points_to_kaiken_proof_list(tmp_path):
+    h = _case(tmp_path, ["http://127.0.0.1:9"])
+    h.save_proof_script("print('hello')\n", name="orders-proof")
+    with pytest.raises(HarnessError) as exc:
+        h.get_proof_script("P-404")
+    message = str(exc.value)
+    assert "kaiken proof list" in message
+    # The old "proof script list" wording must never come back.
+    assert "proof script list" not in message
+
+
 def test_proof_script_attack_and_control_confirms_and_records_engine_evidence(
     tmp_path, http_server
 ):

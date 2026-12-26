@@ -11,6 +11,7 @@ from kaiken.cli import (
     EXIT_OK,
     EXIT_UNFINISHED,
     EXIT_USAGE,
+    _cmd_mcp,
     _print_run_footer,
     _resolve_run_provider,
     build_parser,
@@ -79,6 +80,26 @@ def test_run_parser_rejects_bad_interval(bad):
     with pytest.raises(SystemExit) as exc:
         build_parser().parse_args(["run", bad])
     assert exc.value.code == EXIT_USAGE
+
+
+# ---- mcp path guard ---------------------------------------------------------
+
+
+def test_mcp_refuses_missing_project_folder_before_starting_server(tmp_path):
+    # _require_project_dir runs before the MCP server is imported or started, so a
+    # mistyped --path raises about the folder instead of launching a server on an
+    # empty directory and silently ignoring the real case.
+    args = build_parser().parse_args(["mcp", str(tmp_path / "does-not-exist")])
+    with pytest.raises(HarnessError, match="does not exist"):
+        _cmd_mcp(args)
+
+
+def test_mcp_refuses_file_as_project_folder_before_starting_server(tmp_path):
+    a_file = tmp_path / "config.txt"
+    a_file.write_text("x", encoding="utf-8")
+    args = build_parser().parse_args(["mcp", str(a_file)])
+    with pytest.raises(HarnessError, match="is not a folder"):
+        _cmd_mcp(args)
 
 
 # ---- scan --min-interval-ms -------------------------------------------------

@@ -1494,6 +1494,35 @@ def test_install_cursor_gemini_copilot_windsurf_and_universal(tmp_path, capsys):
     assert "npx skills add GotiqLab/kaiken" in skill_text()
 
 
+def test_install_windsurf_config_line_names_kaiken_mcp_command(tmp_path):
+    from kaiken.install import install
+
+    h = Harness(tmp_path)
+    h.init()
+    lines = install(tmp_path, ["windsurf"])
+    config_lines = [line for line in lines if "kaiken mcp" in line]
+    assert len(config_lines) == 1
+    note = config_lines[0]
+    # The note must tell the user the exact command to point Windsurf at.
+    assert note.startswith("Windsurf:")
+    assert str(tmp_path.resolve()) in note
+
+
+def test_github_install_command_pins_to_running_version():
+    from kaiken import __version__
+    from kaiken.browser import BROWSER_INSTALL_HINT
+    from kaiken.install import GITHUB_INSTALL_COMMAND
+
+    # The GitHub install hint installs the same version the user already runs,
+    # not whatever is on main.
+    assert "@v" in GITHUB_INSTALL_COMMAND
+    assert __version__ in GITHUB_INSTALL_COMMAND
+    assert f"@v{__version__}" in GITHUB_INSTALL_COMMAND
+    # The browser hint embeds the pinned command, so it stays consistent.
+    assert GITHUB_INSTALL_COMMAND in BROWSER_INSTALL_HINT
+    assert f"@v{__version__}" in BROWSER_INSTALL_HINT
+
+
 def test_install_new_host_refuses_invalid_json(tmp_path):
     from kaiken.install import install
 
