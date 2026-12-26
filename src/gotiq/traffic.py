@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from gotiq import canaries
 from gotiq.errors import HarnessError
 from gotiq.redact import (
     MASKED_BY,
@@ -184,6 +185,32 @@ def record_browser_observations(
         return count
 
 
+def browser_request_id(harness: Any, page_url: str) -> str:
+    """The logged request that best explains what this page shows, or "".
+
+    Prefers the newest load of exactly this URL, then the newest browser request
+    to the same origin, for pages that changed their URL without loading again.
+    """
+    try:
+        page = urlsplit(page_url)
+    except ValueError:
+        return ""
+    if page.scheme not in ("http", "https") or not page.netloc:
+        return ""
+    wanted = mask_sensitive_url(page_url.split("#", 1)[0], hash_key=harness.store.redact_key())
+    same_origin = ""
+    for entry in reversed(case_entries(harness)):
+        if entry.get("via") != "browser":
+            continue
+        request = entry.get("request")
+        url = str(request.get("url", "")) if isinstance(request, dict) else ""
+        if url.split("#", 1)[0] == wanted:
+            return str(entry.get("id", ""))
+        if not same_origin and url.startswith(f"{page.scheme}://{page.netloc}/"):
+            same_origin = str(entry.get("id", ""))
+    return same_origin
+
+
 # ---- shell relay -----------------------------------------------------------
 
 
@@ -207,6 +234,7 @@ def record_shell_event(harness: Any, event: dict[str, Any]) -> str:
             suffix = f":{port}" if port else ""
             url = f"{scheme}://{host}{suffix}/"
         raw_headers = event.get("headers")
+        canaries.note_sent(harness, url, raw_headers, request_id=f"REQ-{number}")
         masked_headers: dict[str, str] = {}
         if isinstance(raw_headers, dict):
             for index, (name, value) in enumerate(raw_headers.items()):
@@ -404,6 +432,7 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
         number = max(used_int, highest) + 1
         added = skipped = duplicates = in_scope = out_of_scope = 0
         first_id = last_id = ""
+        canary_requests: list[str] = []
         discovered: list[dict[str, Any]] = []
         seen_routes: set[tuple[str, str]] = set()
         for index, raw_entry in enumerate(entries):
@@ -418,6 +447,7 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
             if not isinstance(url, str) or not url.strip():
                 skipped += 1
                 continue
+            request_id = f"REQ-{number}"
             source = f"har:{file_name}#{index}"
             if source in existing_sources:
                 duplicates += 1
@@ -443,17 +473,27 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
                 out_of_scope += 1
             response_raw = raw_entry.get("response")
             response: dict[str, Any] = {}
+            canary_ids: list[str] = []
             if isinstance(response_raw, dict):
-                resp_pairs = _har_header_pairs(response_raw.get("headers"))
+                content = response_raw.get("content")
+                content = content if isinstance(content, dict) else {}
+                resp_text = content.get("text")
+                # Masking or clipping first could hide part of a planted value.
+                scan = canaries.scan_response(
+                    harness,
+                    body=resp_text if isinstance(resp_text, str) else "",
+                    headers=_har_header_pairs(response_raw.get("headers")),
+                    request=(url, req_pairs, body_raw),
+                    request_id=request_id,
+                )
+                canary_ids = scan.hit_ids
+                resp_text, resp_pairs = scan.body, scan.headers
                 masked_resp_pairs: list[tuple[str, str]] = [
                     (name, mask_header_value(name, value, frozenset(), key_hash))
                     for name, value in resp_pairs
                 ]
-                content = response_raw.get("content")
-                content = content if isinstance(content, dict) else {}
-                resp_text = content.get("text")
                 resp_truncated = False
-                if isinstance(resp_text, str) and resp_text:
+                if resp_text:
                     if str(content.get("encoding", "")).lower() == "base64":
                         resp_body = f"[binary HAR body omitted: {len(resp_text)} base64 chars]"
                         resp_truncated = True
@@ -477,7 +517,6 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
                 elapsed_ms = raw_entry.get("time")
                 if isinstance(elapsed_ms, (int, float)) and not isinstance(elapsed_ms, bool):
                     response["elapsed_seconds"] = round(float(elapsed_ms) / 1000.0, 3)
-            request_id = f"REQ-{number}"
             timestamp = raw_entry.get("startedDateTime")
             item_entry: dict[str, Any] = {
                 "id": request_id,
@@ -500,6 +539,9 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
             }
             if response:
                 item_entry["response"] = response
+            if canary_ids:
+                item_entry["canary_hits"] = canary_ids
+                canary_requests.append(request_id)
             if not access.allowed:
                 item_entry["scope_reason"] = access.reason
             append_jsonl(harness.store.evidence_path(), item_entry)
@@ -553,4 +595,6 @@ def import_har(harness: Any, raw_path: str) -> tuple[dict[str, Any], list[dict[s
             first_id=first_id,
             last_id=last_id,
         )
+        if canary_requests:
+            summary["canary_requests"] = canary_requests
         return summary, discovered
