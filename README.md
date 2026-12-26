@@ -22,7 +22,7 @@ Copy this into Claude Code, Codex, Cursor, OpenCode, Gemini CLI or any other age
 Set up Kaiken in this project and use it for security work.
 
 1. Check for Python 3.11 or newer, uv and git. Then run:
-   uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken@v0.8.0"
+   uv tool install "kaiken[mcp]"
 2. From this project, run: kaiken install <host>
    Use your own host name: claude, opencode, codex, cursor, gemini, copilot, windsurf or agents.
 3. Add .kaiken/ to .gitignore. Cases hold private findings.
@@ -31,7 +31,7 @@ Set up Kaiken in this project and use it for security work.
    the budget and the rules. Do not guess them.
 ```
 
-Kaiken is an alpha. This installs [v0.8.0](https://github.com/GotiqLab/kaiken/releases/tag/v0.8.0) ([changes](CHANGELOG.md)). It is not on PyPI.
+Kaiken is an alpha, on PyPI as [`kaiken`](https://pypi.org/project/kaiken/) (v0.8.0, [changes](CHANGELOG.md)). To pin a release or take the newest code without PyPI, use `uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken@v0.8.0"` and swap `@v0.8.0` for `@main`.
 
 ## How it works
 

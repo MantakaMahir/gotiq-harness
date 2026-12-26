@@ -35,21 +35,21 @@ uv run kaiken install codex
 
 `install` writes the Kaiken skill and the project-scoped MCP server config where the host has a known config file. It keeps your existing config entries and refuses to rewrite invalid JSON or TOML. If the project has no case yet, it creates a default engineer/guided case; use `kaiken new --track bounty` for a bounty target. Restart the assistant and approve the `kaiken` MCP server the first time.
 
-For daily use, install the `kaiken` command:
+For daily use, install the `kaiken` command from PyPI:
 
 ```bash
-uv tool install ".[mcp]"              # add [all] for the browser too
+uv tool install "kaiken[mcp]"         # add [all] for the browser too; or: pip install "kaiken[mcp]"
 kaiken init --track engineer --mode guided
 kaiken install all
 ```
 
-To install the current `main` without a checkout:
+From a checkout, use `uv tool install ".[mcp]"`. To pin the exact release, or take the newest code without a checkout:
 
 ```bash
 uv tool install "kaiken[mcp] @ git+https://github.com/GotiqLab/kaiken@v0.8.0"
 ```
 
-Kaiken is not on PyPI, so install it from a checkout or from a [release](https://github.com/GotiqLab/kaiken/releases). Leave out `@v0.8.0` to get the newest code on `main`. [docs/RELEASING.md](RELEASING.md) shows how to verify a downloaded release.
+Kaiken is on PyPI as [`kaiken`](https://pypi.org/project/kaiken/). Swap `@v0.8.0` for `@main` to get the newest code, or install from a [release](https://github.com/GotiqLab/kaiken/releases). [docs/RELEASING.md](RELEASING.md) shows how to verify a downloaded release.
 
 The generated MCP config runs `python -I -m kaiken` with the interpreter that ran `install`, so it always starts the same install. `-I` isolates Python: it keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`, so the repo cannot shadow `kaiken` or the standard library. Installing writes a fresh server entry without keeping unknown keys from an existing project config. To use a specific command instead, set `KAIKEN_BIN` to its full path before running `install`.
 

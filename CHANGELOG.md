@@ -5,6 +5,8 @@ own alpha track.
 
 ## Unreleased
 
+- Kaiken is now on PyPI. Install with `uv tool install "kaiken[mcp]"` or
+  `pip install "kaiken[mcp]"`. The GitHub install still works for a pinned tag or `main`.
 - `kaiken mcp` now stops with a clear error when the project folder does not exist,
   instead of starting on a new empty folder and quietly ignoring your real case.
 - The Windsurf install note now shows the exact `kaiken mcp <project>` command to add.
