@@ -70,6 +70,12 @@ gotiq init --track engineer --mode guided
 gotiq install all
 ```
 
+To install the current `main` without a checkout:
+
+```bash
+uv tool install "gotiq[mcp] @ git+https://github.com/MantakaMahir/gotiq-harness"
+```
+
 Gotiq is not on PyPI yet, so install it from a checkout or from a [release](https://github.com/MantakaMahir/gotiq-harness/releases). [docs/RELEASING.md](docs/RELEASING.md) shows how to verify a downloaded release.
 
 The generated MCP config runs `python -I -m gotiq` with the interpreter that ran `install`, so it always starts the same install. `-I` isolates Python: it keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`, so the repo cannot shadow `gotiq` or the standard library. Installing writes a fresh server entry without keeping unknown keys from an existing project config. To use a specific command instead, set `GOTIQ_BIN` to its full path before running `install`.
