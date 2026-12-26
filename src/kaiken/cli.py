@@ -17,7 +17,7 @@ from kaiken.coach import render_case_list
 from kaiken.errors import HarnessError
 from kaiken.gates import SEVERITIES, evaluate_stage, is_approved, report_recorded
 from kaiken.install import HOSTS, install, preflight_host_configs
-from kaiken.loop import SANDBOX_EGRESS_NOTE, run_loop
+from kaiken.loop import SANDBOX_EGRESS_NOTE, LoopResult, run_loop
 from kaiken.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
 from kaiken.providers import Provider, resolve_provider
 from kaiken.report import export_content, findings
@@ -1614,6 +1614,56 @@ def _resolve_run_provider(
     return resolve_provider(provider=provider or None, model=model)
 
 
+def _dispatch_run_loop(
+    args: argparse.Namespace,
+    harness: Harness,
+    provider: Provider,
+    task: str,
+    *,
+    max_turns: int,
+    min_interval_ms: int,
+    max_minutes: float | None,
+    workspace_write: bool,
+    sandbox_enabled: bool,
+    approach: str,
+    default_headers: dict[str, str],
+    secret_header_names: frozenset[str],
+    resumed_from: str = "",
+    stop_on_report: bool = False,
+) -> LoopResult:
+    """Build the one run_loop call that `run`, `run --resume` and `scan` share.
+
+    Every argument that is identical across the three call sites is read from
+    `args` here; only the arguments that genuinely differ between them (harness,
+    task, the budget and sandbox fields, and the resume/scan-only flags) are
+    passed in. A new run_loop parameter is then threaded in one place.
+    """
+    return run_loop(
+        harness,
+        provider,
+        task,
+        max_turns=max_turns,
+        min_interval_ms=min_interval_ms,
+        max_minutes=max_minutes,
+        resumed_from=resumed_from,
+        on_event=_event_printer(args.quiet),
+        workspace_write=workspace_write,
+        sandbox_enabled=sandbox_enabled,
+        open_egress=args.open_egress,
+        allow_agents=not args.no_agents,
+        approach=approach,
+        oob_allow_network=args.oob_network,
+        proxy=args.proxy,
+        tls_cert=args.tls_cert,
+        default_headers=default_headers,
+        secret_header_names=secret_header_names,
+        max_cost=args.max_cost,
+        helper_model=args.helper_model,
+        fallback_models=args.fallback_model,
+        stop_on_report=stop_on_report,
+    )
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     harness = _harness(args)
     if not harness.is_initialized():
@@ -1658,28 +1708,20 @@ def _cmd_run(args: argparse.Namespace) -> int:
         task = build_resume_brief(harness, run_id)
         if args.task:
             task += "\n\nOperator note: " + args.task
-        result = run_loop(
+        result = _dispatch_run_loop(
+            args,
             scoped,
             provider,
             task,
             max_turns=args.max_turns,
             min_interval_ms=interval,
             max_minutes=max_minutes,
-            resumed_from=run_id,
-            on_event=_event_printer(args.quiet),
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
-            open_egress=args.open_egress,
-            allow_agents=not args.no_agents,
             approach=args.approach,
-            oob_allow_network=args.oob_network,
-            proxy=args.proxy,
-            tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
-            max_cost=args.max_cost,
-            helper_model=args.helper_model,
-            fallback_models=args.fallback_model,
+            resumed_from=run_id,
         )
     else:
         # Apply the case time budget here too (resume already did): a spent or
@@ -1702,27 +1744,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "`kaiken approve shell-network` in their own terminal first."
             )
         provider = resolve_provider(provider=args.provider, model=args.model)
-        result = run_loop(
+        result = _dispatch_run_loop(
+            args,
             harness,
             provider,
             args.task,
             max_turns=args.max_turns,
             min_interval_ms=interval,
             max_minutes=max_minutes,
-            on_event=_event_printer(args.quiet),
             workspace_write=args.workspace_write,
             sandbox_enabled=not args.no_sandbox,
-            open_egress=args.open_egress,
-            allow_agents=not args.no_agents,
             approach=args.approach,
-            oob_allow_network=args.oob_network,
-            proxy=args.proxy,
-            tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
-            max_cost=args.max_cost,
-            helper_model=args.helper_model,
-            fallback_models=args.fallback_model,
         )
     if result.final_text:
         print(result.final_text)
@@ -1837,28 +1871,20 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         f"allow_active={plan.allow_active} allow_write={plan.allow_write}",
         file=sys.stderr,
     )
-    result = run_loop(
+    result = _dispatch_run_loop(
+        args,
         scoped,
         provider,
         plan_task(plan),
         max_turns=plan.max_turns,
-        max_minutes=plan.max_minutes,
         min_interval_ms=plan.min_interval_ms,
-        on_event=_event_printer(args.quiet),
+        max_minutes=plan.max_minutes,
         workspace_write=plan.workspace_write,
         sandbox_enabled=plan.sandbox_enabled,
-        open_egress=args.open_egress,
-        allow_agents=not args.no_agents,
+        approach=plan.approach,
         default_headers=default_headers,
         secret_header_names=secret_header_names,
         stop_on_report=True,
-        approach=plan.approach,
-        oob_allow_network=args.oob_network,
-        proxy=args.proxy,
-        tls_cert=args.tls_cert,
-        max_cost=args.max_cost,
-        helper_model=args.helper_model,
-        fallback_models=args.fallback_model,
     )
     final_case = scoped.case()
     artifacts: list[str] = []
