@@ -74,6 +74,7 @@ class _Parser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
 
+
 PROVIDER_CHOICES = ("anthropic", "openai", "openai-compatible", "openrouter", "ollama")
 FAIL_ON_CHOICES = ("none", "info", "low", "medium", "high", "critical")
 

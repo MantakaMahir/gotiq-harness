@@ -25,6 +25,7 @@ Three modes drive each hole:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import socket
 import socketserver
@@ -197,10 +198,8 @@ class _RangeHTTPServer(ThreadingHTTPServer):
     def server_bind(self) -> None:
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
         if exclusive is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
-            except OSError:
-                pass
         # HTTPServer.server_bind calls socket.getfqdn(), which can block on
         # reverse DNS for 127.0.0.1 on some hosts (macOS CI). The range is
         # loopback only, so skip that lookup.

@@ -59,6 +59,7 @@ HOST_COMMANDS: dict[str, tuple[str, ...]] = {
     "windsurf": ("windsurf",),
 }
 
+
 @dataclass
 class SetupResult:
     actions: list[str] = field(default_factory=list)
