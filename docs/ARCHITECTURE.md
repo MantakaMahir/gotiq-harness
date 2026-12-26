@@ -31,7 +31,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
-| `mcp_server.py` | MCP server with 49 tools for host agents. |
+| `mcp_server.py` | MCP server with 52 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
