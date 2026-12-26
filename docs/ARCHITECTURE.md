@@ -22,7 +22,7 @@ kaiken run ──> loop.py ──tools──┐               │          ├�
 |---|---|
 | `store.py` | Reads and writes `.kaiken/`: config, cases, HTTP traffic log, runs, child logs, run artifacts. Atomic private writes, edit lock, symlink checks, corrupt-case skipping and reserved fields. |
 | `playbook.py` + `data/playbook.json` | The 8 stages, checklists, coaching and gate ids. Data, not code. |
-| `gates.py` | One pure checker function per gate id. Decides pass, blocker or warning from the case alone. |
+| `gates.py` | One read-only checker function per gate id. Decides pass, blocker or warning from the case. A few checkers also read the recorded traffic log. They never change anything. |
 | `coach.py` | Plain-text status, next-step checklist, stage explanations and the shared `case_brief` used by the loop and subagents. |
 | `report.py` | Renders the Markdown, self-contained print-ready HTML, findings JSON, CSV, SARIF 2.1.0 and coverage exports. Escapes target-derived text, validates CWE and CVSS v3.1 metadata and computes CVSS scores, builds the clear client header and the honest proof-strength and limits block, and marks drafts before the report gate passes. |
 | `chains.py` | Fixed power list, fixed power-to-power edge table and shortest-path search over proven findings only. Unproven links grant nothing. A failed chain step closes its power until new evidence reopens it, but never a power another finding has proven. A finding that needs several others joins their chains. Feeds `kaiken next` and the report chains section. |
@@ -118,7 +118,8 @@ running a cloned case, the same way you would review a project script.
 ## Gates are code, not advice
 
 Every stage names its gates in `playbook.json`. `gates.py` implements each id as
-a function of the case. `evaluate_stage` raises if the playbook names a gate
+a function of the case. A few of them also read the recorded traffic log.
+`evaluate_stage` raises if the playbook names a gate
 with no checker, so the playbook and the code cannot drift apart silently.
 
 The gate result is what blocks `advance`. The skill prompt tells the model the
