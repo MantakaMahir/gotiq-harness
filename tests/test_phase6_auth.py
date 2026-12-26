@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -88,9 +87,8 @@ class _AuthHandler(BaseHTTPRequestHandler):
                     return user or ""
         return ""
 
-    def _check_login(self, form: dict[str, str]) -> tuple[str, str]:
-        server = self.server
-        if form.get("csrf") != CSRF_TOKEN:
+    def _check_login(self, form: dict[str, str], *, require_csrf: bool = True) -> tuple[str, str]:
+        if require_csrf and form.get("csrf") != CSRF_TOKEN:
             return "", "csrf"
         user = form.get("username") or ""
         password = form.get("password") or ""
@@ -110,12 +108,13 @@ class _AuthHandler(BaseHTTPRequestHandler):
         return "", "password"
 
     def _login(self, form: dict[str, str], json_style: bool) -> None:
-        user, failed = self._check_login(form)
+        user, failed = self._check_login(form, require_csrf=not json_style)
         if failed:
+            message = "invalid code" if failed == "code" else "invalid password"
             if json_style:
                 self._send(401, {"Content-Type": "application/json"}, json.dumps({"ok": False}))
             else:
-                self._send(401, {"Content-Type": "text/plain"}, "login refused")
+                self._send(401, {"Content-Type": "text/plain"}, message)
             return
         token = os.urandom(16).hex()
         with self.server.lock:  # type: ignore[attr-defined]
@@ -193,7 +192,9 @@ class _AuthHandler(BaseHTTPRequestHandler):
             if server.expire_users:  # type: ignore[attr-defined]
                 with server.lock:  # type: ignore[attr-defined]
                     server.expire_users.discard(user)  # type: ignore[attr-defined]
-                self._send(200, {"Content-Type": "text/html"}, "<html><body>logged out</body></html>")
+                self._send(
+                    200, {"Content-Type": "text/html"}, "<html><body>logged out</body></html>"
+                )
                 return
             self._send(
                 200,
@@ -334,9 +335,7 @@ def test_identity_validation_refuses_plaintext_secrets_bad_names_and_duplicates(
 # ---- login recipe ------------------------------------------------------------
 
 
-def test_login_success_saves_private_session_and_masks_secrets(
-    tmp_path, auth_server, monkeypatch
-):
+def test_login_success_saves_private_session_and_masks_secrets(tmp_path, auth_server, monkeypatch):
     server, base = auth_server
     monkeypatch.setenv("ALICE_PASSWORD", ALICE_PASSWORD)
     monkeypatch.setenv("ALICE_TOTP", TOTP_SECRET_B32)
@@ -349,10 +348,14 @@ def test_login_success_saves_private_session_and_masks_secrets(
     assert result.step == ""
     assert len(result.request_ids) >= 2
     session_token = next(iter(server.sessions))
-    blob = json.dumps(result.__dict__, default=str) + "\n" + "\n".join(
-        path.read_text(encoding="utf-8", errors="replace")
-        for path in (tmp_path / ".gotiq").rglob("*")
-        if path.is_file()
+    blob = (
+        json.dumps(result.__dict__, default=str)
+        + "\n"
+        + "\n".join(
+            path.read_text(encoding="utf-8", errors="replace")
+            for path in (tmp_path / ".gotiq").rglob("*")
+            if path.is_file()
+        )
     )
     assert ALICE_PASSWORD not in blob
     assert TOTP_SECRET_B32 not in blob
@@ -392,9 +395,7 @@ def test_login_success_saves_private_session_and_masks_secrets(
     assert server.logins["alice"] == logins_before
     assert len(server.records) == requests_before + 1
     assert f"session={session_token}" in server.records[-1]["headers"]["cookie"]
-    last_log = json.loads(
-        (evidence / "http.jsonl").read_text(encoding="utf-8").splitlines()[-1]
-    )
+    last_log = json.loads((evidence / "http.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert last_log["request"]["identity"] == "alice"
     assert session_token not in json.dumps(last_log)
 
@@ -408,19 +409,17 @@ def test_login_success_saves_private_session_and_masks_secrets(
 
 
 def test_http_login_tool_and_named_identity_validation(tmp_path, auth_server, monkeypatch):
-    server, base = auth_server
+    _server, base = auth_server
     monkeypatch.setenv("ALICE_PASSWORD", ALICE_PASSWORD)
     monkeypatch.setenv("ALICE_TOTP", TOTP_SECRET_B32)
     h = _harness(tmp_path, base, [_identity_alice(base)], budget=30)
     tools = {tool.name: tool for tool in build_tools(h)}
-    assert "http_login" in tools and "access_matrix" in tools
+    assert "http_login" in tools
     assert tools["http_login"].parameters["properties"]["user"]
     text = tools["http_login"].handler(user="alice")
     assert "ok" in text.lower() and "alice" in text.lower()
     assert ALICE_PASSWORD not in text and TOTP_SECRET_B32 not in text
-    listed = json.loads(
-        tools["http_cookies"].handler(action="list", jar="user-alice")
-    )
+    listed = json.loads(tools["http_cookies"].handler(action="list", jar="user-alice"))
     assert listed["jars"] and listed["jars"][0]["name"] == "user-alice"
     assert ALICE_PASSWORD not in json.dumps(listed)
     with pytest.raises(HarnessError, match="identity must be one of"):

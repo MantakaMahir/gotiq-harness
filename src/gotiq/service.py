@@ -152,6 +152,7 @@ LIST_FIELDS = {
     "scope.allow",
     "scope.deny",
     "scope.rules",
+    "scope.identities",
     "map.assets",
     "map.entrypoints",
     "map.trust_boundaries",
@@ -170,6 +171,7 @@ ADDABLE_LISTS = {
     "scope.allow",
     "scope.deny",
     "scope.rules",
+    "scope.identities",
     "map.assets",
     "map.entrypoints",
     "map.trust_boundaries",
@@ -594,12 +596,19 @@ class Harness:
             from gotiq.scope import parse_deny_rules
 
             parse_deny_rules(parsed)
+        if canonical == "scope.identities":
+            from gotiq.auth import validate_identities
+
+            validate_identities(parsed)
         if canonical == "scope" and isinstance(parsed, dict):
+            from gotiq.auth import validate_identities
             from gotiq.scope import parse_deny_rules, validate_allow_entries
 
             parse_deny_rules(parsed.get("deny"))
             if "allow" in parsed:
                 validate_allow_entries(parsed.get("allow"), root=self.store.root)
+            if "identities" in parsed:
+                validate_identities(parsed.get("identities"))
         if canonical == "retest.run" or canonical.startswith("retest.run."):
             raise HarnessError("retest.run is managed by the harness. Run `gotiq retest` instead.")
         if canonical == "retest" and isinstance(parsed, dict):
@@ -656,6 +665,12 @@ class Harness:
 
             current = case.get("scope", {}).get("deny", [])
             parse_deny_rules([*(current if isinstance(current, list) else []), parsed])
+        if canonical == "scope.identities":
+            from gotiq.auth import validate_identities
+
+            current = case.get("scope", {}).get("identities", [])
+            incoming = parsed if isinstance(parsed, list) else [parsed]
+            validate_identities([*(current if isinstance(current, list) else []), *incoming])
         added = self.store.add_item(case, canonical, parsed)
         self.store.append_audit(case, "add", canonical)
         ident = added.get("id") if isinstance(added, dict) else None

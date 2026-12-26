@@ -38,7 +38,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from gotiq import __version__, checks, crawler, jsroutes, toolbox, traffic
+from gotiq import __version__, auth, checks, crawler, jsroutes, toolbox, traffic
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
@@ -101,6 +101,10 @@ HTTP_METHODS = [
     "PROPFIND",
 ]
 IDENTITIES = ("operator", "none", "custom")
+IDENTITY_PARAM = {
+    "type": "string",
+    "description": "operator, none, custom or a named user from scope.identities",
+}
 MAX_READ_BYTES = 200_000
 DEFAULT_READ_LINES = 200
 MAX_READ_LINES = 400
@@ -1558,6 +1562,8 @@ class HttpOutcome:
     identity: str = "operator"
     elapsed: float = 0.0
     masked_headers: dict[str, str] = field(default_factory=dict)
+    method: str = ""
+    url: str = ""
 
 
 @dataclass
@@ -1596,6 +1602,9 @@ def _prepare_http_plan(
     cookie_jar: Any,
     hash_key: str,
     case_id: str,
+    skip_session: bool = False,
+    log_body_summary: list[str] | None = None,
+    extra_scrub_values: list[str] | None = None,
 ) -> HttpPlan:
     verb = (method or "GET").strip().upper() if isinstance(method, str) else ""
     if verb not in HTTP_METHODS:
@@ -1620,13 +1629,32 @@ def _prepare_http_plan(
             )
     if isinstance(body, str) and len(body.encode("utf-8")) > MAX_REQUEST_BODY_BYTES:
         raise HarnessError(f"refused: request body is larger than {MAX_REQUEST_BODY_BYTES} bytes")
+    named_identity: dict[str, Any] | None = None
     if identity not in IDENTITIES:
-        raise HarnessError(f"identity must be one of: {', '.join(IDENTITIES)}")
+        named_identity = auth.find_identity(case, identity)
+        if named_identity is None:
+            raise HarnessError(auth.identity_not_found_message(case))
+        if not skip_session and not auth.session_ready(harness, case, str(identity)):
+            raise HarnessError(
+                f"no saved session for named user {identity!r}. "
+                f"Call http_login(user={identity!r}) first."
+            )
     jar = ""
     if cookie_jar:
         jar = _valid_jar_name(cookie_jar.strip() if isinstance(cookie_jar, str) else cookie_jar)
         if identity == "none":
             raise HarnessError("refused: a cookie jar cannot be used with identity none")
+        if named_identity is not None and not skip_session:
+            expected_jar = auth.session_jar_name(str(identity))
+            if jar != expected_jar:
+                raise HarnessError(
+                    f"refused: named user {identity!r} uses only its own saved session; "
+                    "do not pass another cookie_jar."
+                )
+    if named_identity is not None and not skip_session and not jar:
+        jar = auth.session_jar_name(str(identity))
+    if named_identity is not None and skip_session and not jar:
+        jar = auth.session_jar_name(str(identity))
     raw_url = (url or "").strip() if isinstance(url, str) else ""
     if not raw_url:
         raise HarnessError("url is required, for example /orders?id=1")
@@ -1638,15 +1666,27 @@ def _prepare_http_plan(
     target_url = targets[0].origin + raw_url if raw_url.startswith("/") else raw_url
     supplied_headers = _clean_headers(headers)
     secret_names = SECRET_HEADER_NAMES | set(secret_header_names)
+    scrub_sources: tuple[dict[str, Any], ...] = (
+        (supplied_headers,)
+        if named_identity is not None
+        else (default_headers or {}, supplied_headers)
+    )
     scrub_values = [
         value
-        for source in (default_headers or {}, supplied_headers)
+        for source in scrub_sources
         for name, value in source.items()
         if str(name).lower() in secret_names and isinstance(value, str) and value
     ]
-    clean_headers = _apply_default_headers(
-        supplied_headers, default_headers, identity, secret_header_names
-    )
+    if extra_scrub_values:
+        for value in extra_scrub_values:
+            if isinstance(value, str) and value and value not in scrub_values:
+                scrub_values.append(value)
+    if named_identity is not None:
+        clean_headers = dict(supplied_headers)
+    else:
+        clean_headers = _apply_default_headers(
+            supplied_headers, default_headers, identity, secret_header_names
+        )
     path_header = next((n for n in clean_headers if n.lower() in PATH_OVERRIDE_HEADERS), "")
     if path_header and has_path_rules(case):
         raise HarnessError(
@@ -1786,13 +1826,19 @@ def _prepare_http_plan(
         body_base64_used = True
     else:
         data = body.encode("utf-8") if body else None
-        logged_body = (
-            mask_sensitive_text(
-                scrub_secret_values(body, scrub_values), hash_key=hash_key, strong_only=True
+        if log_body_summary is not None:
+            logged_body = (
+                f"[login request body; fields: {', '.join(str(n) for n in log_body_summary[:40])}; "
+                "values masked]"
             )
-            if isinstance(body, str)
-            else None
-        )
+        else:
+            logged_body = (
+                mask_sensitive_text(
+                    scrub_secret_values(body, scrub_values), hash_key=hash_key, strong_only=True
+                )
+                if isinstance(body, str)
+                else None
+            )
         body_base64_used = False
     request_log: dict[str, Any] = {
         "method": verb,
@@ -1812,11 +1858,17 @@ def _prepare_http_plan(
         wire_headers["User-Agent"] = f"gotiq-harness/{__version__}"
     if not any(name.lower() == "accept-encoding" for name in wire_headers):
         wire_headers["Accept-Encoding"] = "gzip, deflate"
-    identity_line = {
-        "operator": "Identity: operator (default headers applied)",
-        "none": "Identity: none (no credentials sent)",
-        "custom": "Identity: custom (agent-supplied headers)",
-    }[identity]
+    if named_identity is not None:
+        if skip_session:
+            identity_line = f"Identity: {identity} (named user, login step)"
+        else:
+            identity_line = f"Identity: {identity} (named user, saved session)"
+    else:
+        identity_line = {
+            "operator": "Identity: operator (default headers applied)",
+            "none": "Identity: none (no credentials sent)",
+            "custom": "Identity: custom (agent-supplied headers)",
+        }[identity]
     return HttpPlan(
         verb=verb,
         target_url=target_url,
@@ -1951,6 +2003,8 @@ def _send_http_plan(
             error=reason,
             identity=plan.identity,
             elapsed=elapsed,
+            method=plan.verb,
+            url=plan.target_url,
         )
 
     elapsed = time.monotonic() - started_at
@@ -2136,6 +2190,8 @@ def _send_http_plan(
         truncated=truncated,
         identity=plan.identity,
         elapsed=elapsed,
+        method=plan.verb,
+        url=plan.target_url,
     )
 
 
@@ -2156,10 +2212,26 @@ def _http_exchange(
     identity: str = "operator",
     cookie_jar: str = "",
     tls_cert: str = "",
+    skip_session: bool = False,
+    log_body_summary: list[str] | None = None,
+    extra_scrub_values: list[str] | None = None,
+    _session_retry: bool = False,
 ) -> HttpOutcome:
     tls_context = _tls_context(tls_cert) if tls_cert else None
+    named_identity: dict[str, Any] | None = None
     if identity not in IDENTITIES:
-        raise HarnessError(f"identity must be one of: {', '.join(IDENTITIES)}")
+        pre_case = harness.case()
+        named_identity = auth.find_identity(pre_case, identity)
+        if named_identity is None:
+            raise HarnessError(auth.identity_not_found_message(pre_case))
+        if not skip_session and not auth.session_ready(harness, pre_case, str(identity)):
+            login = auth.login_user(harness, identity, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
+            if not login.ok:
+                hint = auth.login_failure_hint(harness, str(identity))
+                suffix = f" Hint: {hint}" if hint else ""
+                raise HarnessError(
+                    f"login failed for {identity} at step {login.step}: {login.detail}.{suffix}"
+                )
     if pacer is not None and hasattr(pacer, "ensure_allowed"):
         pacer.ensure_allowed()
     with harness.store.edit_lock():
@@ -2194,6 +2266,9 @@ def _http_exchange(
             cookie_jar=cookie_jar,
             hash_key=hash_key,
             case_id=case_id,
+            skip_session=skip_session,
+            log_body_summary=log_body_summary,
+            extra_scrub_values=extra_scrub_values,
         )
         limit = _budget_limit(case)
         usage = case.get("usage")
@@ -2211,7 +2286,7 @@ def _http_exchange(
         usage["http_requests"] = used + 1
         request_id = f"REQ-{request_number}"
         harness.store.save_case(case)
-    return _send_http_plan(
+    outcome = _send_http_plan(
         harness,
         plan,
         case_id=case_id,
@@ -2225,6 +2300,51 @@ def _http_exchange(
         proxy=proxy,
         hash_key=hash_key,
     )
+    if (
+        named_identity is not None
+        and not skip_session
+        and not _session_retry
+        and auth.session_died(
+            harness.case(),
+            named_identity,
+            outcome,
+            method=outcome.method or (method if isinstance(method, str) else "GET"),
+            url=outcome.url or (url if isinstance(url, str) else ""),
+        )
+    ):
+        login = auth.login_user(harness, identity, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
+        if not login.ok:
+            outcome.text += (
+                f"\nSession for {identity} expired (first request {outcome.request_id} got "
+                f"HTTP {outcome.status}); logged in again failed at step {login.step}: "
+                f"{login.detail}. Not retried."
+            )
+            return outcome
+        second = _http_exchange(
+            harness,
+            method=method,
+            url=url,
+            headers=headers,
+            body=body,
+            body_base64=body_base64,
+            hypothesis_id=hypothesis_id,
+            pacer=pacer,
+            default_headers=default_headers,
+            secret_header_names=secret_header_names,
+            max_bytes=max_bytes,
+            proxy=proxy,
+            identity=identity,
+            cookie_jar=cookie_jar,
+            tls_cert=tls_cert,
+            _session_retry=True,
+        )
+        login_ids = ", ".join(login.request_ids) if login.request_ids else "none"
+        second.text += (
+            f"\nSession for {identity} expired (first request {outcome.request_id} got "
+            f"HTTP {outcome.status}); logged in again ({login_ids}) and retried once."
+        )
+        return second
+    return outcome
 
 
 def _http_batch(
@@ -2380,6 +2500,24 @@ def _http_batch(
             lines.append(f"[{index + 1}] error: {item_errors[index]}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _http_login(
+    harness: Harness,
+    *,
+    user: str,
+    pacer: Any = None,
+    proxy: str = "",
+    tls_cert: str = "",
+) -> str:
+    """Run one named user's login recipe and return a secret-free summary."""
+    result = auth.login_user(harness, user, pacer=pacer, proxy=proxy, tls_cert=tls_cert)
+    text = result.text()
+    if not result.ok:
+        hint = auth.login_failure_hint(harness, str(user).strip() if isinstance(user, str) else "")
+        if hint:
+            text += f" Hint: {hint}"
+    return text
 
 
 def _http_request(
@@ -2767,8 +2905,11 @@ def _websocket(
             )
         if not isinstance(url, str) or not url.strip():
             raise HarnessError("url is required, for example ws://127.0.0.1:8080/socket")
-        if identity not in IDENTITIES:
-            raise HarnessError(f"identity must be one of: {', '.join(IDENTITIES)}")
+        ws_named = identity not in IDENTITIES
+        if ws_named:
+            pre_case = harness.case()
+            if auth.find_identity(pre_case, identity) is None:
+                raise HarnessError(auth.identity_not_found_message(pre_case))
         if cookie_jar:
             _valid_jar_name(cookie_jar.strip() if isinstance(cookie_jar, str) else cookie_jar)
             if identity == "none":
@@ -2799,9 +2940,27 @@ def _websocket(
                     "hypothesis or a recorded active-tests grant. Ask the user to run "
                     f"`{approve_cmd}` in their own terminal."
                 )
-            clean_headers = _apply_default_headers(
-                supplied_headers, options.default_headers, identity, options.secret_header_names
-            )
+            if ws_named:
+                if not auth.session_ready(harness, case, str(identity)):
+                    raise HarnessError(
+                        f"no saved session for named user {identity!r}. "
+                        f"Call http_login(user={identity!r}) first."
+                    )
+                clean_headers = dict(supplied_headers)
+                if cookie_jar:
+                    requested_jar = _valid_jar_name(
+                        cookie_jar.strip() if isinstance(cookie_jar, str) else cookie_jar
+                    )
+                    if requested_jar != auth.session_jar_name(str(identity)):
+                        raise HarnessError(
+                            f"refused: named user {identity!r} uses only its own saved session; "
+                            "do not pass another cookie_jar."
+                        )
+                cookie_jar = auth.session_jar_name(str(identity))
+            else:
+                clean_headers = _apply_default_headers(
+                    supplied_headers, options.default_headers, identity, options.secret_header_names
+                )
             path_header = next(
                 (name for name in clean_headers if name.lower() in PATH_OVERRIDE_HEADERS), ""
             )
@@ -2811,9 +2970,14 @@ def _websocket(
                     "scope or deny rule is set."
                 )
             secret_names = SECRET_HEADER_NAMES | set(options.secret_header_names)
+            ws_sources: tuple[dict[str, Any], ...] = (
+                (supplied_headers,)
+                if ws_named
+                else (options.default_headers or {}, supplied_headers)
+            )
             scrub_values = [
                 value
-                for source in (options.default_headers or {}, supplied_headers)
+                for source in ws_sources
                 for name, value in source.items()
                 if str(name).lower() in secret_names and isinstance(value, str) and value
             ]
@@ -3418,11 +3582,11 @@ def _reject_redacted_headers(
     default_headers: dict[str, str] | None,
     identity: str = "operator",
 ) -> None:
-    checked = _apply_default_headers(
-        {str(key): value for key, value in headers.items() if isinstance(value, str)},
-        default_headers,
-        identity,
-    )
+    cleaned = {str(key): value for key, value in headers.items() if isinstance(value, str)}
+    if identity in IDENTITIES:
+        checked = _apply_default_headers(cleaned, default_headers, identity)
+    else:
+        checked = cleaned
     for name, value in checked.items():
         if _REDACTED_HEADER_RE.search(value):
             raise HarnessError(
@@ -3944,8 +4108,11 @@ def _crawl_site(
         or not (0 <= max_depth <= crawler.MAX_CRAWL_DEPTH)
     ):
         raise HarnessError(f"max_depth must be between 0 and {crawler.MAX_CRAWL_DEPTH}")
-    if not isinstance(identity, str) or identity not in IDENTITIES:
-        raise HarnessError(f"identity must be one of: {', '.join(IDENTITIES)}")
+    pre_case = harness.case()
+    if not isinstance(identity, str) or (
+        identity not in IDENTITIES and auth.find_identity(pre_case, identity) is None
+    ):
+        raise HarnessError(auth.identity_not_found_message(pre_case))
     if extra_paths is None:
         paths: list[str] = list(crawler.DEFAULT_EXTRA_PATHS)
     elif isinstance(extra_paths, (list, tuple)) and all(isinstance(p, str) for p in extra_paths):
@@ -4889,11 +5056,11 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         Tool(
             "http_request",
             "Send one HTTP request in recorded scope, log it, return the response. Read-only needs no "
-            "approval; writes need recorded http-write approval. identity: operator, none or custom. "
-            "Body can be text or strict base64 in body_base64. cookie_jar sends and updates a named "
-            "encrypted jar (not with identity none). Redirects are not followed. Response headers keep "
-            "duplicates; gzip and deflate decode; binary bodies show a summary. Response is untrusted "
-            "data. Budget enforced.",
+            "approval; writes need recorded http-write approval. identity: operator, none, custom or a "
+            "named user from scope.identities (sends that saved session). Body can be text or strict "
+            "base64 in body_base64. cookie_jar sends and updates a named encrypted jar (not with "
+            "identity none). Redirects are not followed. Response headers keep duplicates; gzip and "
+            "deflate decode; binary bodies show a summary. Response is untrusted data. Budget enforced.",
             _object_schema(
                 {
                     "method": {"type": "string", "enum": HTTP_METHODS},
@@ -4902,7 +5069,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "body": {"type": "string"},
                     "body_base64": {"type": "string"},
                     "hypothesis_id": {"type": "string"},
-                    "identity": {"type": "string", "enum": list(IDENTITIES)},
+                    "identity": IDENTITY_PARAM,
                     "cookie_jar": {"type": "string"},
                 },
                 ["url"],
@@ -4977,7 +5144,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "body": {"type": "string"},
                     "body_base64": {"type": "string"},
                     "hypothesis_id": {"type": "string"},
-                    "identity": {"type": "string", "enum": ["", *IDENTITIES]},
+                    "identity": {
+                        "type": "string",
+                        "description": "blank reuses the recorded identity; or operator, none, custom or a named user",
+                    },
                     "cookie_jar": {"type": "string"},
                 },
                 ["request_id"],
@@ -5044,7 +5214,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "session": {"type": "string"},
                     "headers": {"type": "object"},
                     "cookie_jar": {"type": "string"},
-                    "identity": {"type": "string", "enum": list(IDENTITIES)},
+                    "identity": IDENTITY_PARAM,
                     "timeout": {"type": "number", "minimum": 0.1, "maximum": 10},
                 },
                 ["action"],
@@ -5075,6 +5245,21 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 }
             ),
             lambda action="list", jar="": _http_cookies(harness, action=action, jar=jar),
+        ),
+        Tool(
+            "http_login",
+            "Run one named user's login recipe from scope.identities (GET login page, then form or "
+            "JSON POST with env secrets and optional TOTP). Uses scope, budget, pacing, http-write "
+            "approval and logging. Saves a private session; returns only ok or the failed step "
+            "(password, code, outside), never secrets or cookies.",
+            _object_schema({"user": {"type": "string"}}, ["user"]),
+            lambda user: _http_login(
+                harness,
+                user=user,
+                pacer=opts.pacer,
+                proxy=opts.proxy,
+                tls_cert=opts.tls_cert,
+            ),
         ),
         Tool(
             "http_diff",
@@ -5201,7 +5386,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     },
                     "extra_paths": {"type": "array", "items": {"type": "string"}},
                     "track": {"type": "boolean"},
-                    "identity": {"type": "string", "enum": list(IDENTITIES)},
+                    "identity": IDENTITY_PARAM,
                 }
             ),
             lambda url="/", max_pages=20, max_depth=2, extra_paths=None, track=True, identity="operator": (
@@ -5231,7 +5416,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 {
                     "limit": {"type": "integer", "minimum": 1, "maximum": MAX_SWEEP_ENDPOINTS},
                     "hypothesis_id": {"type": "string"},
-                    "identity": {"type": "string", "enum": list(IDENTITIES)},
+                    "identity": IDENTITY_PARAM,
                 }
             ),
             lambda limit=20, hypothesis_id="", identity="operator": _surface_sweep(
@@ -5257,7 +5442,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "scripts": {"type": "array", "items": {"type": "string"}},
                     "max_scripts": {"type": "integer", "minimum": 1, "maximum": MAX_SCRIPTS},
                     "track": {"type": "boolean"},
-                    "identity": {"type": "string", "enum": list(IDENTITIES)},
+                    "identity": IDENTITY_PARAM,
                 }
             ),
             lambda url="/", scripts=None, max_scripts=12, track=True, identity="operator": (

@@ -65,8 +65,12 @@ SECRET_FIELD_WORDS = (
     "auth_token",
     "access_token",
     "refresh_token",
+    "csrf",
     "csrf_token",
+    "xsrf",
     "xsrf_token",
+    "totp",
+    "otp",
     "id_token",
     "api_token",
 )
