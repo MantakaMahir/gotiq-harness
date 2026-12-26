@@ -11,7 +11,7 @@ import pytest
 import kaiken.doctor as doctor
 from kaiken.errors import HarnessError
 from kaiken.oob import OutOfBandListener
-from kaiken.secretscan import find_secret_patterns
+from kaiken.secretscan import find_secret_patterns, mask_secret_matches
 from kaiken.service import Harness
 from kaiken.tools import _is_sensitive, _read_file, _search_files
 
@@ -92,6 +92,38 @@ SECRET_SAMPLES = [
 @pytest.mark.parametrize("sample", SECRET_SAMPLES)
 def test_current_secret_formats_are_caught(sample):
     assert find_secret_patterns(sample), sample
+
+
+def test_database_url_masking_is_linear_on_hostile_input():
+    """The database_url pattern must not blow up (ReDoS) on a large adversarial string."""
+    import time
+
+    # ~50 KB of scheme characters broken up by '-' (many word boundaries, no "://").
+    # The old quadratic pattern took about 5 seconds on this; the bounded one is fast.
+    hostile = "a-" * 25_000
+    start = time.perf_counter()
+    masked, names = mask_secret_matches(hostile)
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 0.5, f"masking took {elapsed:.3f}s, expected well under a second"
+    assert "database_url" not in names  # nothing real to mask here
+    assert masked == hostile
+
+
+def test_database_url_masking_still_masks_real_urls():
+    """Linearising the pattern must not narrow what it detects."""
+    for url in (
+        "postgres://admin:S3cretPw@db.internal/app",
+        "postgresql://u:p@host/db",
+        "mysql://root:secret@127.0.0.1:3306/app",
+        "mongodb://admin:pw@db.example.com:27017",
+        "mongodb+srv://user:p%40ss@cluster0.abcd.mongodb.net/test",
+        "amqp://guest:guest@rabbit:5672",
+        "AMQP://Guest:Guest@Rabbit",  # scheme is matched case-insensitively
+    ):
+        masked, names = mask_secret_matches(url)
+        assert "database_url" in names, url
+        assert "[redacted:database_url]" in masked, url
 
 
 @pytest.mark.parametrize(

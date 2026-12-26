@@ -496,19 +496,29 @@ def test_loop_http_request_and_evidence_through_tools(tmp_path, http_server):
     assert result.tool_calls == 4
 
 
-def test_loop_records_provider_failure(tmp_path):
+def test_loop_retries_and_recovers_from_provider_failure(tmp_path, monkeypatch):
+    # A transient provider outage no longer kills the run: the loop waits (no real
+    # sleep in the test) and retries, logging the failure, and the run recovers.
+    monkeypatch.setattr("kaiken.loop.time.sleep", lambda _s: None)
     h = Harness(tmp_path)
     h.init()
     provider = ScriptedProvider(
         [ProviderError("model API returned HTTP 500 after 3 attempt(s): boom", status=500)]
     )
-    with pytest.raises(ProviderError, match="boom"):
-        run_loop(h, provider, "Will fail")
+    result = run_loop(h, provider, "Will fail once")
     runs = h.store.list_run_summaries()
     assert len(runs) == 1
-    assert runs[0]["status"] == "error"
-    assert runs[0]["stage"] == "scope"
-    assert "boom" in runs[0]["error"]
+    assert runs[0]["status"] != "error"  # recovered, not a crash
+    events = [
+        json.loads(line)
+        for line in (tmp_path / ".kaiken" / "runs" / result.run_id / "events.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line
+    ]
+    retries = [event for event in events if event["event"] == "provider_retry"]
+    assert len(retries) == 1
+    assert "boom" in retries[0]["error"]
 
 
 def test_loop_rejects_uninitialized_closed_and_bad_limits(tmp_path):

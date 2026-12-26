@@ -7,6 +7,14 @@ own alpha track.
 
 - Kaiken is now on PyPI. Install with `uv tool install "kaiken[mcp]"` or
   `pip install "kaiken[mcp]"`. The GitHub install still works for a pinned tag or `main`.
+- The loop survives the real world better when it runs unattended:
+  - A short provider outage no longer ends a run. After the per-request retries and
+    model fallbacks are exhausted, the loop waits and retries the whole call a few
+    times with capped backoff, logging each wait. It stays inside the time and cost
+    budget, and after the cap gives up cleanly with the run summary saved, so the
+    run can be resumed once the provider recovers.
+  - The `database_url` secret mask is now linear. A hostile ~50 KB string took about
+    5 seconds before and now finishes in milliseconds; what it masks is unchanged.
 - `kaiken mcp` now stops with a clear error when the project folder does not exist,
   instead of starting on a new empty folder and quietly ignoring your real case.
 - The Windsurf install note now shows the exact `kaiken mcp <project>` command to add.

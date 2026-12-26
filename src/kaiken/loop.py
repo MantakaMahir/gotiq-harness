@@ -22,12 +22,13 @@ from kaiken.browser import BrowserManager, ensure_case_usable
 from kaiken.coach import case_brief
 from kaiken.context import build_handover_note, load_compaction_settings
 from kaiken.costs import CostTracker, PriceBook, load_model_settings
-from kaiken.errors import HarnessError
+from kaiken.errors import HarnessError, ProviderError
 from kaiken.gates import report_recorded
 from kaiken.pacing import RequestPacer
 from kaiken.playbook import validate_approach
 from kaiken.providers import (
     CostLimitReached,
+    ModelTurn,
     Provider,
     ResilientProvider,
     ToolResult,
@@ -49,6 +50,15 @@ TOOL_OUTPUT_MAX_LINES = 200
 TOOL_OUTPUT_MAX_BYTES = 24_000
 EVENT_OUTPUT_PREVIEW_CHARS = 6_000
 SUMMARY_TEXT_CHARS = 4_000
+
+# Loop-level wait-and-retry for a provider outage. providers.py already retries
+# each request and ResilientProvider already falls back across models; this is the
+# last line, so a short outage that outlasts both does not kill an unattended run.
+# Bounded: at most this many waits with capped exponential backoff, never past a
+# budget. Delays grow 10, 20, 40, 60, 60 seconds (capped), ~3 minutes of patience.
+PROVIDER_RETRY_ATTEMPTS = 5
+PROVIDER_RETRY_BASE_DELAY_SECONDS = 10.0
+PROVIDER_RETRY_MAX_DELAY_SECONDS = 60.0
 
 # Shared between the own-loop sandbox note and the run/scan CLI help epilogs.
 SANDBOX_EGRESS_NOTE = (
@@ -356,6 +366,22 @@ def _budget_note(max_minutes: float | None) -> str:
         return "[stopped at the time budget]"
     label = str(int(max_minutes)) if float(max_minutes).is_integer() else str(max_minutes)
     return f"[stopped at the {label}-minute budget]"
+
+
+def _provider_retry_delay(waits: int) -> float:
+    """Capped exponential backoff for loop-level provider retries (waits start at 0)."""
+    return min(
+        PROVIDER_RETRY_MAX_DELAY_SECONDS,
+        PROVIDER_RETRY_BASE_DELAY_SECONDS * (2.0**waits),
+    )
+
+
+def _provider_unavailable_note(detail: str, waits: int) -> str:
+    return (
+        f"[stopped: the model provider stayed unavailable after {waits} loop-level "
+        f"retr{'y' if waits == 1 else 'ies'} ({detail}). The run summary is saved; "
+        "rerun with `kaiken run --resume` once the provider recovers.]"
+    )
 
 
 _SCAN_DONE_NOTE = {
@@ -824,6 +850,58 @@ def run_loop(
             # A trimmed reply may have held the full text of a gate note, so show it again.
             pinned.forget_shown_notes()
 
+    def call_model(make_call: Callable[..., ModelTurn]) -> ModelTurn | None:
+        """Make one model call, waiting out a short provider outage.
+
+        providers.py retries each request and ResilientProvider falls back across
+        models; both run inside make_call. This is the last line of defence: when a
+        ProviderError still escapes all of that, wait with bounded backoff and try the
+        whole call again, so a brief outage does not end an unattended run. After the
+        cap (or once a budget would be broken) give up cleanly by returning None, which
+        drops out of the while loop so the summary is saved and the run stays resumable.
+        A CostLimitReached is a real budget stop, not an outage, so it is never caught.
+        """
+        nonlocal status, stop_reason, final_text
+        waits = 0
+        while True:
+            try:
+                return make_call()
+            except CostLimitReached:
+                raise
+            except ProviderError as exc:
+                delay = _provider_retry_delay(waits)
+                if deadline is not None:
+                    delay = min(delay, deadline - time.monotonic())
+                can_retry = (
+                    waits < PROVIDER_RETRY_ATTEMPTS
+                    and delay > 0
+                    and not over_budget()
+                    and not over_cost()
+                )
+                if can_retry:
+                    waits += 1
+                    recorder.event(
+                        "provider_retry",
+                        turn=turns,
+                        attempt=waits,
+                        max_attempts=PROVIDER_RETRY_ATTEMPTS,
+                        delay_seconds=round(delay, 3),
+                        error=str(exc),
+                    )
+                    time.sleep(delay)
+                    continue
+                recorder.event(
+                    "provider_unavailable",
+                    turn=turns,
+                    waits=waits,
+                    error=str(exc),
+                )
+                status = "provider_unavailable"
+                stop_reason = "provider_unavailable"
+                prefix = (final_text + "\n\n") if final_text else ""
+                final_text = prefix + _provider_unavailable_note(str(exc), waits)
+                return None
+
     def budget_summary() -> dict[str, Any]:
         # Every run has a turn cap; requests and minutes are capped only sometimes.
         out: dict[str, Any] = {"max_turns": max_turns}
@@ -892,10 +970,12 @@ def run_loop(
                 final_text = cost_note()
                 turn = None
             else:
-                turn = provider.first_turn(
-                    system=system_prompt_for(approach),
-                    user=pinned.store.scrub(user_text),
-                    tools=schemas,
+                turn = call_model(
+                    lambda: provider.first_turn(
+                        system=system_prompt_for(approach),
+                        user=pinned.store.scrub(user_text),
+                        tools=schemas,
+                    )
                 )
                 drain_compaction()
             while turn is not None:
@@ -950,7 +1030,9 @@ def run_loop(
                             "closed."
                         )
                         recorder.event("model_nudge", turn=turns, text=nudge_text)
-                        turn = provider.note(text=nudge_text, tools=schemas)
+                        turn = call_model(
+                            lambda text=nudge_text: provider.note(text=text, tools=schemas)
+                        )
                         drain_compaction()
                         continue
                     if stop_on_report and report_recorded(stopped_case):
@@ -1101,7 +1183,9 @@ def run_loop(
                             text=nudge_text,
                             reason="open_leads_at_report",
                         )
-                        turn = provider.note(text=nudge_text, tools=schemas)
+                        turn = call_model(
+                            lambda text=nudge_text: provider.note(text=text, tools=schemas)
+                        )
                         drain_compaction()
                         continue
                     status = "final"
@@ -1134,7 +1218,9 @@ def run_loop(
                     prefix = (final_text + "\n\n") if final_text else ""
                     final_text = prefix + cost_note()
                     break
-                turn = provider.next_turn(results=results, tools=schemas)
+                turn = call_model(
+                    lambda calls=results: provider.next_turn(results=calls, tools=schemas)
+                )
                 drain_compaction()
         except CostLimitReached:
             status = "budget"
@@ -1180,7 +1266,7 @@ def run_loop(
             transcript_path=recorder.transcript_path,
             stop_reason=stop_reason,
             skipped_calls=skipped_calls,
-            incomplete=status in ("max_turns", "budget"),
+            incomplete=status in ("max_turns", "budget", "provider_unavailable"),
             cost=cost_tracker.summary(),
         )
     finally:
