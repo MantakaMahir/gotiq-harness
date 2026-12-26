@@ -1781,12 +1781,9 @@ def _send_http_plan(
     proxy: str,
     hash_key: str,
 ) -> HttpOutcome:
-    if pacer is not None:
-        pacer.wait()
     total_timeout: float = float(HTTP_TIMEOUT_SECONDS)
     if isinstance(budget_seconds_left, (int, float)):
         total_timeout = min(float(HTTP_TIMEOUT_SECONDS), max(0.05, float(budget_seconds_left)))
-    deadline = time.monotonic() + total_timeout
     started_at = time.monotonic()
     status: int | None = None
     resp_header_items: list[tuple[str, str]] = []
@@ -1802,6 +1799,12 @@ def _send_http_plan(
         if tls_context is not None:
             handlers.append(urllib.request.HTTPSHandler(context=tls_context))
         opener = urllib.request.build_opener(*handlers)
+        # Wait for the shared pacer slot as late as possible so scheduling jitter
+        # between the grant and the real dispatch cannot compress the gap.
+        if pacer is not None:
+            pacer.wait()
+        deadline = time.monotonic() + total_timeout
+        started_at = time.monotonic()
         try:
             with opener.open(request, timeout=total_timeout) as response:
                 status = int(response.status)
