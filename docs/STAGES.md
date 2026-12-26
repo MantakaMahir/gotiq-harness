@@ -35,8 +35,12 @@ Bounty cases can skip `fix` and `retest` only:
 | `scope.authorization` | text | Written permission, or "self-owned lab". |
 | `scope.allow` | list of text | Full `http(s)` URLs in scope, or existing local repo paths for source-only work. An entry that cannot match an HTTP request (a bare host such as `example.com`, `host:port`, or `/api/*`) is refused when set with the form to write instead. A trailing `/*` is read as the path prefix before it (`http://host:port/*` is the whole origin, `http://host:port/api/*` stays inside `/api`); any other wildcard is refused and nothing is widened by guessing. `http_request` matches scheme, host, port and path prefix. |
 | `scope.deny` | list of text | Out of scope. Enforced by `http_request` and the browser: full URLs (origin and path prefix), path prefixes such as `/api/admin`, `host/path`, `host:port/path`, `[::1]/path`, single-label hosts, a trailing `/*`, `host`, and wildcard hosts such as `*.example.test/internal`. Deny matching ignores letter case and matrix path parameters (`;...`). Entries that look like a URL, path or host but cannot be parsed are refused; free text with spaces (for example a repo folder) is note only and shown as such. |
-| `scope.budget` | object | `max_requests` (enforced by `http_request`), `max_minutes` (enforced from the first request), `max_usd` (recorded for model spend; not enforced). |
+| `scope.budget` | object | `max_requests` (enforced by `http_request`), `max_minutes` (enforced from the first request), `max_usd` (cost cap for the own loop when `--max-cost` is not set; it needs known model prices). |
 | `scope.rules` | list of text | Rules of engagement. |
+| `scope.roe` | object | Optional rules that Kaiken enforces: `hours` (test windows with `start`, `end`, `days` and `utc_offset`), `max_requests_per_minute`, and `forbidden` (technique names or words, such as `sqlmap` or `dos`). |
+| `scope.marker` | true, false or object | Optional header that names the test on every request. Off by default. Use `true` or `{"enabled": true, "header": "X-Kaiken-Client"}`. |
+| `scope.identities` | list | Optional named users and how each one logs in. It holds the names of environment variables, never a password. See [ARCHITECTURE.md](ARCHITECTURE.md). |
+| `scope.authorized_by` | text | Who gave the permission. `kaiken scan` fills it from `--authorized-by`. |
 
 ### Map
 
@@ -46,6 +50,7 @@ Bounty cases can skip `fix` and `retest` only:
 | `map.assets` | list | Apps, APIs, repos, agents, data stores. |
 | `map.entrypoints` | list | Reachable entry points. |
 | `map.trust_boundaries` | list | Where data or control crosses a trust level. |
+| `map.threat_model` | object | Optional. `attacker` says who could attack and `critical` says what matters most. Both are text, up to 4,000 characters each. |
 
 ### Hypothesis item
 
