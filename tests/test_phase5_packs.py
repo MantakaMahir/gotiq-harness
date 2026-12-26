@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import builtins
 import re
+from difflib import get_close_matches
 from pathlib import Path
+from types import SimpleNamespace
+from typing import NamedTuple
+
+import pytest
 
 from gotiq.service import Harness
 from gotiq.skills import list_skills, skill_text
-from gotiq.tools import build_tools
+from gotiq.tools import ToolOptions, build_tools
 
 ROOT = Path(__file__).resolve().parents[1]
+PACKS_DIR = ROOT / "src" / "gotiq" / "data" / "skills"
 DOCKERFILE = ROOT / "src" / "gotiq" / "data" / "sandbox" / "Dockerfile"
 
 EXPECTED_PACKS = {
@@ -601,3 +609,191 @@ def test_skill_guides_state_pack_count_and_match():
     assert main.count("56 packs") >= 2
     assert "all 56 pack names" in main
     assert "all 46" not in main
+
+
+# Tool names and example calls in the packs, checked against the registered schemas.
+
+
+class ToolArgs(NamedTuple):
+    order: list[str]
+    allowed: set[str]
+    required: set[str]
+
+
+class Mismatch(NamedTuple):
+    line: int
+    tool: str
+    argument: str
+    problem: str
+
+
+class PackCheck(NamedTuple):
+    calls: int
+    names: int
+    mismatches: list[Mismatch]
+
+
+CALL_START = re.compile(r"(?<![\w.$/-])(?<!def )(?<!function )([a-z][a-z0-9_]*)\(")
+KEYWORD_ARG = re.compile(r"\s*([A-Za-z_]\w*)\s*=(?!=)")
+BARE_NAME = re.compile(r"(?<!`)`([a-z][a-z0-9_]*)`(?!`)")
+PREFIXED_NAME = re.compile(r"\bgotiq_[a-z0-9_]+\b")
+CLOSERS = {"(": ")", "[": "]", "{": "}"}
+
+
+def _registered_tools(root: Path) -> dict[str, ToolArgs]:
+    """Every own-loop and MCP tool with its arguments, read from the real registries."""
+    from gotiq.mcp_server import build_server
+
+    Harness(root).init()
+    # An agent pool turns on the helper tools. Building the tool belt never calls it.
+    own = build_tools(Harness(root), ToolOptions(agents=SimpleNamespace()))
+    schemas = [(tool.name, tool.parameters) for tool in own]
+    schemas += [(t.name, t.input_schema) for t in asyncio.run(build_server(root).list_tools())]
+    tools: dict[str, ToolArgs] = {}
+    for name, schema in schemas:
+        order = list(schema.get("properties", {}))
+        args = ToolArgs(order, set(order), set(schema.get("required") or []))
+        if name in tools:  # In both registries, so an example has to work in both.
+            seen = tools[name]
+            args = ToolArgs(order, args.allowed & seen.allowed, args.required | seen.required)
+        tools[name] = args
+    return tools
+
+
+def _split_args(text: str, start: int) -> list[str] | None:
+    """Split a call's top-level arguments, starting after its open bracket. None if unclosed."""
+    args: list[str] = []
+    closers = [")"]
+    quote = ""
+    begin = pos = start
+    while pos < len(text):
+        char = text[pos]
+        if quote:
+            if char == "\\":
+                pos += 1
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char in CLOSERS:
+            closers.append(CLOSERS[char])
+        elif char == closers[-1]:
+            closers.pop()
+            if not closers:
+                args.append(text[begin:pos])
+                return [arg.strip() for arg in args if arg.strip()]
+        elif char == "," and len(closers) == 1:
+            args.append(text[begin:pos])
+            begin = pos + 1
+        pos += 1
+    return None
+
+
+def _unknown_tool_name(name: str, tools: dict[str, ToolArgs]) -> bool:
+    """True when a bare name is not registered but is clearly meant to be one of our tools."""
+    if name in tools or "_" not in name:
+        return False
+    if name.startswith("gotiq_") or f"gotiq_{name}" in tools:
+        return True
+    return bool(get_close_matches(name, tools, n=1, cutoff=0.85))
+
+
+def _check_pack_calls(text: str, tools: dict[str, ToolArgs]) -> PackCheck:
+    """Compare tool names and call arguments in one markdown text with the schemas."""
+    calls = 0
+    found: set[Mismatch] = set()
+
+    def report(offset: int, tool: str, argument: str, problem: str) -> None:
+        found.add(Mismatch(text.count("\n", 0, offset) + 1, tool, argument, problem))
+
+    for match in CALL_START.finditer(text):
+        name = match.group(1)
+        args = _split_args(text, match.end())
+        if name not in tools:
+            keyword_only = bool(args) and all(KEYWORD_ARG.match(arg) for arg in args or [])
+            if keyword_only and not hasattr(builtins, name):
+                report(match.start(), name, "", "unknown tool")
+            continue
+        calls += 1
+        if args is None:
+            report(match.start(), name, "", "call is not closed")
+            continue
+        spec = tools[name]
+        abbreviated = any(arg in {"...", "\u2026"} for arg in args)
+        args = [arg for arg in args if arg not in {"...", "\u2026"}]
+        keywords = [found_kw.group(1) for arg in args if (found_kw := KEYWORD_ARG.match(arg))]
+        positional = len(args) - len(keywords)
+        if positional > len(spec.order):
+            report(match.start(), name, "", "too many arguments")
+        for keyword in keywords:
+            if keyword not in spec.allowed:
+                report(match.start(), name, keyword, "unknown argument")
+        if not abbreviated:
+            for missing in spec.required - set(keywords) - set(spec.order[:positional]):
+                report(match.start(), name, missing, "missing required argument")
+
+    bare = [(match.start(), match.group(1)) for match in BARE_NAME.finditer(text)]
+    prefixed = [(match.start(), match.group(0)) for match in PREFIXED_NAME.finditer(text)]
+    for offset, name in bare + prefixed:
+        if _unknown_tool_name(name, tools):
+            report(offset, name, "", "unknown tool")
+    names = sum(name in tools for _, name in bare)
+    return PackCheck(calls, names, sorted(found))
+
+
+@pytest.fixture
+def registered_tools(tmp_path: Path) -> dict[str, ToolArgs]:
+    pytest.importorskip("mcp")
+    return _registered_tools(tmp_path)
+
+
+def test_pack_calls_match_registered_schemas(registered_tools):
+    calls = names = 0
+    problems: list[str] = []
+    for path in sorted(PACKS_DIR.rglob("*.md")):
+        result = _check_pack_calls(path.read_text(encoding="utf-8"), registered_tools)
+        calls += result.calls
+        names += result.names
+        where = path.relative_to(PACKS_DIR).as_posix()
+        problems += [
+            f"{where}:{item.line} {item.tool} {item.argument or '-'} ({item.problem})"
+            for item in result.mismatches
+        ]
+    print(f"checked {calls} calls and {names} bare tool names")
+    assert calls and names, "the parser found no tool calls or names in the packs"
+    assert not problems, "\n".join(problems)
+
+
+def test_pack_calls_checker_reports_wrong_names_and_arguments(registered_tools):
+    text = "\n".join(
+        [
+            "# Made-up pack",
+            'Send `http_request(url="http://127.0.0.1/a?b=(1", methd="GET")` first.',
+            'Then `http_reply(request_id="r1")`, and read it with `http_histroy`.',
+            "Finish with `gotiq_surface_skp`.",
+            '`http_diff(baseline_id="r1")` is short one argument.',
+        ]
+    )
+    result = _check_pack_calls(text, registered_tools)
+    assert result.mismatches == [
+        Mismatch(2, "http_request", "methd", "unknown argument"),
+        Mismatch(3, "http_histroy", "", "unknown tool"),
+        Mismatch(3, "http_reply", "", "unknown tool"),
+        Mismatch(4, "gotiq_surface_skp", "", "unknown tool"),
+        Mismatch(5, "http_diff", "comparison_id", "missing required argument"),
+    ]
+
+
+def test_pack_calls_checker_accepts_correct_and_abbreviated_calls(registered_tools):
+    text = "\n".join(
+        [
+            '`http_request(url="http://127.0.0.1/", headers={"X-A": "b=c, d=e"})`',
+            "`http_diff(baseline_id=<id>, ...)`, `gotiq_status()` and `http_history`.",
+            '`terminal("ls", timeout=5)` and `gotiq_http_diff(',
+            '    baseline_id="r1",',
+            '    comparison_id="r2",',
+            ")`",
+            "Unrelated code: `requests.get(url=u)`, `dict(a=1)`, `sleep(5)`, `redirect_uri`.",
+        ]
+    )
+    assert _check_pack_calls(text, registered_tools) == PackCheck(calls=5, names=1, mismatches=[])
