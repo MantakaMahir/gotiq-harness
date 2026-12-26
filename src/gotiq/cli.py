@@ -924,6 +924,9 @@ def _cmd_surface(args: argparse.Namespace) -> int:
     )
     if summary.get("auto_skipped"):
         print(f"Skipped automatically (state-changing): {summary['auto_skipped']}")
+    matrix = summary.get("route_coverage") or {}
+    if matrix.get("next_hint"):
+        print(str(matrix["next_hint"]))
     for ep in summary["endpoints"]:
         line = f"{ep.get('id', '?')}  {ep.get('status', '?'):8}  {ep.get('method', '?')} {ep.get('path', '?')}"
         if ep.get("skip_reason"):

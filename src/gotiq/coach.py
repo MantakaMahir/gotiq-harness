@@ -436,6 +436,11 @@ def render_next(
     chain_line = next_step_line(case)
     if chain_line:
         lines += ["", chain_line]
+    from gotiq.coverage import route_coverage
+
+    coverage_hint = str(route_coverage(case).get("next_hint") or "")
+    if coverage_hint:
+        lines += [coverage_hint]
     lines += [
         "",
         f"Case file: {store.case_file(str(case.get('id', '')))}",

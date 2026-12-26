@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from gotiq.chains import normalize_powers
 from gotiq.coach import doubt_hints, render_explain, render_next, render_status
+from gotiq.coverage import route_coverage
 from gotiq.errors import HarnessError
 from gotiq.gates import (
     RISKS,
@@ -55,10 +56,12 @@ from gotiq.store import (
 from gotiq.surface import (
     MAX_ENDPOINTS,
     MAX_REASON_CHARS,
+    WRITE_METHODS,
     auto_skip_reason,
     classify_http_result,
     ledger,
     match_endpoints,
+    normalize_path,
     summarize,
     untested,
 )
@@ -1524,8 +1527,9 @@ class Harness:
     # ---- API surface ---------------------------------------------------
 
     def surface_summary(self) -> dict[str, Any]:
-        """Endpoint coverage counts plus the tracked endpoints."""
-        return summarize(self.case())
+        """Endpoint coverage counts, the tracked endpoints and the route matrix."""
+        case = self.case()
+        return {**summarize(case), "route_coverage": route_coverage(case)}
 
     @staticmethod
     def _is_placeholder_map_list(value: Any) -> bool:
@@ -1631,6 +1635,17 @@ class Harness:
             for extra in ("operation_id", "summary"):
                 if isinstance(found.get(extra), str) and found[extra]:
                     endpoint_item[extra] = found[extra]
+            raw_params = found.get("params")
+            if isinstance(raw_params, list):
+                params = [
+                    str(item).strip()
+                    for item in raw_params
+                    if isinstance(item, str) and item.strip()
+                ]
+                if params:
+                    endpoint_item["params"] = list(dict.fromkeys(params))[:40]
+            if found.get("auth_required") is True:
+                endpoint_item["auth_required"] = True
             if found.get("expects_json") is True:
                 endpoint_item["expects_json"] = True
             self.store.add_item(
@@ -1654,11 +1669,14 @@ class Harness:
         failed: bool = False,
         content_type: str = "",
         identity: str = "",
+        probe: dict[str, Any] | None = None,
     ) -> int:
         updated = 0
         for endpoint in match_endpoints(ledger(case), method, url):
             raw_ids = endpoint.get("request_ids")
             ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
+            raw_tests = endpoint.get("tests")
+            tests: list[Any] = raw_tests if isinstance(raw_tests, list) else []
             if failed:
                 result_status, status_class = "reached", "failed"
             elif status is None:
@@ -1675,10 +1693,41 @@ class Harness:
                 endpoint.get("status_class"),
                 endpoint.get("http_status"),
                 endpoint.get("identity"),
+                len(tests),
             )
             if request_id not in ids:
                 ids.append(request_id)
             endpoint["request_ids"] = ids
+            if request_id and not any(
+                isinstance(item, dict) and item.get("request_id") == request_id for item in tests
+            ):
+                probe_data = probe if isinstance(probe, dict) else {}
+                tests = [
+                    *tests[-24:],
+                    {
+                        "request_id": request_id,
+                        "method": method.upper() if method else "",
+                        "url": url,
+                        "status": None if failed else status,
+                        "status_class": status_class,
+                        "failed": bool(failed) or status is None,
+                        "identity": identity or "operator",
+                        "signals": [
+                            str(item)
+                            for item in probe_data.get("signals", [])
+                            if isinstance(item, str)
+                        ],
+                        "params": [
+                            str(item)
+                            for item in probe_data.get("params", [])
+                            if isinstance(item, str)
+                        ],
+                        "reflected": probe_data.get("reflected") is True,
+                        "graphql": probe_data.get("graphql") is True,
+                        "content_type": str(probe_data.get("content_type") or content_type or ""),
+                    },
+                ]
+                endpoint["tests"] = tests
             if failed:
                 endpoint["http_status"] = None
                 endpoint["status_class"] = status_class
@@ -1702,6 +1751,7 @@ class Harness:
                 endpoint.get("status_class"),
                 endpoint.get("http_status"),
                 endpoint.get("identity"),
+                len(tests),
             )
             if current != previous:
                 updated += 1
@@ -1721,6 +1771,7 @@ class Harness:
         content_type: str = "",
         identity: str = "",
         dropped: int = 0,
+        probe: dict[str, Any] | None = None,
     ) -> dict[str, int]:
         """Record endpoints from an API spec, a completed request, or both in one save."""
         case = self.case()
@@ -1733,6 +1784,33 @@ class Harness:
         if case.get("status") != "closed":
             added, cap_dropped = self._add_endpoints(case, discovered or [], source)
             if request_id:
+                request_method = method.strip().upper() if isinstance(method, str) else ""
+                if (
+                    request_method in WRITE_METHODS
+                    and isinstance(url, str)
+                    and url.strip()
+                    and not match_endpoints(ledger(case), request_method, url)
+                    and len(ledger(case)) < MAX_ENDPOINTS
+                ):
+                    parts = urlsplit(url)
+                    path = normalize_path(parts.path or "/")
+                    if path:
+                        origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+                        self.store.add_item(
+                            case,
+                            "surface.endpoints",
+                            {
+                                "method": request_method,
+                                "path": path,
+                                "url": origin + path,
+                                "template": False,
+                                "status": "untested",
+                                "request_ids": [],
+                                "skip_reason": "",
+                                "source": "traffic",
+                            },
+                            allow_reserved=True,
+                        )
                 updated = self._mark_probed(
                     case,
                     method,
@@ -1742,6 +1820,7 @@ class Harness:
                     failed=failed,
                     content_type=content_type,
                     identity=identity,
+                    probe=probe,
                 )
             map_changed = (
                 False if failed else self._sync_map_from_surface(case, method=method, url=url)

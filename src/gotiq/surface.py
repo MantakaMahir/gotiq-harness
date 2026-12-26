@@ -666,6 +666,43 @@ def parse_graphql(text: str, document_url: str) -> list[dict[str, Any]]:
     return parse_graphql_full(text, document_url)[0]
 
 
+def _schema_property_names(schema: Any) -> list[str]:
+    if not isinstance(schema, dict):
+        return []
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return []
+    return [str(name) for name in properties if isinstance(name, str) and name.strip()][:40]
+
+
+def _operation_param_names(path_item: dict[str, Any], operation: dict[str, Any]) -> list[str]:
+    names: list[str] = []
+    for raw_list in (path_item.get("parameters"), operation.get("parameters")):
+        if not isinstance(raw_list, list):
+            continue
+        for parameter in raw_list[:100]:
+            if not isinstance(parameter, dict):
+                continue
+            name = parameter.get("name")
+            if isinstance(name, str) and name.strip():
+                names.append(name.strip())
+            schema = parameter.get("schema")
+            names.extend(_schema_property_names(schema))
+    request_body = operation.get("requestBody")
+    if isinstance(request_body, dict):
+        content = request_body.get("content")
+        if isinstance(content, dict):
+            for media in list(content.values())[:10]:
+                if isinstance(media, dict):
+                    names.extend(_schema_property_names(media.get("schema")))
+    return list(dict.fromkeys(names))[:40]
+
+
+def _operation_needs_auth(spec: dict[str, Any], operation: dict[str, Any]) -> bool:
+    raw = operation.get("security") if "security" in operation else spec.get("security")
+    return isinstance(raw, list) and any(isinstance(item, dict) and item for item in raw[:20])
+
+
 def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any]], int, str]:
     """Read and write endpoints from an OpenAPI 3 or Swagger 2 JSON document.
 
@@ -726,6 +763,11 @@ def parse_openapi_full(text: str, document_url: str) -> tuple[list[dict[str, Any
                 value = operation.get(source_key)
                 if isinstance(value, str) and value.strip():
                     entry[target_key] = value.strip()[:200]
+            params = _operation_param_names(operations, operation)
+            if params:
+                entry["params"] = params
+            if _operation_needs_auth(spec, operation):
+                entry["auth_required"] = True
             if _operation_expects_json(operation):
                 entry["expects_json"] = True
             if method in WRITE_METHODS:
