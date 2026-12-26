@@ -21,12 +21,15 @@ from gotiq.bounding import bound_output
 from gotiq.browser import BrowserManager, ensure_case_usable
 from gotiq.coach import case_brief
 from gotiq.context import build_handover_note, load_compaction_settings
+from gotiq.costs import CostTracker, PriceBook, load_model_settings
 from gotiq.errors import HarnessError
 from gotiq.gates import report_recorded
 from gotiq.pacing import RequestPacer
 from gotiq.playbook import validate_approach
 from gotiq.providers import (
+    CostLimitReached,
     Provider,
+    ResilientProvider,
     ToolResult,
     clean_tool_arguments,
     describe_malformed_arguments,
@@ -174,6 +177,7 @@ class LoopResult:
     stop_reason: str = ""
     skipped_calls: int = 0
     incomplete: bool = False
+    cost: dict[str, Any] | None = None
 
 
 EventFn = Callable[..., None]
@@ -270,6 +274,7 @@ class RunRecorder:
         compaction: dict[str, Any] | None = None,
         budget: dict[str, Any] | None = None,
         network: dict[str, Any] | None = None,
+        cost: dict[str, Any] | None = None,
     ) -> None:
         finished_at = now_iso()
         # Read, change only usage.turns and save under the case edit lock, so finishing
@@ -324,6 +329,8 @@ class RunRecorder:
             summary["budget"] = budget
         if network:
             summary["network"] = network
+        if cost:
+            summary["cost"] = cost
         if agents:
             summary["agents"] = agents
         if error:
@@ -589,6 +596,12 @@ def run_loop(
     oob_allow_network: bool = False,
     proxy: str = "",
     tls_cert: str = "",
+    max_cost: float | None = None,
+    price_file: str = "",
+    models_file: str = "",
+    helper_model: str = "",
+    fallback_models: list[str] | None = None,
+    rest_minutes: float | None = None,
 ) -> LoopResult:
     """Run the model against the harness tools until it stops or max_turns is reached.
 
@@ -626,6 +639,40 @@ def run_loop(
     # Pin the case for the whole run. Switching the active case elsewhere must not
     # move a live run onto another case's scope or approvals.
     pinned = harness.for_case(str(case.get("id", "")))
+
+    # Money cap, editable price file and model per role.
+    settings = load_model_settings(pinned.store.root, models_file)
+    helper_name = (helper_model or "").strip() or settings.helper_model
+    chain = list(fallback_models) if fallback_models is not None else list(settings.fallbacks)
+    rest_min = float(rest_minutes) if rest_minutes is not None else settings.rest_minutes
+    cap = max_cost
+    if cap is None:
+        raw_budget = (
+            case.get("scope", {}).get("budget") if isinstance(case.get("scope"), dict) else None
+        )
+        raw_usd = raw_budget.get("max_usd") if isinstance(raw_budget, dict) else None
+        if isinstance(raw_usd, (int, float)) and not isinstance(raw_usd, bool) and raw_usd > 0:
+            cap = float(raw_usd)
+    if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap <= 0):
+        raise HarnessError("max_cost must be a positive number of US dollars")
+    price_book = PriceBook.load(pinned.store.root, price_file)
+    if cap is not None:
+        for wanted_model in [provider.model, helper_name]:
+            if wanted_model and price_book.price(wanted_model) is None:
+                raise HarnessError(
+                    f"no price for model {wanted_model!r}, so the ${float(cap):.2f} cost cap "
+                    "cannot be enforced. Add it to .gotiq/prices.json or drop --max-cost."
+                )
+    cost_tracker = CostTracker(price_book, cap_usd=float(cap) if cap is not None else None)
+    provider.cost_tracker = cost_tracker
+    if chain or helper_name:
+        provider = ResilientProvider(
+            provider,
+            fallback_models=chain,
+            rest_minutes=rest_min,
+            helper_model=helper_name,
+        )
+        provider.cost_tracker = cost_tracker
     # After any context trim the provider adds this fresh case brief and request list.
     provider.context_refresh = lambda: _context_refresh_text(pinned)
     # A free hand-over note built from the case is attached when history is compacted.
@@ -743,6 +790,15 @@ def run_loop(
     def over_budget() -> bool:
         return deadline is not None and time.monotonic() >= deadline
 
+    def over_cost() -> bool:
+        return cost_tracker.cap_usd is not None and cost_tracker.spent_usd >= cost_tracker.cap_usd
+
+    def cost_note() -> str:
+        return (
+            f"[stopped at the cost budget: spent ${cost_tracker.spent_usd:.4f} of "
+            f"${float(cost_tracker.cap_usd or 0):.2f} cap]"
+        )
+
     def drain_compaction() -> None:
         nonlocal compaction_count, compaction_turns_dropped, last_compaction
         for stats in provider.take_compaction_events():
@@ -804,6 +860,7 @@ def run_loop(
             compaction=compaction_summary(),
             budget=budget_summary(),
             network=network_summary(),
+            cost=cost_tracker.summary(),
         )
 
     try:
@@ -812,6 +869,11 @@ def run_loop(
                 status = "budget"
                 stop_reason = "time_budget"
                 final_text = _budget_note(max_minutes)
+                turn = None
+            elif over_cost():
+                status = "budget"
+                stop_reason = "cost_budget"
+                final_text = cost_note()
                 turn = None
             else:
                 turn = provider.first_turn(
@@ -841,6 +903,12 @@ def run_loop(
                     ],
                 )
                 if not turn.tool_calls:
+                    if over_cost():
+                        status = "budget"
+                        stop_reason = "cost_budget"
+                        prefix = (final_text + "\n\n") if final_text else ""
+                        final_text = prefix + cost_note()
+                        break
                     stopped_case = pinned.case()
                     done_now = str(stopped_case.get("status", "")) == "closed" or report_recorded(
                         stopped_case
@@ -851,6 +919,7 @@ def run_loop(
                         and not nudged
                         and turns < max_turns
                         and not over_budget()
+                        and not over_cost()
                     ):
                         nudged = True
                         lines = _open_work_lines(pinned, stopped_case)
@@ -1038,8 +1107,19 @@ def run_loop(
                     prefix = (final_text + "\n\n") if final_text else ""
                     final_text = prefix + _budget_note(max_minutes)
                     break
+                if over_cost():
+                    status = "budget"
+                    stop_reason = "cost_budget"
+                    prefix = (final_text + "\n\n") if final_text else ""
+                    final_text = prefix + cost_note()
+                    break
                 turn = provider.next_turn(results=results, tools=schemas)
                 drain_compaction()
+        except CostLimitReached:
+            status = "budget"
+            stop_reason = "cost_budget"
+            prefix = (final_text + "\n\n") if final_text else ""
+            final_text = prefix + cost_note()
         except KeyboardInterrupt:
             status = "interrupted"
             stop_reason = "interrupted"
@@ -1062,6 +1142,7 @@ def run_loop(
                     agents=agent_snapshot(),
                     error=f"{type(exc).__name__}: {exc}",
                     network=network_summary(),
+                    cost=cost_tracker.summary(),
                 )
             raise
         else:
@@ -1079,6 +1160,7 @@ def run_loop(
             stop_reason=stop_reason,
             skipped_calls=skipped_calls,
             incomplete=status in ("max_turns", "budget"),
+            cost=cost_tracker.summary(),
         )
     finally:
         if pool is not None:

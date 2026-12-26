@@ -36,9 +36,7 @@ def test_created_is_reserved_and_starts_empty(tmp_path):
 
 def test_created_reply_is_recorded_with_reminder(tmp_path, http_server):
     h = _ready_harness(tmp_path, http_server.url, write=True)
-    out = _http_request(
-        h, method="POST", url="/api/orders", body='{"item":"book"}', headers={}
-    )
+    out = _http_request(h, method="POST", url="/api/orders", body='{"item":"book"}', headers={})
     assert "Created object recorded as C-1" in out
     created = h.case()["created"]
     assert len(created) == 1

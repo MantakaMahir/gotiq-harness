@@ -205,7 +205,11 @@ def build_handover_note(
     used: int | None = requests_used
     if used is None:
         raw_used = usage.get("http_requests", 0)
-        used = int(raw_used) if isinstance(raw_used, (int, float)) and not isinstance(raw_used, bool) else 0
+        used = (
+            int(raw_used)
+            if isinstance(raw_used, (int, float)) and not isinstance(raw_used, bool)
+            else 0
+        )
     if limit is not None:
         lines.append(f"Requests: {used} used of {limit}, {max(0, limit - used)} left")
     else:
@@ -213,12 +217,12 @@ def build_handover_note(
 
     created = case.get("created")
     if isinstance(created, list) and created:
-        shown = [
+        shown_created = [
             f"{item.get('id', '?')} {_clean_line(item.get('description') or 'created object', 100)}"
             for item in created[:10]
             if isinstance(item, dict)
         ]
-        lines.append("Created test objects: " + "; ".join(shown))
+        lines.append("Created test objects: " + "; ".join(shown_created))
     report = case.get("report")
     if isinstance(report, dict):
         parts: list[str] = []

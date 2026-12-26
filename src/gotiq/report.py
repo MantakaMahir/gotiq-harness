@@ -1990,6 +1990,12 @@ def findings_json(case: dict[str, Any]) -> str:
     proof_strength = [
         {"finding_id": item["id"], **(item.get("proof_strength") or {})} for item in items
     ]
+    raw_created = case.get("created")
+    created_entries = (
+        [item for item in raw_created if isinstance(item, dict)]
+        if isinstance(raw_created, list)
+        else []
+    )
     payload = {
         "case_id": case.get("id", ""),
         "title": case.get("title", ""),
@@ -2019,8 +2025,7 @@ def findings_json(case: dict[str, Any]) -> str:
                 "request_id": _text(item.get("request_id")),
                 "status": item.get("status"),
             }
-            for item in (case.get("created") if isinstance(case.get("created"), list) else [])
-            if isinstance(item, dict)
+            for item in created_entries
         ],
         "findings": items,
     }

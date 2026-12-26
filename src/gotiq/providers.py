@@ -18,6 +18,7 @@ Two details matter for reliability:
 
 from __future__ import annotations
 
+import copy
 import http.client
 import json
 import os
@@ -361,7 +362,7 @@ class Provider:
 
     def _handover_text(self) -> str:
         """Free case hand-over note, then optional model additions when the context overflows."""
-        if approx_chars(self.messages) <= self.max_context_chars:
+        if approx_chars(getattr(self, "messages", [])) <= self.max_context_chars:
             return ""
         note = ""
         if self.compaction_note is not None:
@@ -692,6 +693,167 @@ class OpenAIProvider(Provider):
     def note(self, *, text: str, tools: list[dict[str, Any]]) -> ModelTurn:
         self.messages.append({"role": "user", "content": text})
         return self._complete(tools)
+
+
+class RestTracker:
+    """Rests a failing model for some minutes before it is tried again."""
+
+    def __init__(
+        self,
+        rest_seconds: float = 300.0,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.rest_seconds = max(0.0, float(rest_seconds))
+        self._clock = clock or time.monotonic
+        self._until: dict[str, float] = {}
+
+    def rest(self, model: str) -> None:
+        self._until[model] = self._clock() + self.rest_seconds
+
+    def is_rested(self, model: str) -> bool:
+        return self._clock() < self._until.get(model, 0.0)
+
+    def seconds_left(self, model: str) -> float:
+        return max(0.0, self._until.get(model, 0.0) - self._clock())
+
+
+class ResilientProvider(Provider):
+    """Provider wrapper: rests a failing model and uses the next configured model.
+
+    Works with providers that can clone themselves for another model (with_model),
+    or with an explicit factory. Conversation history is copied to the next model
+    of the same provider type so the run continues without losing context.
+    """
+
+    def __init__(
+        self,
+        primary: Provider,
+        *,
+        fallback_models: list[str] | None = None,
+        rest: RestTracker | None = None,
+        rest_minutes: float = 5.0,
+        factory: Callable[[str], Provider] | None = None,
+        helper_model: str = "",
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        super().__init__(primary.model)
+        self.alias = primary.alias
+        self._primary = primary
+        self._factory = factory or primary.with_model
+        chain = [primary.model]
+        for name in fallback_models or []:
+            if isinstance(name, str) and name.strip() and name.strip() not in chain:
+                chain.append(name.strip())
+        self._chain = chain
+        self._rest = rest or RestTracker(rest_seconds=rest_minutes * 60, clock=clock)
+        self._helper_model = helper_model
+        self._providers: dict[str, Provider] = {primary.model: primary}
+        self._all: list[Provider] = [primary]
+        self._active = primary
+        self._bind(primary)
+
+    def _bind(self, provider: Provider, role: str | None = None) -> None:
+        provider.total_usage = self.total_usage
+        provider.cost_tracker = self.cost_tracker
+        provider.cost_role = self.cost_role if role is None else role
+        provider.compaction_note = self.compaction_note
+        provider.summarizer = self.summarizer
+        provider.context_refresh = self.context_refresh
+        provider.max_context_chars = self.max_context_chars
+        provider.keep_recent_turns = self.keep_recent_turns
+
+    def _provider_for(self, model: str) -> Provider:
+        existing = self._providers.get(model)
+        if existing is None:
+            existing = self._factory(model)
+            if not existing.alias:
+                existing.alias = self.alias
+            self._bind(existing)
+            self._providers[model] = existing
+            self._all.append(existing)
+        return existing
+
+    @staticmethod
+    def _copy_state(old: Provider, new: Provider) -> None:
+        if hasattr(old, "messages") and hasattr(new, "messages"):
+            new.messages = copy.deepcopy(old.messages)
+        if hasattr(old, "system") and hasattr(new, "system"):
+            new.system = old.system
+
+    def _call(self, method: str, *args: Any, **kwargs: Any) -> ModelTurn:
+        tried: set[str] = set()
+        # Try the primary first whenever it is not resting, then the fallbacks.
+        if not self._rest.is_rested(self._chain[0]):
+            active = self._provider_for(self._chain[0])
+            if active is not self._active and method != "first_turn":
+                self._copy_state(self._active, active)
+            self._active = active
+        while True:
+            active = self._active
+            self._bind(active)
+            model = active.model
+            try:
+                result = getattr(active, method)(*args, **kwargs)
+                self.model = active.model
+                return result
+            except CostLimitReached:
+                raise
+            except ProviderError:
+                tried.add(model)
+                self._rest.rest(model)
+                current = self._active
+                candidate = next(
+                    (
+                        name
+                        for name in self._chain
+                        if name not in tried and not self._rest.is_rested(name)
+                    ),
+                    None,
+                )
+                if candidate is None:
+                    raise
+                replacement = self._provider_for(candidate)
+                if method != "first_turn":
+                    self._copy_state(current, replacement)
+                self._active = replacement
+                self.model = replacement.model
+
+    def first_turn(self, *, system: str, user: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        return self._call("first_turn", system=system, user=user, tools=tools)
+
+    def next_turn(self, *, results: list[ToolResult], tools: list[dict[str, Any]]) -> ModelTurn:
+        return self._call("next_turn", results=results, tools=tools)
+
+    def note(self, *, text: str, tools: list[dict[str, Any]]) -> ModelTurn:
+        return self._call("note", text=text, tools=tools)
+
+    def take_compaction_events(self) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        for provider in self._all:
+            events.extend(provider.take_compaction_events())
+        return events
+
+    def fork(self) -> Provider:
+        model = self._helper_model or self._active.model
+        base = self._factory(model)
+        if not base.alias:
+            base.alias = self.alias
+        fallbacks = [name for name in self._chain if name != model]
+        clone = ResilientProvider(
+            base,
+            fallback_models=fallbacks,
+            rest=self._rest,
+            factory=self._factory,
+            helper_model=self._helper_model,
+        )
+        clone.alias = self.alias
+        clone.context_refresh = self.context_refresh
+        clone.compaction_note = self.compaction_note
+        clone.summarizer = self.summarizer
+        clone.cost_tracker = self.cost_tracker
+        clone.cost_role = "helper"
+        clone._bind(base, role="helper")
+        return clone
 
 
 def resolve_provider(

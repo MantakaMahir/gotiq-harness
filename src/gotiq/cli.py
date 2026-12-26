@@ -102,6 +102,28 @@ def _add_oob_network(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_cost_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--max-cost",
+        type=float,
+        default=None,
+        help="maximum model spend in US dollars from .gotiq/prices.json "
+        "(refuses before any call when the model has no price)",
+    )
+    parser.add_argument(
+        "--helper-model",
+        default="",
+        help="model for helper roles such as subagents (default: .gotiq/models.json)",
+    )
+    parser.add_argument(
+        "--fallback-model",
+        action="append",
+        default=None,
+        metavar="MODEL",
+        help="model to try when the active model fails (repeatable; rests the failing model)",
+    )
+
+
 def _add_proxy(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--proxy",
@@ -489,6 +511,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="testing style: tool-first, model-led chain or hybrid (default: hybrid)",
     )
     p.add_argument("--max-turns", type=int, default=20, help="maximum model turns (default: 20)")
+    _add_cost_options(p)
     p.add_argument(
         "--resume", default="", metavar="RUN_ID", help="resume a recorded run (accepts 'last')"
     )
@@ -557,6 +580,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-turns", type=int, default=None, help="maximum model turns")
     p.add_argument("--max-requests", type=int, default=None, help="HTTP request budget")
     p.add_argument("--max-minutes", type=int, default=None, help="time budget in minutes")
+    _add_cost_options(p)
     p.add_argument(
         "--min-interval-ms",
         type=_interval_ms,
@@ -1459,6 +1483,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
+            max_cost=args.max_cost,
+            helper_model=args.helper_model,
+            fallback_models=args.fallback_model,
         )
     else:
         # Apply the case time budget here too (resume already did): a spent or
@@ -1499,6 +1526,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
+            max_cost=args.max_cost,
+            helper_model=args.helper_model,
+            fallback_models=args.fallback_model,
         )
     if result.final_text:
         print(result.final_text)
@@ -1625,6 +1655,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         oob_allow_network=args.oob_network,
         proxy=args.proxy,
         tls_cert=args.tls_cert,
+        max_cost=args.max_cost,
+        helper_model=args.helper_model,
+        fallback_models=args.fallback_model,
     )
     final_case = scoped.case()
     artifacts: list[str] = []

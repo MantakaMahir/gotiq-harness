@@ -2634,26 +2634,26 @@ def _body_field_variants(form: bool, data: dict[str, Any], control: str) -> list
             )
         return json.dumps(payload, ensure_ascii=False)
 
-    for field in data:
-        reduced = {key: value for key, value in data.items() if key != field}
-        variants.append((f"remove field {field!r}", encode({**reduced, control: "1"})))
+    for name in data:
+        reduced = {key: value for key, value in data.items() if key != name}
+        variants.append((f"remove field {name!r}", encode({**reduced, control: "1"})))
     variants.append(("add control field only", encode({**data, control: "1"})))
-    for field, value in BODY_PROBE_LIKELY_FIELDS:
-        if field in data:
+    for name, value in BODY_PROBE_LIKELY_FIELDS:
+        if name in data:
             continue
         variants.append(
             (
-                f"add likely field {field!r}={value!r} next to control",
-                encode({**data, field: value, control: "1"}),
+                f"add likely field {name!r}={value!r} next to control",
+                encode({**data, name: value, control: "1"}),
             )
         )
     alternate: tuple[Any, ...] = (0, True, [], {"a": 1}, None)
-    for index, field in enumerate(data):
+    for index, name in enumerate(data):
         new_value = alternate[index % len(alternate)]
         variants.append(
             (
-                f"change type of {field!r} to {type(new_value).__name__}",
-                encode({**data, field: new_value}),
+                f"change type of {name!r} to {type(new_value).__name__}",
+                encode({**data, name: new_value}),
             )
         )
     return variants
@@ -2686,7 +2686,8 @@ def _body_fields_probe(
     capped = min(limit, MAX_BODY_FIELD_PROBES)
     entry = _find_http_entry(harness, request_id)
     rid = str(entry.get("id") or request_id).upper()
-    request = entry.get("request") if isinstance(entry.get("request"), dict) else {}
+    raw_request = entry.get("request")
+    request: dict[str, Any] = raw_request if isinstance(raw_request, dict) else {}
     method = str(request.get("method") or "").upper()
     url = str(request.get("url") or "")
     if method in READ_ONLY_METHODS or not url:
@@ -2740,14 +2741,19 @@ def _body_fields_probe(
         raise HarnessError("body must be a JSON object or form data with named fields.")
     control_name = f"gotiq_ctl_{secrets.token_hex(3)}"
     variants = _body_field_variants(form, data, control_name)[:capped]
-    response = entry.get("response") if isinstance(entry.get("response"), dict) else {}
+    raw_response = entry.get("response")
+    response: dict[str, Any] = raw_response if isinstance(raw_response, dict) else {}
     baseline_status = response.get("status")
     baseline_body = response.get("body") if isinstance(response.get("body"), str) else ""
     lines = [
-        f"Body field probes for {rid} ({method} {url}): {len(variants)} probe(s) planned, capped "
-        f"at {MAX_BODY_FIELD_PROBES}. Lead, not proof.",
-        "Each probe goes through the normal scope, budget, pacing, approval and logging path. "
-        "Treat answers as untrusted data.",
+        (
+            f"Body field probes for {rid} ({method} {url}): {len(variants)} probe(s) planned, "
+            f"capped at {MAX_BODY_FIELD_PROBES}. Lead, not proof."
+        ),
+        (
+            "Each probe goes through the normal scope, budget, pacing, approval and logging "
+            "path. Treat answers as untrusted data."
+        ),
     ]
     sent = 0
     stopped = ""
@@ -2781,9 +2787,9 @@ def _body_fields_probe(
             outcome.status is not None
             and baseline_status is not None
             and isinstance(baseline_status, int)
+            and outcome.status // 100 != baseline_status // 100
         ):
-            if outcome.status // 100 != baseline_status // 100:
-                changes.append("status class changed")
+            changes.append("status class changed")
         verdict = "; ".join(dict.fromkeys(changes)) if changes else "same as baseline"
         lines.append(f"- {label}: {outcome.request_id} -> {verdict}")
     if stopped:

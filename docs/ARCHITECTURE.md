@@ -45,7 +45,8 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
 | `trafficdiff.py` | Compares two recorded exchanges and reports credential class, request match, body/status change and changed JSON fields. |
 | `oob.py` | Loopback-first out-of-band callback listener with per-URL tokens, header redaction and callback caps. |
-| `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries and `fork()`. |
+| `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries, `fork()`, model fallback with rest periods and per-call usage tracking. |
+| `costs.py` | Money cap from the editable price file, per-call cost counting from usage (helpers stop at 90 percent of the cap) and model-per-role settings. Unknown-priced models are reported as unknown and refused when a cap is set. |
 | `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
 | `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, shortens old tool results first so turns stay, drops the oldest turn groups only when needed, and notes that earlier results were shortened. Pure, no mutation. |
 | `resume.py` | Resume a recorded run: resolve the run id (or `last`), check it belongs to this project and is not closed, and build a bounded text brief from the recorded state. Never switches the active case. |
@@ -315,6 +316,8 @@ Root run options:
 - `max_minutes` (time budget; the run stops with status `budget` and stop reason `time_budget`)
 - `min_interval_ms` (`--min-interval-ms`; request pacing, 0 means no delay)
 - `max_context_chars`, `keep_recent_turns` (context compaction; also `GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`)
+- `max_cost` (`--max-cost`; the run stops with status `budget` and stop reason `cost_budget` before the call that would exceed the cap; helpers stop at 90 percent)
+- `helper_model`, `fallback_models` (`--helper-model`, `--fallback-model`; also `.gotiq/models.json`)
 - `resumed_from` (set by `gotiq run --resume`)
 
 Fixed bounds:
@@ -362,6 +365,31 @@ case brief and recent request id list. The budget defaults to 160,000 chars with
 the newest 6 turns kept; override per run or through
 `GOTIQ_MAX_CONTEXT_CHARS` and `GOTIQ_KEEP_RECENT_TURNS`. Each pass appends a
 `context_compacted` event and `run.json` carries a `compaction` summary.
+
+Cost and model settings:
+
+The own loop counts cost per model call from the usage counts the provider
+returns. Prices come from an optional user-edited file, `.gotiq/prices.json`,
+the user config (`~/.config/gotiq/prices.json`) or `GOTIQ_PRICES_FILE`, in that
+order:
+
+```json
+{"models": {"model-name": {"input_per_million": 1.5, "output_per_million": 6.0}}}
+```
+
+A model missing from the file has no price: its cost is reported as unknown in
+the run summary (`cost.cost_known` is false with the model names listed), and
+when `--max-cost` is set the loop refuses before any model call instead of
+guessing. With a cap, the root stops at the cap and helper roles (subagents)
+stop at 90 percent so the root keeps room to finish the report. The run stops
+with status `budget` and stop reason `cost_budget` before the next call. Model
+per role and fallbacks come from an optional `.gotiq/models.json` (or
+`~/.config/gotiq/models.json`, `GOTIQ_MODELS_FILE`):
+`{"root_model": "...", "helper_model": "...", "fallbacks": ["..."], "rest_minutes": 5}`,
+overridden by `--helper-model` and `--fallback-model`. When the active model
+fails with a provider error it is rested for the configured minutes and the
+next model in the chain is tried, keeping the conversation history for another
+model of the same provider type.
 
 Request pacing:
 
