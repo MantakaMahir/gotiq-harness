@@ -55,6 +55,17 @@ def mcp_extra_warning() -> str:
     )
 
 
+# The config file each host would edit and how to parse it. A host missing here
+# (windsurf, agents) writes only the non-destructive skill.
+HOST_CONFIGS: dict[str, tuple[str, str]] = {
+    "claude": (".mcp.json", "json"),
+    "copilot": (".mcp.json", "json"),
+    "cursor": (".cursor/mcp.json", "json"),
+    "gemini": (".gemini/settings.json", "json"),
+    "opencode": ("opencode.json", "json"),
+    "codex": (".codex/config.toml", "toml"),
+}
+
 _UNIVERSAL_SKILL = Path(".agents") / "skills" / "gotiq" / "SKILL.md"
 SKILL_PATHS = {
     "claude": Path(".claude") / "skills" / "gotiq" / "SKILL.md",
@@ -344,10 +355,44 @@ def _install_codex_config(root: Path, cmd: list[str]) -> list[str]:
     return [note]
 
 
+def preflight_host_configs(root: str | Path, hosts: list[str]) -> None:
+    """Fail before any write when a host config or skill path cannot be used.
+
+    Malformed JSON or TOML and symlinked targets are refused here so `install` and
+    `setup` stop before creating a case or writing an earlier host.
+    """
+    root = Path(root).resolve()
+    for host in hosts:
+        if host not in HOSTS:
+            raise HarnessError(f"unknown host {host!r}. Use one of: {', '.join(HOSTS)}")
+        _check_no_symlink(root, root / SKILL_PATHS[host])
+        spec = HOST_CONFIGS.get(host)
+        if spec is None:
+            continue
+        rel, fmt = spec
+        path = root / rel
+        if path.exists():
+            _check_no_symlink(root, path)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue  # no config yet; install_host will create it
+        try:
+            if fmt == "toml":
+                tomllib.loads(text)
+            else:
+                json.loads(text)
+        except (json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise HarnessError(
+                f"cannot edit {path}: it is not valid {fmt.upper()} ({exc}). File left unchanged."
+            ) from None
+
+
 def install_host(root: str | Path, host: str, *, force: bool = False) -> list[str]:
     root = Path(root).resolve()
     if host not in HOSTS:
         raise HarnessError(f"unknown host {host!r}. Use one of: {', '.join(HOSTS)}")
+    preflight_host_configs(root, [host])
     command = mcp_command(root)
     skill_differs = _skill_differs(root, host)
     # Pre-check the skill target, then edit config before writing the skill, so a
@@ -426,6 +471,7 @@ def private_files_note(root: str | Path, *, interactive: bool = True) -> str:
 
 def install(root: str | Path, hosts: list[str], *, force: bool = False) -> list[str]:
     root = Path(root).resolve()
+    preflight_host_configs(root, hosts)
     lines: list[str] = []
     for host in hosts:
         lines.extend(install_host(root, host, force=force))

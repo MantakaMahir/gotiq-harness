@@ -9,12 +9,13 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 from gotiq import __version__, doctor, setup
 from gotiq.coach import render_case_list
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, report_recorded
-from gotiq.install import HOSTS, install
+from gotiq.install import HOSTS, install, preflight_host_configs
 from gotiq.loop import SANDBOX_EGRESS_NOTE, run_loop
 from gotiq.playbook import VALID_APPROACHES, VALID_MODES, VALID_TRACKS, stage_ids
 from gotiq.providers import Provider, resolve_provider
@@ -48,14 +49,30 @@ from gotiq.skills import list_skills, skill_text
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_FINDINGS = 2
-EXIT_USAGE = 2
 EXIT_UNFINISHED = 3
-SCAN_EXIT_NOTE = (
-    "Exit codes: 0 clean or below --fail-on; 1 error (bad options, missing model or "
-    "key, Docker unavailable); 2 proven finding at or above --fail-on; 3 unfinished "
-    "scan (target did not answer preflight, report gate not recorded, case not "
-    "closed with a reason, or no HTTP answer)."
+EXIT_USAGE = 64
+EXIT_CODE_NOTE = (
+    "Exit codes: 0 success; 1 error; 2 scan found a proven finding at or above "
+    "--fail-on; 3 unfinished scan; 64 usage or argument error. Earlier builds "
+    "returned 2 for both a finding and a usage error; check 64 for usage errors."
 )
+SCAN_EXIT_NOTE = (
+    "Exit codes: 0 clean or below --fail-on after a recorded report (or a case closed "
+    "with a reason) with at least one answered request; 1 error (missing model or key, "
+    "Docker unavailable or another setup error); 2 proven finding at or above "
+    "--fail-on; 3 unfinished scan (target did not answer preflight, report gate not "
+    "recorded, case not closed with a reason, or no HTTP answer); 64 usage or "
+    "argument error (unknown option or bad value). Earlier builds used 2 for usage "
+    "errors too, which was confused with a finding."
+)
+
+
+class _Parser(argparse.ArgumentParser):
+    """Argument parser that keeps usage errors apart from finding exit code 2."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
 
 PROVIDER_CHOICES = ("anthropic", "openai", "openai-compatible", "openrouter", "ollama")
 FAIL_ON_CHOICES = ("none", "info", "low", "medium", "high", "critical")
@@ -103,7 +120,7 @@ def _add_tls_cert(parser: argparse.ArgumentParser) -> None:
 
 
 def _interval_ms(value: str) -> int:
-    """argparse type for --min-interval-ms: a whole number in 0..10000, else exit 2."""
+    """argparse type for --min-interval-ms: a whole number in 0..10000, else exit 64."""
     try:
         ms = int(value)
     except (TypeError, ValueError):
@@ -114,9 +131,11 @@ def _interval_ms(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="gotiq",
         description="Gotiq: the open security harness for any AI agent.",
+        epilog=EXIT_CODE_NOTE,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"gotiq {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -546,9 +565,26 @@ def _harness(args: argparse.Namespace) -> Harness:
     return Harness(getattr(args, "path", "."))
 
 
+def _require_project_dir(path: str) -> Path:
+    root = Path(path)
+    if not root.exists():
+        raise HarnessError(
+            f"project folder {root} does not exist. Check the --path spelling or create it first."
+        )
+    if not root.is_dir():
+        raise HarnessError(f"project path {root} is not a folder. Check the --path spelling.")
+    return root
+
+
+def _require_case(harness: Harness) -> None:
+    if not harness.is_initialized():
+        raise HarnessError("No Gotiq case in this project. Run `gotiq init` first.")
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     from gotiq.install import private_files_note
 
+    _require_project_dir(args.path)
     harness = _harness(args)
     case = harness.init(name=args.name, track=args.track, mode=args.mode)
     print(f"Created {case['id']} ({args.track}, {args.mode}) in {harness.store.state_dir}")
@@ -562,7 +598,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
 def _cmd_new(args: argparse.Namespace) -> int:
     from gotiq.install import private_files_note
 
+    _require_project_dir(args.path)
     harness = _harness(args)
+    _require_case(harness)
     case = harness.new_case(title=args.title, track=args.track, mode=args.mode)
     print(f"Created and activated {case['id']} ({case['track']}, {case['mode']})")
     note = private_files_note(harness.store.root)
@@ -586,7 +624,9 @@ def _cmd_cases(args: argparse.Namespace) -> int:
 
 
 def _cmd_use(args: argparse.Namespace) -> int:
-    _harness(args).use_case(args.case_id)
+    harness = _harness(args)
+    _require_case(harness)
+    harness.use_case(args.case_id)
     print(f"Active case: {args.case_id}")
     return EXIT_OK
 
@@ -668,6 +708,7 @@ def _set_needs_scope_confirmation(harness: Harness, field: str, raw_value: str) 
 
 def _cmd_set(args: argparse.Namespace) -> int:
     harness = _harness(args)
+    _require_case(harness)
     needed = _set_needs_scope_confirmation(harness, args.field, args.value)
     if needed:
         _confirm_scope_change(needed)
@@ -677,6 +718,7 @@ def _cmd_set(args: argparse.Namespace) -> int:
 
 def _cmd_add(args: argparse.Namespace) -> int:
     harness = _harness(args)
+    _require_case(harness)
     if (
         _canonical_field(args.list_field) == "scope.allow"
         and harness.case().get("stage") != "scope"
@@ -687,8 +729,10 @@ def _cmd_add(args: argparse.Namespace) -> int:
 
 
 def _cmd_hypothesis_add(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    _require_case(harness)
     print(
-        _harness(args).add_hypothesis(
+        harness.add_hypothesis(
             title=args.title,
             bug_class=args.bug_class,
             target=args.target,
@@ -703,8 +747,10 @@ def _cmd_hypothesis_add(args: argparse.Namespace) -> int:
 
 
 def _cmd_evidence_add(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    _require_case(harness)
     print(
-        _harness(args).add_evidence(
+        harness.add_evidence(
             kind=args.kind,
             summary=args.summary,
             reference=args.reference,
@@ -719,8 +765,10 @@ def _cmd_evidence_add(args: argparse.Namespace) -> int:
 
 
 def _cmd_prove(args: argparse.Namespace) -> int:
+    harness = _harness(args)
+    _require_case(harness)
     print(
-        _harness(args).prove_hypothesis(
+        harness.prove_hypothesis(
             args.hypothesis_id,
             args.proof,
             args.evidence,
@@ -735,12 +783,15 @@ def _cmd_prove(args: argparse.Namespace) -> int:
 
 
 def _cmd_resolve(args: argparse.Namespace) -> int:
-    print(_harness(args).resolve_hypothesis(args.hypothesis_id, args.status, args.note))
+    harness = _harness(args)
+    _require_case(harness)
+    print(harness.resolve_hypothesis(args.hypothesis_id, args.status, args.note))
     return EXIT_OK
 
 
 def _cmd_approve(args: argparse.Namespace) -> int:
     harness = _harness(args)
+    _require_case(harness)
     scope = args.scope.strip()
     text, digest = harness.approval_request(scope)
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
@@ -760,17 +811,23 @@ def _cmd_approve(args: argparse.Namespace) -> int:
 
 
 def _cmd_mode(args: argparse.Namespace) -> int:
-    print(_harness(args).set_mode(args.mode))
+    harness = _harness(args)
+    _require_case(harness)
+    print(harness.set_mode(args.mode))
     return EXIT_OK
 
 
 def _cmd_advance(args: argparse.Namespace) -> int:
-    print(_harness(args).advance(skip=args.skip))
+    harness = _harness(args)
+    _require_case(harness)
+    print(harness.advance(skip=args.skip))
     return EXIT_OK
 
 
 def _cmd_close(args: argparse.Namespace) -> int:
-    print(_harness(args).close(args.reason))
+    harness = _harness(args)
+    _require_case(harness)
+    print(harness.close(args.reason))
     return EXIT_OK
 
 
@@ -783,6 +840,7 @@ def _cmd_surface(args: argparse.Namespace) -> int:
     harness = _harness(args)
     skip = getattr(args, "skip", "")
     if skip:
+        _require_case(harness)
         message = harness.skip_surface_endpoint(skip, getattr(args, "reason", ""))
         if getattr(args, "json", False):
             print(json.dumps(harness.surface_summary(), indent=2, ensure_ascii=False))
@@ -1304,19 +1362,23 @@ def _cmd_runs(args: argparse.Namespace) -> int:
         print(
             f"{run.get('id', '?')}  [{run.get('status', '?')}]  stage {run.get('stage', '?')}  "
             f"model={run.get('model', '?')}  turns={run.get('turns', '?')}{dur}  "
-            f"{run.get('task', '')[:80]}"
+            f"{_brief_event(run.get('task', ''), 80)}"
         )
     return EXIT_OK
 
 
 def _cmd_install(args: argparse.Namespace) -> int:
+    root = _require_project_dir(args.path)
+    hosts = list(HOSTS) if "all" in args.hosts else list(dict.fromkeys(args.hosts))
+    # Refuse a broken host config before a case is created, so a failed install
+    # does not leave a half-created project behind.
+    preflight_host_configs(root, hosts)
     harness = _harness(args)
     if not harness.is_initialized():
         case = harness.init()
         print(
             f"Initialised {case['id']} (engineer, guided). Change track with `gotiq new` if needed."
         )
-    hosts = list(HOSTS) if "all" in args.hosts else list(dict.fromkeys(args.hosts))
     for line in install(harness.store.root, hosts, force=bool(args.force)):
         print(line)
     print("Restart the assistant. Project-scoped MCP servers may need approval the first time.")

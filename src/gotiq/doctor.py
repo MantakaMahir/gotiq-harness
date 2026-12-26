@@ -316,6 +316,24 @@ def _check_git(root: Path) -> CheckResult:
 def run_checks(root: Path) -> list[CheckResult]:
     """Run every doctor check against `root`. Read-only and offline."""
     root = Path(root)
+    if not root.exists():
+        return [
+            CheckResult(
+                "project_folder",
+                FAIL,
+                f"Project folder {root} does not exist.",
+                f"Check the --path value and create the folder or point at an existing one: {root}",
+            )
+        ]
+    if not root.is_dir():
+        return [
+            CheckResult(
+                "project_folder",
+                FAIL,
+                f"Project path {root} is not a folder.",
+                "Pass a project folder with --path.",
+            )
+        ]
     return [
         _check_python(),
         _check_case(root),

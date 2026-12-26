@@ -18,11 +18,9 @@ Host auto-detection uses simple project markers mapped to the real host ids in
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import sys
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -33,6 +31,7 @@ from gotiq.install import (
     host_configured,
     install_host,
     mcp_extra_warning,
+    preflight_host_configs,
     private_files_note,
 )
 from gotiq.service import Harness
@@ -59,19 +58,6 @@ HOST_COMMANDS: dict[str, tuple[str, ...]] = {
     "copilot": ("copilot",),
     "windsurf": ("windsurf",),
 }
-
-# The config file each host would edit, and how to parse it. A host missing here
-# (windsurf, agents) writes only the non-destructive skill, so there is nothing
-# to pre-check.
-_HOST_CONFIGS: dict[str, tuple[str, str]] = {
-    "claude": (".mcp.json", "json"),
-    "copilot": (".mcp.json", "json"),
-    "cursor": (".cursor/mcp.json", "json"),
-    "gemini": (".gemini/settings.json", "json"),
-    "opencode": ("opencode.json", "json"),
-    "codex": (".codex/config.toml", "toml"),
-}
-
 
 @dataclass
 class SetupResult:
@@ -134,34 +120,6 @@ def _resolve_hosts(root: Path, host: str) -> list[str]:
     raise HarnessError(f"unknown host {host!r}. Use 'auto', 'all' or one of: {', '.join(HOSTS)}")
 
 
-def _preflight_host_configs(root: Path, hosts: list[str]) -> None:
-    """Fail before any write if a host config we would edit cannot be parsed.
-
-    `install_host` refuses to edit malformed JSON/TOML, but only after the case is
-    created. Parsing it here first means a bad config stops setup before it creates
-    the case or writes an earlier host.
-    """
-    for host in hosts:
-        spec = _HOST_CONFIGS.get(host)
-        if spec is None:
-            continue
-        rel, fmt = spec
-        path = root / rel
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue  # no config yet; install_host will create it
-        try:
-            if fmt == "toml":
-                tomllib.loads(text)
-            else:
-                json.loads(text)
-        except (json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
-            raise HarnessError(
-                f"cannot edit {path}: it is not valid {fmt.upper()} ({exc}). File left unchanged."
-            ) from None
-
-
 def setup_project(
     root: Path,
     *,
@@ -176,6 +134,12 @@ def setup_project(
     Idempotent and non-destructive. With `dry_run=True`, nothing is written.
     """
     root = Path(root)
+    if not root.exists():
+        raise HarnessError(
+            f"project folder {root} does not exist. Check the --path spelling or create it first."
+        )
+    if not root.is_dir():
+        raise HarnessError(f"project path {root} is not a folder. Check the --path spelling.")
     hosts = _resolve_hosts(root, host)
     command = gotiq_command()
     result = SetupResult(host=host, hosts=list(hosts), dry_run=dry_run)
@@ -190,7 +154,7 @@ def setup_project(
     # Validate the configs we would edit before writing anything, so a malformed
     # host config cannot leave a half-created project (P1-6).
     if not dry_run:
-        _preflight_host_configs(root, to_install)
+        preflight_host_configs(root, to_install)
 
     # --- case ---------------------------------------------------------
     if harness.is_initialized():

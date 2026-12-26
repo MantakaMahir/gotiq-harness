@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from gotiq.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, EXIT_UNFINISHED, main
+from gotiq.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, EXIT_UNFINISHED, EXIT_USAGE, main
 from gotiq.errors import HarnessError
 from gotiq.providers import ModelTurn, Provider, ToolCall, ToolResult
 from gotiq.resume import remaining_minutes
@@ -792,7 +792,7 @@ def test_cli_scan_preflight_sandbox_failure_happens_before_case_and_model(
 def test_cli_scan_requires_authorized_by_and_target(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["scan", "--target", "http://127.0.0.1:9"])
-    assert exc.value.code == 2
+    assert exc.value.code == EXIT_USAGE
     capsys.readouterr()
     assert main(["scan", "--authorized-by", "Mantaka"]) == EXIT_ERROR
     assert "at least one --target or --target-list entry is required" in capsys.readouterr().err

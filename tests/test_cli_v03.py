@@ -10,6 +10,7 @@ import pytest
 from gotiq.cli import (
     EXIT_OK,
     EXIT_UNFINISHED,
+    EXIT_USAGE,
     _print_run_footer,
     _resolve_run_provider,
     build_parser,
@@ -77,7 +78,7 @@ def test_run_parser_accepts_resume_and_interval():
 def test_run_parser_rejects_bad_interval(bad):
     with pytest.raises(SystemExit) as exc:
         build_parser().parse_args(["run", bad])
-    assert exc.value.code == 2
+    assert exc.value.code == EXIT_USAGE
 
 
 # ---- scan --min-interval-ms -------------------------------------------------
@@ -91,7 +92,7 @@ def test_scan_parser_rejects_bad_interval(bad):
         build_parser().parse_args(
             ["scan", "--target", "http://127.0.0.1:9", "--authorized-by", "x", bad]
         )
-    assert exc.value.code == 2
+    assert exc.value.code == EXIT_USAGE
 
 
 def test_build_scan_plan_sets_min_interval_ms():
