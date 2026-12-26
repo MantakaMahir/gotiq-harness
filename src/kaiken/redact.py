@@ -829,7 +829,8 @@ def _mask_xml_elements(text: str, hash_key: str | bytes | None = None) -> str:
             plain = _xml_plain_text(inner)
             if _identity_value_kept(plain, local):
                 out.append(match.group(0))
-                out.append(inner)
+                # A <user> block can hold a <password>, so its children are checked too.
+                out.append(_mask_xml_elements(inner, hash_key=hash_key))
                 out.append(text[close_start:close_end])
             else:
                 out.append(match.group(0))

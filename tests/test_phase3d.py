@@ -999,3 +999,11 @@ def test_mid_name_secret_fields_and_identity_headers_stay_readable():
     assert snapshot["request"]["headers"]["X-User"] == "alice"
     assert snapshot["request"]["headers"]["X-Admin"] == "true"
     assert snapshot["request"]["headers"]["X-Role"] == "admin"
+
+
+def test_a_secret_inside_an_xml_user_block_is_masked():
+    text = "<user><name>alice</name><login><password>hunter22222</password></login></user>"
+    masked = mask_sensitive_text(text)
+    assert "hunter22222" not in masked
+    assert "<name>alice</name>" in masked
+    assert mask_sensitive_text("<user>alice</user>") == "<user>alice</user>"
