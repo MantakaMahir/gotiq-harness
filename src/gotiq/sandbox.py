@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import uuid
 from dataclasses import dataclass
@@ -43,6 +44,29 @@ OUTDATED_NOTE = (
 )
 MAX_OUTPUT_CHARS = 200_000
 SESSION_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def _is_linux_host() -> bool:
+    return sys.platform.startswith("linux")
+
+
+def _non_root_ids(uid: int, gid: int) -> tuple[int, int]:
+    """Use the project owner's IDs on Linux, never root."""
+    if uid == 0:
+        return (65534, 65534)
+    return (uid, gid)
+
+
+def _project_owner_ids(root: Path) -> tuple[int, int]:
+    stat = os.stat(root)
+    return _non_root_ids(int(stat.st_uid), int(stat.st_gid))
+
+
+def _container_user_args(root: Path) -> list[str]:
+    if not _is_linux_host():
+        return []
+    uid, gid = _project_owner_ids(root)
+    return ["--user", f"{uid}:{gid}"]
 
 
 @dataclass
@@ -199,6 +223,7 @@ class DockerSandbox:
             "512",
             "--security-opt",
             "no-new-privileges",
+            *_container_user_args(self.root),
             "-v",
             mount,
             "-w",
@@ -299,7 +324,7 @@ class DockerSandbox:
             # drops the relay immediately.
             self.close()
         self.start()
-        full = ["docker", "exec", "-i", self.container_id, *argv]
+        full = ["docker", "exec", "-i", *_container_user_args(self.root), self.container_id, *argv]
         guard = max(5.0, float(timeout) + 10.0)
         try:
             proc = subprocess.run(

@@ -108,6 +108,7 @@ RUN useradd -m -s /bin/bash pentester \
     && mkdir -p /opt/gotiq/nuclei-templates \
     && chown pentester:pentester /opt/gotiq/nuclei-templates
 
+ENV HOME=/home/pentester
 USER pentester
 
 # Sandbox commands cannot download anything during a scan, so the templates ship
@@ -131,7 +132,8 @@ RUN mkdir -p /tmp/osv-seed \
     && { osv-scanner scan source --offline-vulnerabilities --download-offline-databases \
         -r /tmp/osv-seed --format table >/dev/null 2>&1 || test $? -eq 1; } \
     && rm -rf /tmp/osv-seed \
-    && test -n "$(find /home/pentester/.cache/osv-scalibr -type f | head -n 1)"
+    && test -n "$(find /home/pentester/.cache/osv-scalibr -type f | head -n 1)" \
+    && chmod -R a+rX /home/pentester/.local /home/pentester/.cache
 
 WORKDIR /workspace
 

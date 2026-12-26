@@ -626,3 +626,50 @@ def test_identity_fields_keep_proof_values_while_secrets_stay_masked():
     assert report_body["user"] == "alice"
     assert report_body["admin"] is True
     assert report_body["role"] == "admin"
+
+
+def test_linux_sandbox_uses_project_owner_user_and_never_root(tmp_path, monkeypatch):
+    from gotiq import sandbox as sb
+    from gotiq import toolbox
+
+    assert sb._non_root_ids(0, 0) == (65534, 65534)
+    assert sb._non_root_ids(1234, 5678) == (1234, 5678)
+
+    class FakeDocker:
+        def __init__(self):
+            self.calls = []
+
+        def call(self, args, *, input_text=None, timeout=30):
+            self.calls.append(list(args))
+            if args[:2] == ["docker", "run"]:
+                return __import__("subprocess").CompletedProcess(args, 0, "cid123\n", "")
+            return __import__("subprocess").CompletedProcess(args, 0, "", "")
+
+    fake = FakeDocker()
+    monkeypatch.setattr(sb, "_is_linux_host", lambda: True)
+    monkeypatch.setattr(sb, "_project_owner_ids", lambda root: sb._non_root_ids(1234, 5678))
+    monkeypatch.setattr(sb, "docker_available", lambda: (True, "Docker 29"))
+    monkeypatch.setattr(sb, "image_exists", lambda image: True)
+    monkeypatch.setattr(sb, "_call", fake.call)
+    monkeypatch.setattr(
+        sb.subprocess,
+        "run",
+        lambda *a, **k: __import__("subprocess").CompletedProcess(a, 0, "ok\n", ""),
+    )
+    sandbox = sb.DockerSandbox(tmp_path)
+    sandbox.run_shell("id", timeout=5)
+    run_args = fake.calls[0]
+    assert "--user" in run_args
+    user = run_args[run_args.index("--user") + 1]
+    assert user == "1234:5678" and not user.startswith("0:")
+    assert f"{tmp_path.resolve()}:/workspace:ro" in run_args
+    assert "--read-only" not in run_args  # mount stays read-only; no unsupported flag
+
+    summary = toolbox.summarize_output(
+        "gitleaks",
+        "WRN unable to read file .env: permission denied\nno leaks found",
+    )
+    assert "incomplete" in summary.lower()
+    assert "no leaks found" in summary.lower()
+    clean = toolbox.summarize_output("gitleaks", "no leaks found")
+    assert "incomplete" not in clean.lower()

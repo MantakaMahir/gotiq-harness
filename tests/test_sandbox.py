@@ -74,9 +74,10 @@ def test_docker_sandbox_starts_once_and_runs_shell(tmp_path, monkeypatch):
 
     full, input_text, timeout = docker.execs[0]
     assert full[:3] == ["docker", "exec", "-i"]
-    assert full[3] == "cid123"
-    assert full[4:10] == ["timeout", "-s", "KILL", "30", "sh", "-c"]
-    script = full[10]
+    assert "cid123" in full
+    start = full.index("timeout")
+    assert full[start : start + 6] == ["timeout", "-s", "KILL", "30", "sh", "-c"]
+    script = full[start + 6]
     assert "CWD_FILE=/tmp/gotiq-cwd-s1" in script
     assert "cd /workspace" in script
     assert "echo hello" in script
@@ -87,7 +88,7 @@ def test_docker_sandbox_starts_once_and_runs_shell(tmp_path, monkeypatch):
     # Second command reuses the same container and reads the stored working dir.
     sandbox.run_shell("pwd", session="s1")
     assert len([c for c in docker.calls if c[:2] == ["docker", "run"]]) == 1
-    script2 = docker.execs[1][0][10]
+    script2 = docker.execs[1][0][-1]
     assert 'if [ -f "$CWD_FILE" ]' in script2
     assert 'cat "$CWD_FILE"' in script2
 
@@ -104,13 +105,13 @@ def test_docker_sandbox_rw_mount_workdir_and_python(tmp_path, monkeypatch):
     assert out.output == "hello"
     run_args = docker.calls[0]
     assert f"{tmp_path.resolve()}:/workspace:rw" in run_args
-    script = docker.execs[0][0][10]
+    script = docker.execs[0][0][-1]
     assert "cd /workspace/sub/dir" in script
 
     py = sandbox.run_python("print(1 + 1)\n", timeout=20)
     assert py.exit_code == 0
     full, input_text, timeout = docker.execs[-1]
-    assert full[4:] == ["timeout", "-s", "KILL", "20", "python3", "-"]
+    assert full[full.index("timeout") :] == ["timeout", "-s", "KILL", "20", "python3", "-"]
     assert input_text == "print(1 + 1)\n"
     assert timeout == 30.0
 

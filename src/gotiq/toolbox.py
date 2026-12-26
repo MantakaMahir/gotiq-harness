@@ -30,6 +30,11 @@ _OSV_DB_ERROR = re.compile(
 # OSV table rows for alternate IDs (GHSA next to PYSEC) carry empty columns;
 # skip them so the summary keeps the rows that show CVSS and fixed versions.
 _OSV_ALIAS_ROW = re.compile(r"^\|\s*https?://\S+\s*\|[\s|]*$")
+_GITLEAKS_SKIP = re.compile(
+    r"permission denied|unable to read|failed to read|cannot read|can't read|"
+    r"access denied|skipping|skipped|error opening",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -218,6 +223,8 @@ def summarize_output(tool: str, output: str, limit: int = MAX_SUMMARY_CHARS) -> 
         if len(picked) >= MAX_SUMMARY_LINES:
             break
     body = " | ".join(picked) if picked else "no matching output; check the command and exit status"
+    if tool == "gitleaks" and _GITLEAKS_SKIP.search(text):
+        body = "results incomplete; some files could not be read | " + body
     budget = limit - len(prefix)
     if len(body) > budget:
         body = body[: max(0, budget - 3)].rstrip() + "..." if budget > 3 else ""
