@@ -219,6 +219,8 @@ PLAIN_TEXT_LIST_FIELDS = {
     "report.coverage",
     "retest.evidence_ids",
 }
+# Plain text becomes one item per line. JSON lists keep their items as they are.
+MAP_TEXT_LIST_FIELDS = {"map.assets", "map.entrypoints", "map.trust_boundaries"}
 BUDGET_FIELDS = ("max_requests", "max_minutes", "max_usd")
 EVIDENCE_ENTRY_FIELDS = {
     "kind",
@@ -735,6 +737,13 @@ class Harness:
                     if canonical.endswith("evidence_ids")
                     else parse_text_list(value)
                 )
+            elif (
+                canonical in MAP_TEXT_LIST_FIELDS
+                and isinstance(value, str)
+                and isinstance(parsed, str)
+                and not _json_string_scalar(value)
+            ):
+                parsed = parse_text_list(value) or parsed
             if not isinstance(parsed, list):
                 if canonical in ADDABLE_LISTS:
                     hint = (
@@ -881,8 +890,15 @@ class Harness:
     @_locked
     def set_field(self, field: str, value: Any) -> str:
         case = self._editable_case()
+        raw_map = case.get("map")
+        before = dict(raw_map) if isinstance(raw_map, dict) else {}
         canonical = self._apply_set(case, field, value)
-        return self._edit_result(case, f"Set {canonical}.")
+        note = ""
+        if canonical in MAP_TEXT_LIST_FIELDS:
+            old = before.get(canonical.split(".")[1])
+            if isinstance(old, list) and old:
+                note = f" It replaced {len(old)} earlier item(s); use add to keep them."
+        return self._edit_result(case, f"Set {canonical}.{note}")
 
     @_locked
     def add_item(self, list_field: str, item: Any) -> str:
