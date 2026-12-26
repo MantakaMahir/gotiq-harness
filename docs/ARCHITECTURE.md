@@ -643,14 +643,21 @@ patterns, and stops at 60 matches.
 
 - `scope.authorization` and `scope.rules` gates must pass first;
 - optional rules of engagement in `scope.roe` are checked in one shared path
-  (`roe.py`) for HTTP requests, shell/Python tools, the browser and the shell
-  network relay. `scope.roe` accepts `hours` (one window or a list with `start`,
+  (`roe.py`) for HTTP requests, shell/Python tools, proof scripts, the browser,
+  WebSocket connect, send and receive, and the shell network relay. `scope.roe` accepts `hours` (one window or a list with `start`,
   `end`, `days` and fixed `utc_offset`, default UTC; `end` is outside),
   `max_requests_per_minute` (a shared sliding window per case and project) and
   `forbidden` technique names or classes (`sqlmap`, `brute-force`, `fuzzing`,
   `destructive`, `dos`, or a custom literal word). Destructive blocks HTTP
   `DELETE` and destructive shell commands; bulk batches are refused when
-  `brute-force`, `fuzzing` or `dos` is forbidden. Refusals say "refused by rules
+  `brute-force`, `fuzzing` or `dos` is forbidden. Forbidden words are matched as
+  whole words after percent, JSON, script and entity escapes, shell quoting,
+  simple shell variables, joined code strings and look-alike letters are undone.
+  Words of a phrase may be joined by spaces, hyphens or underscores. A word that
+  only contains a forbidden one (`farm` for `rm`) passes. Tool names that are
+  everyday words (`john`, `spray`, `hey`) count only in commands, not in request
+  data. This is a word check, not a full shell parser: approvals, scope and the
+  sandbox stay the hard limits. Refusals say "refused by rules
   of engagement" with the rule matched. Existing approvals and request budgets
   are unchanged. After the scope stage, changing `scope.roe` needs the terminal
   confirmation;

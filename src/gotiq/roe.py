@@ -22,7 +22,11 @@ Shape:
 half-open local times in minutes (``end`` is outside). ``days`` defaults to all
 days. ``utc_offset`` is a fixed offset from UTC (``UTC``, ``Z`` or ``+HH:MM``,
 default ``+00:00``). Overnight windows (``start`` later than ``end``) work.
-Forbidden entries name a technique class or a literal command/tool word.
+Forbidden entries name a technique class or a literal command/tool word. They are
+matched as whole words, after the usual spellings are undone: percent, JSON and
+entity encoding, shell quoting, look-alike letters. This keeps an agent to the
+owner's words. It is not a parser for every way to hide a word, so approvals,
+scope and the sandbox stay the real limits.
 """
 
 from __future__ import annotations
@@ -30,10 +34,12 @@ from __future__ import annotations
 import re
 import threading
 import time
+import unicodedata
 from collections import deque
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from gotiq.errors import HarnessError
 
@@ -250,34 +256,48 @@ def check_hours(case: dict[str, Any], *, now: datetime | None = None) -> str:
     )
 
 
+def _readable(text: str) -> str:
+    """Fold look-alike letters and drop invisible characters."""
+    if text.isascii():
+        return text
+    folded = unicodedata.normalize("NFKC", text)
+    return "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
+
+
 def _normalize_entry(entry: str) -> str:
-    return " ".join(entry.strip().lower().replace("_", " ").split())
+    return " ".join(_readable(entry).strip().lower().replace("_", " ").split())
 
 
-def _keyword_hit(text: str, pattern: str) -> bool:
-    return re.search(pattern, text, flags=re.IGNORECASE) is not None
-
-
+# A word ends at anything that is not a letter or digit in any script, so "rm" is not
+# found in "farm" or in "W\u00fcrm".
+_START = r"(?<![^\W_])"
+_END = r"(?![^\W_])"
 _CLASS_PATTERNS = {
-    "sqlmap": r"(?<![a-z0-9])sqlmap(?![a-z0-9])",
+    "sqlmap": rf"{_START}sqlmap{_END}",
     "brute-force": (
-        r"(?<![a-z0-9])(hydra|medusa|ncrack|john|hashcat|patator|crowbar|brute[- ]?force|"
-        r"bruteforce|credential[- ]?stuffing|password[- ]?spray|spray)(?![a-z0-9])"
+        rf"{_START}(hydra|medusa|ncrack|hashcat|patator|crowbar|brute[-_ ]?force|"
+        rf"credential[-_ ]?stuffing|password[-_ ]?spray){_END}"
     ),
     "fuzzing": (
-        r"(?<![a-z0-9])(ffuf|wfuzz|gobuster|feroxbuster|dirb|dirsearch|fuzz|fuzzer|"
-        r"nuclei|nikto)(?![a-z0-9])"
+        rf"{_START}(ffuf|wfuzz|gobuster|feroxbuster|dirb|dirsearch|fuzz|fuzzer|"
+        rf"nuclei|nikto){_END}"
     ),
     "destructive": (
-        r"(?<![a-z0-9])(rm|rmdir|shred|mkfs|dropdb|shutdown|reboot|halt|poweroff|"
-        r"destroy|wipe)(?![a-z0-9])|--no-preserve-root|\bdd\s+if=|"
+        rf"{_START}(rm|rmdir|shred|mkfs|dropdb|shutdown|reboot|halt|poweroff|"
+        rf"destroy|wipe){_END}|--no-preserve-root|\bdd\s+if=|"
         r"\bdrop\s+(table|database|schema|index)\b|\btruncate\s+table\b|"
-        r"\bdelete\s+from\b"
+        rf"\bdelete\s+from\b|{_START}_method\W{{1,5}}delete{_END}"
     ),
     "dos": (
-        r"(?<![a-z0-9])(ddos?|slowloris|hping3|goldeneye|loic|flood|synflood|"
-        r"syn\s+flood)(?![a-z0-9])|\bab\s+-[nc]\b|\bwrk\s+|\bhey\s+"
+        rf"{_START}(ddos?|slowloris|hping3|goldeneye|loic|flood|synflood|"
+        rf"syn\s+flood){_END}|\bab\s+-[nc]\b|\bwrk\s+"
     ),
+}
+# Tool names that are also everyday words. They count only in a command, so a user called
+# John or a message that starts with "hey" can still be sent.
+_COMMAND_PATTERNS = {
+    "brute-force": rf"{_START}(john|spray){_END}",
+    "dos": r"\bhey\s+",
 }
 _ALIASES = {
     "sqlmap": "sqlmap",
@@ -297,6 +317,95 @@ _ALIASES = {
     "denial-of-service": "dos",
     "denial of service": "dos",
 }
+_DECODE_ROUNDS = 5
+_ESCAPED_CHAR = re.compile(
+    r"\\u([0-9a-f]{4})|\\u\{([0-9a-f]{1,6})\}|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,6});|"
+    r"&#([0-9]{1,7});|\\([0-7]{3})",
+    re.IGNORECASE,
+)
+_NESTED_SHELL = re.compile(
+    r"\b(?:ba|da|z|k|a)?sh\b|\beval\b|\bos\.(?:system|popen|exec\w*|spawn\w*)|\bsubprocess\b|"
+    r"\bpty\.spawn\b",
+    re.IGNORECASE,
+)
+_SHELL_SET = re.compile(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=([^\s;&|)]*)")
+_SHELL_USE = re.compile(r"\$\{([A-Za-z_]\w*)[^}]*\}|\$([A-Za-z_]\w*)")
+_JOINED_STRINGS = re.compile(
+    r"""(?:"\s*(?:\+\s*)?[rbuf]{0,2}"|'\s*(?:\+\s*)?[rbuf]{0,2}'|"\s*\+\s*'|'\s*\+\s*")"""
+)
+_SQL_COMMENT = re.compile(r"/\*[^*]*\*/")
+
+
+def _unescape(match: re.Match[str]) -> str:
+    *hexadecimal, entity, octal = match.groups()
+    code = next((item for item in hexadecimal if item), "")
+    number = int(code, 16) if code else int(entity) if entity else int(octal, 8)
+    return chr(number) if number <= 0x10FFFF and not 0xD800 <= number <= 0xDFFF else ""
+
+
+def _decoded(text: str) -> str:
+    """Undo percent, JSON, script and entity escapes, also when they are nested."""
+    for _ in range(_DECODE_ROUNDS):
+        plain = _ESCAPED_CHAR.sub(_unescape, unquote(text))
+        if plain == text:
+            break
+        text = plain
+    return text
+
+
+def _without_shell_quotes(text: str) -> str:
+    """The text as a shell reads it: quotes and escapes removed, apostrophes in strings kept."""
+    out: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(text):
+        char, following = text[index], text[index + 1 : index + 2]
+        index += 1
+        if quote == "'" or (quote and char == quote):
+            if char == quote:
+                quote = ""
+            else:
+                out.append(char)
+        elif char == "\\" and (not quote or following in ('"', "\\", "$", "`", "\n")):
+            out.append("" if following == "\n" else following)
+            index += 1
+        elif not quote and char == "$" and following in ("'", '"'):
+            quote = following
+            index += 1
+        elif not quote and char in ("'", '"'):
+            quote = char
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _expanded(text: str) -> str:
+    """Fill in variables set in the same command and drop empty expansions."""
+    values = {"IFS": " ", **dict(_SHELL_SET.findall(text))}
+
+    def value(match: re.Match[str]) -> str:
+        braced, plain = match.groups()
+        return values.get(braced or plain, "" if braced else match.group(0))
+
+    return re.sub(r"\$[@*]|\$\(\s*\)|``", "", _SHELL_USE.sub(value, text))
+
+
+def _spellings(text: str, *, tool: str = "", command: bool = False) -> list[str]:
+    """The text as written and as the target or the shell will read it."""
+    plain = _decoded(text)
+    found = [text, plain, plain.replace("+", " "), _SQL_COMMENT.sub(" ", plain)]
+    if command:
+        code = tool in ("python_exec", "proof_script", "browser")
+        if code:
+            found.append(_JOINED_STRINGS.sub("", plain))
+        nested = _NESTED_SHELL.search(plain) is not None
+        for start in (text, plain):
+            current = start
+            # A quoted string is only read again as a command by a nested shell.
+            for _ in range(3 if nested else 0 if code else 1):
+                current = _expanded(_without_shell_quotes(current))
+                found.append(current)
+    return list(dict.fromkeys(_readable(item) for item in found))
 
 
 def _forbidden_reason(
@@ -319,14 +428,20 @@ def _forbidden_reason(
     if not entries:
         return ""
     method_upper = method.strip().upper() if isinstance(method, str) else ""
-    haystack = "\n".join(
-        part for part in (tool, action, command, url, text) if isinstance(part, str) and part
-    ).lower()
+    commands = _spellings(command, tool=tool, command=True) if command else []
+    spellings = [*commands]
+    for part in (tool, action, url, text):
+        if isinstance(part, str) and part:
+            spellings += _spellings(part)
+
+    def hit(pattern: str, texts: list[str]) -> bool:
+        return any(re.search(pattern, item, flags=re.IGNORECASE) for item in texts)
+
     for raw_entry in entries:
         entry = _normalize_entry(raw_entry)
         if not entry:
             continue
-        klass = _ALIASES.get(entry, entry)
+        klass = _ALIASES.get(entry) or _ALIASES.get(entry.replace(" ", "-"), entry)
         if klass in _CLASS_PATTERNS:
             if klass == "destructive" and method_upper == "DELETE":
                 return (
@@ -340,17 +455,25 @@ def _forbidden_reason(
                     f"refused by rules of engagement: forbidden technique '{klass}' "
                     "(bulk batch requests)"
                 )
-            if _keyword_hit(haystack, _CLASS_PATTERNS[klass]):
+            if hit(_CLASS_PATTERNS[klass], spellings) or (
+                tool != "browser"
+                and klass in _COMMAND_PATTERNS
+                and hit(_COMMAND_PATTERNS[klass], commands)
+            ):
                 return (
                     f"refused by rules of engagement: forbidden technique '{klass}' "
                     f"({_first_context(raw_entry, klass, tool, command, method, url)})"
                 )
             continue
-        # A literal word or phrase chosen by the person who set the rules.
-        literal = re.escape(entry)
-        if entry[:1].isalnum() and entry[-1:].isalnum():
-            literal = rf"(?<![a-z0-9]){literal}(?![a-z0-9])"
-        if _keyword_hit(haystack, literal):
+        # A literal word or phrase chosen by the person who set the rules. The words of a
+        # phrase may be joined by spaces, hyphens or underscores.
+        words = re.split(r"(?<=[^\W_])[\s-]+(?=[^\W_])", entry)
+        literal = r"(?:[^\S\n]|[-_])+".join(re.escape(word) for word in words)
+        if entry[:1].isalnum():
+            literal = _START + literal
+        if entry[-1:].isalnum():
+            literal += _END
+        if hit(literal, spellings):
             return (
                 f"refused by rules of engagement: forbidden technique {raw_entry.strip()!r} "
                 f"(matched {tool or action or 'request'})"

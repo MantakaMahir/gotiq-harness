@@ -241,3 +241,131 @@ def test_roe_scope_edit_needs_confirmation_after_scope_stage(tmp_path):
     h.store.save_case(case)
     assert _set_needs_scope_confirmation(h, "scope.roe", "{}")
     assert _set_needs_scope_confirmation(h, "scope.roe.forbidden", "[]")
+
+
+def _denied(case, **request) -> bool:
+    from gotiq.roe import roe_denial
+
+    return "forbidden technique" in roe_denial(case, **request)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "s''qlmap -u http://127.0.0.1:3009/?id=1",
+        's""qlmap -u x',
+        "'sql'map -u x",
+        "s\\qlmap -u x",
+        "sql\\\nmap -u x",
+        "$'\\x73qlmap' -u x",
+        "$'\\163qlmap' -u x",
+        "sql$@map -u x",
+        "sql${nothing}map -u x",
+        "a=sql; b=map; $a$b -u x",
+        "bash -c \"s''qlmap -u x\"",
+        'eval "s\\\\qlmap -u x"',
+        "/usr/bin/SQLMAP -u x",
+        "echo ok && python3 /opt/s'q'lmap.py",
+        "curl http://127.0.0.1:3009/?q=%73qlmap",
+        "r''m -rf /workspace/tmp",
+        "r\\m -rf /workspace/tmp",
+        "mysql -e 'DROP${IFS}TABLE users'",
+    ],
+)
+def test_shell_spellings_of_a_forbidden_word_are_refused(tmp_path, command):
+    case = _ready(tmp_path, roe={"forbidden": ["sqlmap", "destructive"]}).case()
+    assert _denied(case, tool="terminal", command=command)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import os; os.system(\"s''qlmap -u x\")",
+        "subprocess.run(['sql' + 'map', '-u', 'x'])",
+        'subprocess.run(["sql" \'x\', "sql" "map"])',
+        "run('\\x73qlmap')",
+    ],
+)
+def test_code_spellings_of_a_forbidden_word_are_refused(tmp_path, code):
+    case = _ready(tmp_path, roe={"forbidden": ["sqlmap"]}).case()
+    assert _denied(case, tool="python_exec", command=code)
+
+
+@pytest.mark.parametrize(
+    "request_parts",
+    [
+        {"url": "/search?q=sqlmap"},
+        {"url": "/search?q=%73%71%6c%6d%61%70"},
+        {"url": "/search?q=%2573qlmap"},
+        {"url": "/search?q=%252573qlmap"},
+        {"url": "/%73qlmap/run"},
+        {"text": '{"q":"%73%71%6c%6d%61%70"}'},
+        {"text": '{"q":"\\u0073qlmap"}'},
+        {"text": '{"q":"\\u0064estroy"}'},
+        {"text": "<q>&#115;qlmap</q>"},
+        {"url": "/search?q=1;DROP/**/TABLE%20users"},
+        {"text": "q=\uff53\uff51\uff4c\uff4d\uff41\uff50"},
+        {"text": "q=sql\u200bmap"},
+        {"text": "q=drop+table+users"},
+        {"text": "q=drop%20table%20users"},
+        {"text": '{"_method":"DELETE"}'},
+        {"text": "name=x&_method=delete"},
+    ],
+)
+def test_encoded_request_words_are_refused(tmp_path, request_parts):
+    case = _ready(tmp_path, roe={"forbidden": ["sqlmap", "destructive"]}).case()
+    assert _denied(case, tool="http", action="request", method="POST", **request_parts)
+
+
+@pytest.mark.parametrize(
+    ("entry", "text"),
+    [
+        ("password reset", "run password_reset now"),
+        ("password_reset", "run password-reset now"),
+        ("Password-Reset", "PASSWORD  RESET"),
+        ("--os-shell", "tool --os-shell"),
+        ("w\u00fcrfel", "ein W\u00fcrfel"),
+        ("credential stuffing", "hydra -l admin"),
+        ("denial_of_service", "slowloris host"),
+    ],
+)
+def test_owner_words_match_however_they_are_joined(tmp_path, entry, text):
+    case = _ready(tmp_path, roe={"forbidden": [entry]}).case()
+    assert _denied(case, tool="terminal", command=text)
+
+
+def test_words_that_only_contain_a_forbidden_word_are_allowed(tmp_path):
+    forbidden = ["sqlmap", "destructive", "brute-force", "dos", "fuzzing", "nmap", "scan"]
+    case = _ready(tmp_path, roe={"forbidden": forbidden}).case()
+    for command in (
+        "curl -s http://127.0.0.1:3009/farm/form/confirm/alarm",
+        "grep -rn 'transform' src && echo \"it's a fuzzy kudos\"",
+        "echo \"the do's and don'ts\"",
+        "cat sqlmapper.py unmapped.txt scanner.md rmarkdown",
+        "date +%F_%H%M; printf '%s\\n' \"$HOME\"",
+        'for f in *.txt; do wc -l "$f"; done',
+        "a=far; echo ${a}m",
+        "echo W\u00fcrm Sch\u00e4dlinge",
+    ):
+        assert not _denied(case, tool="terminal", command=command), command
+    for code in (
+        "print('do' + 'ne')",
+        'x = "farm" + "er"\nprint("don\'t do \'s", x)',
+        "items = ['r', 'm']",
+    ):
+        assert not _denied(case, tool="python_exec", command=code), code
+    for request in (
+        {"url": "/farms/7?format=json&q=confirm%20alarm"},
+        {"url": "/search?q=W%C3%BCrm"},
+        {"url": "/users/john?name=John"},
+        {"text": '{"message":"hey there, the do\'s and don\'ts of a fuzzy transform"}'},
+        {"text": "name=John+Hey&note=100%25+sure"},
+        {"text": '{"path":"C:\\\\farm\\\\transform","emoji":"\\u263a"}'},
+        {"text": "_method=put&note=delete+nothing"},
+    ):
+        assert not _denied(case, tool="http", action="request", method="POST", **request), request
+    # Typed text in the browser is data too.
+    assert not _denied(case, tool="browser", action="type", command="John")
+    # The same names still count as tools in a command.
+    assert _denied(case, tool="terminal", command="john hashes.txt")
+    assert _denied(case, tool="terminal", command="hey -n 100 http://127.0.0.1:3009/")
