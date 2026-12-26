@@ -311,13 +311,18 @@ def _pick_field(
     return hyp.get(key)
 
 
+def _retest_display(value: Any) -> str:
+    text = _text(value)
+    return "not run" if text.lower().replace(" ", "_") == "not_run" else text
+
+
 def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
     """Structured proven findings, worst first, with consistent effective fields."""
     report = _as_dict(case.get("report"))
     reported_id = _text(report.get("hypothesis_id"))
     reported_severity = _severity_of(report.get("severity"))
     retest = _as_dict(case.get("retest"))
-    retest_outcome = _text(retest.get("outcome"))
+    retest_outcome = _text(retest.get("outcome")).lower().replace(" ", "_")
     fixed = retest_outcome == "not_reproduced" and retest.get("property_passed") is True
     by_evidence = _evidence(case)
     raw_hyps = case.get("hypotheses")
@@ -446,7 +451,7 @@ def _finding_section_lines(item: dict[str, Any]) -> list[str]:
     elif item["severity"] in ("critical", "high"):
         lines.append("- **Severity reason:** not recorded (high and critical need a reason)")
     if item.get("retest_outcome"):
-        lines.append(f"- **Retest outcome:** {item['retest_outcome']}")
+        lines.append(f"- **Retest outcome:** {_retest_display(item['retest_outcome'])}")
     if item["bug_class"]:
         lines.append(f"- **Bug class:** {item['bug_class']}")
     if item["target"]:
@@ -581,20 +586,43 @@ def render_report(case: dict[str, Any]) -> str:
         lines += _finding_section_lines(item)
 
     if retest:
+        outcome_display = _retest_display(retest.get("outcome")) or "not set"
         lines += ["## Retest"]
-        lines.append(f"- Outcome: {_text(retest.get('outcome')) or 'not set'}")
-        lines.append(f"- Security property: {_text(retest.get('security_property')) or 'not set'}")
-        lines.append(f"- Revision tested: {_text(retest.get('revision')) or 'not set'}")
-        poc = retest.get("poc_passed")
-        prop = retest.get("property_passed")
-        lines.append(
-            f"- Original proof of concept still works: {poc if isinstance(poc, bool) else 'not set'}"
-        )
-        lines.append(f"- Security property passed: {prop if isinstance(prop, bool) else 'not set'}")
-        if isinstance(retest.get("evidence_ids"), list) and retest["evidence_ids"]:
-            lines.append("- Retest evidence: " + ", ".join(str(x) for x in retest["evidence_ids"]))
-        if _text(retest.get("notes")):
-            lines.append(f"- Notes: {_text(retest['notes'])}")
+        lines.append(f"- Outcome: {outcome_display}")
+        if outcome_display == "not run":
+            reason = _text(retest.get("reason")) or _text(retest.get("notes"))
+            lines.append(f"- Reason: {reason or 'not recorded'}")
+            if _text(retest.get("security_property")):
+                lines.append(f"- Security property: {_text(retest.get('security_property'))}")
+            if _text(retest.get("revision")):
+                lines.append(f"- Revision tested: {_text(retest.get('revision'))}")
+            lines.append("- Original proof of concept still works: not run")
+            lines.append("- Security property passed: not run")
+            if isinstance(retest.get("evidence_ids"), list) and retest["evidence_ids"]:
+                lines.append(
+                    "- Retest evidence: " + ", ".join(str(x) for x in retest["evidence_ids"])
+                )
+            if _text(retest.get("notes")) and _text(retest.get("notes")) != reason:
+                lines.append(f"- Notes: {_text(retest['notes'])}")
+        else:
+            lines.append(
+                f"- Security property: {_text(retest.get('security_property')) or 'not set'}"
+            )
+            lines.append(f"- Revision tested: {_text(retest.get('revision')) or 'not set'}")
+            poc = retest.get("poc_passed")
+            prop = retest.get("property_passed")
+            lines.append(
+                f"- Original proof of concept still works: {poc if isinstance(poc, bool) else 'not set'}"
+            )
+            lines.append(
+                f"- Security property passed: {prop if isinstance(prop, bool) else 'not set'}"
+            )
+            if isinstance(retest.get("evidence_ids"), list) and retest["evidence_ids"]:
+                lines.append(
+                    "- Retest evidence: " + ", ".join(str(x) for x in retest["evidence_ids"])
+                )
+            if _text(retest.get("notes")):
+                lines.append(f"- Notes: {_text(retest['notes'])}")
         lines.append("")
 
     coverage = report.get("coverage")

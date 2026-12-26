@@ -12,10 +12,18 @@ import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
+from urllib.parse import urlsplit
 
 from gotiq.coach import doubt_hints, render_explain, render_next, render_status
 from gotiq.errors import HarnessError
-from gotiq.gates import RISKS, SEVERITIES, GateResult, evaluate_stage, hypothesis_fingerprint
+from gotiq.gates import (
+    RISKS,
+    SEVERITIES,
+    GateResult,
+    evaluate_stage,
+    hypothesis_fingerprint,
+    target_problem,
+)
 from gotiq.playbook import (
     index_of,
     is_optional_for,
@@ -540,6 +548,15 @@ class Harness:
             parse_deny_rules(parsed.get("deny"))
             if "allow" in parsed:
                 validate_allow_entries(parsed.get("allow"))
+        if canonical == "retest" and isinstance(parsed, dict):
+            raw_outcome = parsed.get("outcome")
+            if isinstance(raw_outcome, str):
+                parsed = {
+                    **parsed,
+                    "outcome": raw_outcome.strip().lower().replace(" ", "_"),
+                }
+        if canonical == "retest.outcome" and isinstance(parsed, str):
+            parsed = parsed.strip().lower().replace(" ", "_")
         self.store.set_path(case, canonical, parsed)
         self.store.append_audit(case, "set", canonical)
         return canonical
@@ -598,6 +615,60 @@ class Harness:
                 return hyp
         raise HarnessError(f"no hypothesis {hypothesis_id!r}")
 
+    def _update_hypothesis_lead(
+        self,
+        case: dict[str, Any],
+        hyp: dict[str, Any],
+        *,
+        title: str = "",
+        bug_class: str = "",
+        target: str = "",
+        why: str = "",
+        impact: str = "",
+        test_plan: str = "",
+        risk: str = "read_only",
+        severity: str = "",
+        severity_reason: str = "",
+    ) -> None:
+        risk_text = self._require_text(risk, "risk")
+        if risk_text not in RISKS:
+            raise HarnessError(f"risk must be one of: {', '.join(RISKS)}")
+        for key, value in (
+            ("title", title),
+            ("bug_class", bug_class),
+            ("target", target),
+            ("why", why),
+            ("impact", impact),
+            ("test_plan", test_plan),
+        ):
+            if isinstance(value, str) and value.strip():
+                field_text = value.strip()
+                if key == "target":
+                    problem = target_problem(field_text)
+                    if problem:
+                        raise HarnessError(problem)
+                hyp[key] = field_text
+        if isinstance(hyp.get("target"), str):
+            problem = target_problem(hyp["target"])
+            if problem:
+                raise HarnessError(problem)
+        existing_risk = str(hyp.get("risk", ""))
+        if risk_text != existing_risk and (
+            risk_text in ("active", "write") or existing_risk not in ("active", "write")
+        ):
+            hyp["risk"] = risk_text
+        severity_text = severity.strip().lower() if isinstance(severity, str) else ""
+        if severity_text:
+            if severity_text not in SEVERITIES:
+                raise HarnessError(f"severity must be one of: {', '.join(SEVERITIES)}")
+            if severity_text != hyp.get("severity"):
+                hyp["severity"] = severity_text
+                hyp.pop("severity_reason", None)
+        reason_text = severity_reason.strip() if isinstance(severity_reason, str) else ""
+        if reason_text:
+            hyp["severity_reason"] = reason_text
+        self.store.append_audit(case, "updated", f"hypothesis {hyp.get('id')}")
+
     def _add_hypothesis_to(
         self,
         case: dict[str, Any],
@@ -617,10 +688,14 @@ class Harness:
         severity_text = severity.strip().lower() if isinstance(severity, str) else ""
         if severity_text and severity_text not in SEVERITIES:
             raise HarnessError(f"severity must be one of: {', '.join(SEVERITIES)}")
+        target_text = self._require_text(target, "target")
+        problem = target_problem(target_text)
+        if problem:
+            raise HarnessError(problem)
         item = {
             "title": self._require_text(title, "title"),
             "bug_class": self._require_text(bug_class, "bug_class"),
-            "target": self._require_text(target, "target"),
+            "target": target_text,
             "why": self._require_text(why, "why"),
             "impact": self._require_text(impact, "impact"),
             "test_plan": self._require_text(test_plan, "test_plan"),
@@ -946,8 +1021,6 @@ class Harness:
         hid = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
         lead_values = (title, bug_class, target, why, impact, test_plan)
         lead_given = any(str(value).strip() for value in lead_values if value is not None)
-        if hid and lead_given:
-            raise HarnessError("pass either hypothesis_id or the lead fields, not both.")
         proof_text = proof.strip() if isinstance(proof, str) else ""
         steps_list = parse_text_list(steps)
         fix_text = fix.strip() if isinstance(fix, str) else ""
@@ -956,13 +1029,14 @@ class Harness:
         severity_text = severity.strip().lower() if isinstance(severity, str) else ""
         explicit_ids = parse_evidence_ids(evidence_ids)
         will_create = not hid and lead_given
+        will_update = bool(hid) and lead_given
         if not proof_text and (
             explicit_ids
             or steps_list
             or fix_text
             or verification_text
             or reason_text
-            or (severity_text and not will_create)
+            or (severity_text and not will_create and not will_update)
         ):
             raise HarnessError(
                 "proof text is required to set evidence_ids, steps, fix, verification, "
@@ -981,7 +1055,22 @@ class Harness:
         messages: list[str] = []
         target_hid = hid
         if target_hid:
-            self._find_hypothesis(case, target_hid)
+            hyp = self._find_hypothesis(case, target_hid)
+            if lead_given:
+                self._update_hypothesis_lead(
+                    case,
+                    hyp,
+                    title=title,
+                    bug_class=bug_class,
+                    target=target,
+                    why=why,
+                    impact=impact,
+                    test_plan=test_plan,
+                    risk=risk,
+                    severity="" if proof_text else severity,
+                    severity_reason="" if proof_text else severity_reason,
+                )
+                messages.append(f"Updated hypothesis {target_hid}.")
         elif lead_given:
             added = self._add_hypothesis_to(
                 case,
@@ -1089,6 +1178,82 @@ class Harness:
     def surface_summary(self) -> dict[str, Any]:
         """Endpoint coverage counts plus the tracked endpoints."""
         return summarize(self.case())
+
+    @staticmethod
+    def _is_placeholder_map_list(value: Any) -> bool:
+        if not isinstance(value, list):
+            return True
+        items = [
+            str(item).strip().lower() for item in value if isinstance(item, str) and item.strip()
+        ]
+        placeholders = {"surface unknown", "unknown", "n/a", "none", "tbd", "?"}
+        return not items or all(item in placeholders for item in items)
+
+    @staticmethod
+    def _origin_of_url(raw: Any) -> str:
+        if not isinstance(raw, str) or not raw.strip():
+            return ""
+        try:
+            parsed = urlsplit(raw.strip())
+        except ValueError:
+            return ""
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return ""
+        return f"{parsed.scheme}://{parsed.netloc}"
+
+    def _sync_map_from_surface(
+        self, case: dict[str, Any], *, method: str = "", url: str = ""
+    ) -> bool:
+        """Fill empty or guessed map fields from the recorded surface and request."""
+        if case.get("status") == "closed":
+            return False
+        if str(case.get("stage", "scope")) != "map":
+            return False
+        origins: list[str] = []
+        entries: list[str] = []
+        raw_scope = case.get("scope")
+        allow = raw_scope.get("allow") if isinstance(raw_scope, dict) else None
+        for item in allow if isinstance(allow, list) else []:
+            origin = self._origin_of_url(item)
+            if origin and origin not in origins:
+                origins.append(origin)
+        for endpoint in ledger(case):
+            origin = self._origin_of_url(endpoint.get("url"))
+            if origin and origin not in origins:
+                origins.append(origin)
+            ep_method = str(endpoint.get("method", "")).upper()
+            ep_path = str(endpoint.get("path", ""))
+            if ep_method and ep_path:
+                entry = f"{ep_method} {ep_path}"
+                if entry not in entries:
+                    entries.append(entry)
+        if method and url:
+            origin = self._origin_of_url(url)
+            if origin and origin not in origins:
+                origins.append(origin)
+            try:
+                path = urlsplit(url).path or "/"
+            except ValueError:
+                path = ""
+            request_method = method.strip().upper()
+            if path and request_method:
+                entry = f"{request_method} {path}"
+                if entry not in entries:
+                    entries.append(entry)
+        if not origins and not entries:
+            return False
+        raw_map = case.get("map")
+        map_data: dict[str, Any] = raw_map if isinstance(raw_map, dict) else {}
+        if not isinstance(raw_map, dict):
+            case["map"] = map_data
+        changed = False
+        if origins and self._is_placeholder_map_list(map_data.get("assets")):
+            map_data["assets"] = origins[:20]
+            changed = True
+        if entries and self._is_placeholder_map_list(map_data.get("entrypoints")):
+            map_data["entrypoints"] = entries[:100]
+            changed = True
+        return changed
 
     def _add_endpoints(
         self, case: dict[str, Any], discovered: list[dict[str, Any]], source: str
@@ -1230,6 +1395,7 @@ class Harness:
                     content_type=content_type,
                     identity=identity,
                 )
+            map_changed = self._sync_map_from_surface(case, method=method, url=url)
             total_dropped = parsed_dropped + cap_dropped
             if total_dropped:
                 surface = case.get("surface")
@@ -1241,7 +1407,7 @@ class Harness:
                     surface["dropped"] = previous_dropped + total_dropped
                 else:
                     surface["dropped"] = total_dropped
-            if added or updated or total_dropped:
+            if added or updated or total_dropped or map_changed:
                 self.store.save_case(case)
         return {
             "added": added,

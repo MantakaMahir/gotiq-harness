@@ -8,12 +8,12 @@ through `Harness`; the gates decide when the case can move on.
 | # | Stage id | Required for | Gates and what satisfies them |
 |---|---|---|---|
 | 1 | `scope` | engineer, bounty | `scope.authorization` has text; `scope.allow` has at least one text item; `scope.budget` has a positive `max_requests`, `max_minutes` or `max_usd`; `scope.rules` has at least one text rule. |
-| 2 | `map` | engineer, bounty | `map.assets`, `map.entrypoints`, `map.trust_boundaries` each have at least one item. `map.summary` is recommended but not gated. |
-| 3 | `pick` | engineer, bounty | At least one hypothesis (`pick.hypotheses`). Every hypothesis has `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk` (`read_only`, `active` or `write`) and a valid status (`pick.complete`). Every non-dropped hypothesis with risk `active` or `write` has an approval whose `scope` is its id, e.g. `H-1`, with a fingerprint of the current hypothesis fields (`pick.approval`). |
+| 2 | `map` | engineer, bounty | Read the app first: API docs, crawl and in-scope scripts. `map.assets`, `map.entrypoints`, `map.trust_boundaries` each have at least one item; recorded surface fills assets and entry points when empty or guessed (`surface unknown`). `map.recorded_request` warns when the map is finished with no recorded request. `map.summary` is recommended but not gated. |
+| 3 | `pick` | engineer, bounty | At least one hypothesis (`pick.hypotheses`). Every hypothesis has `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk` (`read_only`, `active` or `write`) and a valid status (`pick.complete`). `target` names one route as `METHOD /path`, `METHOD /path on http://host:port`, a URL or bare path, or a source file; two routes in one target are refused with guidance. Every non-dropped hypothesis with risk `active` or `write` has an approval whose `scope` is its id, e.g. `H-1`, with a fingerprint of the current hypothesis fields (`pick.approval`). `pick.recorded_request` warns when no request to the target is recorded yet. |
 | 4 | `prove` | engineer, bounty | At least one hypothesis is `proven` (`prove.proven`). Every proven hypothesis has a proof sentence and `evidence_ids` that exist (`prove.evidence`), each linked evidence item has a summary (`prove.evidence_summary`), proven active or write tests have a current approval (`prove.approval`). High and critical findings also need recorded attack and control requests that got answers, fit the target, differ as requests and have different answers (`prove.evidence`). Changed-data findings need recorded 2xx reads of the affected record before and after the write, each naming the test account that sent it, showing a changed record with no other write in between; without that clean proof the finding stays `unconfirmed` and cannot be high or critical (`prove.evidence`). Open or unconfirmed leads give a warning (`prove.open_leads`). |
-| 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`); every read-only endpoint in the API surface ledger is `tested` or `skipped` with a reason (`report.surface`). The text of every other proven finding and its redacted evidence is scanned for secrets too. A `high` or `critical` finding without a `severity_reason`, or a report severity that differs from its hypothesis, gives a warning (`report.severity`). |
+| 5 | `report` | engineer, bounty | `report` has `title`, a valid `severity` (`critical`, `high`, `medium`, `low`, `info`), `summary`, `steps` (non-empty list), `impact`, `fix`, `verification` (`report.fields`) and no secret patterns in its text or cited evidence; `hypothesis_id` points to a proven hypothesis (`report.hypothesis`); `evidence_ids` is non-empty, every id exists, every item has `redacted: true`, belongs to the reported hypothesis and matches that hypothesis's evidence list (`report.evidence`); `private` is true (`report.private`); every read-only endpoint in the API surface ledger is `tested` or `skipped` with a reason (`report.surface`). The text of every other proven finding and its redacted evidence is scanned for secrets too. A `high` or `critical` finding without a `severity_reason`, or a report severity that differs from its hypothesis, gives a warning (`report.severity`). When most of the request or time budget is left, `report.unused_budget` warns and lists skipped endpoints and refused requests with one next idea each; an honest early stop stays possible and the warning never blocks. |
 | 6 | `fix` | engineer (optional for bounty) | `fix.proposal` and `fix.owner` are text (`fix.proposal`). If `fix.applied` is true (strict boolean), an approval with `scope: "fix"` exists (`fix.approval`). |
-| 7 | `retest` | engineer (optional for bounty) | `retest.security_property`, `retest.revision`, valid `outcome`, boolean `poc_passed`, boolean `property_passed`, and `evidence_ids` that exist and include fresh retest evidence, not only the report evidence (`retest.fields`); the outcome matches the booleans (`retest.consistency`); a contradiction warns (`retest.weak_property`). |
+| 7 | `retest` | engineer (optional for bounty) | `retest.security_property`, `retest.revision`, valid `outcome`, boolean `poc_passed`, boolean `property_passed`, and `evidence_ids` that exist and include fresh retest evidence, not only the report evidence (`retest.fields`); the outcome matches the booleans (`retest.consistency`); a contradiction warns (`retest.weak_property`). With no fix to retest, `outcome: not_run` needs a `reason` and no `poc_passed` or `property_passed` answers; the report shows outcome "not run" and the reason. |
 | 8 | `retro` | engineer, bounty | `retro.learned` has text (`retro.learned`). `retro.pattern` is a warning when missing (`retro.pattern`). Passing the gate and running `advance` closes the case. An engineer case whose retest was not skipped closes only when `retest.outcome` is `not_reproduced`; otherwise use `gotiq close --reason "..."`. |
 
 `advance` re-checks every earlier stage gate before moving on. A case that was
@@ -56,7 +56,7 @@ assigns `id` (`H-1`, `H-2`, ...) and starts `status` as `open`.
 |---|---|---|
 | `title` | text | Short claim, e.g. "Any user can read any invoice". |
 | `bug_class` | text | e.g. broken access control, injection, business logic. |
-| `target` | text | Asset and location. |
+| `target` | text | One route or asset: `GET /path`, `GET /path on http://host:port`, `http://host/path`, `/path`, or a source file such as `src/app.py`. Two routes in one target are refused with guidance. |
 | `why` | text | Reason to believe it is plausible. |
 | `impact` | text | Realistic impact if true. |
 | `test_plan` | text | The smallest safe test and what would prove it. |
@@ -172,7 +172,10 @@ optional stages are honoured).
 later (for example the response after the fix), not only the evidence cited in
 the report and not a note recorded earlier in the report stage. Evidence added
 after the report stage is exempt from the report evidence completeness check, so
-a correct retest cannot lock the case.
+a correct retest cannot lock the case. With `outcome: not_run`, give a `reason`
+and leave out `poc_passed` and `property_passed`; the report shows the outcome as
+not run and prints the reason. After the report stage Gotiq tells the agent it
+can close honestly with `gotiq close --reason "..."` when there is no fix to retest.
 
 | `outcome` | `poc_passed` | `property_passed` | Meaning |
 |---|---|---|---|
@@ -180,6 +183,7 @@ a correct retest cannot lock the case.
 | `partially_reproduced` | `false` | `false` | Old PoC fails but another route or shape still breaks the property. |
 | `reproduced` | `true` | `false` (or `true`) | Old PoC still works. `true`/`true` adds a weak-property warning. |
 | `inconclusive` | any | any | Not enough evidence to decide. |
+| `not_run` | omit | omit | No fix to retest. Needs `reason`; leave out `poc_passed` and `property_passed` (two true or false answers are refused). The report shows "not run" and the reason. |
 
 ### Retro object
 
@@ -426,7 +430,9 @@ Over MCP the same toolbox is available through grouped tools:
 - `gotiq_skill` is read-only: with no name it returns the "Which tool, when"
   guide and all 46 packs; with a name it returns that pack text.
 - `gotiq_record_finding` records a lead, evidence, proof and report fields in
-  one call with the same fields and gates as `record_finding`. `gotiq_prove` and
+  one call with the same fields and gates as `record_finding`. Passing an
+  existing `hypothesis_id` together with lead fields updates that finding
+  instead of creating another. `gotiq_prove` and
   `gotiq_set` accept plain text list fields where the service supports them.
 
 ## Autonomous scans

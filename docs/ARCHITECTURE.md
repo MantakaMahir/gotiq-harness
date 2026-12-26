@@ -183,8 +183,16 @@ the cap produce a warning naming the count. `report.severity` warns when a
 `high` or `critical` finding has no `severity_reason`, and compares the report
 rating with the hypothesis rating. A retest must cite fresh evidence recorded in
 the retest stage or later. An engineer case reaches `closed` only when the
-retest outcome is `not_reproduced` (or retest was skipped with a reason);
-otherwise close it honestly with a reason. Blank map list items are rejected.
+retest outcome is `not_reproduced` (or retest was skipped with a reason, or
+marked `not_run` with a reason and no boolean answers); otherwise close it
+honestly with a reason. Blank map list items are rejected. Targets are checked
+when set: `METHOD /path`, `METHOD /path on http://host:port`, URLs, bare paths
+and source files are accepted; two routes in one target are refused with
+guidance. `record_finding` accepts an existing `hypothesis_id` with lead fields
+and updates that finding. Recorded surface fills empty or guessed map assets and
+entry points; map and pick warn when no request is recorded yet; the report
+warns when most of the budget is left and lists skipped or refused items with
+one next idea each.
 
 Reports rendered before the report gate passes carry a DRAFT banner and withhold
 unredacted evidence summaries and references. Every proven finding is listed

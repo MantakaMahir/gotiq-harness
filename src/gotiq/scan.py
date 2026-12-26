@@ -332,8 +332,8 @@ def plan_task(plan: ScanPlan) -> str:
         {
             "quick": "Quick scan: focus on the highest-signal entry points and obvious exploit paths.",
             "standard": (
-                "Standard scan: map the main surface, test the strongest leads and prove what "
-                "you can."
+                "Standard scan: read API docs, crawl and scripts first, map the surface, "
+                "test the strongest leads and prove what you can."
             ),
             "deep": (
                 "Deep scan: map broadly, test many leads, chain findings where useful and record "
@@ -389,7 +389,7 @@ def plan_task(plan: ScanPlan) -> str:
         "hypothesis is an unrecorded finding, not coverage."
     )
     lines.append(
-        "Use compact tools instead of eyeballing pages. http_diff compares two recorded "
+        "Use compact tools. http_diff compares two recorded "
         "requests from different sessions or roles. A tool result is a lead until you record a "
         "hypothesis, evidence and proof naming the effect and request IDs."
     )

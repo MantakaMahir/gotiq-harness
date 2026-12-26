@@ -39,7 +39,7 @@ a distinct recorded control, or a code-decided check recorded by Gotiq. The
 |---|---|---|---|
 | Find open ports and service versions | `nmap` | `nmap -sT -Pn -sV --version-light -p {target_port} {target_host}` | An open port or banner is only a lead. Proof is a recorded response or unauthorized access on that port, with a closed or filtered control port. |
 | Find paths and files under a URL | `ffuf` | `ffuf -s -u {target_url}/FUZZ -w /opt/gotiq/wordlists/common.txt -mc 200,204,301,302,401,403 -rate 100 -t 10` | A 200 or 403 is a lead. Proof is a recorded request showing data or behaviour, compared with a random-path control. |
-| Match known templates and CVEs | `nuclei` | `nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 2 -t /opt/gotiq/nuclei-templates -severity info,low,medium,high,critical`. Second example uses useful groups from the full offline set within a 60s bound: `timeout 60 nuclei -u {target_url} -silent -nc -duc -ni -rl 5 -c 1 --timeout 5 -etags dos,fuzz,intrusive -severity info,low,medium -t /home/pentester/.local/nuclei-templates/http/exposures -t /home/pentester/.local/nuclei-templates/http/misconfiguration -t /home/pentester/.local/nuclei-templates/http/default-logins`. | A template match is a lead. Proof is a recorded manual attack request with its expected effect and a control, or a code-decided check. |
+| Match known templates and CVEs | `nuclei` | `nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 2 -t /opt/gotiq/nuclei-templates -severity info,low,medium,high,critical`. Second example uses high-signal groups from the full offline set within a 60s bound: `timeout 60 nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 3 --timeout 5 -etags dos,fuzz,intrusive -severity high,critical -t /home/pentester/.local/nuclei-templates/http/exposures/configs -t /home/pentester/.local/nuclei-templates/http/exposures/backups -t /home/pentester/.local/nuclei-templates/http/exposures/logs -t /home/pentester/.local/nuclei-templates/http/exposures/apis -t /home/pentester/.local/nuclei-templates/http/misconfiguration/springboot -t /home/pentester/.local/nuclei-templates/http/default-logins/apache`. | A template match is a lead. Proof is a recorded manual attack request with its expected effect and a control, or a code-decided check. |
 | Probe one parameter for SQL injection | `sqlmap` | `sqlmap -u "{target_url}/?id=1" --batch --smart --level 1 --risk 1 --threads 1 --timeout 10 --retries 0 --flush-session --output-dir=/tmp/gotiq-sqlmap` | The injectable line is a lead. Proof is a recorded boolean or time difference against an escaped or removed control, or extracted data in the response. |
 | Check that a URL answers, its title and type | `httpx` | `httpx -u {target_url} -sc -title -ct -silent -nc -duc -timeout 5` | Status, title and technology are leads. Proof is the behaviour of a recorded request, not a fingerprint. |
 | Collect linked URLs and forms | `katana` | `katana -u {target_url} -d 1 -silent -nc -duc -rl 10 -c 2` | A crawled URL or parameter is a lead. Proof is a recorded request to it showing the issue, with a control. |
@@ -107,8 +107,14 @@ incomplete instead of treating them as clean.
 ## The stages
 
 1. **scope**: permission, in-scope targets, out-of-scope, budget, rules.
-2. **map**: assets, entry points, trust boundaries, how the system works.
-3. **pick**: one to three hypotheses with target, bug class, why, impact, plan, risk.
+2. **map**: read the app first: fetch API docs, crawl pages and read in-scope
+   scripts (for example `gotiq_js_routes`). Do not guess "surface unknown";
+   Gotiq fills assets and entry points from the recorded surface. A request to
+   the target is expected before the map is finished, and the gate warns when
+   none is recorded.
+3. **pick**: pick leads from recorded requests and the recorded surface, one to
+   three hypotheses with target, bug class, why, impact, plan, risk. The gate
+   warns when no request to the target is recorded yet.
 4. **prove**: baseline, minimal probe, linked evidence, one-sentence proof.
    Cite recorded requests with `request_id` and `role` (`normal`, `attack`,
    `control` or `repeat`). Add `account` to each cited evidence item to name the
@@ -128,7 +134,9 @@ incomplete instead of treating them as clean.
    `recorded by Gotiq, conclusion by the agent` unless code decided the result.
    Give every proven finding its own `steps`, `fix` and `verification`.
 5. **report**: title, severity, summary, steps, evidence, impact, fix, verification.
-   Rate what was proven. Give `high` and `critical` a `severity_reason` in
+   If most of the request budget or time budget is left, the gate warns and lists
+   what was refused or skipped with one next idea for each; an honest early stop
+   is always allowed. Rate what was proven. Give `high` and `critical` a `severity_reason` in
    `gotiq_prove`: what was proven, and why it is not one level lower. The report
    is rated by its worst finding and all proven findings are exported worst
    first. A final report needs every gate through the report stage to pass.
@@ -147,8 +155,8 @@ incomplete instead of treating them as clean.
    coverage show the count and reason. `gotiq_close` refuses while an endpoint
    is untested.
 6. **fix**: proposal and owner. Optional for bounty.
-7. **retest**: run the old proof of concept and the security property check. Optional for bounty.
-8. **retro**: one learning and one reusable pattern, then close.
+7. **retest**: run the old proof of concept and the security property check. Optional for bounty. With no fix to retest, set `outcome` to `not_run` with a `reason` and no `poc_passed` or `property_passed` answers; the report shows it as not run.
+8. **retro**: one learning and one reusable pattern, then close. After the report stage, when there is no fix to retest, close honestly with `gotiq close --reason "..."` instead of making up a retest.
 
 ## Fields and items
 
@@ -161,6 +169,12 @@ incomplete instead of treating them as clean.
 - Map: `map.assets`, `map.entrypoints`, `map.trust_boundaries` (lists), `map.summary` (text).
 - Hypothesis item: `title`, `bug_class`, `target`, `why`, `impact`, `test_plan`, `risk`.
   `risk` is `read_only`, `active` or `write`. Gotiq assigns the id (`H-1`, `H-2`, ...).
+  Write one route per target: `METHOD /path` or `METHOD /path on http://host:port`
+  (for example `GET /api/orders/1 on http://127.0.0.1:8080`). A single route or
+  URL is also accepted, and a source file path such as `src/app.py`. Two routes
+  in one target are refused with guidance; use a separate hypothesis for each.
+  `gotiq_record_finding` with an existing `hypothesis_id` plus lead fields updates
+  that finding instead of creating another one.
   Keep a hypothesis `open` until you prove or resolve it. A `proven` finding you
   doubt can be moved back with `gotiq resolve H-1 --status unconfirmed --note "WHY"`.
 - Evidence item: `kind` (`request`, `response`, `code`, `log`, `other`), `summary`,
@@ -186,9 +200,12 @@ incomplete instead of treating them as clean.
   finding needs steps, fix and verification (on the report for the reported
   hypothesis, on the hypothesis for additional findings).
 - Fix object: `proposal`, `owner`, optional `applied` (true/false), `link`.
-- Retest object: `security_property`, `revision`, `outcome`, `poc_passed` (bool),
-  `property_passed` (bool), `evidence_ids` (include fresh evidence recorded
-  after the fix, not only the report evidence), optional `notes`.
+- Retest object: `security_property`, `revision`, `outcome` (`reproduced`,
+  `partially_reproduced`, `not_reproduced`, `not_run` or `inconclusive`),
+  `poc_passed` (bool), `property_passed` (bool), `evidence_ids` (include fresh
+  evidence recorded after the fix, not only the report evidence), optional
+  `notes`. For `not_run`, give a `reason` and leave out `poc_passed` and
+  `property_passed`; the report shows outcome "not run" and the reason.
 - Retro object: `learned`, `pattern`.
 - Approvals: active or write tests need an approval whose `scope` is the
   hypothesis id. Editing the hypothesis voids it, so ask again. An applied fix
@@ -459,7 +476,9 @@ runs the setup with the same Python that has it.
    "bulletproof". Say what was checked, what was found and what was not checked.
 8. **Retest against the property.** `not_reproduced` counts only when the old
    proof of concept fails (`poc_passed: false`) and the security property passes
-   (`property_passed: true`). A blocked payload alone is not a fix.
+   (`property_passed: true`). A blocked payload alone is not a fix. With no fix
+   to retest, record `not_run` with a reason and no true or false answers, or
+   close honestly after the report stage.
 9. **Honest negative results are welcome.** If every lead is ruled out, record
    why and close the case. Do not manufacture a finding.
 10. **Route target traffic through Gotiq.** Use `gotiq_http_request` or

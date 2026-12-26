@@ -50,6 +50,7 @@
       "required_for": ["engineer", "bounty"],
       "optional_for": [],
       "checklist": [
+        "Read the app first: fetch API docs, crawl pages and read in-scope scripts before writing the map.",
         "List the main assets: apps, APIs, repos, agents, data stores.",
         "List entry points a user or an attacker can reach.",
         "Mark trust boundaries: where data or control crosses a trust level.",
@@ -58,18 +59,20 @@
       "gates": [
         {"id": "map.assets", "label": "At least one asset is listed"},
         {"id": "map.entrypoints", "label": "At least one entry point is listed"},
-        {"id": "map.trust_boundaries", "label": "At least one trust boundary is marked"}
+        {"id": "map.trust_boundaries", "label": "At least one trust boundary is marked"},
+        {"id": "map.recorded_request", "label": "A request to the target is recorded during mapping (warning only)"}
       ],
       "coach": {
         "why": "Top engineers test systems, not checkboxes. A map shows where valuable data lives and where trust breaks.",
-        "habit": "Follow the data. Ask where user input enters, what code touches it, and what it can reach.",
+        "habit": "Read the app before you map it: API docs, crawl pages and in-scope scripts first. Recorded surface fills assets and entry points; do not guess 'surface unknown'.",
         "mistakes": [
+          "Writing 'surface unknown' before reading API docs, crawling or reading scripts.",
           "Testing random endpoints with no model of the system.",
           "Ignoring login, admin and recovery flows.",
           "Missing third-party services and agent tools."
         ]
       },
-      "pro": "Assets, entry points, trust boundaries, one-flow summary."
+      "pro": "Read API docs, crawl and scripts first. Assets, entry points, trust boundaries, one-flow summary."
     },
     {
       "id": "pick",
@@ -79,6 +82,7 @@
       "required_for": ["engineer", "bounty"],
       "optional_for": [],
       "checklist": [
+        "Pick leads from recorded requests and the recorded surface, not guesses.",
         "Write at least one hypothesis.",
         "For each: target, bug class, why it is plausible, impact, test plan and risk level.",
         "Pick read-only tests first. Active or write tests need recorded approval."
@@ -86,7 +90,8 @@
       "gates": [
         {"id": "pick.hypotheses", "label": "At least one hypothesis is written"},
         {"id": "pick.complete", "label": "Every hypothesis has the required fields"},
-        {"id": "pick.approval", "label": "Every active or write test has recorded approval"}
+        {"id": "pick.approval", "label": "Every active or write test has recorded approval"},
+        {"id": "pick.recorded_request", "label": "A request to the target is recorded before picking leads (warning only)"}
       ],
       "coach": {
         "why": "Beginners try everything. Top engineers choose. A hypothesis is a bet on where the system is weakest.",
@@ -97,7 +102,7 @@
           "Skipping approval for an active test."
         ]
       },
-      "pro": "One to three hypotheses. Target, class, why, impact, plan, risk."
+      "pro": "One to three hypotheses from the recorded surface. Target, class, why, impact, plan, risk."
     },
     {
       "id": "prove",
@@ -145,6 +150,7 @@
         "State the summary, affected asset and steps to reproduce.",
         "Show the evidence and the realistic impact.",
         "Give a concrete fix and how to verify it.",
+        "If most of the budget is left, list what was refused or skipped with one next idea each; an honest early stop is fine.",
         "Keep the report private until disclosure is approved.",
         "Confirm the linked evidence is redacted."
       ],
@@ -154,7 +160,8 @@
         {"id": "report.evidence", "label": "The report links evidence and every item is marked redacted"},
         {"id": "report.private", "label": "The report is private"},
         {"id": "report.surface", "label": "Every read-only endpoint discovered from API docs is tested or explicitly skipped"},
-        {"id": "report.severity", "label": "High and critical ratings say why (warning only)"}
+        {"id": "report.severity", "label": "High and critical ratings say why (warning only)"},
+        {"id": "report.unused_budget", "label": "Most of the budget left: refused and skipped items are listed with a next idea (warning only)"}
       ],
       "coach": {
         "why": "A report is a product. A fix only happens when the reader can reproduce the issue and see why it matters.",
@@ -164,10 +171,11 @@
           "Steps that skip the setup.",
           "No verification step.",
           "Keeping a doubtful finding proven instead of moving it back to unconfirmed.",
+          "Closing early without listing what was refused or skipped.",
           "Publishing before the owner has a fix window."
         ]
       },
-      "pro": "Title, severity, summary, steps, evidence, impact, fix, verification. Private. If you doubt a proven finding, move it back to unconfirmed."
+      "pro": "Title, severity, summary, steps, evidence, impact, fix, verification. Private. If you doubt a proven finding, move it back to unconfirmed. Most budget left: list skipped and refused items with one next idea each, or close honestly."
     },
     {
       "id": "fix",
@@ -208,24 +216,26 @@
         "Write the security property that must be true after the fix.",
         "Record the revision or environment you retested.",
         "Run the original proof of concept and the property check.",
-        "Pick one outcome: reproduced, partially_reproduced, not_reproduced or inconclusive.",
-        "Link the retest evidence."
+        "Pick one outcome: reproduced, partially_reproduced, not_reproduced, not_run or inconclusive.",
+        "If there is no fix to retest, set outcome not_run with a reason and no true or false answers.",
+        "Link the retest evidence when a test ran."
       ],
       "gates": [
-        {"id": "retest.fields", "label": "Outcome, security property, revision, both results and evidence are recorded"},
+        {"id": "retest.fields", "label": "Outcome, property, revision, results and evidence are recorded, or not_run with a reason and no boolean answers"},
         {"id": "retest.consistency", "label": "The outcome matches the proof-of-concept and property results"},
         {"id": "retest.weak_property", "label": "The property result does not contradict the old proof of concept"}
       ],
       "coach": {
         "why": "A broken exploit is not proof of a fix. Some patches block the exact payload and leave the hole open. A top engineer tests what must be true.",
-        "habit": "Run the old proof of concept and the property check. Not reproduced counts only when the old proof fails and the property passes.",
+        "habit": "Run the old proof of concept and the property check. Not reproduced counts only when the old proof fails and the property passes. With no fix to retest, record not_run with a reason and no true or false answers.",
         "mistakes": [
           "Calling it fixed because one payload failed.",
+          "Making up true or false answers for a retest that did not run.",
           "Testing a different revision by accident.",
           "Not saving the retest evidence."
         ]
       },
-      "pro": "Property, revision, PoC result, property result, outcome, evidence."
+      "pro": "Property, revision, PoC result, property result, outcome, evidence. No fix to retest: not_run with a reason, no boolean answers."
     },
     {
       "id": "retro",

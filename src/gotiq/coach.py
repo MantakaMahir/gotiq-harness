@@ -53,9 +53,11 @@ EXAMPLE_COMMANDS: dict[str, str] = {
     "map.assets": 'gotiq add map.assets "YOUR ASSET NAME"',
     "map.entrypoints": 'gotiq add map.entrypoints "GET /YOUR-ENDPOINT"',
     "map.trust_boundaries": 'gotiq add map.trust_boundaries "browser to API"',
+    "map.recorded_request": "gotiq surface",
     "pick.hypotheses": _HYPOTHESIS_EXAMPLE,
     "pick.complete": _HYPOTHESIS_EXAMPLE,
     "pick.approval": 'gotiq approve H-1 --by "YOUR NAME" --reason "WHY"',
+    "pick.recorded_request": "gotiq surface",
     "prove.proven": 'gotiq prove H-1 --proof "WHAT YOU PROVED" --evidence E-1',
     "prove.evidence": (
         'gotiq evidence add --kind request --summary "WHAT THIS SHOWS" '
@@ -77,6 +79,7 @@ EXAMPLE_COMMANDS: dict[str, str] = {
         'gotiq prove H-1 --proof "WHAT YOU PROVED" --evidence E-1 --severity high '
         '--severity-reason "WHY IT IS NOT ONE LEVEL LOWER"'
     ),
+    "report.unused_budget": "gotiq surface",
     "fix.proposal": (
         'gotiq set fix \'{"proposal":"YOUR FIX","owner":"WHO WILL APPLY IT","applied":false}\''
     ),
@@ -151,6 +154,43 @@ def doubt_hints(case: dict[str, Any], *, command: str = "", path: str = "") -> l
             f'--path {path_arg} --note "YOUR REASON"`'
         )
     return hints
+
+
+def no_fix_hint(
+    case: dict[str, Any],
+    *,
+    command: str = "",
+    path: str = "",
+    stage: str = "",
+    gate_passed: bool = False,
+) -> str:
+    """Tell the agent it can close honestly when there is no fix to retest."""
+    if case.get("status") == "closed":
+        return ""
+    stage_id = stage or str(case.get("stage", ""))
+    if stage_id not in ("report", "fix", "retest"):
+        return ""
+    if stage_id == "report" and not gate_passed:
+        return ""
+    if not command:
+        from gotiq.setup import gotiq_command
+
+        command = gotiq_command()
+    if not path:
+        path = os.getcwd()
+    path_arg = _quoted_path(path)
+    if stage_id == "retest":
+        return (
+            "If there is no fix to retest, mark the retest not run with a reason: "
+            f'`{command} set retest \'{{"outcome":"not_run","reason":"NO FIX TO RETEST"}}\' '
+            f"--path {path_arg}`. Or close the case honestly: "
+            f'`{command} close --reason "NO FIX TO RETEST" --path {path_arg}`.'
+        )
+    return (
+        "If there is no fix to retest, close the case honestly now: "
+        f'`{command} close --reason "NO FIX TO RETEST" --path {path_arg}` '
+        "(or skip fix and retest with a reason)."
+    )
 
 
 def _quoted_path(path: str) -> str:
@@ -308,6 +348,11 @@ def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
             f"Next: run `{command} next --path {path}` for the checklist, fill the case, "
             f"then `{command} check --path {path}`."
         )
+    hint = no_fix_hint(
+        case, command=command, path=str(store.root), stage=str(stage["id"]), gate_passed=gate.passed
+    )
+    if hint:
+        lines.append(hint)
     lines += doubt_hints(case, command=command, path=str(store.root))
     return "\n".join(lines)
 
@@ -395,6 +440,11 @@ def render_next(
             f"{command} report --path {path}  |  {command} status --path {path}"
         ),
     ]
+    hint = no_fix_hint(
+        case, command=command, path=root, stage=str(stage["id"]), gate_passed=gate.passed
+    )
+    if hint:
+        lines += ["", hint]
     lines += doubt_hints(case, command=command, path=root)
     return "\n".join(lines)
 

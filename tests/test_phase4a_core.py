@@ -242,7 +242,7 @@ def test_record_finding_report_failure_rolls_back_and_closed_case_refuses(tmp_pa
 
 def test_record_finding_validates_choices_and_inputs(tmp_path):
     h = _scoped(tmp_path, ["http://app.test"])
-    with pytest.raises(HarnessError, match="either hypothesis_id or the lead fields"):
+    with pytest.raises(HarnessError, match="no hypothesis"):
         h.record_finding(hypothesis_id="H-9", **_lead())
     with pytest.raises(HarnessError, match="no hypothesis"):
         h.record_finding(hypothesis_id="H-9", proof="x")
@@ -390,8 +390,8 @@ def test_refusal_messages_give_a_working_approve_command(tmp_path, http_server):
     assert '--by "YOUR NAME" --reason "WHY"' in text
 
 
-def test_sandbox_image_version_is_five_and_note_is_general():
-    assert sb.IMAGE_VERSION == "5"
+def test_sandbox_image_version_is_six_and_note_is_general():
+    assert sb.IMAGE_VERSION == "6"
     assert "gotiq sandbox build" in sb.OUTDATED_NOTE
     assert "tools" in sb.OUTDATED_NOTE or "image" in sb.OUTDATED_NOTE
 

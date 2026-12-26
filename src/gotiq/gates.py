@@ -36,7 +36,19 @@ HYPOTHESIS_STATUSES = (
     "dropped",
 )
 TERMINAL_HYPOTHESIS_STATUSES = ("proven", "not_reproduced", "inconclusive", "dropped")
-RETEST_OUTCOMES = ("reproduced", "partially_reproduced", "not_reproduced", "inconclusive")
+RETEST_OUTCOMES = (
+    "reproduced",
+    "partially_reproduced",
+    "not_reproduced",
+    "not_run",
+    "inconclusive",
+)
+_TARGET_GUIDANCE = (
+    'Write one route per target as "METHOD /path" or "METHOD /path on http://host:port", '
+    'for example "GET /api/orders/1 on http://127.0.0.1:8080". '
+    "For another route, add a separate hypothesis; for a source file use its path, "
+    "for example src/app.py."
+)
 MAX_LISTED_ENDPOINTS = 12
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _RECORD_CHANGE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
@@ -317,6 +329,39 @@ def map_trust_boundaries(case: dict[str, Any]) -> CheckResult:
     )
 
 
+def _has_recorded_request(case: dict[str, Any]) -> bool:
+    usage = _dict(case.get("usage"))
+    used = usage.get("http_requests")
+    if isinstance(used, (int, float)) and not isinstance(used, bool) and used > 0:
+        return True
+    for endpoint in ledger(case):
+        if _list(endpoint.get("request_ids")) or endpoint.get("status") in ("tested", "reached"):
+            return True
+    if any(
+        isinstance(item, dict) and item.get("recorded") is True
+        for item in _list(case.get("evidence"))
+    ):
+        return True
+    return any(bool(_dict(entry).get("request")) for entry in _traffic_entries(case))
+
+
+def map_recorded_request(case: dict[str, Any]) -> CheckResult:
+    if not (map_assets(case).ok and map_entrypoints(case).ok and map_trust_boundaries(case).ok):
+        return CheckResult(
+            "map.recorded_request", True, "Complete the map fields before mapping requests."
+        )
+    if _has_recorded_request(case):
+        return CheckResult("map.recorded_request", True, "A request to the target is recorded.")
+    return CheckResult(
+        "map.recorded_request",
+        False,
+        "No request to the target is recorded yet. Read the app first: fetch API docs, "
+        "crawl pages and read in-scope scripts, then map what they show. If the target is "
+        "source-only, continue.",
+        level="warn",
+    )
+
+
 # ---- pick ----------------------------------------------------------------
 
 
@@ -354,6 +399,22 @@ def pick_complete(case: dict[str, Any]) -> CheckResult:
     if problems:
         return CheckResult("pick.complete", False, "; ".join(problems))
     return CheckResult("pick.complete", True, "All hypotheses are complete.")
+
+
+def pick_recorded_request(case: dict[str, Any]) -> CheckResult:
+    if not (pick_hypotheses(case).ok and pick_complete(case).ok and pick_approval(case).ok):
+        return CheckResult(
+            "pick.recorded_request", True, "Complete the pick fields before picking requests."
+        )
+    if _has_recorded_request(case):
+        return CheckResult("pick.recorded_request", True, "A request to the target is recorded.")
+    return CheckResult(
+        "pick.recorded_request",
+        False,
+        "No request to the target is recorded yet. Read API docs, crawl pages and read "
+        "in-scope scripts before picking leads; if the target is source-only, continue.",
+        level="warn",
+    )
 
 
 def pick_approval(case: dict[str, Any]) -> CheckResult:
@@ -420,6 +481,101 @@ def _normalized_request_path(raw: Any) -> str:
 _METHOD_TOKENS = {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}
 
 
+def _target_parts(target: Any) -> tuple[str, str, str, int | None, str]:
+    """Parse a finding target into (method, scheme, host, port, path)."""
+    text = _text(target)
+    method = ""
+    words = text.split(None, 1)
+    if words and words[0].upper() in _METHOD_TOKENS:
+        method = words[0].upper()
+        rest = words[1].strip() if len(words) > 1 else ""
+    else:
+        rest = text
+    match = re.match(r"^(\S+)\s+(?:on|at)\s+(\S+)$", rest)
+    if match:
+        route_part, base = match.group(1), match.group(2)
+    else:
+        route_part, base = rest, ""
+    if base:
+        try:
+            parsed_base = urlsplit(base)
+            port = parsed_base.port
+        except ValueError:
+            return method, "", "", None, ""
+        if parsed_base.scheme not in ("http", "https") or not parsed_base.hostname:
+            return method, "", "", None, ""
+        if parsed_base.path not in ("", "/"):
+            return method, "", "", None, ""
+        if not route_part.startswith("/") or "://" in route_part:
+            return method, "", "", None, ""
+        path = route_part.split("?", 1)[0].split("#", 1)[0]
+        return method, parsed_base.scheme.lower(), parsed_base.hostname.lower(), port, path
+    if "://" in route_part:
+        if any(ch.isspace() for ch in route_part):
+            return method, "", "", None, ""
+        try:
+            parsed = urlsplit(route_part)
+            port = parsed.port
+        except ValueError:
+            return method, "", "", None, ""
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return method, "", "", None, ""
+        return (
+            method,
+            parsed.scheme.lower(),
+            parsed.hostname.lower(),
+            port,
+            parsed.path or "/",
+        )
+    if route_part.startswith("/"):
+        if any(ch.isspace() for ch in route_part):
+            return method, "", "", None, ""
+        path = route_part.split("?", 1)[0].split("#", 1)[0]
+        return method, "", "", None, path
+    return method, "", "", None, ""
+
+
+def target_problem(target: Any) -> str:
+    """Return guidance when a finding target is malformed or names several routes."""
+    text = _text(target)
+    if not text:
+        return "target is required. " + _TARGET_GUIDANCE
+    words = text.split(None, 1)
+    has_method = bool(words and words[0].upper() in _METHOD_TOKENS)
+    if has_method:
+        parts = _target_parts(text)
+        _, scheme, host, _, path = parts
+        if not path or (not scheme and not host and not path.startswith("/")):
+            return _TARGET_GUIDANCE
+        if scheme and not host:
+            return _TARGET_GUIDANCE
+        if (
+            "://" in text
+            and any(ch.isspace() for ch in (words[1].strip() if len(words) > 1 else ""))
+            and not re.match(r"^\S+\s+(?:on|at)\s+\S+$", words[1].strip())
+        ):
+            return _TARGET_GUIDANCE
+        if ",/" in text or ";/" in text:
+            return _TARGET_GUIDANCE
+        return ""
+    if "://" in text:
+        if any(ch.isspace() for ch in text):
+            return _TARGET_GUIDANCE
+        _, scheme, host, _, path = _target_parts(text)
+        if not scheme or not host or not path:
+            return _TARGET_GUIDANCE
+        return ""
+    if text.startswith("/"):
+        if any(ch.isspace() for ch in text) or ",/" in text or ";/" in text:
+            return _TARGET_GUIDANCE
+        return ""
+    if any(ch.isspace() for ch in text):
+        return _TARGET_GUIDANCE
+    if ",/" in text or ";/" in text:
+        return _TARGET_GUIDANCE
+    return ""
+
+
 def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
     """True when a recorded request fits the address named by the finding target."""
     text = _text(target)
@@ -430,34 +586,50 @@ def _request_fits_target(target: Any, request: dict[str, Any]) -> bool:
         parsed_request = urlsplit(url)
     except ValueError:
         return False
-    words = text.split(None, 1)
-    if len(words) == 2 and words[0].upper() in _METHOD_TOKENS:
-        method = _text(request.get("method")).upper()
-        if method and method != words[0].upper():
+    method, scheme, host, port, path = _target_parts(text)
+    if method:
+        request_method = _text(request.get("method")).upper()
+        if request_method and request_method != method:
             return False
-        text = words[1].strip()
-    if "://" in text:
-        try:
-            candidate = urlsplit(text)
-            candidate_port = candidate.port
-        except ValueError:
+    if scheme and host:
+        if host != (parsed_request.hostname or "").lower():
             return False
-        if (
-            candidate.hostname
-            and candidate.hostname.lower() != (parsed_request.hostname or "").lower()
-        ):
-            return False
-        if candidate_port is not None:
-            scheme = (parsed_request.scheme or "").lower()
-            request_port = parsed_request.port or (443 if scheme == "https" else 80)
-            if candidate_port != request_port:
+        if port is not None:
+            request_scheme = (parsed_request.scheme or "").lower()
+            request_port = parsed_request.port or (443 if request_scheme == "https" else 80)
+            if port != request_port:
                 return False
-        raw_path = candidate.path or "/"
+    if path:
+        raw_path = path
     else:
-        match = re.search(r"(/[^\s?#]*)", text)
-        if not match:
-            return False
-        raw_path = match.group(1)
+        # Tolerant fallback for older cases and multi-route texts already in the case.
+        words = text.split(None, 1)
+        rest = words[1].strip() if len(words) == 2 and words[0].upper() in _METHOD_TOKENS else text
+        stripped = re.search(r"^(.*?)\s+(?:on|at)\s+\S+$", rest)
+        if stripped:
+            rest = stripped.group(1).strip()
+        if "://" in rest:
+            try:
+                candidate = urlsplit(rest)
+                candidate_port = candidate.port
+            except ValueError:
+                return False
+            if (
+                candidate.hostname
+                and candidate.hostname.lower() != (parsed_request.hostname or "").lower()
+            ):
+                return False
+            if candidate_port is not None:
+                request_scheme = (parsed_request.scheme or "").lower()
+                request_port = parsed_request.port or (443 if request_scheme == "https" else 80)
+                if candidate_port != request_port:
+                    return False
+            raw_path = candidate.path or "/"
+        else:
+            match = re.search(r"(/[^\s?#]*)", rest)
+            if not match:
+                return False
+            raw_path = match.group(1)
     wanted = [part for part in _normalized_request_path(raw_path).split("/") if part]
     actual = [part for part in _normalized_request_path(parsed_request.path).split("/") if part]
     if not wanted:
@@ -1250,6 +1422,128 @@ def report_private(case: dict[str, Any]) -> CheckResult:
     )
 
 
+def _budget_mostly_left(case: dict[str, Any]) -> tuple[bool, str]:
+    scope = _dict(case.get("scope"))
+    budget = _dict(scope.get("budget"))
+    usage = _dict(case.get("usage"))
+    max_requests = budget.get("max_requests")
+    used = usage.get("http_requests")
+    if (
+        isinstance(max_requests, (int, float))
+        and not isinstance(max_requests, bool)
+        and max_requests > 0
+    ):
+        used_number = used if isinstance(used, (int, float)) and not isinstance(used, bool) else 0
+        return (
+            used_number * 2 < max_requests,
+            f"{int(used_number)} of {int(max_requests)} request(s) used",
+        )
+    max_minutes = budget.get("max_minutes")
+    started = usage.get("started_at")
+    if (
+        isinstance(max_minutes, (int, float))
+        and not isinstance(max_minutes, bool)
+        and max_minutes > 0
+        and isinstance(started, str)
+        and started.strip()
+    ):
+        try:
+            start = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        except ValueError:
+            return False, ""
+        now = datetime.now(start.tzinfo)
+        elapsed = (now - start).total_seconds()
+        return elapsed < float(max_minutes) * 30.0, (
+            f"{int(max(0.0, elapsed // 60))} of {int(max_minutes)} minute(s) used"
+        )
+    return False, ""
+
+
+def _leftover_ideas(case: dict[str, Any]) -> list[str]:
+    ideas: list[str] = []
+    for endpoint in ledger(case):
+        status = _text(endpoint.get("status"))
+        if status not in ("skipped", "not_reached"):
+            continue
+        reason = _text(endpoint.get("skip_reason")) or "no reason recorded"
+        if reason.startswith("state-changing"):
+            idea = (
+                "next idea: if a person approves this active or write test, probe it manually "
+                "with a recorded request; otherwise keep the skip reason in report.coverage"
+            )
+        else:
+            idea = (
+                "next idea: retry with a narrower read-only request, or keep the reason "
+                "in report.coverage"
+            )
+        ideas.append(f"{label(endpoint)} skipped ({reason}) - {idea}")
+        if len(ideas) >= 8:
+            break
+    seen: set[tuple[str, str, int]] = set()
+    for entry in _traffic_entries(case):
+        response = _dict(entry.get("response"))
+        response_status = response.get("status")
+        if (
+            not isinstance(response_status, int)
+            or isinstance(response_status, bool)
+            or not 400 <= response_status < 500
+        ):
+            continue
+        request = _dict(entry.get("request"))
+        method = _text(request.get("method")).upper() or "GET"
+        raw_url = _text(request.get("url"))
+        path = urlsplit(raw_url).path or "/"
+        key = (method, path, response_status)
+        if key in seen:
+            continue
+        seen.add(key)
+        if response_status in (401, 403):
+            idea = (
+                "next idea: retry once with a documented read-only test account or header "
+                "from the API docs"
+            )
+        elif response_status == 405:
+            idea = "next idea: try the method the API docs list for this path"
+        elif response_status == 429:
+            idea = "next idea: retry later at a slower rate within the budget"
+        else:
+            idea = (
+                "next idea: check the required parameter or header in the API docs and retry once"
+            )
+        ideas.append(f"{method} {path} refused (HTTP {response_status}) - {idea}")
+        if len(ideas) >= 16:
+            break
+    return ideas
+
+
+def report_unused_budget(case: dict[str, Any]) -> CheckResult:
+    mostly_left, used_text = _budget_mostly_left(case)
+    if not mostly_left:
+        return CheckResult(
+            "report.unused_budget", True, "Most of the budget is used or no budget is set."
+        )
+    ideas = _leftover_ideas(case)
+    tail = " Otherwise close with an honest early stop (gotiq close) and say what was not checked."
+    if not ideas:
+        return CheckResult(
+            "report.unused_budget",
+            False,
+            f"Most of the budget is left ({used_text}). No skipped endpoints or refused requests "
+            "are recorded; use the remaining budget for safe read-only checks, or close early "
+            "with an honest note." + tail,
+            level="warn",
+        )
+    return CheckResult(
+        "report.unused_budget",
+        False,
+        f"Most of the budget is left ({used_text}). What was refused or skipped: "
+        + " | ".join(ideas)
+        + "."
+        + tail,
+        level="warn",
+    )
+
+
 def report_surface(case: dict[str, Any]) -> CheckResult:
     remaining = untested(case)
     surface = _dict(case.get("surface"))
@@ -1378,17 +1672,41 @@ def _retest_bool(retest: dict[str, Any], key: str) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _retest_outcome(retest: dict[str, Any]) -> str:
+    return _text(retest.get("outcome")).lower().replace(" ", "_")
+
+
 def retest_fields(case: dict[str, Any]) -> CheckResult:
     retest = _dict(case.get("retest"))
     by_id = _evidence_by_id(case)
-    problems: list[str] = []
+    outcome = _retest_outcome(retest)
+    if outcome == "not_run":
+        problems: list[str] = []
+        if not _has_text(retest.get("reason")):
+            problems.append("reason (why the retest was not run)")
+        for key in ("poc_passed", "property_passed"):
+            if key in retest and retest.get(key) is not None:
+                problems.append(f"{key} must be left out for not_run (no true or false answers)")
+        ids = retest.get("evidence_ids")
+        if ids is not None and not isinstance(ids, list):
+            problems.append("evidence_ids must be a list when present")
+        elif isinstance(ids, list):
+            for eid in ids:
+                if str(eid) not in by_id:
+                    problems.append(f"missing evidence {eid}")
+        if problems:
+            return CheckResult(
+                "retest.fields", False, "Retest is marked not run but: " + ", ".join(problems)
+            )
+        return CheckResult("retest.fields", True, "Retest is marked not run with a reason.")
+    problems = []
     if not _has_text(retest.get("security_property")):
         problems.append("security_property")
     if not _has_text(retest.get("revision")):
         problems.append("revision")
-    outcome = _text(retest.get("outcome"))
+    valid_outcomes = ", ".join(RETEST_OUTCOMES)
     if outcome not in RETEST_OUTCOMES:
-        problems.append(f"outcome (one of {', '.join(RETEST_OUTCOMES)})")
+        problems.append(f"outcome (one of {valid_outcomes})")
     if _retest_bool(retest, "poc_passed") is None:
         problems.append("poc_passed (true or false)")
     if _retest_bool(retest, "property_passed") is None:
@@ -1430,9 +1748,19 @@ def retest_fields(case: dict[str, Any]) -> CheckResult:
 
 def retest_consistency(case: dict[str, Any]) -> CheckResult:
     retest = _dict(case.get("retest"))
-    outcome = _text(retest.get("outcome"))
+    outcome = _retest_outcome(retest)
     poc = _retest_bool(retest, "poc_passed")
     prop = _retest_bool(retest, "property_passed")
+    if outcome == "not_run":
+        if poc is not None or prop is not None:
+            return CheckResult(
+                "retest.consistency",
+                False,
+                "not_run needs no poc_passed or property_passed answers; remove them.",
+            )
+        return CheckResult(
+            "retest.consistency", True, "Retest marked not run; no test results claimed."
+        )
     if not outcome or poc is None or prop is None:
         return CheckResult(
             "retest.consistency", False, "Fill the retest outcome and both boolean results first."
@@ -1459,6 +1787,8 @@ def retest_consistency(case: dict[str, Any]) -> CheckResult:
 
 def retest_weak_property(case: dict[str, Any]) -> CheckResult:
     retest = _dict(case.get("retest"))
+    if _retest_outcome(retest) == "not_run":
+        return CheckResult("retest.weak_property", True, "Retest was not run; no result claimed.")
     poc = _retest_bool(retest, "poc_passed")
     prop = _retest_bool(retest, "property_passed")
     if poc is True and prop is True:
@@ -1503,9 +1833,11 @@ CHECKERS: dict[str, Callable[[dict[str, Any]], CheckResult]] = {
     "map.assets": map_assets,
     "map.entrypoints": map_entrypoints,
     "map.trust_boundaries": map_trust_boundaries,
+    "map.recorded_request": map_recorded_request,
     "pick.hypotheses": pick_hypotheses,
     "pick.complete": pick_complete,
     "pick.approval": pick_approval,
+    "pick.recorded_request": pick_recorded_request,
     "prove.proven": prove_proven,
     "prove.evidence": prove_evidence,
     "prove.evidence_summary": prove_evidence_summary,
@@ -1517,6 +1849,7 @@ CHECKERS: dict[str, Callable[[dict[str, Any]], CheckResult]] = {
     "report.private": report_private,
     "report.surface": report_surface,
     "report.severity": report_severity,
+    "report.unused_budget": report_unused_budget,
     "fix.proposal": fix_proposal,
     "fix.approval": fix_approval,
     "retest.fields": retest_fields,

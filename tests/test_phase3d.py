@@ -704,7 +704,9 @@ def test_toolbox_resources_are_general_and_multi_language():
     )
     assert len(extra) == 1
     assert "timeout 60" in extra[0]
-    assert toolbox.FULL_NUCLEI_TEMPLATES_PATH + "/http/exposures" in extra[0]
+    assert toolbox.FULL_NUCLEI_TEMPLATES_PATH + "/http/exposures/configs" in extra[0]
+    assert toolbox.FULL_NUCLEI_TEMPLATES_PATH + "/http/default-logins/apache" in extra[0]
+    assert "-severity high,critical" in extra[0]
     assert "127.0.0.1:9" in extra[0]
     sqlmap = toolbox.get_tool("sqlmap").example_command
     assert "{target_url}/?id=1" in sqlmap

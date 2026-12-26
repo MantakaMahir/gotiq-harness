@@ -155,6 +155,20 @@ own alpha track.
 - Sandbox image version 6 carries those resources. CI builds the real sandbox
   image when its files change and weekly, runs the Docker sandbox tests on it and
   runs each of the ten example commands against a local server.
+- The map stage tells the agent to read API docs, crawl pages and read in-scope
+  scripts first. Recorded surface fills empty or guessed assets and entry points.
+  Map and pick gates warn when no request to the target is recorded yet. Before
+  the report, when most of the request or time budget is left, a warning lists
+  skipped endpoints and refused requests with one next idea each; an honest
+  early stop stays possible.
+- Retest accepts `outcome: not_run` with a `reason` and no `poc_passed` or
+  `property_passed` answers, shows it as not run in the report, and after the
+  report stage Gotiq tells the agent it can close honestly when there is no fix
+  to retest.
+- Hypothesis targets are checked when set: `GET /path on http://host:port` and
+  other normal forms are accepted, while two routes in one target are refused
+  with guidance. `record_finding` accepts an existing hypothesis together with
+  lead fields and updates that finding.
 - Sandbox image version 5 makes the ten toolbox commands work in the real
   container: nmap runs as a plain connect-scan wrapper without file capabilities
   under `no-new-privileges`, the default nuclei command scans a small bundled

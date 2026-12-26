@@ -73,11 +73,14 @@ TOOLS: dict[str, ToolInfo] = {
         ),
         extra_commands=(
             (
-                "timeout 60 nuclei -u {target_url} -silent -nc -duc -ni -rl 5 -c 1 "
-                "--timeout 5 -etags dos,fuzz,intrusive -severity info,low,medium "
-                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/exposures "
-                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/misconfiguration "
-                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/default-logins"
+                "timeout 60 nuclei -u {target_url} -silent -nc -duc -ni -rl 10 -c 3 "
+                "--timeout 5 -etags dos,fuzz,intrusive -severity high,critical "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/exposures/configs "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/exposures/backups "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/exposures/logs "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/exposures/apis "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/misconfiguration/springboot "
+                f"-t {FULL_NUCLEI_TEMPLATES_PATH}/http/default-logins/apache"
             ),
         ),
     ),
