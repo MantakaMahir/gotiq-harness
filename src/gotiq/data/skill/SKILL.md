@@ -293,11 +293,36 @@ gotiq run "Confirm the open IDOR lead" --provider openrouter --model z-ai/glm-5.
 The own loop uses the same tools and gates plus:
 
 - `read_file`, `search_files`
-- `http_request` with scope, budget, approval and traffic logging
-- `http_history` and `http_replay` with request IDs (`REQ-1`, `REQ-2`, ...)
+- `http_request` with scope, budget, approval and traffic logging. Response
+  headers keep repeated names, gzip and deflate decode, binary bodies show a
+  summary, JSON bodies without a Content-Type get `application/json`, and
+  `body_base64` sends strict base64 bytes. URL fragments are dropped before the
+  scope check and never sent. Traversal test forms need a whole-origin scope with
+  no path deny rule plus an approved matching hypothesis or active-tests grant.
+- `http_body` to read or search a full stored masked response body by request ID
+  with offset, limit and pattern. Full bodies are capped at 4,000,000 chars under
+  `.gotiq/evidence/bodies/`; the traffic log keeps a shorter truncated body.
+- `http_history` and `http_replay` with request IDs (`REQ-1`, `REQ-2`, ...).
+  Replay keeps the recorded identity, cookie jar and operator default headers
+  unless overridden, and asks for `body_base64` again when the recorded body was
+  binary and not stored.
+- `http_batch` for 1 to 8 concurrent requests. It needs an `active-tests` or
+  `write-tests` grant, reserves budget atomically, assigns request IDs in input
+  order and returns results in input order with per-item errors.
+- `websocket` for connect, send, receive and close over stdlib sockets. Scope,
+  budget and masked traffic logging apply; send needs `http-write` and test-like
+  messages need an active-tests grant. Client frames are masked and receive uses
+  a short timeout.
+- `http_cookies` to list masked or clear named per-case cookie jars. Jars are
+  encrypted at rest; `http_request`, `http_replay` and `websocket` accept
+  `cookie_jar` with the operator or custom identity. Identity `none` refuses a
+  jar.
 - `http_diff` to compare two recorded requests sent with different sessions or
-  identities and list status, body and JSON field changes. Equal-length secrets
-  are told apart by a keyed hash stored next to the mask.
+  identities and list status, body, JSON field and masked changed text or HTML
+  line changes. Equal-length secrets are told apart by a keyed hash stored next
+  to the mask.
+- `--tls-cert PATH` on `run` and `scan` trusts one PEM or DER certificate for
+  HTTPS tools and pins its SPKI hash in Chromium.
 - `oob_start`, `oob_new_url`, `oob_poll` and `oob_stop` for a local callback
   listener used by blind SSRF, XSS, XXE and command-injection probes
 - `js_routes` to list the API paths, routes and API hosts named in a page's

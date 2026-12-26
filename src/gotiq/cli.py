@@ -92,6 +92,16 @@ def _add_proxy(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_tls_cert(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--tls-cert",
+        default="",
+        metavar="PATH",
+        help="trust this PEM or DER certificate for HTTPS tools and pin its public key in the "
+        "browser (for self-signed local targets)",
+    )
+
+
 def _interval_ms(value: str) -> int:
     """argparse type for --min-interval-ms: a whole number in 0..10000, else exit 2."""
     try:
@@ -362,6 +372,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_open_egress(p)
     _add_oob_network(p)
     _add_proxy(p)
+    _add_tls_cert(p)
     p.add_argument(
         "--no-agents", action="store_true", help="disable read-only subagents for this run"
     )
@@ -426,6 +437,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_open_egress(p)
     _add_oob_network(p)
     _add_proxy(p)
+    _add_tls_cert(p)
     p.add_argument(
         "--allow-shell-network",
         action="store_true",
@@ -979,6 +991,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             approach=args.approach,
             oob_allow_network=args.oob_network,
             proxy=args.proxy,
+            tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
         )
@@ -1018,6 +1031,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             approach=args.approach,
             oob_allow_network=args.oob_network,
             proxy=args.proxy,
+            tls_cert=args.tls_cert,
             default_headers=default_headers,
             secret_header_names=secret_header_names,
         )
@@ -1145,6 +1159,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         approach=plan.approach,
         oob_allow_network=args.oob_network,
         proxy=args.proxy,
+        tls_cert=args.tls_cert,
     )
     final_case = scoped.case()
     artifacts: list[str] = []

@@ -312,9 +312,9 @@ safe point; `message_agent` queues a root message for a running helper and
 reports clearly when it already finished. A child runs its own provider from
 `provider.fork()` against the same pinned case. Its tool options set
 `readonly=True`, `agents=None` and `include_agent_tools=False`, leaving a
-19-tool belt: harness read tools, file tools, HTTP tools (including history,
-replay and diff), `js_routes`, `surface_sweep`, the `oob_*` callback tools,
-browser, `load_skill` and `gotiq_surface`. It has no shell or Python tool. It
+22-tool belt: harness read tools, file tools, HTTP tools (including body, batch,
+history, replay, diff and WebSocket), `js_routes`, `surface_sweep`, the `oob_*`
+callback tools, browser, `load_skill` and `gotiq_surface`. It has no shell or Python tool. It
 cannot edit the case, approve, advance, close, change scope or approvals, or
 spawn or control another child. Each child gets its own browser manager and
 session from `BrowserManager.child()` with the same scope policy, artifacts
@@ -481,8 +481,11 @@ patterns, and stops at 60 matches.
 `http_request` validates the case and URL before any network call:
 
 - `scope.authorization` and `scope.rules` gates must pass first;
-- only `http` and `https`, no credentials, no fragments, no backslashes,
-  whitespace or control characters, ASCII host names;
+- only `http` and `https`, no credentials, no backslashes, whitespace or control
+  characters, ASCII host names. A URL fragment is dropped before the scope check
+  and never sent, so hash routes work in the browser while the request path stays
+  clean. Refusals give the true reason (space, WebSocket URL on the HTTP tool,
+  user info, bad host) instead of claiming outside scope;
 - scope entries and request URLs are compared on scheme, host and effective port
   (default ports normalized); repeated slashes are collapsed, and an HTTP URL
   that matches `scope.allow` still fails when it matches a deny rule. Deny rules
@@ -492,15 +495,38 @@ patterns, and stops at 60 matches.
   (`*.example.test/internal`). Deny matching ignores letter case and matrix
   path parameters (`;...`). A malformed non-note entry is refused. Other text
   with spaces is kept for people and shown as note only;
-- path scope checks run on the percent-decoded, dot-normalized path. Raw
-  percent-encoded dot, slash, backslash or percent signs and dot segments
-  (`.` / `..`, including `.;` / `..;` forms) are rejected, so `/api/../admin`,
-  `/api/%2e%2e/admin`, `/api/%2fadmin` and double-encoded variants do not pass
-  an `/api` scope. The URL sent is the URL checked;
+- path scope checks run on the percent-decoded, dot-normalized path. Dot
+  segments (`.` / `..`, including `.;` / `..;` forms) and raw or encoded
+  delimiters are refused on path-scoped targets and while any path deny rule is
+  set. On a whole-origin target with no path deny rule they are treated as
+  traversal test forms: the URL is sent raw, the request needs an approved
+  matching hypothesis or an `active-tests` / `write-tests` grant, and each raw
+  form is logged as sent. The same rules apply to the browser policy;
 - headers are checked for CR/LF, control characters and size. Duplicate names
-  (case-insensitive), `Host`, `Content-Length`, `Transfer-Encoding`,
-  `Connection`, `Upgrade`, `TE`, `Trailer`, `Expect` and `proxy-*` are refused;
-  values must be strings;
+  (case-insensitive), `Content-Length`, `Transfer-Encoding`, `Connection`,
+  `Upgrade`, `TE`, `Trailer`, `Expect` and `proxy-*` are refused; values must
+  be strings. `Host` is accepted only when the same path on that `Host` passes
+  scope and deny checks;
+- request bodies are text or strict base64 in `body_base64` (100,000 byte cap,
+  byte-exact). A JSON body with no `Content-Type` gets `application/json`. A
+  base64 body is logged as a size and SHA-256 summary, not as bytes, and replay
+  asks for `body_base64` again;
+- response headers keep repeated names in the log and masked output, and
+  `http_history` searches them. `gzip` and `deflate` responses are decoded with
+  a size cap; unsupported encodings such as `br` say so clearly. Binary
+  responses show content type, byte count, SHA-256 and printable strings.
+  Full masked bodies up to 4,000,000 chars are stored under
+  `.gotiq/evidence/bodies/` for `http_body`; the 50,000 char log body stays
+  truncated and the output points to `http_body`;
+- cookie jars live per case in `.gotiq/evidence/cookie-jars.json` with values
+  encrypted and authenticated under the project redact key. `Set-Cookie` is
+  parsed by name and sent back only to matching hosts and paths; values are
+  never shown, `http_cookies` lists only masked lengths, and identity `none`
+  refuses a jar;
+- `--tls-cert PATH` on `run` and `scan` adds one trusted CA certificate for
+  HTTPS tools and pins its SPKI hash with
+  `--ignore-certificate-errors-spki-list` in Chromium; it does not disable other
+  certificate checks;
 - a method-override header (including underscore spellings), a `_method` query
   parameter or a read-only method with a non-empty body needs the same
   `http-write` approval as a state-changing method;
@@ -536,17 +562,36 @@ patterns, and stops at 60 matches.
   `http_diff` can tell equal-length secrets apart without storing either one.
 
 `http_history` reads the traffic log (skipping corrupt lines), filters by text
-and method, shows newest entries last and caps at 200. `http_replay` looks up a
-request by id (case-insensitive), merges optional header, body, method and URL
-changes and calls `http_request`, so every scope, budget, approval, identity and
-logging rule applies again.
+and method, searches URLs, bodies, errors and response headers, shows newest
+entries last and caps at 200. `http_replay` looks up a request by id
+(case-insensitive), merges optional header, body, method and URL changes and
+calls `http_request`, so every scope, budget, approval, identity and logging
+rule applies again. Omitted identity and cookie jar reuse the recorded ones,
+operator default headers are applied again, and a masked recorded Cookie header
+is dropped when the jar regenerates it. A recorded base64 body was not stored,
+so replay refuses until the caller passes `body_base64` again. `http_request`
+and `http_replay` print elapsed seconds.
+
+`http_body` reads the stored masked body for a request id, paged by offset and
+limit or searched by literal pattern with offsets, and falls back to the traffic
+log body with a clear note when the body file is missing. `http_batch` accepts 1
+to 8 request items, needs an `active-tests` or `write-tests` grant, plans every
+item with the same validator, reports invalid items as item errors, reserves the
+needed budget atomically under the edit lock, runs valid items concurrently and
+returns results in input order. `websocket` uses stdlib sockets and TLS, checks
+ws/wss URLs against recorded scope through their http/https equivalent, masks
+client frames, validates the upgrade accept header, caps frames and fragments,
+uses short receive timeouts, enforces the budget and approvals, and logs masked
+WebSocket actions. `http_cookies` lists masked jar entries or clears one named
+jar.
 
 `http_diff` reads two traffic log entries, checks whether the request matched,
 classifies the credentials by comparing the keyed masked header values without
-printing them, diffs status, body and JSON fields, and ignores reflected values
-so an echoed input does not look like a change. Recorded requests that carry a
-redacted header placeholder are refused unless a default header supplies the
-value.
+printing them, diffs status, body and JSON fields, adds masked changed text or
+HTML line snippets when the bodies differ and the JSON diff is empty, and ignores
+reflected values so an echoed input does not look like a change. Recorded
+requests that carry a redacted header placeholder are refused unless a default
+header supplies the value.
 
 The OOB tools share one `OutOfBandListener` per run through
 `ToolOptions.oob_listener`. It binds loopback by default, can advertise a public
@@ -590,7 +635,7 @@ is capped at 100 API paths, 60 page routes and 15 hosts. Only GET paths from a
 `fetch()` or client call on the page's own origin join the ledger, at most 40 per
 call, because every ledger entry can block the report. When the code sets a base
 URL on another host, only `fetch()` paths join. Those hosts are reported and
-never contacted. The tool is in the 19-tool read-only subagent belt with the
+never contacted. The tool is in the 22-tool read-only subagent belt with the
 same scope, budget, approval, secret masking and untrusted-data rules.
 
 `surface_sweep` (own loop) and `gotiq_surface_sweep` (MCP) probe untested

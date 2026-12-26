@@ -43,7 +43,7 @@ v0.7.0; [CHANGELOG.md](../CHANGELOG.md) shows what changed after it.
   sweep and surface import/test tools, the scope-checked browser, the loopback
   callback listener, the read-only Docker sandbox, the skill pack guide and
   one-call finding recording for host agents.
-- Read-only subagents for parallel reading on a 19-tool belt, including mapping
+- Read-only subagents for parallel reading on a 22-tool belt, including mapping
   and callback tools, each with its own browser session and without shell or
   Python tools. The root can list, message and stop helpers, and every ending
   carries honest closing sections. Disable with `--no-agents`.

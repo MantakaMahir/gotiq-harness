@@ -584,6 +584,7 @@ def run_loop(
     approach: str = "hybrid",
     oob_allow_network: bool = False,
     proxy: str = "",
+    tls_cert: str = "",
 ) -> LoopResult:
     """Run the model against the harness tools until it stops or max_turns is reached.
 
@@ -649,6 +650,7 @@ def run_loop(
         policy,
         enabled=browser_enabled,
         guard=lambda: ensure_case_usable(pinned.case()),
+        tls_cert=tls_cert,
     )
     tool_options = ToolOptions(
         sandbox=sandbox_manager,
@@ -660,6 +662,7 @@ def run_loop(
         secret_header_names=secret_header_names,
         oob_allow_network=oob_allow_network,
         proxy=proxy,
+        tls_cert=tls_cert,
     )
     pool: AgentPool | None = None
     if allow_agents:

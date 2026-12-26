@@ -15,7 +15,9 @@ The browser extra is optional: install `gotiq[browser]` and run
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import importlib
 import json
 import os
@@ -50,6 +52,79 @@ LAUNCH_ARGS = [
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--dns-prefetch-disable",
 ]
+
+
+def _der_tlv(data: bytes, pos: int) -> tuple[int, int, int, int]:
+    """Read one DER tag-length-value. Returns tag, element start, value start, end."""
+    start = pos
+    if pos + 2 > len(data):
+        raise ValueError("short DER element")
+    tag = data[pos]
+    first = data[pos + 1]
+    pos += 2
+    if first < 0x80:
+        length = first
+    else:
+        count = first & 0x7F
+        if count == 0 or count > 4 or pos + count > len(data):
+            raise ValueError("bad DER length")
+        length = int.from_bytes(data[pos : pos + count], "big")
+        pos += count
+    end = pos + length
+    if end > len(data):
+        raise ValueError("DER element runs past the certificate")
+    return tag, start, pos, end
+
+
+def _der_children(data: bytes, start: int, end: int) -> list[tuple[int, int, int, int]]:
+    children: list[tuple[int, int, int, int]] = []
+    pos = start
+    while pos < end:
+        child = _der_tlv(data, pos)
+        children.append(child)
+        pos = child[3]
+    return children
+
+
+def cert_spki_pin(cert_path: str | Path) -> str:
+    """Return the base64 SHA-256 SubjectPublicKeyInfo pin for a PEM or DER cert."""
+    path = Path(cert_path)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise HarnessError(f"TLS certificate could not be read: {exc}") from None
+    if b"-----BEGIN CERTIFICATE-----" in raw:
+        text = raw.decode("ascii", errors="ignore")
+        match = re.search(
+            r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", text, re.DOTALL
+        )
+        if not match:
+            raise HarnessError("TLS certificate PEM block not found")
+        try:
+            der = base64.b64decode("".join(match.group(1).split()), validate=True)
+        except Exception:
+            raise HarnessError("TLS certificate PEM could not be decoded") from None
+    else:
+        der = raw
+    try:
+        tag, outer_start, _, outer_end = _der_tlv(der, 0)
+        if tag != 0x30 or outer_start != 0 or outer_end != len(der):
+            raise ValueError("certificate is not a DER sequence")
+        outer = _der_children(der, _der_tlv(der, 0)[2], outer_end)
+        if not outer or outer[0][0] != 0x30:
+            raise ValueError("certificate has no tbsCertificate")
+        tbs = _der_children(der, outer[0][2], outer[0][3])
+        index = 1 if tbs and tbs[0][0] == 0xA0 else 0
+        spki_index = index + 5
+        if spki_index >= len(tbs):
+            raise ValueError("certificate has no subjectPublicKeyInfo")
+        spki_tag, spki_start, _, spki_end = tbs[spki_index]
+        if spki_tag != 0x30:
+            raise ValueError("subjectPublicKeyInfo is not a sequence")
+        spki = der[spki_start:spki_end]
+    except (ValueError, IndexError):
+        raise HarnessError("TLS certificate is not a readable DER certificate") from None
+    return base64.b64encode(hashlib.sha256(spki).digest()).decode("ascii")
 
 
 class _Worker:
@@ -89,10 +164,13 @@ class BrowserSession:
         policy: Policy,
         *,
         timeout_ms: int = 10_000,
+        tls_cert: str = "",
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir)
         self.policy = policy
         self.timeout_ms = timeout_ms
+        self.tls_cert = tls_cert
+        self._tls_pin = cert_spki_pin(tls_cert) if tls_cert else ""
         self.blocked: list[str] = []
         self._shown = 0
         self._lock = threading.RLock()
@@ -116,8 +194,11 @@ class BrowserSession:
             sync_playwright = module.sync_playwright
             self._playwright = sync_playwright().start()
             self._proxy = ScopeProxy(self.policy, on_block=self._note)
+            launch_args = list(LAUNCH_ARGS)
+            if self._tls_pin:
+                launch_args.append(f"--ignore-certificate-errors-spki-list={self._tls_pin}")
             self._browser = self._playwright.chromium.launch(
-                headless=True, args=LAUNCH_ARGS, proxy={"server": self._proxy.start()}
+                headless=True, args=launch_args, proxy={"server": self._proxy.start()}
             )
             self._context = self._browser.new_context(
                 viewport={"width": 1280, "height": 800},
@@ -312,7 +393,8 @@ class BrowserSession:
         if action == "goto":
             if not isinstance(url, str) or not url.startswith(("http://", "https://")):
                 raise HarnessError("goto needs an http(s) url")
-            if not self.policy.allows_url(url):
+            check_url = url.split("#", 1)[0] or url
+            if not self.policy.allows_url(check_url):
                 raise HarnessError(f"refused: {url} is outside recorded scope or denied")
 
         def work() -> str:
@@ -489,11 +571,13 @@ class BrowserManager:
         *,
         enabled: bool = True,
         guard: Callable[[], None] | None = None,
+        tls_cert: str = "",
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir)
         self.policy = policy
         self.enabled = enabled
         self.guard = guard
+        self.tls_cert = tls_cert
         self._session: BrowserSession | None = None
         self._blocked: list[str] = []
         self._lock = threading.Lock()
@@ -510,6 +594,7 @@ class BrowserManager:
             self.policy,
             enabled=self.enabled,
             guard=self.guard,
+            tls_cert=self.tls_cert,
         )
 
     def get(self) -> BrowserSession:
@@ -517,7 +602,12 @@ class BrowserManager:
             raise HarnessError("browser tool is disabled")
         with self._lock:
             if self._session is None:
-                self._session = BrowserSession(self.artifacts_dir, self.policy)
+                if self.tls_cert:
+                    self._session = BrowserSession(
+                        self.artifacts_dir, self.policy, tls_cert=self.tls_cert
+                    )
+                else:
+                    self._session = BrowserSession(self.artifacts_dir, self.policy)
             return self._session
 
     def act(self, action: str, **kwargs: Any) -> str:

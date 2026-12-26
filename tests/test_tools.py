@@ -201,7 +201,6 @@ def test_http_request_header_and_body_validation(tmp_path, http_server):
         _http_request(h, url="/api/echo", headers={"X-Test": "a", "x-test": "b"})
 
     for forbidden in (
-        "Host",
         "Content-Length",
         "Transfer-Encoding",
         "Connection",
@@ -209,6 +208,8 @@ def test_http_request_header_and_body_validation(tmp_path, http_server):
     ):
         with pytest.raises(HarnessError, match="managed by the HTTP client"):
             _http_request(h, url="/api/echo", headers={forbidden: "x"})
+    with pytest.raises(HarnessError, match="Host header"):
+        _http_request(h, url="/api/echo", headers={"Host": "evil.test"})
 
     # Read-only methods with a body or a method-override header need write approval.
     with pytest.raises(HarnessError, match="http-write"):
@@ -496,9 +497,12 @@ def test_build_tools_readonly_belt_and_skill_loader(tmp_path):
         "read_file",
         "search_files",
         "http_request",
+        "http_body",
         "http_history",
         "http_replay",
+        "http_batch",
         "http_diff",
+        "websocket",
         "browser",
         "load_skill",
         "js_routes",
