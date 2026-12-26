@@ -4560,6 +4560,7 @@ def _route_summary(
     pages: dict[str, None] = {}
     hosts: dict[str, dict[str, Any]] = {}
     maps: list[str] = []
+    keys: dict[str, str] = {}
     fetched: dict[str, None] = {}
     clients: dict[str, None] = {}
     api_hosts: set[str] = set()
@@ -4588,6 +4589,8 @@ def _route_summary(
             item["paths"] |= paths
         if hints.source_map:
             maps.append(hints.source_map)
+        for header in sorted(hints.key_headers):
+            keys.setdefault(header, source)
     known = {jsroutes.shape(path) for method, path in api if method}
     listed: list[dict[str, Any]] = []
     for method in sorted({method for method, _ in api}, reverse=True):
@@ -4643,6 +4646,16 @@ def _route_summary(
         result["base_url_note"] = " ".join(notes)
     if maps:
         result["source_maps"] = list(dict.fromkeys(maps))[:10]
+        result["source_maps_next"] = "Read each map. It can hold original code and comments."
+    if keys:
+        result["client_key"] = {
+            "headers": [{"name": name, "script": script} for name, script in keys.items()][:5],
+            "next": (
+                "The page sends its own key in this header. If an endpoint answers 401 without it, "
+                "read the script and send the same header, as the page does. A key made for "
+                "browsers is not a finding. Data it should not open is."
+            ),
+        }
     if track:
         # fetch('/x') always goes to this site. A client path does only without a base URL.
         sure = [*fetched, *([] if foreign else clients)]

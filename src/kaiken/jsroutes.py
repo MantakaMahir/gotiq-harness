@@ -89,6 +89,12 @@ class Route:
     base_unknown: bool = False
 
 
+# A header object in a script that sends the page's own client key, such as {apikey:"..."}.
+_KEY_HEADER = re.compile(
+    r"[{,\s\"'](apikey|api-key|x-api-key|x-client-key)[\"']?\s*:", re.IGNORECASE
+)
+
+
 @dataclass
 class ScriptHints:
     routes: list[Route] = field(default_factory=list)
@@ -96,6 +102,7 @@ class ScriptHints:
     api_hosts: set[str] = field(default_factory=set)
     scripts: list[str] = field(default_factory=list)
     source_map: str = ""
+    key_headers: set[str] = field(default_factory=set)  # names only, never values
 
     def add_observed(self, observed: Iterable[object], page_origin: str = "") -> list[Route]:
         """Merge browser-observed page-load requests into routes. Returns the new list."""
@@ -808,6 +815,7 @@ def merge_observed(
 def extract(js: str, script_url: str, page_origin: str) -> ScriptHints:
     """Read one script. page_origin decides which absolute URLs are the site's own."""
     hints = ScriptHints()
+    hints.key_headers = {match.group(1).lower() for match in _KEY_HEADER.finditer(js)}
     # Escapes used by JSON inside HTML and by the Next.js build manifest.
     text = js.replace("\\u002F", "/").replace("\\/", "/").replace('\\"', '"')
     seen: set[Route] = set()

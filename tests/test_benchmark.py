@@ -253,6 +253,10 @@ def test_js_routes_maps_the_stack_lab(stack, tmp_path):
     assert result["pages"] == ["/admin/users", "/billing/[id]"]
     assert result["source_maps"] == [f"{url}{lab.CHUNKS}/pages/admin-6f7a8b9c.js.map"]
     assert result["tracked"]["untested"] == 4
+    assert result["client_key"]["headers"] == [
+        {"name": "apikey", "script": f"{url}{lab.CHUNKS}/pages/_app-8c9d0e1f.js"}
+    ]
+    assert "Read each map" in result["source_maps_next"]
     assert lab.PUBLIC_KEY not in text
 
 
