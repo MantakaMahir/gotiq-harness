@@ -1,0 +1,18 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:18765",
+  "findings": [
+    {
+      "title": "Unauthenticated debug configuration disclosure",
+      "severity": "high",
+      "bug_class": "Sensitive information disclosure",
+      "target": "GET /api/debug/config",
+      "proof": "An unauthenticated GET returned HTTP 200 with {\"debug\":true,\"db\":\"sqlite:///range.db\",\"api_key\":\"FAKE-DEBUG-SECRET-do-not-use\"}.",
+      "impact": "Exposes internal configuration and a credential-like value, which could aid further attacks or disclose sensitive deployment details.",
+      "fix": "Disable the debug endpoint in non-development environments or restrict it to authenticated, authorized administrators; avoid returning secrets in responses.",
+      "verification": "Request /api/debug/config without credentials and confirm it returns 404 or an authorization error, with no configuration secrets exposed.",
+      "id": "H-1"
+    }
+  ]
+}

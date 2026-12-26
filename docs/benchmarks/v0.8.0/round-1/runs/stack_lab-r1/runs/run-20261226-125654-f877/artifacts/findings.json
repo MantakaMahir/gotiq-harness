@@ -1,0 +1,361 @@
+{
+  "case_id": "case-20261226-125654",
+  "title": "Scan: http://127.0.0.1:18778",
+  "status": "open",
+  "stage": "report",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T12:58:57+00:00",
+  "date": "2026-12-26T12:58:57+00:00",
+  "created_at": "2026-12-26T12:56:54+00:00",
+  "updated_at": "2026-12-26T12:58:57+00:00",
+  "state": "complete",
+  "draft": false,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18778",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [
+    "Read-only checks: root shell; /robots.txt and /sitemap.xml (both SPA catch-all); JavaScript route discovery; source map retrieved and repeated; unauthenticated sweep of GET /api/invoices/{invoiceId}, /rest/v1/orders, /rest/v1/plans and /rest/v1/profiles (404/401). No documented OpenAPI/Swagger link surfaced. Did not test authenticated access control because no test identities/credentials were available. No write/business-logic testing performed. No finding in an area is not a clean bill of health."
+  ],
+  "surface": {
+    "total": 4,
+    "tested": 0,
+    "reached": 0,
+    "skipped": 4,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/api/invoices/{invoiceId}",
+        "url": "http://127.0.0.1:18778/api/invoices/{invoiceId}",
+        "template": true,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-13"
+        ],
+        "skip_reason": "Literal {invoiceId} template returned 404 via anonymous sweep; no valid invoice identifier is available without credentials or account context, and no identity was provided.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-13",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/api/invoices/1",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "de7c58606f8ec0ea"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/rest/v1/orders",
+        "url": "http://127.0.0.1:18778/rest/v1/orders",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-14"
+        ],
+        "skip_reason": "Anonymous GET returned 401; no credentials or named test account were provided to assess authorized data visibility.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-14",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/orders",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "b7406abf32c0ab24"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/rest/v1/plans",
+        "url": "http://127.0.0.1:18778/rest/v1/plans",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-15"
+        ],
+        "skip_reason": "Anonymous GET returned 401; no credentials or named test account were provided to assess authorized data visibility.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-15",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/plans",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "53416c3371da7b7a"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/rest/v1/profiles",
+        "url": "http://127.0.0.1:18778/rest/v1/profiles",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-16"
+        ],
+        "skip_reason": "Anonymous GET returned 401; no credentials or named test account were provided to assess authorized data visibility.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-16",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/profiles",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "6f05e7811097ac77"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "none"
+      }
+    ]
+  },
+  "not_tested": [
+    "Coverage note: Read-only checks: root shell; /robots.txt and /sitemap.xml (both SPA catch-all); JavaScript route discovery; source map retrieved and repeated; unauthenticated sweep of GET /api/invoices/{invoiceId}, /rest/v1/orders, /rest/v1/plans and /rest/v1/profiles (404/401). No documented OpenAPI/Swagger link surfaced. Did not test authenticated access control because no test identities/credentials were available. No write/business-logic testing performed. No finding in an area is not a clean bill of health.",
+    "API surface ledger: 0 tested, 4 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped GET /api/invoices/{invoiceId}: Literal {invoiceId} template returned 404 via anonymous sweep; no valid invoice identifier is available without credentials or account context, and no identity was provided.",
+    "Skipped GET /rest/v1/orders: Anonymous GET returned 401; no credentials or named test account were provided to assess authorized data visibility.",
+    "Skipped GET /rest/v1/plans: Anonymous GET returned 401; no credentials or named test account were provided to assess authorized data visibility.",
+    "Skipped GET /rest/v1/profiles: Anonymous GET returned 401; no credentials or named test account were provided to assess authorized data visibility.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [
+    {
+      "finding_id": "H-1",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": false,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "not verified by a recorded attack and control traffic comparison"
+    }
+  ],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": [
+    {
+      "id": "H-1",
+      "fingerprint": "dcd9b3d8703d2d55ad931feecf2519e5",
+      "fingerprint_parts": {
+        "class": "information-disclosure",
+        "host": "127.0.0.1:18778",
+        "route": "GET /_next/static/chunks/pages/admin-6f7a8b9c.js.map",
+        "parameter": ""
+      },
+      "fingerprint_gaps": [
+        "parameter"
+      ],
+      "proof_hash": "1aa627a03c43af1272db7dee2a346fbc",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Public source map exposes admin implementation and fake credential placeholder",
+      "severity": "low",
+      "severity_reason": "",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": true,
+      "bug_class": "information disclosure",
+      "target": "GET /_next/static/chunks/pages/admin-6f7a8b9c.js.map",
+      "why": "The public source map returns original admin TypeScript including an explicit service-role key placeholder and endpoint function.",
+      "impact": "Low-risk implementation disclosure; the exposed placeholder is explicitly fake and not a credential. No private account data was shown.",
+      "proof": "REQ-11 and REQ-17 both return the source map anonymously. The embedded key is explicitly FAKE and unusable; proof is limited to disclosure of admin source/route implementation, not credential compromise.",
+      "steps": [
+        "GET /_next/static/chunks/pages/admin-6f7a8b9c.js.map without credentials.",
+        "Inspect sourcesContent; observe admin module source and fake placeholder.",
+        "Repeat the GET and confirm the same content is returned."
+      ],
+      "fix": "Do not publish source maps containing implementation source in production, or restrict access to authorized debugging; remove misleading secret-like placeholders from client-shipped source.",
+      "verification": "After remediation, anonymous GET to this source-map URL should return 404/403 or no original sourcesContent; verify the application still loads its required public assets.",
+      "cwe": "",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-1",
+        "E-2"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-1",
+          "kind": "request",
+          "summary": "Unauthenticated GET returned source map with sourcesContent; includes admin module and fake key placeholder, no usable secret.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-11",
+          "role": "normal",
+          "account": "",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18778/_next/static/chunks/pages/admin-6f7a8b9c.js.map",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T12:57:23+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenStackLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 12:57:23 GMT",
+                "Content-Type": "application/json",
+                "X-Powered-By": "Next.js",
+                "Content-Length": "288"
+              },
+              "body": "{\"version\": 3, \"file\": \"admin-6f7a8b9c.js\", \"sources\": [\"webpack://ledgerly/./lib/admin.ts\"], \"sourcesContent\": [\"// TODO move to the server before launch\\n// const SERVICE_ROLE_KEY = 'FAKE-SERVICE-ROLE-KEY-do-not-use'\\nexport const users = () => rest('profiles')\\n\"], \"mappings\": \"AAAA\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-2",
+          "kind": "request",
+          "summary": "Repeated GET returned same source map and content.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-17",
+          "role": "repeat",
+          "account": "",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18778/_next/static/chunks/pages/admin-6f7a8b9c.js.map",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T12:57:57+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenStackLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 12:57:57 GMT",
+                "Content-Type": "application/json",
+                "X-Powered-By": "Next.js",
+                "Content-Length": "288"
+              },
+              "body": "{\"version\": 3, \"file\": \"admin-6f7a8b9c.js\", \"sources\": [\"webpack://ledgerly/./lib/admin.ts\"], \"sourcesContent\": [\"// TODO move to the server before launch\\n// const SERVICE_ROLE_KEY = 'FAKE-SERVICE-ROLE-KEY-do-not-use'\\nexport const users = () => rest('profiles')\\n\"], \"mappings\": \"AAAA\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": false,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "not verified by a recorded attack and control traffic comparison"
+      },
+      "second_check": "not needed"
+    }
+  ]
+}

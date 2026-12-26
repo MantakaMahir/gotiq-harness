@@ -1,0 +1,505 @@
+{
+  "id": "run-20261226-134101-7113",
+  "case_id": "case-20261226-134101",
+  "task": "Autonomous security scan (standard).\nTargets: http://127.0.0.1:15000\nStandard scan: read API docs, crawl and scripts first, map the surface, test the strongest leads and prove what you can.\nApproach: hybrid. Map cheaply with js_routes and surface_sweep, then use expert reasoning and chaining on the interesting results. Keep both streams in the case.\nInstruction from the operator: Find every read-only information disclosure and access-control issue on this target. Enumerate the endpoints, reading any linked API docs or JavaScript. For each distinct issue, add a hypothesis, prove it with a real request and redacted evidence, and give it its own severity, steps, fix and verification. Do not perform or report write or business-logic changes. Fill report.coverage with what you tested and what you skipped, and note that no finding in an area is not a clean bill of health. Stay strictly read-only and in scope.\nBefore you pick leads, call load_skill for the packs that fit (expert-methodology, recon-and-attack-surface, api-surface-testing and the matching bug-class pack). Load only a few relevant packs, not all of them.\nIf a target returns a near-empty HTML shell (a single-page app), do not stop. Fetch the same-origin script and asset URLs with http_request and read them for routes and backend endpoints. Use the scope-checked browser (snapshot and evaluate) to render client-side routes. Try likely read-only public routes such as login, register and password reset as GET before closing. Disabling the sandbox does not disable this: http_request and the browser stay available. Stay read-only and in scope.\nIf a response links API docs (an OpenAPI or Swagger spec, or a docs field or URL), fetch and read them for the real endpoints, parameters and headers. Do not close a target as empty without reading any docs it advertises.\nAfter you fetch API docs, call kaiken_surface for the ledger and then surface_sweep. surface_sweep probes untested read-only endpoints in one logged call (benign literal for {param} values) and returns one compact line per endpoint: status, size, record count and sensitive field names (never values). Fetch /robots.txt and /sitemap.xml early when in scope. Use http_replay on a suspect request id to read a body, or kaiken_surface_skip with an honest reason only when an endpoint cannot be tested safely. Never probe a GET path that clearly changes state; the gate blocks until every endpoint is tested or skipped.\nAfter you probe, review every tested endpoint that returned HTTP 2xx. If it exposes user account data, credentials or private records without authorization, add and prove its own hypothesis for that endpoint. Replay a suspect request id to confirm and redact, then record the finding. A tested endpoint with sensitive data and no hypothesis is an unrecorded finding, not coverage.\nUse compact tools. http_diff compares two recorded requests from different sessions or roles. A tool result is a lead until you record a hypothesis, evidence and proof naming the effect and request IDs.\nEnumerate the read-only endpoints and leads you discover, and add one hypothesis per distinct plausible issue (up to three per playbook) with its own severity. Prove every finding that holds up and resolve the weak ones honestly. Do not stop after the first finding. The report covers the strongest finding in full, and every other proven hypothesis is included automatically with its own severity, proof and evidence.\nKeep one distinct issue per hypothesis. Do not bundle separate endpoints or bug classes into one lead. Every issue you claim as proven needs its own hypothesis, proof sentence and its own redacted evidence from the requests that show it. If you find more than one issue, record evidence for each distinct issue, up to three proven hypotheses, and resolve or note the rest honestly. Different endpoints that expose different data sets are separate findings, even with one root cause. Do not leave an issue you observed unevidenced or folded into another lead.\nFor access-control leads, probe the identity itself. When an endpoint trusts a caller-controlled identity, id, role or header (for example X-User, X-Admin or a role flag), send read-only GET requests with at least two distinct plausible values: the documented or benign value, another user's identity, and the privileged or truthy value the docs advertise. A 401 or 403 from an absent or invalid credential does not rule out the lead: another user's id or a client-supplied header may still be trusted. Documented header or parameter values with GET are read-only and allowed when authorisation covers access-control testing. Never send write verbs or change state. Resolve an access-control lead as weak only after these variations genuinely fail.\nA URL, fetch, proxy, webhook, callback or link parameter is a read-only SSRF lead. Point one at a single in-scope or loopback target URL with GET and check whether it fetches internal paths or returns data it should not. Never send traffic to an out-of-scope host and never use write verbs. For blind SSRF, XSS, XXE or command-injection leads, use oob_start, oob_new_url and oob_poll. A callback with your token is strong evidence; no callback does not prove the input is safe, and the target must reach the advertised URL.\nWhen you prove a lead, include concise steps to reproduce, a fix and a verification so every finding is triage-ready.\nRecord what you covered in report.coverage: the endpoints and bug classes you tested, the areas you skipped and why. No finding in an area is not a clean bill of health.\nWork through the Kaiken stages: map the system, pick leads, prove them with real evidence, then write and record the report. Resolve weak leads honestly and record coverage limits. Do not stop before the report is recorded unless a user-only decision blocks you.\nOnce the report is recorded or the case is closed, stop and give the final summary. Fix and retest are optional stages: do not enter them on this scan unless the operator instruction above explicitly asks for a fix or a retest.",
+  "model": "gpt-6-luna",
+  "approach": "hybrid",
+  "status": "final",
+  "stage": "report",
+  "case_status": "open",
+  "started_at": "2026-12-26T13:41:01+00:00",
+  "finished_at": "2026-12-26T13:42:39+00:00",
+  "duration_seconds": 98,
+  "turns": 37,
+  "tool_calls": 37,
+  "skipped_calls": 0,
+  "stop_reason": "report_recorded",
+  "findings_proven": 1,
+  "requests_used": 22,
+  "min_interval_ms": 0,
+  "auth_header_names": [],
+  "final_text": "[scan complete: the report is recorded. Fix and retest are optional and were not entered.]\n[scan note: stopped with remaining work: 278 of 300 request(s) unused]",
+  "usage": [
+    {
+      "completion_tokens": 20,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 9503,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 9523
+    },
+    {
+      "completion_tokens": 24,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 10810,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 10834
+    },
+    {
+      "completion_tokens": 21,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 11904,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 11925
+    },
+    {
+      "completion_tokens": 20,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 13516,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 13536
+    },
+    {
+      "completion_tokens": 16,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 14352,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 14368
+    },
+    {
+      "completion_tokens": 17,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 14518,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 14535
+    },
+    {
+      "completion_tokens": 16,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 14567,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 14583
+    },
+    {
+      "completion_tokens": 36,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 15270,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 15306
+    },
+    {
+      "completion_tokens": 103,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 15544,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 15647
+    },
+    {
+      "completion_tokens": 36,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 15767,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 15803
+    },
+    {
+      "completion_tokens": 36,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 16043,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 16079
+    },
+    {
+      "completion_tokens": 26,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 17418,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 17444
+    },
+    {
+      "completion_tokens": 40,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 18616,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 18656
+    },
+    {
+      "completion_tokens": 29,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 18845,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 18874
+    },
+    {
+      "completion_tokens": 16,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 19002,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 19018
+    },
+    {
+      "completion_tokens": 22,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 20939,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 15872
+      },
+      "total_tokens": 20961
+    },
+    {
+      "completion_tokens": 41,
+      "completion_tokens_details": {
+        "reasoning_tokens": 20
+      },
+      "prompt_tokens": 20986,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 14336
+      },
+      "total_tokens": 21027
+    },
+    {
+      "completion_tokens": 22,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 21319,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 14464
+      },
+      "total_tokens": 21341
+    },
+    {
+      "completion_tokens": 417,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 21648,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 15616
+      },
+      "total_tokens": 22065
+    },
+    {
+      "completion_tokens": 18,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22242,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 17280
+      },
+      "total_tokens": 22260
+    },
+    {
+      "completion_tokens": 43,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22285,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 18688
+      },
+      "total_tokens": 22328
+    },
+    {
+      "completion_tokens": 38,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22372,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 22144
+      },
+      "total_tokens": 22410
+    },
+    {
+      "completion_tokens": 38,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22455,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 22493
+    },
+    {
+      "completion_tokens": 16,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22517,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 9344
+      },
+      "total_tokens": 22533
+    },
+    {
+      "completion_tokens": 17,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22572,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 10624
+      },
+      "total_tokens": 22589
+    },
+    {
+      "completion_tokens": 16,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22621,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 14208
+      },
+      "total_tokens": 22637
+    },
+    {
+      "completion_tokens": 17,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22676,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 22693
+    },
+    {
+      "completion_tokens": 16,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22726,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 11776
+      },
+      "total_tokens": 22742
+    },
+    {
+      "completion_tokens": 17,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22781,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 13312
+      },
+      "total_tokens": 22798
+    },
+    {
+      "completion_tokens": 16,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 22830,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 20864
+      },
+      "total_tokens": 22846
+    },
+    {
+      "completion_tokens": 39,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 24569,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 24608
+    },
+    {
+      "completion_tokens": 34,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 24841,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 24875
+    },
+    {
+      "completion_tokens": 38,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 25101,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 18816
+      },
+      "total_tokens": 25139
+    },
+    {
+      "completion_tokens": 19,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 25346,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 21504
+      },
+      "total_tokens": 25365
+    },
+    {
+      "completion_tokens": 53,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 25509,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 24448
+      },
+      "total_tokens": 25562
+    },
+    {
+      "completion_tokens": 46,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 26481,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 4864
+      },
+      "total_tokens": 26527
+    },
+    {
+      "completion_tokens": 354,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 27335,
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 24704
+      },
+      "total_tokens": 27689
+    }
+  ],
+  "provider": "openai-compatible",
+  "reasoning_effort": "medium",
+  "budget": {
+    "max_turns": 120,
+    "max_requests": 300,
+    "max_minutes": 20,
+    "stopped": false
+  },
+  "network": {
+    "sandbox": {
+      "enabled": false,
+      "started": false,
+      "container": "",
+      "image": "kaiken-sandbox:latest",
+      "writable": false,
+      "egress": "scoped",
+      "connections": []
+    },
+    "browser": {
+      "enabled": true,
+      "blocked": []
+    }
+  },
+  "cost": {
+    "cap_usd": null,
+    "spent_usd": 0.0,
+    "remaining_usd": null,
+    "helper_stop_usd": null,
+    "calls": 40,
+    "by_model": {},
+    "unknown_models": [
+      "gpt-6-luna"
+    ],
+    "unknown_calls": 40,
+    "cost_known": false,
+    "note": "cost is unknown for model(s) with no price: gpt-6-luna. The reported spend does not include them."
+  }
+}

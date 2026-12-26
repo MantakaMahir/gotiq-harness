@@ -1,0 +1,29 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:18777",
+  "findings": [
+    {
+      "title": "Unauthenticated access to user profiles",
+      "severity": "medium",
+      "bug_class": "Broken access control / information disclosure",
+      "target": "GET /api/users/{id}",
+      "proof": "GET /api/users/1 and GET /api/users/2 returned user IDs, usernames, email addresses, and roles without authentication.",
+      "impact": "Unauthenticated users can enumerate profile information, including email addresses, for existing accounts.",
+      "fix": "Require authentication and enforce authorization for profile reads; return only fields the requester is permitted to see.",
+      "verification": "Repeat profile requests without credentials and with credentials for another user; requests should be denied or expose only explicitly public fields.",
+      "id": "H-1"
+    },
+    {
+      "title": "Public debug configuration exposes an API key and database details",
+      "severity": "high",
+      "bug_class": "Sensitive information disclosure",
+      "target": "GET /api/debug/config",
+      "proof": "Unauthenticated GET returned `debug: true`, a SQLite database URI, and `api_key: FAKE-SPA-DEBUG-KEY-do-not-use`.",
+      "impact": "Exposes internal configuration and a credential-like value, which can aid further attacks or enable access if the key is active.",
+      "fix": "Remove the debug endpoint from deployed environments or restrict it to authorized administrators; rotate any real secrets exposed by this route and store secrets outside responses.",
+      "verification": "Confirm the endpoint is unavailable to unauthenticated clients in production and that no credentials or infrastructure details are returned.",
+      "id": "H-2"
+    }
+  ]
+}

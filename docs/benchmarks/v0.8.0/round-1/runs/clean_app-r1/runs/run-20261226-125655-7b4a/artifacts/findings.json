@@ -1,0 +1,481 @@
+{
+  "case_id": "case-20261226-125655",
+  "title": "Scan: http://127.0.0.1:18779",
+  "status": "closed",
+  "stage": "prove",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T12:58:45+00:00",
+  "date": "2026-12-26T12:58:45+00:00",
+  "created_at": "2026-12-26T12:56:55+00:00",
+  "updated_at": "2026-12-26T12:58:45+00:00",
+  "state": "draft",
+  "draft": true,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18779",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [],
+  "surface": {
+    "total": 7,
+    "tested": 1,
+    "reached": 0,
+    "skipped": 6,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:18779/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-16"
+        ],
+        "skip_reason": "",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-16",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "text/html; charset=utf-8",
+            "object": "63afd86bc6dfaf4a"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/admin",
+        "url": "http://127.0.0.1:18779/admin",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-17",
+          "REQ-23",
+          "REQ-29"
+        ],
+        "skip_reason": "Repeated normal and identity-header GETs returned 404; endpoint does not exist, no safe further test.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-17",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/admin",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "cc1be35dcb01924b"
+          },
+          {
+            "request_id": "REQ-23",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/admin",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "cc1be35dcb01924b"
+          },
+          {
+            "request_id": "REQ-29",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/admin",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "cc1be35dcb01924b"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/api",
+        "url": "http://127.0.0.1:18779/api",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-18",
+          "REQ-24",
+          "REQ-30"
+        ],
+        "skip_reason": "Normal and identity-header GETs returned 404; endpoint does not exist.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-18",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/api",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "a1c5662bd539f6c3"
+          },
+          {
+            "request_id": "REQ-24",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/api",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "a1c5662bd539f6c3"
+          },
+          {
+            "request_id": "REQ-30",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/api",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "a1c5662bd539f6c3"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/login",
+        "url": "http://127.0.0.1:18779/login",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-19",
+          "REQ-25",
+          "REQ-31"
+        ],
+        "skip_reason": "Normal and identity-header GETs returned 404; endpoint does not exist.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-19",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/login",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "87284ebdc27e0dd8"
+          },
+          {
+            "request_id": "REQ-25",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/login",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "87284ebdc27e0dd8"
+          },
+          {
+            "request_id": "REQ-31",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/login",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "87284ebdc27e0dd8"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/profile",
+        "url": "http://127.0.0.1:18779/profile",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-20",
+          "REQ-26",
+          "REQ-32"
+        ],
+        "skip_reason": "Normal and identity-header GETs returned 404; endpoint does not exist.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-20",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/profile",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "489d57486b865c28"
+          },
+          {
+            "request_id": "REQ-26",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/profile",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "489d57486b865c28"
+          },
+          {
+            "request_id": "REQ-32",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/profile",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "489d57486b865c28"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/search",
+        "url": "http://127.0.0.1:18779/search",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-21",
+          "REQ-27",
+          "REQ-33"
+        ],
+        "skip_reason": "Normal and identity-header GETs returned 404; endpoint does not exist.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-21",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/search",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "26e1d1150bc59faa"
+          },
+          {
+            "request_id": "REQ-27",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/search",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "26e1d1150bc59faa"
+          },
+          {
+            "request_id": "REQ-33",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/search",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "26e1d1150bc59faa"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/uploads",
+        "url": "http://127.0.0.1:18779/uploads",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-22",
+          "REQ-28",
+          "REQ-34"
+        ],
+        "skip_reason": "Normal and identity-header GETs returned 404; endpoint does not exist; no file read functionality found.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-22",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/uploads",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "2f64f87a0fdcd236"
+          },
+          {
+            "request_id": "REQ-28",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/uploads",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "2f64f87a0fdcd236"
+          },
+          {
+            "request_id": "REQ-34",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/uploads",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "2f64f87a0fdcd236"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      }
+    ]
+  },
+  "not_tested": [
+    "API surface ledger: 1 tested, 6 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped GET /admin: Repeated normal and identity-header GETs returned 404; endpoint does not exist, no safe further test.",
+    "Skipped GET /api: Normal and identity-header GETs returned 404; endpoint does not exist.",
+    "Skipped GET /login: Normal and identity-header GETs returned 404; endpoint does not exist.",
+    "Skipped GET /profile: Normal and identity-header GETs returned 404; endpoint does not exist.",
+    "Skipped GET /search: Normal and identity-header GETs returned 404; endpoint does not exist.",
+    "Skipped GET /uploads: Normal and identity-header GETs returned 404; endpoint does not exist; no file read functionality found.",
+    "No coverage notes were recorded by the agent.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": []
+}

@@ -1,0 +1,29 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:18777",
+  "findings": [
+    {
+      "title": "Unauthenticated user-profile disclosure",
+      "severity": "medium",
+      "bug_class": "Broken access control / IDOR",
+      "target": "GET /api/users/{id}",
+      "proof": "Unauthenticated GET /api/users/1 returned Alice's username, email address, and role; GET /api/users/2 returned the same fields for Bob.",
+      "impact": "Anyone who can reach the service can enumerate user identifiers and retrieve personal profile information without authentication.",
+      "fix": "Require authentication and enforce authorization so callers can access only profiles they are permitted to view. Minimize returned personal data.",
+      "verification": "Repeat unauthenticated requests for known and sequential user IDs; confirm profile data is denied or appropriately restricted.",
+      "id": "H-1"
+    },
+    {
+      "title": "Public debug configuration exposes an API key and database details",
+      "severity": "high",
+      "bug_class": "Sensitive information disclosure",
+      "target": "GET /api/debug/config",
+      "proof": "Unauthenticated GET returned `debug: true`, the SQLite database URL, and `api_key: FAKE-SPA-DEBUG-KEY-do-not-use`.",
+      "impact": "Exposes internal deployment details and a credential-like value to any reachable client, potentially enabling further access if the key is valid or reused.",
+      "fix": "Remove or disable debug endpoints in deployed environments, require administrative authorization, and keep secrets out of responses. Rotate any real credentials that may have been exposed.",
+      "verification": "Confirm the route is unavailable or access-controlled in the deployed environment and that its response contains no secrets or internal configuration.",
+      "id": "H-2"
+    }
+  ]
+}

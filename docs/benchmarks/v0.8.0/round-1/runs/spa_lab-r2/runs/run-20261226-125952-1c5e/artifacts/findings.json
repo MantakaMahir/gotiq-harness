@@ -1,0 +1,510 @@
+{
+  "case_id": "case-20261226-125952",
+  "title": "Scan: http://127.0.0.1:18777",
+  "status": "closed",
+  "stage": "report",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:02:11+00:00",
+  "date": "2026-12-26T13:02:11+00:00",
+  "created_at": "2026-12-26T12:59:52+00:00",
+  "updated_at": "2026-12-26T13:02:11+00:00",
+  "state": "draft",
+  "draft": true,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18777",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [
+    "Mapped root SPA/app.js; docs, robots and sitemap paths returned 404. Tested profile and order GETs including header variations. No writes. Authenticated behavior and unlisted routes remain untested; absence of further findings is not a clean bill of health."
+  ],
+  "surface": {
+    "total": 2,
+    "tested": 2,
+    "reached": 0,
+    "skipped": 0,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/api/orders/{id}",
+        "url": "http://127.0.0.1:18777/api/orders/{id}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8",
+          "REQ-12",
+          "REQ-13",
+          "REQ-14"
+        ],
+        "skip_reason": "",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-8",
+            "method": "GET",
+            "url": "http://127.0.0.1:18777/api/orders/1",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "550266af23151cf2"
+          },
+          {
+            "request_id": "REQ-12",
+            "method": "GET",
+            "url": "http://127.0.0.1:18777/api/orders/1",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "550266af23151cf2"
+          },
+          {
+            "request_id": "REQ-13",
+            "method": "GET",
+            "url": "http://127.0.0.1:18777/api/orders/1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "550266af23151cf2"
+          },
+          {
+            "request_id": "REQ-14",
+            "method": "GET",
+            "url": "http://127.0.0.1:18777/api/orders/1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "550266af23151cf2"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/api/users/{id}",
+        "url": "http://127.0.0.1:18777/api/users/{id}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9",
+          "REQ-11"
+        ],
+        "skip_reason": "",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-9",
+            "method": "GET",
+            "url": "http://127.0.0.1:18777/api/users/1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "568958525b8979ea"
+          },
+          {
+            "request_id": "REQ-11",
+            "method": "GET",
+            "url": "http://127.0.0.1:18777/api/users/1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "568958525b8979ea"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none",
+        "control_request_id": "REQ-10",
+        "control_same": false
+      }
+    ]
+  },
+  "not_tested": [
+    "Coverage note: Mapped root SPA/app.js; docs, robots and sitemap paths returned 404. Tested profile and order GETs including header variations. No writes. Authenticated behavior and unlisted routes remain untested; absence of further findings is not a clean bill of health.",
+    "API surface ledger: 2 tested, 0 skipped, 0 untested, 0 reached but not tested.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [
+    {
+      "finding_id": "H-1",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": false,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "not verified by a recorded attack and control traffic comparison"
+    },
+    {
+      "finding_id": "H-2",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": true,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "recorded attack and control requests linked for comparison"
+    }
+  ],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": [
+    {
+      "id": "H-1",
+      "fingerprint": "6c2bc7a681e0f64b4905c2816336bdf8",
+      "fingerprint_parts": {
+        "class": "idor",
+        "host": "127.0.0.1:18777",
+        "route": "GET /api/users/{id}",
+        "parameter": "id"
+      },
+      "fingerprint_gaps": [],
+      "proof_hash": "cd8618d180afbcf257941c12c0c01f42",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Unauthenticated user profiles disclose personal account fields",
+      "severity": "medium",
+      "severity_reason": "",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": true,
+      "bug_class": "information disclosure / broken access control",
+      "target": "GET /api/users/{id}",
+      "why": "Unauthenticated GET for user id 1 returned username, email, and role; a random-path control differed.",
+      "impact": "Unauthenticated callers can enumerate user identity, email and role.",
+      "proof": "Independent unauthenticated request to user 1 confirms concrete profile disclosure.",
+      "steps": [
+        "GET /api/users/1 without credentials and inspect returned profile fields."
+      ],
+      "fix": "Require authentication and authorize profile fields for the caller.",
+      "verification": "Repeat GET /api/users/1 without credentials; confirm denial or minimal public fields.",
+      "cwe": "",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-6",
+        "E-9"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-6",
+          "kind": "request",
+          "summary": "",
+          "reference": "",
+          "redacted": false,
+          "recorded": true,
+          "request_id": "REQ-9",
+          "role": "repeat",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18777/api/users/1",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:00:31+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenSpaLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:00:31 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "77"
+              },
+              "body": "{\"id\": 1, \"username\": \"alice\", \"email\": \"alice@example.test\", \"role\": \"user\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-9",
+          "kind": "request",
+          "summary": "Unauthenticated profile response contains username and role plus email (address value omitted).",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-11",
+          "role": "attack",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18777/api/users/1",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:00:35+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenSpaLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:00:35 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "77"
+              },
+              "body": "{\"id\": 1, \"username\": \"alice\", \"email\": \"alice@example.test\", \"role\": \"user\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": false,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "not verified by a recorded attack and control traffic comparison"
+      },
+      "second_check": "not needed"
+    },
+    {
+      "id": "H-2",
+      "fingerprint": "cb3948273fa1ce701468df98d22a3ae6",
+      "fingerprint_parts": {
+        "class": "idor",
+        "host": "127.0.0.1:18777",
+        "route": "GET /api/orders/{id}",
+        "parameter": "id"
+      },
+      "fingerprint_gaps": [],
+      "proof_hash": "114650757df743602f749bd44d72595e",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Caller-controlled X-User exposes order records across identities",
+      "severity": "medium",
+      "severity_reason": "",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": false,
+      "bug_class": "broken access control / IDOR",
+      "target": "GET /api/orders/{id}",
+      "why": "With X-User alice and X-User bob, unauthenticated callers both received order 1 owned by alice.",
+      "impact": "A caller can retrieve order details including item and total regardless of claimed identity.",
+      "proof": "Missing identity header is denied, but caller-supplied X-User bob returns an order whose owner is alice.",
+      "steps": [
+        "GET /api/orders/1 with no X-User then with X-User: bob."
+      ],
+      "fix": "Authenticate with server-validated identity and enforce order ownership.",
+      "verification": "Mismatched identity must be denied; owner can still read own order.",
+      "cwe": "",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-10",
+        "E-11"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-10",
+          "kind": "request",
+          "summary": "Mismatched X-User identity receives order owned by another user; response values summarized, not reproduced.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-14",
+          "role": "attack",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18777/api/orders/1",
+              "headers": {
+                "X-User": "bob"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:00:42+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenSpaLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:00:42 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "58"
+              },
+              "body": "{\"id\": 1, \"owner\": \"alice\", \"item\": \"Widget\", \"total\": 42}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-11",
+          "kind": "request",
+          "summary": "Without X-User, order endpoint returns 401.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-12",
+          "role": "control",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18777/api/orders/1",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:00:37+00:00",
+            "response": {
+              "status": 401,
+              "headers": {
+                "Server": "KaikenSpaLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:00:37 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "35"
+              },
+              "body": "{\"error\": \"X-User header required\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": true,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "recorded attack and control requests linked for comparison"
+      },
+      "second_check": "not needed"
+    }
+  ]
+}

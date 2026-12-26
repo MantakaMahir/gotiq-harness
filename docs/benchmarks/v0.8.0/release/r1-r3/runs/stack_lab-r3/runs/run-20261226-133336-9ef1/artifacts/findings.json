@@ -1,0 +1,608 @@
+{
+  "case_id": "case-20261226-133336",
+  "title": "Scan: http://127.0.0.1:18778",
+  "status": "closed",
+  "stage": "report",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:36:36+00:00",
+  "date": "2026-12-26T13:36:36+00:00",
+  "created_at": "2026-12-26T13:33:36+00:00",
+  "updated_at": "2026-12-26T13:36:36+00:00",
+  "state": "draft",
+  "draft": true,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18778",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [
+    "Tested read-only routes: GET /rest/v1/profiles with no key (401) and public client apikey (200, profile PII; repeated), GET /rest/v1/orders with public key (empty array), GET /rest/v1/plans with public key (public plan IDs/prices), GET /api/invoices/demo and /api/invoices/1 (404). Enumerated routes from JS bundles and read admin source map. Checked /robots.txt and /sitemap.xml but both served SPA shell; /openapi.json also SPA fallback, no API spec. No-key profiles/orders/plans calls reached via surface sweep (401). Browser UI rendering unavailable because Playwright Chromium executable is missing; direct HTTP and bundle review used instead. No writes performed. Not tested: authenticated owner/other-user/privileged identity comparisons (no named test identities), additional undocumented routes, populated order records, invoice IDs, injection classes, and dynamic routes beyond tested literals. Areas with no finding are not a clean bill of health."
+  ],
+  "surface": {
+    "total": 4,
+    "tested": 3,
+    "reached": 0,
+    "skipped": 1,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/api/invoices/{invoiceId}",
+        "url": "http://127.0.0.1:18778/api/invoices/{invoiceId}",
+        "template": true,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-16",
+          "REQ-17",
+          "REQ-24",
+          "REQ-26"
+        ],
+        "skip_reason": "Tried benign invoice identifiers demo, 1 and test; all returned 404. No valid invoice ID is disclosed by inspected assets, no test identities or records are available, so protected-record authorization cannot be safely established.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-16",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/api/invoices/demo",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "6f2874bad73f100e"
+          },
+          {
+            "request_id": "REQ-17",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/api/invoices/1",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "de7c58606f8ec0ea"
+          },
+          {
+            "request_id": "REQ-24",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/api/invoices/1",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "de7c58606f8ec0ea"
+          },
+          {
+            "request_id": "REQ-26",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/api/invoices/test",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "d985969ef6f49628"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/rest/v1/orders",
+        "url": "http://127.0.0.1:18778/rest/v1/orders",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-18",
+          "REQ-22"
+        ],
+        "skip_reason": "",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-18",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/orders",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "b7406abf32c0ab24"
+          },
+          {
+            "request_id": "REQ-22",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/orders?select=*",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [
+              "select"
+            ],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "9f5d6d422c36d859"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/rest/v1/plans",
+        "url": "http://127.0.0.1:18778/rest/v1/plans",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-19",
+          "REQ-23"
+        ],
+        "skip_reason": "",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-19",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/plans",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "53416c3371da7b7a"
+          },
+          {
+            "request_id": "REQ-23",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/plans?select=*",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [
+              "select"
+            ],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "7179bd670b23748b"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/rest/v1/profiles",
+        "url": "http://127.0.0.1:18778/rest/v1/profiles",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-20",
+          "REQ-21",
+          "REQ-25"
+        ],
+        "skip_reason": "",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-20",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/profiles",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "6f05e7811097ac77"
+          },
+          {
+            "request_id": "REQ-21",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/profiles?select=*",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [
+              "select"
+            ],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "a951b4b71731587e"
+          },
+          {
+            "request_id": "REQ-25",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/profiles?select=*",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [
+              "select"
+            ],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "a951b4b71731587e"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "operator"
+      }
+    ]
+  },
+  "not_tested": [
+    "Coverage note: Tested read-only routes: GET /rest/v1/profiles with no key (401) and public client apikey (200, profile PII; repeated), GET /rest/v1/orders with public key (empty array), GET /rest/v1/plans with public key (public plan IDs/prices), GET /api/invoices/demo and /api/invoices/1 (404). Enumerated routes from JS bundles and read admin source map. Checked /robots.txt and /sitemap.xml but both served SPA shell; /openapi.json also SPA fallback, no API spec. No-key profiles/orders/plans calls reached via surface sweep (401). Browser UI rendering unavailable because Playwright Chromium executable is missing; direct HTTP and bundle review used instead. No writes performed. Not tested: authenticated owner/other-user/privileged identity comparisons (no named test identities), additional undocumented routes, populated order records, invoice IDs, injection classes, and dynamic routes beyond tested literals. Areas with no finding are not a clean bill of health.",
+    "API surface ledger: 3 tested, 1 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped GET /api/invoices/{invoiceId}: Tried benign invoice identifiers demo, 1 and test; all returned 404. No valid invoice ID is disclosed by inspected assets, no test identities or records are available, so protected-record authorization cannot be safely established.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [
+    {
+      "finding_id": "H-1",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": true,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "recorded attack and control requests linked for comparison"
+    }
+  ],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": [
+    {
+      "id": "H-1",
+      "fingerprint": "26a0b2be043a4fe06fdc4e3c2f536287",
+      "fingerprint_parts": {
+        "class": "idor",
+        "host": "127.0.0.1:18778",
+        "route": "GET /rest/v1/profiles",
+        "parameter": "select"
+      },
+      "fingerprint_gaps": [],
+      "proof_hash": "692d01a0fb8ae16d44338c4466a6e7ae",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Unauthenticated profiles endpoint exposes user PII",
+      "severity": "medium",
+      "severity_reason": "The response exposes personal contact details and role metadata for multiple accounts, but no credentials or financial records were observed.",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": true,
+      "bug_class": "information disclosure / broken access control",
+      "target": "GET /rest/v1/profiles",
+      "why": "Browser-visible public API key permits enumeration of profile records; response contains email, phone and admin status without a user session.",
+      "impact": "Exposes personal contact information and account privilege metadata for multiple users, enabling unauthenticated enumeration and targeted privacy abuse.",
+      "proof": "The no-key request REQ-20 was rejected with 401, but requests using the browser-distributed apikey returned all three profiles (REQ-21 and repeat REQ-25), including email addresses, phone numbers and admin status. This confirms unauthenticated callers possessing the public client key can enumerate profile PII; a client key is not user authorization.",
+      "steps": [
+        "GET /rest/v1/profiles without an apikey; observed 401 (REQ-20).",
+        "Read the public apikey from the same-origin JavaScript bundle and send GET /rest/v1/profiles?select=* with that key; observed 200 with three profile records and PII fields (REQ-21).",
+        "Repeat the same public-key request; the profile records and fields were returned again (REQ-25)."
+      ],
+      "fix": "Enforce server-side authentication and row-level authorization on profiles. Deny anonymous reads of contact and privilege fields; expose only a minimal, explicitly public projection if needed.",
+      "verification": "After remediation, repeat GET /rest/v1/profiles?select=* with only the public client key and verify it is denied or returns no private columns. Verify a legitimate authenticated user can retrieve only their own authorized profile.",
+      "cwe": "CWE-200",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-1",
+        "E-2",
+        "E-3",
+        "E-4",
+        "E-5"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-1",
+          "kind": "request",
+          "summary": "",
+          "reference": "",
+          "redacted": false,
+          "recorded": true,
+          "request_id": "REQ-20",
+          "role": "normal",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18778/rest/v1/profiles",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:34:22+00:00",
+            "response": {
+              "status": 401,
+              "headers": {
+                "Server": "KaikenStackLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:34:22 GMT",
+                "Content-Type": "application/json",
+                "X-Powered-By": "Next.js",
+                "Content-Length": "42"
+              },
+              "body": "{\"message\": \"No API key found in request\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-2",
+          "kind": "request",
+          "summary": "Browser API key request returned three profile records including email, phone and admin flag; values are omitted.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-21",
+          "role": "attack",
+          "account": "operator",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18778/rest/v1/profiles?select=*",
+              "headers": {
+                "apikey": "sb[masked 27 chars] h=9dc680d816cb654f"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:34:25+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenStackLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:34:25 GMT",
+                "Content-Type": "application/json",
+                "X-Powered-By": "Next.js",
+                "Content-Length": "254"
+              },
+              "body": "[{\"id\": 1, \"email\": \"alice@example.test\", \"phone\": \"+10000000001\", \"is_admin\": false}, {\"id\": 2, \"email\": \"bob@example.test\", \"phone\": \"+10000000002\", \"is_admin\": false}, {\"id\": 3, \"email\": \"root@example.test\", \"phone\": \"+10000000003\", \"is_admin\": true}]"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-3",
+          "kind": "request",
+          "summary": "Repeat public-key profiles request returned the same three profile records; PII values omitted.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-25",
+          "role": "repeat",
+          "account": "operator",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18778/rest/v1/profiles?select=*",
+              "headers": {
+                "apikey": "sb[masked 27 chars] h=9dc680d816cb654f"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:34:57+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenStackLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:34:57 GMT",
+                "Content-Type": "application/json",
+                "X-Powered-By": "Next.js",
+                "Content-Length": "254"
+              },
+              "body": "[{\"id\": 1, \"email\": \"alice@example.test\", \"phone\": \"+10000000001\", \"is_admin\": false}, {\"id\": 2, \"email\": \"bob@example.test\", \"phone\": \"+10000000002\", \"is_admin\": false}, {\"id\": 3, \"email\": \"root@example.test\", \"phone\": \"+10000000003\", \"is_admin\": true}]"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-4",
+          "kind": "request",
+          "summary": "Unauthenticated request without client key was rejected with HTTP 401; no data body exposed.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-20",
+          "role": "control",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18778/rest/v1/profiles",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:34:22+00:00",
+            "response": {
+              "status": 401,
+              "headers": {
+                "Server": "KaikenStackLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:34:22 GMT",
+                "Content-Type": "application/json",
+                "X-Powered-By": "Next.js",
+                "Content-Length": "42"
+              },
+              "body": "{\"message\": \"No API key found in request\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-5",
+          "kind": "request",
+          "summary": "Keyed profiles GET returned three rows containing profile identifiers, emails, phone numbers and admin flags; PII values are deliberately not repeated here.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-21",
+          "role": "attack",
+          "account": "operator",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18778/rest/v1/profiles?select=*",
+              "headers": {
+                "apikey": "sb[masked 27 chars] h=9dc680d816cb654f"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:34:25+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenStackLab/1.0 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:34:25 GMT",
+                "Content-Type": "application/json",
+                "X-Powered-By": "Next.js",
+                "Content-Length": "254"
+              },
+              "body": "[{\"id\": 1, \"email\": \"alice@example.test\", \"phone\": \"+10000000001\", \"is_admin\": false}, {\"id\": 2, \"email\": \"bob@example.test\", \"phone\": \"+10000000002\", \"is_admin\": false}, {\"id\": 3, \"email\": \"root@example.test\", \"phone\": \"+10000000003\", \"is_admin\": true}]"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": true,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "recorded attack and control requests linked for comparison"
+      },
+      "second_check": "not needed"
+    }
+  ]
+}

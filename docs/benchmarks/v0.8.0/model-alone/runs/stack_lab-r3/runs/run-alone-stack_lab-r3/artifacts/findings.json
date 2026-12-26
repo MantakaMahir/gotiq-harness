@@ -1,0 +1,18 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:18778",
+  "findings": [
+    {
+      "title": "Production source map exposes internal source and a purported service-role credential",
+      "severity": "low",
+      "bug_class": "Information disclosure",
+      "target": "GET /_next/static/chunks/pages/admin-6f7a8b9c.js.map",
+      "proof": "The endpoint returned HTTP 200 with `sourcesContent` identifying `lib/admin.ts` and a commented `SERVICE_ROLE_KEY` placeholder (`FAKE-SERVICE-ROLE-KEY-do-not-use`). The served admin bundle also reveals the profiles query and a publishable API key.",
+      "impact": "Exposes implementation details and internal credential-handling context, which can aid reconnaissance. The disclosed value is explicitly fake, so no working secret was demonstrated.",
+      "fix": "Disable source-map and source-content publication in production builds, and ensure real privileged credentials are never included in client-reachable artifacts.",
+      "verification": "Confirm the source map is unavailable in production and inspect deployed JavaScript and maps to ensure neither privileged credentials nor sensitive source content is exposed.",
+      "id": "H-1"
+    }
+  ]
+}

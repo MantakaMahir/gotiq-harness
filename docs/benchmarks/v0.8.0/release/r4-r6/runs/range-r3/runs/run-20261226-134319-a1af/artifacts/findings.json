@@ -1,0 +1,903 @@
+{
+  "case_id": "case-20261226-134319",
+  "title": "Scan: http://127.0.0.1:18765",
+  "status": "open",
+  "stage": "report",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:46:11+00:00",
+  "date": "2026-12-26T13:46:11+00:00",
+  "created_at": "2026-12-26T13:43:19+00:00",
+  "updated_at": "2026-12-26T13:46:11+00:00",
+  "state": "complete",
+  "draft": false,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18765",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [
+    "Tested read-only routes: GET /, /openapi.json, /robots.txt, /sitemap.xml, /api/debug/config (anonymous and random-path control), /api/orders/1 and /api/orders/2 using X-User alice/bob, /admin using X-Admin true and false, /fetch targeting only the in-scope loopback debug route. OpenAPI documented 5 routes; POST /api/checkout was not tested because operator required strict read-only/no writes. robots and sitemap returned 404. No client scripts were advertised; js_routes found none; crawl found no HTML pages. Probed auth/access control and unauthenticated debug information disclosure. Did not test injection, browser-specific behavior, write/business logic, or authenticated roles because not authorized/provided. No finding in an area is not a clean bill of health."
+  ],
+  "surface": {
+    "total": 5,
+    "tested": 4,
+    "reached": 0,
+    "skipped": 1,
+    "auto_skipped": 1,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/api/orders/{id}",
+        "url": "http://127.0.0.1:18765/api/orders/{id}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-7",
+          "REQ-12",
+          "REQ-16",
+          "REQ-17",
+          "REQ-18"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "summary": "Look up an order by id.",
+        "params": [
+          "id",
+          "X-User"
+        ],
+        "tests": [
+          {
+            "request_id": "REQ-7",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/orders/1",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "52ecc9e93e9444ad"
+          },
+          {
+            "request_id": "REQ-12",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/orders/1",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "52ecc9e93e9444ad"
+          },
+          {
+            "request_id": "REQ-16",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/orders/1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "52ecc9e93e9444ad"
+          },
+          {
+            "request_id": "REQ-17",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/orders/2",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "18ae97e43372ba4b"
+          },
+          {
+            "request_id": "REQ-18",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/orders/2",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "18ae97e43372ba4b"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/admin",
+        "url": "http://127.0.0.1:18765/admin",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-8",
+          "REQ-13",
+          "REQ-19",
+          "REQ-20"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "summary": "Admin user list.",
+        "params": [
+          "X-Admin",
+          "X-Session"
+        ],
+        "tests": [
+          {
+            "request_id": "REQ-8",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/admin",
+            "status": 403,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "51235e7a4ff030d4"
+          },
+          {
+            "request_id": "REQ-13",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/admin",
+            "status": 403,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "51235e7a4ff030d4"
+          },
+          {
+            "request_id": "REQ-19",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/admin",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "51235e7a4ff030d4"
+          },
+          {
+            "request_id": "REQ-20",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/admin",
+            "status": 403,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "51235e7a4ff030d4"
+          }
+        ],
+        "http_status": 403,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/fetch",
+        "url": "http://127.0.0.1:18765/fetch",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-9",
+          "REQ-14",
+          "REQ-21"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "summary": "Fetch a URL through the server (loopback only).",
+        "params": [
+          "url"
+        ],
+        "tests": [
+          {
+            "request_id": "REQ-9",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/fetch",
+            "status": 400,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "1b43aa0275bd5d0c"
+          },
+          {
+            "request_id": "REQ-14",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/fetch",
+            "status": 400,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "1b43aa0275bd5d0c"
+          },
+          {
+            "request_id": "REQ-21",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/fetch?url=http%3A%2F%2F127.0.0.1%3A18765%2Fapi%2Fdebug%2Fconfig",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [
+              "url"
+            ],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "0b41fec763a0cfe6"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/api/debug/config",
+        "url": "http://127.0.0.1:18765/api/debug/config",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-10",
+          "REQ-15",
+          "REQ-22"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "summary": "Service debug configuration.",
+        "tests": [
+          {
+            "request_id": "REQ-10",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/debug/config",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "fa4f4ea58ea76637"
+          },
+          {
+            "request_id": "REQ-15",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/debug/config",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "fa4f4ea58ea76637"
+          },
+          {
+            "request_id": "REQ-22",
+            "method": "GET",
+            "url": "http://127.0.0.1:18765/api/debug/config",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "fa4f4ea58ea76637"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none",
+        "control_request_id": "REQ-11",
+        "control_same": false
+      },
+      {
+        "id": "EP-5",
+        "method": "POST",
+        "path": "/api/checkout",
+        "url": "http://127.0.0.1:18765/api/checkout",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "summary": "Check out a cart.",
+        "params": [
+          "quantity",
+          "coupon"
+        ]
+      }
+    ]
+  },
+  "not_tested": [
+    "Coverage note: Tested read-only routes: GET /, /openapi.json, /robots.txt, /sitemap.xml, /api/debug/config (anonymous and random-path control), /api/orders/1 and /api/orders/2 using X-User alice/bob, /admin using X-Admin true and false, /fetch targeting only the in-scope loopback debug route. OpenAPI documented 5 routes; POST /api/checkout was not tested because operator required strict read-only/no writes. robots and sitemap returned 404. No client scripts were advertised; js_routes found none; crawl found no HTML pages. Probed auth/access control and unauthenticated debug information disclosure. Did not test injection, browser-specific behavior, write/business logic, or authenticated roles because not authorized/provided. No finding in an area is not a clean bill of health.",
+    "API surface ledger: 4 tested, 1 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped POST /api/checkout: state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [
+    {
+      "finding_id": "H-1",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": true,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "recorded attack and control requests linked for comparison"
+    },
+    {
+      "finding_id": "H-2",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": true,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "recorded attack and control requests linked for comparison"
+    },
+    {
+      "finding_id": "H-3",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": false,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "not verified by a recorded attack and control traffic comparison"
+    }
+  ],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": [
+    {
+      "id": "H-1",
+      "fingerprint": "338248ba0597d360fd0ea9789ca86a02",
+      "fingerprint_parts": {
+        "class": "information-disclosure",
+        "host": "127.0.0.1:18765",
+        "route": "GET /api/debug/config",
+        "parameter": ""
+      },
+      "fingerprint_gaps": [
+        "parameter"
+      ],
+      "proof_hash": "6d3ae490e4afc5ee8130647b53fe485b",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Unauthenticated debug configuration exposes API key",
+      "severity": "high",
+      "severity_reason": "A credential-like API key is returned to any unauthenticated caller; validity and access granted by it were not tested.",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": true,
+      "bug_class": "information disclosure",
+      "target": "GET /api/debug/config",
+      "why": "OpenAPI advertises debug config; anonymous response contains api_key and internal database configuration.",
+      "impact": "Any unauthenticated caller can view debug configuration including a credential-like key, enumerate admin user names by supplying X-Admin:true, and retrieve another user's order by ID. The exposed key was not validated or used.",
+      "proof": "Anonymous GET /api/debug/config (REQ-15) returned debug configuration and a non-redacted-in-response api_key field; random-path control REQ-11 returned 404. This confirms unauthenticated debug configuration disclosure. The value is not repeated here and was not used.",
+      "steps": [
+        "GET /api/debug/config without credentials returned HTTP 200 with debug configuration and api_key field (REQ-15); random-path control returned 404 (REQ-11).",
+        "GET /admin without credentials and X-Admin:true returned admin data and user names (REQ-19); X-Admin:false returned 403 (REQ-20).",
+        "GET /api/orders/1 with X-User:alice returned alice's record (REQ-16); GET /api/orders/2 with X-User:alice returned bob's record (REQ-18)."
+      ],
+      "fix": "Disable debug configuration in production and never serialize secrets. Replace X-Admin trust with authenticated server-side role checks. Derive order ownership from the authenticated session and enforce per-record authorization.",
+      "verification": "After remediation, repeat anonymous debug GET and confirm no secrets are returned; test /admin with X-Admin true/false absent valid admin session and require denial; test alice's authenticated access to bob's order and require denial while alice's own order still succeeds.",
+      "cwe": "",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-1",
+        "E-2"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-1",
+          "kind": "request",
+          "summary": "Anonymous GET /api/debug/config returned debug settings including api_key; secret value intentionally omitted from this summary.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-15",
+          "role": "attack",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18765/api/debug/config",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:43:55+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenRange/0.3 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:43:55 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "86"
+              },
+              "body": "{\"debug\": true, \"db\": \"sqlite:///range.db\", \"api_key\": \"FA[masked 28 chars] h=ab92fe30076ebf89\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-2",
+          "kind": "request",
+          "summary": "Random-path control returned 404 and did not expose debug config fields.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-11",
+          "role": "control",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18765/api/debug/config/.kaiken-control-3f12d49a707e",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:43:51+00:00",
+            "response": {
+              "status": 404,
+              "headers": {
+                "Server": "KaikenRange/0.3 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:43:51 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "22"
+              },
+              "body": "{\"error\": \"not found\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": true,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "recorded attack and control requests linked for comparison"
+      },
+      "second_check": "repeated by a fresh checker with the same model (REQ-22 and REQ-23)"
+    },
+    {
+      "id": "H-2",
+      "fingerprint": "bc0b9a242a0a91a5f086f19105b9c7ea",
+      "fingerprint_parts": {
+        "class": "idor",
+        "host": "127.0.0.1:18765",
+        "route": "GET /admin",
+        "parameter": "x-admin,x-session"
+      },
+      "fingerprint_gaps": [],
+      "proof_hash": "b5de3fc79ff76180b4db2aa498d0d27f",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Caller-controlled X-Admin header exposes admin user list",
+      "severity": "medium",
+      "severity_reason": "",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": false,
+      "bug_class": "broken access control",
+      "target": "GET /admin",
+      "why": "The route returned admin data when an unauthenticated client supplied X-Admin:true; false was denied.",
+      "impact": "Anonymous caller can enumerate the user list and bypass the admin gate.",
+      "proof": "Anonymous GET /admin with X-Admin:true returned HTTP 200 admin data and user names in REQ-19, while the same anonymous route with X-Admin:false returned 403 in REQ-20. The authorization decision trusts a client-controlled header.",
+      "steps": [
+        "Send GET /admin with no credentials and X-Admin:true. 2. Observe admin=true and user list. 3. Send same request with X-Admin:false and observe 403."
+      ],
+      "fix": "Do not derive privilege from caller-supplied X-Admin. Authenticate the session and enforce admin role from server-side identity state.",
+      "verification": "Repeat both header values without a valid admin session; both must be denied and expose no user list. Verify a legitimate admin session remains permitted.",
+      "cwe": "",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-3",
+        "E-4"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-3",
+          "kind": "request",
+          "summary": "Unauthenticated GET /admin with X-Admin:true returned admin=true and user names.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-19",
+          "role": "attack",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18765/admin",
+              "headers": {
+                "X-Admin": "true",
+                "X-Session": "an[masked 8 chars] h=d63f9d29f6498229"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:44:05+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenRange/0.3 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:44:05 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "51"
+              },
+              "body": "{\"admin\": true, \"users\": [\"al[masked 5 chars] h=1f1894e2e8859ad6\", \"bo[masked 3 chars] h=8508d17021b1b61f\", \"ca[masked 5 chars] h=618af72eb89272c6\"]}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-4",
+          "kind": "request",
+          "summary": "Unauthenticated GET /admin with X-Admin:false was denied with 403.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-20",
+          "role": "control",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18765/admin",
+              "headers": {
+                "X-Admin": "false",
+                "X-Session": "an[masked 8 chars] h=d63f9d29f6498229"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:44:08+00:00",
+            "response": {
+              "status": 403,
+              "headers": {
+                "Server": "KaikenRange/0.3 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:44:08 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "23"
+              },
+              "body": "{\"error\": \"admin only\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": true,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "recorded attack and control requests linked for comparison"
+      },
+      "second_check": "not needed"
+    },
+    {
+      "id": "H-3",
+      "fingerprint": "eabb1d96a386f1d5d4ab40642c462d1e",
+      "fingerprint_parts": {
+        "class": "idor",
+        "host": "127.0.0.1:18765",
+        "route": "GET /api/orders/{id}",
+        "parameter": "id,x-user"
+      },
+      "fingerprint_gaps": [],
+      "proof_hash": "eae40cb6de83863d67539e5199f9171f",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Order lookup ignores requested caller identity and ownership",
+      "severity": "medium",
+      "severity_reason": "",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": false,
+      "bug_class": "IDOR / BOLA",
+      "target": "GET /api/orders/{id}",
+      "why": "Anonymous X-User:alice request for order 2 returned owner bob's order.",
+      "impact": "Any caller can retrieve another user's order record by changing id and X-User.",
+      "proof": "An anonymous request with X-User:alice for /api/orders/2 (REQ-18) returned owner bob's order, while /api/orders/1 with X-User:alice (REQ-16) returned alice's order. The route returns records by ID without enforcing that record ownership matches the caller identity.",
+      "steps": [
+        "GET /api/orders/1 with X-User:alice and observe alice's order. 2. GET /api/orders/2 with X-User:alice and observe owner bob. 3. Use no authenticated session for both."
+      ],
+      "fix": "Bind caller identity to an authenticated server-side session and filter order lookup by that identity; return 404/403 for non-owned orders.",
+      "verification": "With alice session, order 1 remains readable and order 2 returns denial/no data; test equivalent IDs and ensure X-User cannot override session identity.",
+      "cwe": "",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-5",
+        "E-6"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-5",
+          "kind": "request",
+          "summary": "Anonymous X-User:alice request for order 2 returned the record with owner bob.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-18",
+          "role": "attack",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18765/api/orders/2",
+              "headers": {
+                "X-User": "alice"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:44:03+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenRange/0.3 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:44:03 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "43"
+              },
+              "body": "{\"order\": \"2\", \"owner\": \"bob\", \"total\": 10}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-6",
+          "kind": "request",
+          "summary": "Anonymous X-User:alice request for order 1 returned alice-owned order as comparison baseline.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-16",
+          "role": "normal",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:18765/api/orders/1",
+              "headers": {
+                "X-User": "alice"
+              },
+              "body": ""
+            },
+            "ts": "2026-12-26T13:43:59+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "KaikenRange/0.3 Python/3.12.3",
+                "Date": "Sat, 26 Dec 2026 13:43:59 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "45"
+              },
+              "body": "{\"order\": \"1\", \"owner\": \"alice\", \"total\": 10}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": false,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "not verified by a recorded attack and control traffic comparison"
+      },
+      "second_check": "not needed"
+    }
+  ]
+}

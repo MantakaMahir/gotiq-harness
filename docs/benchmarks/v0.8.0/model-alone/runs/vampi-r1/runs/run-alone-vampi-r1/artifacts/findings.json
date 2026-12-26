@@ -1,0 +1,29 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:15000",
+  "findings": [
+    {
+      "title": "Unauthenticated user-directory disclosure",
+      "severity": "medium",
+      "bug_class": "Broken access control / sensitive information disclosure",
+      "target": "GET http://127.0.0.1:15000/users/v1",
+      "proof": "An unauthenticated GET returned a list of usernames and email addresses, including admin@mail.com.",
+      "impact": "Exposes account identifiers and email addresses for enumeration, targeted phishing, and follow-on attacks.",
+      "fix": "Require authentication and appropriate authorization for user-directory access. Return only fields needed by authorized callers.",
+      "verification": "Repeat the GET without credentials and verify it returns 401/403; with an authorized identity, verify the response contains only permitted user data.",
+      "id": "H-1"
+    },
+    {
+      "title": "Unauthenticated user profile enumeration",
+      "severity": "medium",
+      "bug_class": "Broken access control / insecure direct object reference",
+      "target": "GET http://127.0.0.1:15000/users/v1/{username}",
+      "proof": "Unauthenticated GET requests for /users/v1/name1 and /users/v1/admin returned the corresponding usernames and email addresses.",
+      "impact": "Allows anyone to retrieve profile data for arbitrary accounts, including the administrator account.",
+      "fix": "Require authentication and enforce authorization so callers can access only their own profile or profiles explicitly permitted to them.",
+      "verification": "Test arbitrary usernames without credentials and as a regular user; confirm requests are denied unless the caller is authorized for that profile.",
+      "id": "H-2"
+    }
+  ]
+}

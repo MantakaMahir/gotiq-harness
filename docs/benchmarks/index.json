@@ -28,6 +28,31 @@
       "setup": "read-only proxy, 35 min cap",
       "source": "v0.6.1-level/runs",
       "target": "vampi"
+    },
+    {
+      "version": "None: the model alone",
+      "setup": "direct, 20 min cap, medium thinking",
+      "source": "v0.8.0/model-alone"
+    },
+    {
+      "version": "0.8.0 dev f8b589e",
+      "setup": "direct, 20 min cap, thinking not set",
+      "source": "v0.8.0/round-1"
+    },
+    {
+      "version": "0.8.0 dev c336994",
+      "setup": "direct, 20 min cap, medium thinking",
+      "source": "v0.8.0/round-2"
+    },
+    {
+      "version": "0.8.0 dev 1505688",
+      "setup": "direct, 20 min cap, medium thinking",
+      "source": "v0.8.0/round-3"
+    },
+    {
+      "version": "0.8.0",
+      "setup": "direct, 20 min cap, medium thinking",
+      "source": "v0.8.0/release"
     }
   ]
 }

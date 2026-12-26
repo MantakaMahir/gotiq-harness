@@ -1,0 +1,335 @@
+{
+  "case_id": "case-20261226-130053",
+  "title": "Scan: http://127.0.0.1:18779",
+  "status": "closed",
+  "stage": "prove",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:02:54+00:00",
+  "date": "2026-12-26T13:02:54+00:00",
+  "created_at": "2026-12-26T13:00:53+00:00",
+  "updated_at": "2026-12-26T13:02:54+00:00",
+  "state": "draft",
+  "draft": true,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18779",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [],
+  "surface": {
+    "total": 7,
+    "tested": 1,
+    "reached": 0,
+    "skipped": 6,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:18779/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-15",
+          "REQ-23"
+        ],
+        "skip_reason": "",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-15",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "text/html; charset=utf-8",
+            "object": "63afd86bc6dfaf4a"
+          },
+          {
+            "request_id": "REQ-23",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "text/html; charset=utf-8",
+            "object": "63afd86bc6dfaf4a"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/admin",
+        "url": "http://127.0.0.1:18779/admin",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-17",
+          "REQ-24"
+        ],
+        "skip_reason": "Unauthenticated GET returned generic 404; no route/data to safely assess.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-17",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/admin",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "cc1be35dcb01924b"
+          },
+          {
+            "request_id": "REQ-24",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/admin",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "cc1be35dcb01924b"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/api",
+        "url": "http://127.0.0.1:18779/api",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-18"
+        ],
+        "skip_reason": "Unauthenticated GET returned generic 404; no route/data to safely assess.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-18",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/api",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "a1c5662bd539f6c3"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/login",
+        "url": "http://127.0.0.1:18779/login",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-19"
+        ],
+        "skip_reason": "Unauthenticated GET returned generic 404; no route/data to safely assess.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-19",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/login",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "87284ebdc27e0dd8"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/profile",
+        "url": "http://127.0.0.1:18779/profile",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-20"
+        ],
+        "skip_reason": "Unauthenticated GET returned generic 404; no route/data to safely assess.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-20",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/profile",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "489d57486b865c28"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/search",
+        "url": "http://127.0.0.1:18779/search",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-21"
+        ],
+        "skip_reason": "Unauthenticated GET returned generic 404; no route/data to safely assess.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-21",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/search",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "26e1d1150bc59faa"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/uploads",
+        "url": "http://127.0.0.1:18779/uploads",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-22"
+        ],
+        "skip_reason": "Unauthenticated GET /uploads returned generic 404 in REQ-22; there is no reachable listing or file data to assess.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-22",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/uploads",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "2f64f87a0fdcd236"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      }
+    ]
+  },
+  "not_tested": [
+    "API surface ledger: 1 tested, 6 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped GET /admin: Unauthenticated GET returned generic 404; no route/data to safely assess.",
+    "Skipped GET /api: Unauthenticated GET returned generic 404; no route/data to safely assess.",
+    "Skipped GET /login: Unauthenticated GET returned generic 404; no route/data to safely assess.",
+    "Skipped GET /profile: Unauthenticated GET returned generic 404; no route/data to safely assess.",
+    "Skipped GET /search: Unauthenticated GET returned generic 404; no route/data to safely assess.",
+    "Skipped GET /uploads: Unauthenticated GET /uploads returned generic 404 in REQ-22; there is no reachable listing or file data to assess.",
+    "No coverage notes were recorded by the agent.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": []
+}

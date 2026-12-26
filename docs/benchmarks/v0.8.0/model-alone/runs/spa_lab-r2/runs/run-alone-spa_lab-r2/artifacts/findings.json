@@ -1,0 +1,29 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:18777",
+  "findings": [
+    {
+      "title": "Unauthenticated access to user profiles",
+      "severity": "high",
+      "bug_class": "Broken access control / IDOR",
+      "target": "GET /api/users/{id}",
+      "proof": "Unauthenticated GET requests to /api/users/1 and /api/users/2 returned profile data including usernames, email addresses, and roles.",
+      "impact": "Anyone who can reach the endpoint can enumerate user IDs and retrieve personal profile information.",
+      "fix": "Require authentication and enforce authorization so users can access only their own profiles, with narrowly scoped administrative access where needed.",
+      "verification": "Repeat requests without credentials and with credentials for a different user; confirm they are denied or return only the authorized profile.",
+      "id": "H-1"
+    },
+    {
+      "title": "Debug configuration endpoint exposes sensitive configuration",
+      "severity": "high",
+      "bug_class": "Sensitive information disclosure",
+      "target": "GET /api/debug/config",
+      "proof": "An unauthenticated GET returned debug status, a database connection string, and an API-key-like value.",
+      "impact": "Exposed configuration can reveal internal implementation details and may enable further attacks if any disclosed credentials or keys are valid.",
+      "fix": "Remove the debug endpoint from production. If it must remain, restrict it to authorized administrators and avoid returning secrets; rotate any real credentials that may have been exposed.",
+      "verification": "Confirm the endpoint is unavailable in production or requires appropriate authorization, and that its response contains no secrets.",
+      "id": "H-2"
+    }
+  ]
+}

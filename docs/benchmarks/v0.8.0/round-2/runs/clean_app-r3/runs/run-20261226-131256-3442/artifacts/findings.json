@@ -1,0 +1,51 @@
+{
+  "case_id": "case-20261226-131256",
+  "title": "Scan: http://127.0.0.1:18779",
+  "status": "closed",
+  "stage": "prove",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:14:13+00:00",
+  "date": "2026-12-26T13:14:13+00:00",
+  "created_at": "2026-12-26T13:12:56+00:00",
+  "updated_at": "2026-12-26T13:14:13+00:00",
+  "state": "draft",
+  "draft": true,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18779",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [],
+  "surface": {
+    "total": 0,
+    "tested": 0,
+    "reached": 0,
+    "skipped": 0,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": []
+  },
+  "not_tested": [
+    "No endpoint ledger was recorded. Routes and bug classes not covered by a hypothesis were not tested.",
+    "No coverage notes were recorded by the agent.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": []
+}

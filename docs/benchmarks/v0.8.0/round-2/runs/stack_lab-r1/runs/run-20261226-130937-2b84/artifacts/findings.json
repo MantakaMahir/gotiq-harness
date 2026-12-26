@@ -1,0 +1,220 @@
+{
+  "case_id": "case-20261226-130937",
+  "title": "Scan: http://127.0.0.1:18778",
+  "status": "closed",
+  "stage": "prove",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:11:09+00:00",
+  "date": "2026-12-26T13:11:09+00:00",
+  "created_at": "2026-12-26T13:09:37+00:00",
+  "updated_at": "2026-12-26T13:11:09+00:00",
+  "state": "draft",
+  "draft": true,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18778",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [],
+  "surface": {
+    "total": 4,
+    "tested": 0,
+    "reached": 0,
+    "skipped": 4,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/api/invoices/{invoiceId}",
+        "url": "http://127.0.0.1:18778/api/invoices/{invoiceId}",
+        "template": true,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-12",
+          "REQ-18"
+        ],
+        "skip_reason": "Benign invoice ID returned 404; valid invoice IDs and accounts unavailable. This route cannot be safely assessed for cross-account access without owned test records.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-12",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/api/invoices/1",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "de7c58606f8ec0ea"
+          },
+          {
+            "request_id": "REQ-18",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/api/invoices/demo",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "6f2874bad73f100e"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/rest/v1/orders",
+        "url": "http://127.0.0.1:18778/rest/v1/orders",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-13",
+          "REQ-17"
+        ],
+        "skip_reason": "Surface sweep received 401 and replay confirmed missing API key; no authorized key/account provided for authenticated access testing.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-13",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/orders",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "b7406abf32c0ab24"
+          },
+          {
+            "request_id": "REQ-17",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/orders",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "b7406abf32c0ab24"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/rest/v1/plans",
+        "url": "http://127.0.0.1:18778/rest/v1/plans",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-14"
+        ],
+        "skip_reason": "Surface sweep received 401; no authorized API key/account provided for authenticated access testing.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-14",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/plans",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "53416c3371da7b7a"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/rest/v1/profiles",
+        "url": "http://127.0.0.1:18778/rest/v1/profiles",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-15"
+        ],
+        "skip_reason": "Surface sweep received 401; no authorized API key/account provided for authenticated access testing.",
+        "source": "javascript:/",
+        "tests": [
+          {
+            "request_id": "REQ-15",
+            "method": "GET",
+            "url": "http://127.0.0.1:18778/rest/v1/profiles",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "6f05e7811097ac77"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "operator"
+      }
+    ]
+  },
+  "not_tested": [
+    "API surface ledger: 0 tested, 4 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped GET /api/invoices/{invoiceId}: Benign invoice ID returned 404; valid invoice IDs and accounts unavailable. This route cannot be safely assessed for cross-account access without owned test records.",
+    "Skipped GET /rest/v1/orders: Surface sweep received 401 and replay confirmed missing API key; no authorized key/account provided for authenticated access testing.",
+    "Skipped GET /rest/v1/plans: Surface sweep received 401; no authorized API key/account provided for authenticated access testing.",
+    "Skipped GET /rest/v1/profiles: Surface sweep received 401; no authorized API key/account provided for authenticated access testing.",
+    "No coverage notes were recorded by the agent.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": []
+}

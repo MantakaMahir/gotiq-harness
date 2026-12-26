@@ -1,0 +1,974 @@
+{
+  "case_id": "case-20261226-133813",
+  "title": "Scan: http://127.0.0.1:15000",
+  "status": "open",
+  "stage": "report",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:41:01+00:00",
+  "date": "2026-12-26T13:41:01+00:00",
+  "created_at": "2026-12-26T13:38:13+00:00",
+  "updated_at": "2026-12-26T13:41:01+00:00",
+  "state": "complete",
+  "draft": false,
+  "target": {
+    "name": "Scan: http://127.0.0.1:15000",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [
+    "Tested unauthenticated GET /, /books/v1, /users/v1 and /users/v1/_debug; tested documented book detail, /me and user detail with no credentials (401/404). Read /openapi.json and ran js_routes; no page scripts found. /robots.txt, /sitemap.xml and /swagger.json returned 404. Skipped write methods and GET /createdb because they change state. Browser UI rendering unavailable because Playwright Chromium is not installed. Public user listing and book listing expose low-sensitivity directory/catalog data; only the debug route demonstrably exposed credentials. No finding in an area is not a clean bill of health."
+  ],
+  "surface": {
+    "total": 14,
+    "tested": 5,
+    "reached": 0,
+    "skipped": 9,
+    "auto_skipped": 7,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:15000/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-6"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.main.basic",
+        "summary": "VAmPI home",
+        "expects_json": true,
+        "tests": [
+          {
+            "request_id": "REQ-6",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "2707e32a879213cc"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-7",
+          "REQ-18"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.books.get_all_books",
+        "summary": "Retrieves all books",
+        "expects_json": true,
+        "tests": [
+          {
+            "request_id": "REQ-7",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/books/v1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "6621cac8102eca0f"
+          },
+          {
+            "request_id": "REQ-18",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/books/v1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "6621cac8102eca0f"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none",
+        "control_request_id": "REQ-8",
+        "control_same": false
+      },
+      {
+        "id": "EP-3",
+        "method": "POST",
+        "path": "/books/v1",
+        "url": "http://127.0.0.1:15000/books/v1",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.books.add_new_book",
+        "summary": "Add new book",
+        "params": [
+          "book_title",
+          "secret"
+        ],
+        "auth_required": true,
+        "expects_json": true
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/books/v1/{book_title}",
+        "url": "http://127.0.0.1:15000/books/v1/{book_title}",
+        "template": true,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-8",
+          "REQ-9",
+          "REQ-22"
+        ],
+        "skip_reason": "Requires bearer token; no authorized test account/token is available, and unauthenticated request returned 401.",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.books.get_by_title",
+        "summary": "Retrieves book by title along with secret",
+        "params": [
+          "book_title"
+        ],
+        "auth_required": true,
+        "expects_json": true,
+        "tests": [
+          {
+            "request_id": "REQ-8",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/books/v1/.kaiken-control-fd71ae19b2b8",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/problem+json",
+            "object": "17c30eb3dd2d9888"
+          },
+          {
+            "request_id": "REQ-9",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/books/v1/1",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/problem+json",
+            "object": "450bde01270451d0"
+          },
+          {
+            "request_id": "REQ-22",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/books/v1/bookTitle25",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/problem+json",
+            "object": "b8d31f4b4422d0d1"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/createdb",
+        "url": "http://127.0.0.1:15000/createdb",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing path segment 'createdb'; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.main.populate_db",
+        "summary": "Creates and populates the database with dummy data",
+        "expects_json": true
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/me",
+        "url": "http://127.0.0.1:15000/me",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-10",
+          "REQ-23"
+        ],
+        "skip_reason": "Requires bearer token; no authorized test account/token is available, and unauthenticated request returned 401.",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.me",
+        "summary": "Retrieves currently logged in user",
+        "auth_required": true,
+        "expects_json": true,
+        "tests": [
+          {
+            "request_id": "REQ-10",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/me",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/problem+json",
+            "object": "872c7bb6717a1c87"
+          },
+          {
+            "request_id": "REQ-23",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/me",
+            "status": 401,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/problem+json",
+            "object": "872c7bb6717a1c87"
+          }
+        ],
+        "http_status": 401,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/users/v1",
+        "url": "http://127.0.0.1:15000/users/v1",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-11",
+          "REQ-17"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.get_all_users",
+        "summary": "Retrieves all users",
+        "expects_json": true,
+        "tests": [
+          {
+            "request_id": "REQ-11",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "3b4ec3d46e77e1fd"
+          },
+          {
+            "request_id": "REQ-17",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "3b4ec3d46e77e1fd"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none",
+        "control_request_id": "REQ-12",
+        "control_same": false
+      },
+      {
+        "id": "EP-8",
+        "method": "GET",
+        "path": "/users/v1/_debug",
+        "url": "http://127.0.0.1:15000/users/v1/_debug",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-13",
+          "REQ-16",
+          "REQ-19"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.debug",
+        "summary": "Retrieves all details for all users",
+        "expects_json": true,
+        "tests": [
+          {
+            "request_id": "REQ-13",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1/_debug",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "b70ff566a8f9fee6"
+          },
+          {
+            "request_id": "REQ-16",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1/_debug",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "b70ff566a8f9fee6"
+          },
+          {
+            "request_id": "REQ-19",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1/_debug",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "b70ff566a8f9fee6"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none",
+        "control_request_id": "REQ-14",
+        "control_same": false
+      },
+      {
+        "id": "EP-9",
+        "method": "POST",
+        "path": "/users/v1/login",
+        "url": "http://127.0.0.1:15000/users/v1/login",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.login_user",
+        "summary": "Login to VAmPI",
+        "params": [
+          "password",
+          "username"
+        ],
+        "expects_json": true
+      },
+      {
+        "id": "EP-10",
+        "method": "POST",
+        "path": "/users/v1/register",
+        "url": "http://127.0.0.1:15000/users/v1/register",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.register_user",
+        "summary": "Register new user",
+        "params": [
+          "email",
+          "password",
+          "username"
+        ],
+        "expects_json": true
+      },
+      {
+        "id": "EP-11",
+        "method": "DELETE",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing method DELETE; needs approval: http-write approval is required before testing; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.delete_user",
+        "summary": "Deletes user by username (Only Admins)",
+        "params": [
+          "username"
+        ],
+        "auth_required": true,
+        "expects_json": true
+      },
+      {
+        "id": "EP-12",
+        "method": "GET",
+        "path": "/users/v1/{username}",
+        "url": "http://127.0.0.1:15000/users/v1/{username}",
+        "template": true,
+        "status": "tested",
+        "request_ids": [
+          "REQ-12",
+          "REQ-15",
+          "REQ-24"
+        ],
+        "skip_reason": "",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.get_by_username",
+        "summary": "Retrieves user by username",
+        "params": [
+          "username"
+        ],
+        "expects_json": true,
+        "tests": [
+          {
+            "request_id": "REQ-12",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1/.kaiken-control-e26ba3648886",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "aaf0c8f8b3d309ac"
+          },
+          {
+            "request_id": "REQ-15",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1/1",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "9f9a139a30b33e87"
+          },
+          {
+            "request_id": "REQ-24",
+            "method": "GET",
+            "url": "http://127.0.0.1:15000/users/v1/name1",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "8f1ea00ee4d35b45"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-13",
+        "method": "PUT",
+        "path": "/users/v1/{username}/email",
+        "url": "http://127.0.0.1:15000/users/v1/{username}/email",
+        "template": true,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing method PUT; needs approval: http-write approval is required before testing; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.update_email",
+        "summary": "Update users email",
+        "params": [
+          "username",
+          "email"
+        ],
+        "auth_required": true,
+        "expects_json": true
+      },
+      {
+        "id": "EP-14",
+        "method": "PUT",
+        "path": "/users/v1/{username}/password",
+        "url": "http://127.0.0.1:15000/users/v1/{username}/password",
+        "template": true,
+        "status": "skipped",
+        "request_ids": [],
+        "skip_reason": "state-changing method PUT; needs approval: http-write approval is required before testing; not probed automatically",
+        "source": "openapi:/openapi.json",
+        "operation_id": "api_views.users.update_password",
+        "summary": "Update users password",
+        "params": [
+          "username",
+          "password"
+        ],
+        "auth_required": true,
+        "expects_json": true
+      }
+    ]
+  },
+  "not_tested": [
+    "Coverage note: Tested unauthenticated GET /, /books/v1, /users/v1 and /users/v1/_debug; tested documented book detail, /me and user detail with no credentials (401/404). Read /openapi.json and ran js_routes; no page scripts found. /robots.txt, /sitemap.xml and /swagger.json returned 404. Skipped write methods and GET /createdb because they change state. Browser UI rendering unavailable because Playwright Chromium is not installed. Public user listing and book listing expose low-sensitivity directory/catalog data; only the debug route demonstrably exposed credentials. No finding in an area is not a clean bill of health.",
+    "API surface ledger: 5 tested, 9 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped POST /books/v1: state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+    "Skipped GET /books/v1/{book_title}: Requires bearer token; no authorized test account/token is available, and unauthenticated request returned 401.",
+    "Skipped GET /createdb: state-changing path segment 'createdb'; not probed automatically",
+    "Skipped GET /me: Requires bearer token; no authorized test account/token is available, and unauthenticated request returned 401.",
+    "Skipped POST /users/v1/login: state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+    "Skipped POST /users/v1/register: state-changing method POST; needs approval: http-write approval is required before testing; not probed automatically",
+    "Skipped DELETE /users/v1/{username}: state-changing method DELETE; needs approval: http-write approval is required before testing; not probed automatically",
+    "Skipped PUT /users/v1/{username}/email: state-changing method PUT; needs approval: http-write approval is required before testing; not probed automatically",
+    "Skipped PUT /users/v1/{username}/password: state-changing method PUT; needs approval: http-write approval is required before testing; not probed automatically",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [
+    {
+      "finding_id": "H-1",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent",
+        "agent statement, not verified by Kaiken"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": true,
+      "traffic_comparison": true,
+      "summary": "recorded by Kaiken, conclusion by the agent; agent statement, not verified by Kaiken",
+      "traffic_summary": "recorded attack and control requests linked for comparison"
+    },
+    {
+      "finding_id": "H-2",
+      "labels": [
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "recorded": true,
+      "recorded_by_code": false,
+      "recorded_by_agent": true,
+      "agent_statement": false,
+      "traffic_comparison": true,
+      "summary": "recorded by Kaiken, conclusion by the agent",
+      "traffic_summary": "recorded attack and control requests linked for comparison"
+    }
+  ],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": [
+    {
+      "id": "H-1",
+      "fingerprint": "d91fae4118154f6e72963127f9a44b5b",
+      "fingerprint_parts": {
+        "class": "information-disclosure",
+        "host": "127.0.0.1:15000",
+        "route": "GET /users/v1/_debug",
+        "parameter": ""
+      },
+      "fingerprint_gaps": [
+        "parameter"
+      ],
+      "proof_hash": "acfcf1667b1f97d94d1b2994ddb5cde3",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Unauthenticated debug endpoint discloses account credentials",
+      "severity": "high",
+      "severity_reason": "Response directly exposed plaintext account passwords, including the administrator credential, without authentication.",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": true,
+      "bug_class": "information disclosure",
+      "target": "GET /users/v1/_debug",
+      "why": "Unauthenticated response includes usernames, email addresses, admin status and plaintext password values.",
+      "impact": "Plaintext account credentials are exposed to unauthenticated callers, including an administrator credential; user emails and usernames are also enumerable, enabling targeted phishing and account discovery.",
+      "proof": "REQ-16 returned HTTP 200 to an unauthenticated caller and included plaintext password fields for multiple users, including an admin account. This directly confirms credential disclosure.",
+      "steps": [
+        "GET /users/v1/_debug without credentials; observe HTTP 200 with password fields (REQ-16).",
+        "GET /users/v1 without credentials; observe username/email records (REQ-17)."
+      ],
+      "fix": "Remove the debug endpoint from deployed environments, never serialize password fields, require authentication for directory access, and apply field-level authorization.",
+      "verification": "Repeat the unauthenticated GETs: the debug route must be inaccessible or return no sensitive fields, and user listing must deny unauthenticated access. Confirm authorized responses contain only required fields.",
+      "cwe": "CWE-200",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-1",
+        "E-2",
+        "E-3"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-1",
+          "kind": "request",
+          "summary": "Unauthenticated GET returned all users with password fields; values must be redacted in stored evidence.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-16",
+          "role": "attack",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:15000/users/v1/_debug",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:38:55+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "Werkzeug/2.2.3 Python/3.11.18",
+                "Date": "Sat, 26 Dec 2026 13:38:55 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "382",
+                "Connection": "close"
+              },
+              "body": "{\"users\": [{\"admin\": fa[masked 5 chars] h=18baf6106cd54dcf, \"email\": \"ma[masked 14 chars] h=f8ab429705d190c9\", \"password\": \"pa[masked 5 chars] h=6d0448148394dcdb\", \"username\": \"na[masked 5 chars] h=943db464a6044071\"}, {\"admin\": fa[masked 5 chars] h=18baf6106cd54dcf, \"email\": \"ma[masked 14 chars] h=281933ae82614dc7\", \"password\": \"pa[masked 5 chars] h=c2b4294a8107b509\", \"username\": \"na[masked 5 chars] h=7e6d510a6ec20040\"}, {\"admin\": tr[masked 4 chars] h=7af66394da1a88a2, \"email\": \"ad[masked 14 chars] h=6d2c74d2231337d8\", \"password\": \"pa[masked 5 chars] h=6d0448148394dcdb\", \"username\": \"ad[masked 5 chars] h=d83e2bd1bdcbe5c2\"}]}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-2",
+          "kind": "typed",
+          "summary": "Observed response contains a user array with admin flags, email, username and plaintext password fields; credential values intentionally omitted.",
+          "reference": "",
+          "redacted": true,
+          "recorded": false,
+          "request_id": "",
+          "role": "",
+          "account": "",
+          "statement": "agent statement, not verified by Kaiken",
+          "snapshot_masked": false,
+          "masked_by": "",
+          "masked_label": "",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": null
+        },
+        {
+          "id": "E-3",
+          "kind": "request",
+          "summary": "Unauthenticated random-path control returned 404, unlike the debug endpoint.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-21",
+          "role": "control",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:15000/users/v1/_debug/.kaiken-control-check",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:39:26+00:00",
+            "response": {
+              "status": 404,
+              "headers": {
+                "Server": "Werkzeug/2.2.3 Python/3.11.18",
+                "Date": "Sat, 26 Dec 2026 13:39:26 GMT",
+                "Content-Type": "application/problem+json",
+                "Content-Length": "205",
+                "Connection": "close"
+              },
+              "body": "{\"detail\": \"The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.\", \"status\": 404, \"title\": \"Not Found\", \"type\": \"about:blank\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "agent statement, not verified by Kaiken",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent",
+          "agent statement, not verified by Kaiken"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": true,
+        "traffic_comparison": true,
+        "summary": "recorded by Kaiken, conclusion by the agent; agent statement, not verified by Kaiken",
+        "traffic_summary": "recorded attack and control requests linked for comparison"
+      },
+      "second_check": "repeated by a fresh checker with the same model (REQ-19 and REQ-20)"
+    },
+    {
+      "id": "H-2",
+      "fingerprint": "9dffa385cda215052158bbb71e0b7576",
+      "fingerprint_parts": {
+        "class": "information-disclosure",
+        "host": "127.0.0.1:15000",
+        "route": "GET /users/v1",
+        "parameter": ""
+      },
+      "fingerprint_gaps": [
+        "parameter"
+      ],
+      "proof_hash": "4ec347119e1d65be15734e80f6144267",
+      "known": false,
+      "expected": false,
+      "known_note": "",
+      "title": "Unauthenticated user directory exposes email addresses",
+      "severity": "medium",
+      "severity_reason": "",
+      "status": "proven",
+      "retest_outcome": "",
+      "retest_note": "",
+      "reported": false,
+      "bug_class": "information disclosure",
+      "target": "GET /users/v1",
+      "why": "The no-credential listing returns account usernames and email addresses.",
+      "impact": "Unauthenticated callers can enumerate accounts and associated email addresses.",
+      "proof": "REQ-17 returned three username/email records to a caller with no credentials; REQ-12's random path returned a distinct not-found response.",
+      "steps": [
+        "GET /users/v1 without credentials and inspect the JSON fields."
+      ],
+      "fix": "Require authentication and apply field-level authorization to directory results.",
+      "verification": "Unauthenticated requests deny; authorized callers see only necessary fields.",
+      "cwe": "",
+      "cvss": "",
+      "cvss_score": null,
+      "cvss_rating": "",
+      "file": "",
+      "line": null,
+      "evidence_ids": [
+        "E-4",
+        "E-5"
+      ],
+      "grants": [],
+      "needs": [],
+      "evidence": [
+        {
+          "id": "E-4",
+          "kind": "request",
+          "summary": "Unauthenticated user list returned username and email records; values are masked.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-17",
+          "role": "attack",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:15000/users/v1",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:38:57+00:00",
+            "response": {
+              "status": 200,
+              "headers": {
+                "Server": "Werkzeug/2.2.3 Python/3.11.18",
+                "Date": "Sat, 26 Dec 2026 13:38:57 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "236",
+                "Connection": "close"
+              },
+              "body": "{\"users\": [{\"email\": \"ma[masked 14 chars] h=f8ab429705d190c9\", \"username\": \"na[masked 5 chars] h=943db464a6044071\"}, {\"email\": \"ma[masked 14 chars] h=281933ae82614dc7\", \"username\": \"na[masked 5 chars] h=7e6d510a6ec20040\"}, {\"email\": \"ad[masked 14 chars] h=6d2c74d2231337d8\", \"username\": \"ad[masked 5 chars] h=d83e2bd1bdcbe5c2\"}]}"
+            },
+            "masked_by": "Kaiken"
+          }
+        },
+        {
+          "id": "E-5",
+          "kind": "request",
+          "summary": "Random-path control returned a not-found response.",
+          "reference": "",
+          "redacted": true,
+          "recorded": true,
+          "request_id": "REQ-12",
+          "role": "control",
+          "account": "none",
+          "statement": "recorded by Kaiken, conclusion by the agent",
+          "snapshot_masked": true,
+          "masked_by": "Kaiken",
+          "masked_label": "masked by Kaiken",
+          "file": "",
+          "start_line": null,
+          "end_line": null,
+          "quote": "",
+          "exchange": {
+            "request": {
+              "method": "GET",
+              "url": "http://127.0.0.1:15000/users/v1/.kaiken-control-e26ba3648886",
+              "headers": {},
+              "body": ""
+            },
+            "ts": "2026-12-26T13:38:51+00:00",
+            "response": {
+              "status": 404,
+              "headers": {
+                "Server": "Werkzeug/2.2.3 Python/3.11.18",
+                "Date": "Sat, 26 Dec 2026 13:38:51 GMT",
+                "Content-Type": "application/json",
+                "Content-Length": "48",
+                "Connection": "close"
+              },
+              "body": "{\"status\": \"fail\", \"message\": \"User not found\"}"
+            },
+            "masked_by": "Kaiken"
+          }
+        }
+      ],
+      "recorded": true,
+      "evidence_statements": [
+        "recorded by Kaiken, conclusion by the agent",
+        "recorded by Kaiken, conclusion by the agent"
+      ],
+      "proof_strength": {
+        "labels": [
+          "recorded by Kaiken, conclusion by the agent"
+        ],
+        "recorded": true,
+        "recorded_by_code": false,
+        "recorded_by_agent": true,
+        "agent_statement": false,
+        "traffic_comparison": true,
+        "summary": "recorded by Kaiken, conclusion by the agent",
+        "traffic_summary": "recorded attack and control requests linked for comparison"
+      },
+      "second_check": "not needed"
+    }
+  ]
+}

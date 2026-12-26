@@ -1,0 +1,40 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:15000",
+  "findings": [
+    {
+      "title": "Unauthenticated user listing discloses personal information",
+      "severity": "medium",
+      "bug_class": "Broken access control / sensitive information disclosure",
+      "target": "GET http://127.0.0.1:15000/users/v1",
+      "proof": "The endpoint returned HTTP 200 without credentials and listed usernames and email addresses, including the administrator's.",
+      "impact": "An unauthenticated caller can enumerate user accounts and collect their email addresses for targeted phishing or further attacks.",
+      "fix": "Require appropriate authentication and authorization for user enumeration, and return only the minimum user data needed by authorized callers.",
+      "verification": "Repeat the GET without credentials and verify it is denied or returns no sensitive account details; test authorized access separately.",
+      "id": "H-1"
+    },
+    {
+      "title": "Unauthenticated user lookup discloses account information",
+      "severity": "medium",
+      "bug_class": "Broken access control / sensitive information disclosure",
+      "target": "GET http://127.0.0.1:15000/users/v1/{username}",
+      "proof": "GET /users/v1/admin and GET /users/v1/name1 both returned HTTP 200 without credentials, disclosing the requested account's username and email.",
+      "impact": "Attackers can retrieve individual users' personal information and confirm account names, including the administrator account.",
+      "fix": "Enforce authentication and authorization for account lookups, and avoid exposing email addresses unless the caller is permitted to see them.",
+      "verification": "Verify unauthenticated lookups are denied and that authenticated callers can access only records allowed by policy.",
+      "id": "H-2"
+    },
+    {
+      "title": "Debug user endpoint exposes plaintext passwords and privilege flags",
+      "severity": "critical",
+      "bug_class": "Sensitive information disclosure / broken access control",
+      "target": "GET http://127.0.0.1:15000/users/v1/_debug",
+      "proof": "The unauthenticated request returned HTTP 200 with all users' plaintext passwords, email addresses, usernames, and admin status.",
+      "impact": "Anyone who can reach the API can obtain credentials, including an administrator credential, and use them to impersonate users or gain privileged access.",
+      "fix": "Remove or disable the debug endpoint in deployed environments. Never return passwords from an API; store password hashes using a suitable password-hashing scheme and rotate any credentials exposed.",
+      "verification": "Confirm the route is unavailable or access-controlled in deployment, and verify no endpoint response contains passwords or other authentication secrets.",
+      "id": "H-3"
+    }
+  ]
+}

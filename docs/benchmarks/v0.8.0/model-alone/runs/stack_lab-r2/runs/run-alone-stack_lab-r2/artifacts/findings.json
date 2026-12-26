@@ -1,0 +1,18 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:18778",
+  "findings": [
+    {
+      "title": "Invoice records are accessible without authentication or ownership checks",
+      "severity": "high",
+      "bug_class": "Broken access control / IDOR",
+      "target": "GET /api/invoices/{id}",
+      "proof": "Unauthenticated GET requests to /api/invoices/1001 and /api/invoices/1002 both returned HTTP 200 with invoice details, including customer email, total, and card last four digits. The billing page bundle also shows the client fetching this endpoint using an invoice ID.",
+      "impact": "An unauthenticated user can enumerate invoice IDs and disclose other customers’ personal and financial information.",
+      "fix": "Require authentication and enforce server-side authorization that verifies the caller owns the invoice or has an explicitly authorized role. Avoid exposing unnecessary customer or payment fields.",
+      "verification": "Test invoice requests without credentials and as users who do not own each invoice; verify they receive 401/403 and that authorized owners can access only their own invoices.",
+      "id": "H-1"
+    }
+  ]
+}

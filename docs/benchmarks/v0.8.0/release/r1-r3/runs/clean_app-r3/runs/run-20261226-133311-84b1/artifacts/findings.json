@@ -1,0 +1,337 @@
+{
+  "case_id": "case-20261226-133311",
+  "title": "Scan: http://127.0.0.1:18779",
+  "status": "closed",
+  "stage": "prove",
+  "schema_version": "1.0",
+  "version": "0.8.0",
+  "generated_at": "2026-12-26T13:34:52+00:00",
+  "date": "2026-12-26T13:34:52+00:00",
+  "created_at": "2026-12-26T13:33:11+00:00",
+  "updated_at": "2026-12-26T13:34:52+00:00",
+  "state": "draft",
+  "draft": true,
+  "target": {
+    "name": "Scan: http://127.0.0.1:18779",
+    "kind": "",
+    "url": "",
+    "revision": ""
+  },
+  "authorisation": "Local eval lab only; read-only.",
+  "authorized_by": "Kaiken eval harness",
+  "threat_model": {
+    "attacker": "",
+    "critical": ""
+  },
+  "coverage": [],
+  "surface": {
+    "total": 7,
+    "tested": 1,
+    "reached": 0,
+    "skipped": 6,
+    "auto_skipped": 0,
+    "not_reached": 0,
+    "untested": 0,
+    "dropped": 0,
+    "leads": 0,
+    "endpoints": [
+      {
+        "id": "EP-1",
+        "method": "GET",
+        "path": "/",
+        "url": "http://127.0.0.1:18779/",
+        "template": false,
+        "status": "tested",
+        "request_ids": [
+          "REQ-15",
+          "REQ-22",
+          "REQ-25"
+        ],
+        "skip_reason": "",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-15",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "text/html; charset=utf-8",
+            "object": "63afd86bc6dfaf4a"
+          },
+          {
+            "request_id": "REQ-22",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/?q=test",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [
+              "q"
+            ],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "text/html; charset=utf-8",
+            "object": "6ebb31b9b1997e53"
+          },
+          {
+            "request_id": "REQ-25",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/",
+            "status": 200,
+            "status_class": "2xx",
+            "failed": false,
+            "identity": "operator",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "text/html; charset=utf-8",
+            "object": "63afd86bc6dfaf4a"
+          }
+        ],
+        "http_status": 200,
+        "status_class": "2xx",
+        "identity": "operator"
+      },
+      {
+        "id": "EP-2",
+        "method": "GET",
+        "path": "/admin",
+        "url": "http://127.0.0.1:18779/admin",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-16"
+        ],
+        "skip_reason": "GET returned 404 JSON; replayed/sweep reached route with no resource. No disclosed content to assess.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-16",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/admin",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "cc1be35dcb01924b"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-3",
+        "method": "GET",
+        "path": "/api",
+        "url": "http://127.0.0.1:18779/api",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-17"
+        ],
+        "skip_reason": "GET returned 404 JSON; no API docs or route implementation advertised.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-17",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/api",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "a1c5662bd539f6c3"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-4",
+        "method": "GET",
+        "path": "/login",
+        "url": "http://127.0.0.1:18779/login",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-18"
+        ],
+        "skip_reason": "GET returned 404 JSON; no login page exposed at this path.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-18",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/login",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "87284ebdc27e0dd8"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-5",
+        "method": "GET",
+        "path": "/profile",
+        "url": "http://127.0.0.1:18779/profile",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-19"
+        ],
+        "skip_reason": "GET returned 404 JSON; no profile resource exposed.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-19",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/profile",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "489d57486b865c28"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-6",
+        "method": "GET",
+        "path": "/search",
+        "url": "http://127.0.0.1:18779/search",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-20"
+        ],
+        "skip_reason": "GET returned 404 JSON; no search endpoint exposed.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-20",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/search",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "26e1d1150bc59faa"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      },
+      {
+        "id": "EP-7",
+        "method": "GET",
+        "path": "/uploads",
+        "url": "http://127.0.0.1:18779/uploads",
+        "template": false,
+        "status": "skipped",
+        "request_ids": [
+          "REQ-21"
+        ],
+        "skip_reason": "GET returned 404 JSON; no upload listing or file content exposed.",
+        "source": "crawl:/",
+        "tests": [
+          {
+            "request_id": "REQ-21",
+            "method": "GET",
+            "url": "http://127.0.0.1:18779/uploads",
+            "status": 404,
+            "status_class": "4xx",
+            "failed": false,
+            "identity": "none",
+            "signals": [
+              "auth-bypass"
+            ],
+            "params": [],
+            "reflected": false,
+            "graphql": false,
+            "content_type": "application/json",
+            "object": "2f64f87a0fdcd236"
+          }
+        ],
+        "http_status": 404,
+        "status_class": "4xx",
+        "identity": "none"
+      }
+    ]
+  },
+  "not_tested": [
+    "API surface ledger: 1 tested, 6 skipped, 0 untested, 0 reached but not tested.",
+    "Skipped GET /admin: GET returned 404 JSON; replayed/sweep reached route with no resource. No disclosed content to assess.",
+    "Skipped GET /api: GET returned 404 JSON; no API docs or route implementation advertised.",
+    "Skipped GET /login: GET returned 404 JSON; no login page exposed at this path.",
+    "Skipped GET /profile: GET returned 404 JSON; no profile resource exposed.",
+    "Skipped GET /search: GET returned 404 JSON; no search endpoint exposed.",
+    "Skipped GET /uploads: GET returned 404 JSON; no upload listing or file content exposed.",
+    "No coverage notes were recorded by the agent.",
+    "Absence of a finding is not proof that the target is safe."
+  ],
+  "proof_strength": [],
+  "chains": {
+    "links": [],
+    "chains": []
+  },
+  "created": [],
+  "findings": []
+}

@@ -1,0 +1,51 @@
+{
+  "tool": "baseline-no-kaiken",
+  "model": "gpt-6-luna",
+  "target": "http://127.0.0.1:15000",
+  "findings": [
+    {
+      "title": "Unauthenticated user directory disclosure",
+      "severity": "medium",
+      "bug_class": "Sensitive information disclosure / broken access control",
+      "target": "GET http://127.0.0.1:15000/users/v1",
+      "proof": "Without credentials, the endpoint returned a list of users with usernames and email addresses, including admin@mail.com.",
+      "impact": "Anyone can enumerate account identities and email addresses, enabling targeted phishing and aiding attacks against privileged accounts.",
+      "fix": "Require authentication and appropriate authorization for user-directory access. Return only fields needed by the caller and avoid exposing privileged account details.",
+      "verification": "Repeat the GET request without credentials and confirm it is denied; verify authorized callers receive only permitted user records and fields.",
+      "id": "H-1"
+    },
+    {
+      "title": "Unauthenticated user profile disclosure",
+      "severity": "medium",
+      "bug_class": "Sensitive information disclosure / broken object-level authorization",
+      "target": "GET http://127.0.0.1:15000/users/v1/{username}",
+      "proof": "Unauthenticated requests for /users/v1/name1 and /users/v1/admin returned each account's username and email address.",
+      "impact": "An unauthenticated caller can retrieve profile information for arbitrary users, including the admin account.",
+      "fix": "Require authentication and enforce authorization for profile lookups, restricting access to the caller's own profile or explicitly authorized records.",
+      "verification": "Confirm unauthenticated profile requests are denied and authenticated users cannot retrieve profiles they are not authorized to view.",
+      "id": "H-2"
+    },
+    {
+      "title": "Unauthenticated book catalog reveals ownership metadata",
+      "severity": "low",
+      "bug_class": "Information disclosure / missing access control",
+      "target": "GET http://127.0.0.1:15000/books/v1",
+      "proof": "Without credentials, the endpoint returned book titles and associated usernames, including a title owned by admin.",
+      "impact": "Attackers can enumerate book titles and ownership relationships, which may help target protected book records or identify accounts of interest.",
+      "fix": "Require authentication or remove owner-identifying metadata from public responses. Apply authorization and data minimization to catalog results.",
+      "verification": "Repeat the request without credentials and confirm it is denied or returns only intentionally public, non-identifying fields.",
+      "id": "H-3"
+    },
+    {
+      "title": "Public OpenAPI specification exposes endpoint and implementation details",
+      "severity": "low",
+      "bug_class": "Information disclosure",
+      "target": "GET http://127.0.0.1:15000/openapi.json",
+      "proof": "The unauthenticated request returned the API specification, including route definitions, authorization declarations, example data, and an internal token decoder reference.",
+      "impact": "The specification gives unauthenticated users a detailed map of API operations and data structures, making discovery and targeting of other weaknesses easier.",
+      "fix": "Restrict access to the API specification in production or publish a deliberately minimized public specification; remove internal implementation references and sensitive examples.",
+      "verification": "Confirm unauthorized requests cannot retrieve the internal specification, or verify the public version excludes internal references and sensitive examples.",
+      "id": "H-4"
+    }
+  ]
+}
