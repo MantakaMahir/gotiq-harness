@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import sys
 from collections.abc import Callable
@@ -766,7 +767,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _harness(args: argparse.Namespace) -> Harness:
-    return Harness(getattr(args, "path", "."))
+    harness = Harness(getattr(args, "path", "."))
+    harness.store.refuse_old_folder()
+    return harness
 
 
 def _require_project_dir(path: str) -> Path:
@@ -1767,6 +1770,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 "--open-egress needs the shell-network approval. Add --allow-shell-network to "
                 "authorise shell traffic explicitly, or leave egress scoped."
             )
+        if args.max_cost is not None and not 0 < args.max_cost < math.inf:
+            raise HarnessError("--max-cost must be a positive number of US dollars")
         plan = build_scan_plan(
             targets=args.target,
             target_lists=args.target_list,

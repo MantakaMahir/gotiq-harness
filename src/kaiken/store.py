@@ -405,10 +405,10 @@ class Store:
     # ---- lifecycle -----------------------------------------------------
 
     def is_initialized(self) -> bool:
-        self._refuse_old_folder()
+        self.refuse_old_folder()
         return self.config_path.is_file()
 
-    def _refuse_old_folder(self) -> None:
+    def refuse_old_folder(self) -> None:
         """Never start empty next to cases from before the rename."""
         old = self.root / OLD_STATE_DIR / CONFIG_FILE
         if old.is_file() and not self.config_path.is_file():
@@ -491,7 +491,7 @@ class Store:
             return
         with _PROCESS_LOCK:
             self._check_state_symlinks(self.state_dir)
-            self._refuse_old_folder()
+            self.refuse_old_folder()
             _private_dir(self.state_dir)
             if is_link(lock_path):
                 raise HarnessError("refused: .kaiken/.lock is a symlink")
@@ -552,6 +552,7 @@ class Store:
                     depths[lock_key] = remaining
 
     def load_config(self) -> dict[str, Any]:
+        self.refuse_old_folder()
         if not self.config_path.is_file():
             raise HarnessError("No Kaiken case in this project. Run `kaiken init` first.")
         self._check_state_symlinks(self.config_path)
@@ -578,7 +579,8 @@ class Store:
         with self.edit_lock():
             config = self.load_config()
             raw = config.get("marker_token")
-            if isinstance(raw, str) and re.fullmatch(r"kaiken-[0-9a-f]{12}", raw):
+            # A token from before 0.8.0 stays: the target owner may already filter on it.
+            if isinstance(raw, str) and re.fullmatch(r"(?:kaiken|gotiq)-[0-9a-f]{12}", raw):
                 return raw
             token = "kaiken-" + secrets.token_hex(6)
             config["marker_token"] = token
@@ -606,6 +608,7 @@ class Store:
         return f"{STATE_DIR}/{CASES_DIR}/{case_id}.json"
 
     def list_cases(self) -> list[dict[str, Any]]:
+        self.refuse_old_folder()
         if not self.cases_dir.is_dir():
             return []
         cases: list[dict[str, Any]] = []

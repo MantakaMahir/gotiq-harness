@@ -83,7 +83,11 @@ def _check_python() -> CheckResult:
 
 def _check_case(root: Path) -> CheckResult:
     store = Store(root)
-    if not store.is_initialized():
+    try:
+        initialized = store.is_initialized()
+    except HarnessError as exc:  # an old case folder; this message holds no case data
+        return CheckResult("case", FAIL, str(exc), "Rename the folder, then run `kaiken doctor`.")
+    if not initialized:
         return CheckResult(
             "case",
             WARN,

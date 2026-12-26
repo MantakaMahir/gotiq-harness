@@ -16,7 +16,6 @@ from kaiken.errors import HarnessError
 from kaiken.redact import SECRET_HEADER_NAMES
 
 DEFAULT_MARKER_HEADER = "X-Kaiken-Client"
-MARKER_TOKEN_RE = re.compile(r"^kaiken-[0-9a-f]{12}\Z")
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}\Z")
 # Headers that change routing, identity, credentials or framing must never be a marker.
 _FORBIDDEN_HEADERS = frozenset(
