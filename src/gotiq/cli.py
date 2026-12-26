@@ -349,6 +349,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip", default="", help="reason to skip the current stage (optional stages only)"
     )
 
+    p = sub.add_parser(
+        "record-created",
+        help="record an account or object the test created, for cleanup and policy",
+    )
+    _add_path(p)
+    p.add_argument("description", help="what was created, for example 'test order' or 'user alice'")
+    p.add_argument("--url", default="", help="URL of the created object")
+    p.add_argument("--kind", default="object", help="account, record, upload or object")
+    p.add_argument("--note", default="", help="cleanup note")
+
     p = sub.add_parser("close", help="close the case with an honest reason")
     _add_path(p)
     p.add_argument("--reason", required=True)
@@ -974,6 +984,15 @@ def _cmd_advance(args: argparse.Namespace) -> int:
     harness = _harness(args)
     _require_case(harness)
     print(harness.advance(skip=args.skip))
+    return EXIT_OK
+
+
+def _cmd_record_created(args: argparse.Namespace) -> int:
+    print(
+        _harness(args).record_created(
+            description=args.description, url=args.url, kind=args.kind, note=args.note
+        )
+    )
     return EXIT_OK
 
 
@@ -1758,6 +1777,7 @@ def main(argv: list[str] | None = None) -> int:
         "approve": _cmd_approve,
         "mode": _cmd_mode,
         "advance": _cmd_advance,
+        "record-created": _cmd_record_created,
         "close": _cmd_close,
         "report": _cmd_report,
         "surface": _cmd_surface,

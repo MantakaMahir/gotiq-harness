@@ -547,6 +547,18 @@ def build_server(
         """Resolve a lead without proof, or move a doubtful proven finding back to unconfirmed."""
         return run(lambda: harness.resolve_hypothesis(hypothesis_id, status, note))
 
+    @mcp.tool(annotations=records)
+    def gotiq_record_created(description: str, url: str = "", kind: str = "object", note: str = "") -> str:
+        """Register an account, record or other object the test created, with its URL, so it
+        can be cleaned up and handled under policy. Successful 201 or created replies are
+        recorded automatically. Changes or deletes to created objects are allowed under
+        policy; other objects still need approval. The list is shown in status and the report."""
+        return run(
+            lambda: harness.record_created(
+                description=description, url=url, kind=kind, note=note
+            )
+        )
+
     @mcp.tool(annotations=reads)
     def gotiq_list_cases() -> str:
         """List cases in this project with status, stage, track and mode."""

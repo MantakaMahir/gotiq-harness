@@ -584,6 +584,7 @@ def _render_closed_report(case: dict[str, Any]) -> str:
     lines.append("")
 
     lines += _approval_lines(case)
+    lines += _created_lines(case)
 
     lines += [
         "---",
@@ -621,6 +622,37 @@ def _approval_lines(case: dict[str, Any]) -> list[str]:
             f"{_md_inline(_text(item.get('created_at')) or 'unknown date')} ({how})"
             + (". No longer valid: the hypothesis changed afterwards" if stale else "")
         )
+    return [*lines, ""]
+
+
+def _created_lines(case: dict[str, Any]) -> list[str]:
+    raw = case.get("created")
+    items = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    if not items:
+        return []
+    lines = [
+        "## Created test objects",
+        "",
+        (
+            "Objects the test created. Remove or restore them with the owner before closing "
+            "the engagement."
+        ),
+        "",
+    ]
+    for entry in items:
+        line = f"- **{_md_inline(entry.get('id', '?'))}**: {_md_inline(_text(entry.get('description')) or 'created object')}"
+        details: list[str] = []
+        if _text(entry.get("method")):
+            details.append(_md_inline(_text(entry.get("method"))))
+        if _text(entry.get("url")):
+            details.append(_md_inline(_text(entry.get("url"))))
+        if entry.get("status") is not None:
+            details.append(f"status {_md_inline(entry.get('status'))}")
+        if _text(entry.get("request_id")):
+            details.append(f"request {_md_inline(_text(entry.get('request_id')))}")
+        if details:
+            line += " (" + ", ".join(details) + ")"
+        lines.append(line)
     return [*lines, ""]
 
 
@@ -1910,6 +1942,7 @@ def render_report(case: dict[str, Any]) -> str:
     lines.append("")
 
     lines += _approval_lines(case)
+    lines += _created_lines(case)
 
     lines += [
         "---",
@@ -1977,6 +2010,18 @@ def findings_json(case: dict[str, Any]) -> str:
         "not_tested": _not_tested_items(case),
         "proof_strength": proof_strength,
         "chains": chains.report_data(case),
+        "created": [
+            {
+                "id": item.get("id", ""),
+                "description": _text(item.get("description")),
+                "url": _text(item.get("url")),
+                "method": _text(item.get("method")),
+                "request_id": _text(item.get("request_id")),
+                "status": item.get("status"),
+            }
+            for item in (case.get("created") if isinstance(case.get("created"), list) else [])
+            if isinstance(item, dict)
+        ],
         "findings": items,
     }
     return _mask(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")

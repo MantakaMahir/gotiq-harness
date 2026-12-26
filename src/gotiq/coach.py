@@ -323,6 +323,7 @@ def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
     if case.get("status") == "closed":
         reason = case.get("close_reason", "")
         lines.append(f"Gate: CLOSED ({reason})" if reason else "Gate: CLOSED")
+        lines += _created_status_lines(case)
         return "\n".join(lines)
     blockers = len(gate.blockers)
     warnings = len(gate.warnings)
@@ -354,8 +355,18 @@ def render_status(case: dict[str, Any], gate: GateResult, store: Store) -> str:
     )
     if hint:
         lines.append(hint)
+    lines += _created_status_lines(case)
     lines += doubt_hints(case, command=command, path=str(store.root))
     return "\n".join(lines)
+
+
+def _created_status_lines(case: dict[str, Any]) -> list[str]:
+    from gotiq.service import created_summary_lines
+
+    entries = created_summary_lines(case)
+    if not entries:
+        return []
+    return ["Created test objects (clean up):"] + [f"  - {line}" for line in entries]
 
 
 def _gate_lines(case: dict[str, Any], gate: GateResult) -> list[str]:

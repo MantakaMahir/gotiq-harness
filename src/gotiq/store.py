@@ -63,6 +63,8 @@ RESERVED_FIELDS = {
     "proofs",
     "known_issues",
     "engine_proofs",
+    "created",
+    "scope_requests",
 }
 
 
@@ -150,6 +152,8 @@ def new_case(title: str, track: str, mode: str, case_id: str) -> dict[str, Any]:
         "retro": {},
         "approvals": [],
         "skipped": [],
+        "created": [],
+        "scope_requests": [],
         "usage": {"http_requests": 0},
         "surface": {"endpoints": []},
         "known_issues": [],
@@ -197,6 +201,13 @@ def _prepare_item(path: str, item: Any, existing: list[Any]) -> Any:
     elif list_name == "approvals":
         item.setdefault("id", _next_id("A", existing))
         item.setdefault("created_at", now_iso())
+    elif list_name == "created":
+        item.setdefault("id", _next_id("C", existing))
+        item.setdefault("created_at", now_iso())
+    elif list_name == "scope_requests":
+        item.setdefault("id", _next_id("SR", existing))
+        item.setdefault("requested_at", now_iso())
+        item.setdefault("status", "pending")
     elif path == "surface.endpoints":
         item = {"id": _next_id("EP", existing), **item}
     return item
@@ -264,11 +275,13 @@ def read_jsonl(path: Path, containing: str = "") -> Iterator[dict[str, Any]]:
 _UNMASKED_CASE_KEYS = {
     "allow",
     "approvals",
+    "created",
     "created_at",
     "deny",
     "id",
     "schema_version",
     "scope_locked",
+    "scope_requests",
     "skipped",
     "stage",
     "status",

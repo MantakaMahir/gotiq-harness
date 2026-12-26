@@ -85,6 +85,7 @@ incomplete instead of treating them as clean.
 | Import a HAR file into unified traffic (offline) | `gotiq_import_har` | `gotiq import-har FILE` |
 | Read the tool guide and security packs | `gotiq_skill` | `gotiq skills list`, `gotiq skills show NAME` |
 | Resolve a lead without proof | `gotiq_resolve` | `gotiq resolve ID --status not_reproduced` |
+| List objects the test created (accounts, records) | `gotiq_record_created` | `gotiq record-created "label" --url URL` |
 | Ask for a person's approval | `gotiq_approve` (returns the command for the user) | The user runs `gotiq approve SCOPE --reason "..." --by NAME` |
 | List cases in this project | `gotiq_list_cases` | `gotiq cases` |
 | Create another case | `gotiq_new_case` | `gotiq new --title "..."` |

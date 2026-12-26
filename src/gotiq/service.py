@@ -371,6 +371,75 @@ def _proof_refused_for(gate: GateResult, hypothesis_id: str) -> bool:
     return False
 
 
+def reply_says_created(status: Any, body_text: Any) -> bool:
+    """True when a reply says the request created something (201 or created true)."""
+    if not isinstance(status, int) or isinstance(status, bool):
+        return False
+    if status == 201:
+        return True
+    if not 200 <= status < 300 or not isinstance(body_text, str) or not body_text.strip():
+        return False
+    try:
+        data = json.loads(body_text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("created") is True
+
+
+def created_match(case: dict[str, Any], url: str) -> dict[str, Any] | None:
+    """Return the created-object entry a URL belongs to, or None."""
+    items = case.get("created")
+    if not isinstance(items, list):
+        return None
+    try:
+        wanted = urlsplit(url)
+    except ValueError:
+        return None
+    if wanted.scheme not in ("http", "https") or not wanted.netloc:
+        return None
+    wanted_path = wanted.path or "/"
+    wanted_origin = f"{wanted.scheme.lower()}://{wanted.netloc.lower()}"
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        raw = entry.get("url")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        try:
+            item = urlsplit(raw.strip())
+        except ValueError:
+            continue
+        if item.scheme not in ("http", "https") or not item.netloc:
+            continue
+        origin = f"{item.scheme.lower()}://{item.netloc.lower()}"
+        if origin != wanted_origin:
+            continue
+        base = (item.path or "/").rstrip("/") or "/"
+        if wanted_path == base or wanted_path.startswith(base.rstrip("/") + "/") or base == "/":
+            return entry
+    return None
+
+
+def created_summary_lines(case: dict[str, Any], *, limit: int = 20) -> list[str]:
+    """One line per object the test created, for status, close and report summaries."""
+    items = case.get("created")
+    if not isinstance(items, list) or not items:
+        return []
+    lines: list[str] = []
+    for entry in items[:limit]:
+        if not isinstance(entry, dict):
+            continue
+        line = f"{entry.get('id', '?')}: {entry.get('description', 'created object')}"
+        if entry.get("url"):
+            line += f" ({entry['url']})"
+        if entry.get("request_id"):
+            line += f" request={entry['request_id']}"
+        lines.append(line)
+    if len(items) > limit:
+        lines.append(f"... and {len(items) - limit} more")
+    return lines
+
+
 class Harness:
     """Stateful facade over the store, playbook and gates."""
 
@@ -1163,6 +1232,122 @@ class Harness:
             "request_ids": request_ids,
             "hypothesis_id": linked_id,
         }
+
+    def _record_created_in(
+        self,
+        case: dict[str, Any],
+        *,
+        description: str,
+        url: str = "",
+        kind: str = "object",
+        note: str = "",
+        method: str = "",
+        status: int | None = None,
+        request_id: str = "",
+        source: str = "agent",
+    ) -> dict[str, Any]:
+        text = " ".join(self._require_text(description, "description").split())
+        if find_secret_patterns(text):
+            raise HarnessError("description looks like it contains a secret. Remove it first.")
+        clean_url = url.strip() if isinstance(url, str) else ""
+        if clean_url:
+            from gotiq.scope import parse_http_url
+
+            if parse_http_url(clean_url) is None:
+                raise HarnessError(
+                    "url must be a full http or https URL, for example http://host/path."
+                )
+        item: dict[str, Any] = {
+            "description": text,
+            "kind": " ".join(kind.split())[:40]
+            if isinstance(kind, str) and kind.strip()
+            else "object",
+            "url": clean_url,
+            "note": " ".join(note.split())[:300] if isinstance(note, str) else "",
+            "source": source,
+        }
+        if method:
+            item["method"] = method.strip().upper()
+        if isinstance(status, int) and not isinstance(status, bool):
+            item["status"] = status
+        if request_id:
+            item["request_id"] = request_id
+        return self.store.add_item(case, "created", item, allow_reserved=True)
+
+    @_locked
+    def record_created(
+        self,
+        description: str,
+        *,
+        url: str = "",
+        kind: str = "object",
+        note: str = "",
+    ) -> str:
+        """Register an object the test created (account, record, upload) for cleanup and policy."""
+        case = self._editable_case()
+        added = self._record_created_in(
+            case, description=description, url=url, kind=kind, note=note, source="agent"
+        )
+        self.store.append_audit(case, "created", f"{added['id']}: {added['description'][:100]}")
+        self.store.save_case(case)
+        return (
+            f"Recorded created object {added['id']}: {added['description']}. "
+            "Changes or deletes to it are allowed under policy; other objects still need approval."
+        )
+
+    @_locked
+    def record_created_reply(
+        self,
+        *,
+        method: str,
+        url: str,
+        request_id: str,
+        status: int | None,
+        body_text: str,
+        location: str = "",
+    ) -> str:
+        """Record an object from a successful created reply. Returns its id or ''."""
+        if method.upper() in ("GET", "HEAD", "OPTIONS"):
+            return ""
+        if not reply_says_created(status, body_text):
+            return ""
+        case = self.case()
+        if case.get("status") == "closed":
+            return ""
+        target = location.strip() if isinstance(location, str) else ""
+        from gotiq.scope import parse_http_url
+
+        if target.startswith("/"):
+            try:
+                parts = urlsplit(url)
+                target = f"{parts.scheme}://{parts.netloc}{target}"
+            except ValueError:
+                target = ""
+        if not target or parse_http_url(target) is None:
+            target = url
+        description = f"{method.upper()} {urlsplit(target).path or '/'}"
+        if isinstance(body_text, str) and body_text.strip():
+            with contextlib.suppress(ValueError, RecursionError):
+                data = json.loads(body_text)
+                if isinstance(data, dict):
+                    for key in ("id", "name", "title", "username", "email"):
+                        value = data.get(key)
+                        if isinstance(value, (str, int)) and not isinstance(value, bool):
+                            description += f" (id={value})" if key == "id" else f" {value}"
+                            break
+        added = self._record_created_in(
+            case,
+            description=description,
+            url=target,
+            kind="object",
+            method=method.upper(),
+            status=status if isinstance(status, int) else None,
+            request_id=request_id,
+            source="auto",
+        )
+        self.store.append_audit(case, "created", f"{added['id']}: auto from {request_id}")
+        self.store.save_case(case)
+        return str(added["id"])
 
     def _prove_hypothesis_in(
         self,
@@ -2297,11 +2482,17 @@ class Harness:
             self.store.append_audit(case, "closed", "case complete")
             self.store.save_case(case)
             outcome = str(retest.get("outcome", "not recorded"))
-            return (
+            message = (
                 "Case closed. Every gate passed, including the learning note. "
                 f"Retest outcome: {outcome}.\n"
                 "Export the report with `gotiq export --out gotiq-report.md`."
             )
+            created_lines = created_summary_lines(case)
+            if created_lines:
+                message += "\nCreated test objects (clean up):\n" + "\n".join(
+                    f"  - {line}" for line in created_lines
+                )
+            return message
 
         case["stage"] = nxt
         self.store.append_audit(case, "advanced", f"{current} -> {nxt}")
@@ -2323,7 +2514,13 @@ class Harness:
         case["closed_at"] = now_iso()
         self.store.append_audit(case, "closed", reason)
         self.store.save_case(case)
-        return f"Case closed: {reason}"
+        message = f"Case closed: {reason}"
+        created_lines = created_summary_lines(case)
+        if created_lines:
+            message += "\nCreated test objects (clean up):\n" + "\n".join(
+                f"  - {line}" for line in created_lines
+            )
+        return message
 
     def close_by_agent(self, reason: str) -> str:
         """close() for an agent. "Nothing found" must not hide endpoints nobody tested."""

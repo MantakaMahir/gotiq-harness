@@ -82,7 +82,7 @@ from gotiq.scope import (
 )
 from gotiq.scope import normalize_path as scope_normalize_path
 from gotiq.secretscan import mask_secret_matches
-from gotiq.service import Harness, parse_text_list
+from gotiq.service import Harness, created_match, parse_text_list, reply_says_created
 from gotiq.skills import skill_text
 from gotiq.store import is_link, now_iso, path_parts, read_jsonl
 from gotiq.surface import (
@@ -1770,19 +1770,21 @@ def _prepare_http_plan(
     has_body = (isinstance(body, str) and bool(body)) or body_base64 is not None
     write_like = verb not in READ_ONLY_METHODS or override or has_body
     if write_like and not is_approved(case, "http-write"):
-        if override_header:
-            reason = "method-override header"
-        elif override_param:
-            reason = "method-override parameter"
-        elif verb in READ_ONLY_METHODS and has_body:
-            reason = f"{verb} with a body"
-        else:
-            reason = verb
-        approve_cmd = _approval_command(harness, "http-write")
-        raise HarnessError(
-            f"refused: {reason} is state-changing here. Ask the user to run `{approve_cmd}` "
-            "in their own terminal first. The agent cannot approve it."
-        )
+        created_entry = None if override else created_match(case, target_url)
+        if created_entry is None:
+            if override_header:
+                reason = "method-override header"
+            elif override_param:
+                reason = "method-override parameter"
+            elif verb in READ_ONLY_METHODS and has_body:
+                reason = f"{verb} with a body"
+            else:
+                reason = verb
+            approve_cmd = _approval_command(harness, "http-write")
+            raise HarnessError(
+                f"refused: {reason} is state-changing here. Ask the user to run `{approve_cmd}` "
+                "in their own terminal first. The agent cannot approve it."
+            )
     request_path = scope_normalize_path(urlsplit(target_url).path) or ""
     decoded_body_text = (
         body
@@ -2191,6 +2193,31 @@ def _send_http_plan(
         failed=bool(read_error),
         probe=probe,
     )
+    created_note = ""
+    if not read_error and reply_says_created(status, resp_text):
+        location = _header_from_items(cleaned_resp_items, "location")
+        try:
+            created_id = harness.record_created_reply(
+                method="" if plan.override else plan.verb,
+                url=plan.target_url,
+                request_id=request_id,
+                status=status,
+                body_text=resp_text,
+                location=location,
+            )
+        except (HarnessError, OSError):
+            created_id = ""
+        if created_id:
+            created_note = (
+                f"\nCreated object recorded as {created_id}. Changes or deletes to this object "
+                "are allowed under policy; other objects still need approval. It is listed for "
+                "cleanup in status and the report."
+            )
+        else:
+            created_note = (
+                "\nThis reply says an object was created. Record it with record_created so it "
+                "can be cleaned up and handled under policy."
+            )
     kind = content_type
     if status == 200 and "html" in kind.lower() and jsroutes.is_app_shell(resp_text):
         surface_note += (
@@ -2242,7 +2269,7 @@ def _send_http_plan(
             f"{plan.identity_line}\n"
             f"Requests used: {used_count}/{limit}\n"
             f"Elapsed: {elapsed:.2f}s\n"
-            f"{log_line}{surface_note}{canary_note}{header_block}\n\n{wrapped}"
+            f"{log_line}{surface_note}{canary_note}{created_note}{header_block}\n\n{wrapped}"
         ),
         status=status,
         headers=cleaned_resp_headers,
@@ -5226,6 +5253,25 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 [],
             ),
             record_finding,
+        ),
+        Tool(
+            "record_created",
+            "Register an account, record or other object the test created, with its URL, for "
+            "cleanup and policy. Successful 201 or created replies are recorded by code already. "
+            "Changes or deletes to created objects are allowed under policy; other objects need "
+            "approval.",
+            _object_schema(
+                {
+                    "description": {"type": "string"},
+                    "url": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "note": {"type": "string"},
+                },
+                ["description"],
+            ),
+            lambda description, url="", kind="object", note="": harness.record_created(
+                description=description, url=url, kind=kind, note=note
+            ),
         ),
         Tool(
             "gotiq_resolve",
