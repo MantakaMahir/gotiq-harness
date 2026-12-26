@@ -562,7 +562,12 @@ Over MCP the same toolbox is available through grouped tools:
   one call with the same fields and gates as `record_finding`. Passing an
   existing `hypothesis_id` together with lead fields updates that finding
   instead of creating another. `kaiken_prove` and
-  `kaiken_set` accept plain text list fields where the service supports them.
+  `kaiken_set` accept plain text list fields where the service supports them,
+  such as `map.assets`, `map.trust_boundaries` and `report.steps`: one item per
+  line. Scope lists still need a JSON list.
+- A long gate warning is shown in full once, then by its first sentence while
+  it is unchanged. `kaiken_check` always shows the full text, blockers are never
+  shortened, and the full text comes back after a context trim.
 
 ## Autonomous scans
 

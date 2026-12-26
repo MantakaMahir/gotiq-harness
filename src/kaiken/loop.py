@@ -820,6 +820,8 @@ def run_loop(
             compaction_turns_dropped += max(0, before - after)
             last_compaction = dict(stats)
             recorder.event("context_compacted", turn=turns, **stats)
+            # A trimmed reply may have held the full text of a gate note, so show it again.
+            pinned.forget_shown_notes()
 
     def budget_summary() -> dict[str, Any]:
         # Every run has a turn cap; requests and minutes are capped only sometimes.
