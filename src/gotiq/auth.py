@@ -24,6 +24,7 @@ from typing import Any
 
 from gotiq.errors import HarnessError
 from gotiq.gates import is_approved
+from gotiq.redact import is_login_secret_name
 from gotiq.store import now_iso
 
 RESERVED_IDENTITIES = frozenset({"operator", "none", "custom"})
@@ -52,7 +53,6 @@ IDENTITY_KEYS = {
     "relogin_hint",
     "logout_url",
 }
-_SECRET_FIELD_PARTS = ("password", "passwd", "pwd", "secret", "token", "otp", "totp")
 _SECRET_TOP_KEYS = ("password", "passwd", "secret", "totp_secret", "token", "cookie")
 _HTML_INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
 _HTML_ATTR_RE = re.compile(
@@ -132,11 +132,6 @@ def resolve_identity_url(case: dict[str, Any], ident: dict[str, Any], key: str) 
     return text
 
 
-def _secret_field_name(name: str) -> bool:
-    low = name.lower()
-    return any(part in low for part in _SECRET_FIELD_PARTS)
-
-
 def _valid_url_or_path(value: Any) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
@@ -200,7 +195,7 @@ def _validate_field(raw: Any, label: str, has_totp_env: bool) -> None:
         value = raw.get("value")
         if not isinstance(value, str) or len(value) > 256:
             raise HarnessError(f"{label} field {name!r} value must be text up to 256 characters.")
-        if _secret_field_name(name):
+        if is_login_secret_name(name):
             raise HarnessError(
                 f"{label} field {name!r} looks like a secret. Store only the environment "
                 "variable name with env, never the secret value in the case."
@@ -533,6 +528,11 @@ def _session_config_problem(case: dict[str, Any], ident: dict[str, Any]) -> tupl
         if not isinstance(field_item, dict):
             continue
         name = str(field_item.get("name") or "")
+        if "value" in field_item and is_login_secret_name(name):
+            return (
+                "password",
+                f"field {name!r} stores a literal secret in the case; replace value with env",
+            )
         if "env" in field_item:
             env = str(field_item.get("env") or "")
             if not os.environ.get(env):

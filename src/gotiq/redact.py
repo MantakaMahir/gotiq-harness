@@ -109,6 +109,33 @@ SENSITIVE_TEXT_RE = re.compile(
     r"admin|role|email|username|ssn|credit[_-]?card|phone)\b"
 )
 
+# Login field names whose value is a secret, compared without case, digits or separators.
+_LOGIN_SECRET_PARTS = (
+    "password",
+    "passwd",
+    "passwort",
+    "passcode",
+    "passphrase",
+    "passkey",
+    "pwd",
+    "pword",
+    "pswd",
+    "secret",
+    "token",
+    "otp",
+    "credential",
+    "apikey",
+    "accesskey",
+    "privatekey",
+    "pincode",
+)
+_LOGIN_SECRET_WORDS = frozenset(
+    {"pass", "passw", "pw", "psw", "pin", "cred", "creds", "answer"},
+)
+_LOGIN_NAME_PREFIX_RE = re.compile(
+    r"^(?:user|login|auth|account|acct|access|form|txt|my|new|old|u|j)+(?=.)"
+)
+
 MASKED_BY = "Gotiq"
 _DIGEST_SUFFIX = r"(?: h=[0-9a-f]{16})?"
 _MASKED_VALUE_RE = re.compile(rf"^.{{0,2}}\[masked \d+ chars\]{_DIGEST_SUFFIX}\Z")
@@ -125,6 +152,17 @@ _FORM_PAIR_RE = re.compile(
 _MASKED_SCALAR_RE = re.compile(r"[^\r\n]{0,2}\[masked \d+ chars\](?: h=[0-9a-f]{16})?")
 _LOOSE_SEP_RE = re.compile(r"[:=]")
 _SAFE_HEADER_NAMES = frozenset({"user-agent", "x-user-agent"})
+
+
+def is_login_secret_name(name: str) -> bool:
+    """True when a login form field name says its value is a password, PIN or token."""
+    words = re.findall(r"[a-z]+", _normalize_field_name(name))
+    joined = "".join(words)
+    if any(part in joined for part in _LOGIN_SECRET_PARTS):
+        return True
+    if any(word in _LOGIN_SECRET_WORDS for word in words):
+        return True
+    return _LOGIN_NAME_PREFIX_RE.sub("", joined) in _LOGIN_SECRET_WORDS
 
 
 def secret_digest(value: str, key: str | bytes) -> str:
