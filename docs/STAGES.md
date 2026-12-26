@@ -262,7 +262,7 @@ The report lists them.
 |---|---|
 | `H-1`, `H-2`, ... | An active or write test for that hypothesis. The approval stores a fingerprint of the hypothesis fields; editing any of them voids the approval. |
 | `fix` | Applying a fix (`fix.applied: true`). |
-| `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (including underscore spellings), a `_method` query parameter, or a read-only request with a non-empty body through the own-loop `http_request` tool and the browser. |
+| `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (including underscore spellings), a `_method` query parameter, or a read-only request with a non-empty body through the own-loop `http_request` tool and the browser. Not needed for a change to an object this run created, at that object's exact URL. |
 | `active-tests` | Scope-wide grant for any `active` hypothesis in this case. Recorded by `gotiq scan --allow-active`, or with `gotiq approve active-tests --reason "..." --by "Name"`. It does not cover `write` tests or `http-write`. |
 | `write-tests` | Scope-wide grant for any `active` or `write` hypothesis in this case. Recorded by `gotiq scan --allow-write`, which also records `http-write`. Only the authorising person should request it. |
 

@@ -1738,7 +1738,12 @@ def _prepare_http_plan(
     has_body = (isinstance(body, str) and bool(body)) or body_base64 is not None
     write_like = verb not in READ_ONLY_METHODS or override or has_body
     if write_like and not is_approved(case, "http-write"):
-        created_entry = None if override else created_match(case, target_url)
+        # A Host or path override header can point the same URL at another object.
+        moved = bool(path_header) or host_header.lower() not in (
+            "",
+            urlsplit(target_url).netloc.lower(),
+        )
+        created_entry = None if override or moved else created_match(case, target_url)
         if created_entry is None:
             if override_header:
                 reason = "method-override header"
@@ -2164,8 +2169,9 @@ def _send_http_plan(
     created_note = ""
     if not read_error and reply_says_created(status, resp_text):
         location = _header_from_items(cleaned_resp_items, "location")
+        created_item: dict[str, Any] | None
         try:
-            created_id = harness.record_created_reply(
+            created_item = harness.record_created_reply(
                 method="" if plan.override else plan.verb,
                 url=plan.target_url,
                 request_id=request_id,
@@ -2174,13 +2180,16 @@ def _send_http_plan(
                 location=location,
             )
         except (HarnessError, OSError):
-            created_id = ""
-        if created_id:
-            created_note = (
-                f"\nCreated object recorded as {created_id}. Changes or deletes to this object "
-                "are allowed under policy; other objects still need approval. It is listed for "
-                "cleanup in status and the report."
+            created_item = None
+        if created_item is not None:
+            created_note = f"\nCreated object recorded as {created_item['id']}. " + (
+                "Changes or deletes to its exact URL are allowed under policy; other objects "
+                "still need approval. "
+                if created_item.get("write_ok")
+                else "The reply does not name the object's own URL, so changes or deletes still "
+                "need approval. "
             )
+            created_note += "It is listed for cleanup in status and the report."
         else:
             created_note = (
                 "\nThis reply says an object was created. Record it with record_created so it "
@@ -5650,8 +5659,8 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "record_created",
             "Register an account, record or other object the test created, with its URL, for "
             "cleanup and policy. Successful 201 or created replies are recorded by code already. "
-            "Changes or deletes to created objects are allowed under policy; other objects need "
-            "approval.",
+            "Changes or deletes are allowed under policy only at the exact URL of an object the "
+            "traffic log shows this run creating; everything else needs approval.",
             _object_schema(
                 {
                     "description": {"type": "string"},

@@ -621,8 +621,9 @@ def build_server(
     ) -> str:
         """Register an account, record or other object the test created, with its URL, so it
         can be cleaned up and handled under policy. Successful 201 or created replies are
-        recorded automatically. Changes or deletes to created objects are allowed under
-        policy; other objects still need approval. The list is shown in status and the report."""
+        recorded automatically. Changes or deletes are allowed under policy only at the exact
+        URL of an object the traffic log shows this run creating; everything else still needs
+        approval. The list is shown in status and the report."""
         return run(
             lambda: harness.record_created(description=description, url=url, kind=kind, note=note)
         )

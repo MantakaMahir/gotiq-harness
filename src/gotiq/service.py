@@ -18,6 +18,8 @@ from gotiq import canaries
 from gotiq.chains import normalize_powers
 from gotiq.coach import doubt_hints, render_explain, render_next, render_status
 from gotiq.coverage import route_coverage
+from gotiq.created import created_match as created_match
+from gotiq.created import created_url, reply_says_created, run_created
 from gotiq.errors import HarnessError
 from gotiq.fingerprint import (
     finding_fingerprint,
@@ -477,55 +479,6 @@ def _proof_refused_for(gate: GateResult, hypothesis_id: str) -> bool:
         if part.startswith(f"{hid} ") or part.endswith(f" on {hid} has no summary"):
             return True
     return False
-
-
-def reply_says_created(status: Any, body_text: Any) -> bool:
-    """True when a reply says the request created something (201 or created true)."""
-    if not isinstance(status, int) or isinstance(status, bool):
-        return False
-    if status == 201:
-        return True
-    if not 200 <= status < 300 or not isinstance(body_text, str) or not body_text.strip():
-        return False
-    try:
-        data = json.loads(body_text)
-    except (ValueError, RecursionError):
-        return False
-    return isinstance(data, dict) and data.get("created") is True
-
-
-def created_match(case: dict[str, Any], url: str) -> dict[str, Any] | None:
-    """Return the created-object entry a URL belongs to, or None."""
-    items = case.get("created")
-    if not isinstance(items, list):
-        return None
-    try:
-        wanted = urlsplit(url)
-    except ValueError:
-        return None
-    if wanted.scheme not in ("http", "https") or not wanted.netloc:
-        return None
-    wanted_path = wanted.path or "/"
-    wanted_origin = f"{wanted.scheme.lower()}://{wanted.netloc.lower()}"
-    for entry in items:
-        if not isinstance(entry, dict):
-            continue
-        raw = entry.get("url")
-        if not isinstance(raw, str) or not raw.strip():
-            continue
-        try:
-            item = urlsplit(raw.strip())
-        except ValueError:
-            continue
-        if item.scheme not in ("http", "https") or not item.netloc:
-            continue
-        origin = f"{item.scheme.lower()}://{item.netloc.lower()}"
-        if origin != wanted_origin:
-            continue
-        base = (item.path or "/").rstrip("/") or "/"
-        if wanted_path == base or wanted_path.startswith(base.rstrip("/") + "/") or base == "/":
-            return entry
-    return None
 
 
 def _validate_threat_model(value: Any) -> None:
@@ -1510,6 +1463,7 @@ class Harness:
         status: int | None = None,
         request_id: str = "",
         source: str = "agent",
+        write_ok: bool = False,
     ) -> dict[str, Any]:
         text = " ".join(self._require_text(description, "description").split())
         if find_secret_patterns(text):
@@ -1537,6 +1491,8 @@ class Harness:
             item["status"] = status
         if request_id:
             item["request_id"] = request_id
+        if write_ok:
+            item["write_ok"] = True
         return self.store.add_item(case, "created", item, allow_reserved=True)
 
     @_locked
@@ -1548,17 +1504,37 @@ class Harness:
         kind: str = "object",
         note: str = "",
     ) -> str:
-        """Register an object the test created (account, record, upload) for cleanup and policy."""
+        """Register an object the test created (account, record, upload) for cleanup and policy.
+
+        The label is the caller's word. Writes to the URL are freed only when the traffic log
+        shows that this run created that exact object.
+        """
         case = self._editable_case()
+        write_ok = False
+        if isinstance(url, str) and url.strip():
+            from gotiq.traffic import case_entries
+
+            records = case_entries(self, str(case.get("id", "")))
+            write_ok = run_created(case, url.strip(), records)
         added = self._record_created_in(
-            case, description=description, url=url, kind=kind, note=note, source="agent"
+            case,
+            description=description,
+            url=url,
+            kind=kind,
+            note=note,
+            source="agent",
+            write_ok=write_ok,
         )
         self.store.append_audit(case, "created", f"{added['id']}: {added['description'][:100]}")
         self.store.save_case(case)
-        return (
-            f"Recorded created object {added['id']}: {added['description']}. "
-            "Changes or deletes to it are allowed under policy; other objects still need approval."
+        policy = (
+            "Changes or deletes to this exact URL are allowed under policy; anything else still "
+            "needs approval."
+            if write_ok
+            else "It is listed for cleanup. Changes or deletes still need the http-write approval, "
+            "because the traffic log does not show this run creating one object at that URL."
         )
+        return f"Recorded created object {added['id']}: {added['description']}. {policy}"
 
     @_locked
     def record_created_reply(
@@ -1570,15 +1546,18 @@ class Harness:
         status: int | None,
         body_text: str,
         location: str = "",
-    ) -> str:
-        """Record an object from a successful created reply. Returns its id or ''."""
+    ) -> dict[str, Any] | None:
+        """Record an object from a successful created reply. Returns the entry or None."""
         if method.upper() in ("GET", "HEAD", "OPTIONS"):
-            return ""
+            return None
         if not reply_says_created(status, body_text):
-            return ""
+            return None
         case = self.case()
         if case.get("status") == "closed":
-            return ""
+            return None
+        own_url = created_url(
+            case, method=method.upper(), url=url, body_text=body_text, location=location
+        )
         target = location.strip() if isinstance(location, str) else ""
         from gotiq.scope import parse_http_url
 
@@ -1603,16 +1582,17 @@ class Harness:
         added = self._record_created_in(
             case,
             description=description,
-            url=target,
+            url=own_url or target,
             kind="object",
             method=method.upper(),
             status=status if isinstance(status, int) else None,
             request_id=request_id,
             source="auto",
+            write_ok=bool(own_url),
         )
         self.store.append_audit(case, "created", f"{added['id']}: auto from {request_id}")
         self.store.save_case(case)
-        return str(added["id"])
+        return added
 
     def _prove_hypothesis_in(
         self,

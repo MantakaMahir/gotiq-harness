@@ -28,6 +28,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `chains.py` | Fixed power list, fixed power-to-power edge table and shortest-path search over proven findings only. Unproven links grant nothing. A failed chain step closes its power until new evidence reopens it, but never a power another finding has proven. A finding that needs several others joins their chains. Feeds `gotiq next` and the report chains section. |
 | `fingerprint.py` | Deterministic finding fingerprints from normalized class, host, route and parameter with explicit gaps, proof hashes, proof-quality comparison for duplicate upgrades, sibling-route hints and known-issue matching. |
 | `coverage.py` | Coverage report over the case: API surface counts, route facts and applicable bug classes, harness-saw versus agent-says route matrix by user, least-tested hints, hypotheses, known versus new findings, evidence, report coverage notes and completeness. |
+| `created.py` | Objects the test created: reads the new object's own URL from a created reply and decides whether a write goes to that exact object (same origin, path and query). Pure helpers. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
@@ -711,6 +712,14 @@ patterns, and stops at 60 matches.
 - a method-override header (including underscore spellings), a `_method` query
   parameter or a read-only method with a non-empty body needs the same
   `http-write` approval as a state-changing method;
+- the only write that needs no `http-write` approval goes to an object this run
+  created, at that object's exact URL (same origin, normalised path and query).
+  The URL comes from the created reply: a same-origin `Location`, the id below
+  the collection the request was sent to, or the URL of a `PUT`. An object
+  registered with `record_created` counts only when the traffic log shows this
+  run creating it. A collection, the site root, a child path, an imported HAR
+  entry or a label alone never frees a write. Such entries are still listed for
+  cleanup, and a person can approve `http-write`;
 - a request carrying test syntax, a body or a state-changing path needs an
   approved hypothesis whose target fits the address, or an `active-tests` /
   `write-tests` grant; a plain GET or HEAD with ordinary values stays free;
