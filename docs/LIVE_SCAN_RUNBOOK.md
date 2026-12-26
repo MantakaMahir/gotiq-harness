@@ -233,7 +233,9 @@ uv run kaiken export --path $eng --out ./report-final.md
 - `2`: a proven finding reached `--fail-on`. It is not a crash.
 - `3`: unfinished scan: the target did not answer preflight, the report gate
   was not recorded, the case was not closed with a reason, or no HTTP request
-  got an answer from the target. `--fail-on none` disables only the finding
-  code, not this one.
+  got an answer from the target. An unfinished scan returns `3` even when it
+  proved a finding, so read the findings too. `--fail-on none` disables only the
+  finding code, not this one.
 - `64`: usage or argument error such as an unknown option or bad value. Earlier
   builds returned `2` for usage errors too; do not treat `64` as a finding.
+- `130`: you stopped the scan with Ctrl+C.
