@@ -59,7 +59,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
 ## What v0.1 shipped
 
 - Pure-stdlib Python package `gotiq` with a `gotiq` CLI.
-- 8-stage playbook with 31 gate checks in code, two tracks, two modes.
+- 8-stage playbook with 33 gate checks in code, two tracks, two modes.
 - Private case store under `.gotiq/` with atomic writes, cross-thread and
   cross-process edit locks, audit trail, symlink and junction refusal, corrupt
   case skipping and reserved harness fields.

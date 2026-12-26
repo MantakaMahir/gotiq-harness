@@ -107,6 +107,7 @@ incomplete instead of treating them as clean.
 | Log in a named user from `scope.identities` (private session) | `gotiq_http_login` | - |
 | Compare a recorded owner request across named users (leads) | `gotiq_access_matrix` | - |
 | List routes and API paths in a site's JavaScript | `gotiq_js_routes` | - |
+| Scan local source for routes and risky-call leads (Lead, not proof) | `gotiq_source_routes` | `gotiq source PATH` |
 | Crawl same-origin pages and forms (writes only found, needs approval) | `gotiq_crawl` | - |
 | Run passive checks over recorded traffic (Lead, not proof) | `gotiq_traffic_checks` | - |
 | Show API endpoint coverage | `gotiq_surface` | `gotiq surface` |
