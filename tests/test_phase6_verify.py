@@ -688,12 +688,27 @@ def test_the_control_for_a_leaking_page_is_a_path_below_it():
     assert problem("H-1", "GET /users/_debug", [leak], [below]) == ""
     refused = problem("H-1", "GET /users/_debug", [leak], [neighbour])
     assert "does not fit the finding target" in refused
-    assert "made-up path below it" in refused
     assert "a made-up path below it" in agents.VERIFY_SYSTEM_PROMPT
     exact = "GET /users/_debug/.kaiken-control-check"
     assert exact in refused
+    assert exact in problem("H-1", "GET /users/_debug", [leak], [{**leak, "request_id": "REQ-4"}])
+    finding = {"id": "H-1", "status": "proven", "severity": "high", "target": "GET /users/_debug"}
+    note = {"id": "E-1", "hypothesis_id": "H-1", "kind": "request"}
+    case = {"hypotheses": [{**finding, "proof": "p", "evidence_ids": ["E-1"]}], "evidence": [note]}
+    assert exact in gates.prove_evidence(case).message
     brief = agents.build_blind_verify_prompt({}, {"id": "H-1", "target": "GET /users/_debug"})
     assert exact in brief
     # No page to go below, or a request that changes something: say nothing.
     for target in ("GET /", "POST /users", "GET /orders/{id}", ""):
         assert gates.control_path_below(target) == ""
+
+
+def test_control_requests_are_not_listed_as_refused(monkeypatch):
+    def answered(path):
+        url = f"http://127.0.0.1:9{path}"
+        return {"request": {"method": "GET", "url": url}, "response": {"status": 404}}
+
+    entries = [answered("/users/.kaiken-control-1f"), answered("/reports")]
+    monkeypatch.setattr(gates, "_traffic_entries", lambda case: entries)
+    ideas = " ".join(gates._leftover_ideas({}))
+    assert "/reports" in ideas and ".kaiken-control-" not in ideas

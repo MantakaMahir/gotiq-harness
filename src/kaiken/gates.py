@@ -712,6 +712,11 @@ def control_path_below(target: Any) -> str:
     return f"{method or 'GET'} {path.rstrip('/')}/.kaiken-control-check"
 
 
+def _control_hint(target: Any) -> str:
+    below = control_path_below(target)
+    return f". When the page itself is the leak, send {below} as the control" if below else ""
+
+
 def _fit_path(raw_path: str) -> str:
     """Resolve dot segments and one or two encoding layers of a request or target path."""
     decoded = raw_path or "/"
@@ -1250,14 +1255,13 @@ def _proof_pair_problem(
                 reasons.append(
                     f"{hid} attack request {attack_id} or control request {control_id} "
                     f"does not fit the finding target {target!r}. Use the same method and "
-                    "path for both. When the page itself is the leak, use a made-up path below it as "
-                    "the control" + (f": {below}" if (below := control_path_below(target)) else "")
+                    "path for both" + _control_hint(target)
                 )
                 continue
             if not _requests_differ(attack_request, control_request):
                 reasons.append(
                     f"{hid} attack request {attack_id} and control request {control_id} "
-                    "are the same request; they must be different requests"
+                    "are the same request; they must be different requests" + _control_hint(target)
                 )
                 continue
             if not _answers_differ(attack_exchange, control_exchange) and not allow_same_answer:
@@ -1542,6 +1546,7 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                 problems.append(
                     f"{hid} is high or critical and needs a recorded attack request and a "
                     "recorded control request (evidence with request_id and role attack/control)"
+                    + _control_hint(hyp.get("target"))
                     + (
                         f". {', '.join(imported)} came from an imported file; send it again with "
                         "http_replay and cite the new request"
@@ -2083,6 +2088,8 @@ def _leftover_ideas(case: dict[str, Any]) -> list[str]:
         method = _text(request.get("method")).upper() or "GET"
         raw_url = _text(request.get("url"))
         path = urlsplit(raw_url).path or "/"
+        if "/.kaiken-control-" in path:
+            continue  # A control is meant to be refused.
         key = (method, path, response_status)
         if key in seen:
             continue
