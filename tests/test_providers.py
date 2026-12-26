@@ -569,7 +569,7 @@ def test_openrouter_sends_extra_headers(model_server, monkeypatch):
     headers = server.requests[0]["headers"]
     assert headers["authorization"] == "Bearer or-key"
     assert headers["x-title"] == "Gotiq"
-    assert "github.com/MantakaMahir/gotiq-harness" in headers["http-referer"]
+    assert "github.com/GotiqLab/kaiken" in headers["http-referer"]
 
 
 def test_provider_fork_copies_settings_with_fresh_history():

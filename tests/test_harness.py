@@ -1334,7 +1334,7 @@ def test_export_formats_json_csv_sarif(tmp_path, capsys):
     driver = sarif["runs"][0]["tool"]["driver"]
     assert driver["name"] == "Gotiq"
     assert driver["version"] == __version__
-    assert driver["informationUri"] == "https://github.com/MantakaMahir/gotiq-harness"
+    assert driver["informationUri"] == "https://github.com/GotiqLab/kaiken"
     assert [rule["id"] for rule in driver["rules"]] == [
         "gotiq-broken-access-control",
         "gotiq-information-disclosure",
@@ -1491,7 +1491,7 @@ def test_install_cursor_gemini_copilot_windsurf_and_universal(tmp_path, capsys):
         "Universal skills (.agents): skill at .agents/skills/gotiq/SKILL.md",
     ):
         assert line in out
-    assert "npx skills add MantakaMahir/gotiq-harness" in skill_text()
+    assert "npx skills add GotiqLab/kaiken" in skill_text()
 
 
 def test_install_new_host_refuses_invalid_json(tmp_path):

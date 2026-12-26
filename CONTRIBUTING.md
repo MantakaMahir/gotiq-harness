@@ -77,7 +77,7 @@ Releases are described in [docs/RELEASING.md](docs/RELEASING.md).
 | `src/gotiq/mcp_server.py` | MCP server |
 | `src/gotiq/install.py` | skill and project-scoped MCP config writers |
 | `src/gotiq/data/skill/SKILL.md` | host skill copied by `gotiq install` |
-| `skills/gotiq/SKILL.md` | repo copy for `npx skills add MantakaMahir/gotiq-harness`; must match package data |
+| `skills/gotiq/SKILL.md` | repo copy for `npx skills add GotiqLab/kaiken`; must match package data |
 | `src/gotiq/data/skills/<slug>/SKILL.md` | built-in security knowledge packs |
 | `src/gotiq/data/sandbox/Dockerfile` | bundled Kali sandbox image |
 | `tests/` | pytest suite, including local HTTP, model and fake sandbox/browser fixtures |

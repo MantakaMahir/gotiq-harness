@@ -19,7 +19,7 @@ Gotiq is a security harness. Problems in Gotiq itself matter, especially:
 
 Report privately. Use GitHub Security Advisories for this repository:
 
-<https://github.com/MantakaMahir/gotiq-harness/security/advisories/new>
+<https://github.com/GotiqLab/kaiken/security/advisories/new>
 
 If that is not available, email hello@gotiq.co and ask for a private channel
 before sharing details.

@@ -37,7 +37,7 @@ def _case(tmp_path, allow, deny=None, budget=None, rules=None):
 def test_browser_and_doctor_hints_use_github_install():
     from gotiq.browser import BROWSER_INSTALL_HINT
 
-    assert "github.com/MantakaMahir/gotiq-harness" in BROWSER_INSTALL_HINT
+    assert "github.com/GotiqLab/kaiken" in BROWSER_INSTALL_HINT
     assert "pip install gotiq" not in BROWSER_INSTALL_HINT
     assert "pip install 'gotiq" not in BROWSER_INSTALL_HINT
     seen = {}
@@ -52,7 +52,7 @@ def test_browser_and_doctor_hints_use_github_install():
         result = doctor._check_browser()
     finally:
         doctor.find_spec = old
-    assert "github.com/MantakaMahir/gotiq-harness" in result.fix
+    assert "github.com/GotiqLab/kaiken" in result.fix
     assert "pip install" not in result.fix
 
 

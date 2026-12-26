@@ -1253,7 +1253,7 @@ with no extra flag. `--lab-approvals`, `--oob-network`, `--tls-cert PATH`,
 are opt-in operator flags and are not needed for a default startup.
 
 The repo also keeps a copy of the skill at `skills/gotiq/SKILL.md` for the
-skills CLI (`npx skills add MantakaMahir/gotiq-harness`). A test checks it stays
+skills CLI (`npx skills add GotiqLab/kaiken`). A test checks it stays
 identical to `data/skill/SKILL.md`.
 
 ## Influences

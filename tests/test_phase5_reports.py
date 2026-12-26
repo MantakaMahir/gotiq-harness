@@ -385,7 +385,7 @@ def test_sarif_fallback_rule_is_sanitized_and_web_results_state_location_limit()
     rule = run["tool"]["driver"]["rules"][0]
     assert rule["id"] == "gotiq-broken-access-control-idor"
     assert " " not in rule["id"]
-    assert rule["helpUri"].startswith("https://github.com/MantakaMahir/gotiq-harness")
+    assert rule["helpUri"].startswith("https://github.com/GotiqLab/kaiken")
     assert "security-severity" not in rule["properties"]
     result = run["results"][0]
     assert result["ruleId"] == "gotiq-broken-access-control-idor"

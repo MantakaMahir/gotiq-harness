@@ -118,7 +118,7 @@ CLI, GitHub Copilot, Windsurf and Gotiq's own loop drive the same record.
   subagents.
 - **More hosts:** installers for Cursor, Gemini CLI, GitHub Copilot, Windsurf
   and the universal `.agents/skills` folder, plus a repo-level
-  `skills/gotiq/SKILL.md` for `npx skills add MantakaMahir/gotiq-harness`.
+  `skills/gotiq/SKILL.md` for `npx skills add GotiqLab/kaiken`.
 - 114 tests, ruff, mypy and CI on Python 3.11, 3.12 and 3.13.
 
 ## What v0.3 adds

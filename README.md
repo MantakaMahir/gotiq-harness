@@ -1,12 +1,12 @@
 # Gotiq
 
-[![CI](https://github.com/MantakaMahir/gotiq-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/MantakaMahir/gotiq-harness/actions/workflows/ci.yml)
+[![CI](https://github.com/GotiqLab/kaiken/actions/workflows/ci.yml/badge.svg)](https://github.com/GotiqLab/kaiken/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
 **The open security harness for any AI agent.** One shared case, from scope to a verified fix.
 
-**Status:** Alpha. The latest release is v0.7.0, and `main` holds 0.8.0, which is not released yet ([changes](CHANGELOG.md)). Usable for authorized testing with a human operator. Remaining production-readiness work is tracked in [GitHub issue #8](https://github.com/MantakaMahir/gotiq-harness/issues/8).
+**Status:** Alpha. The latest release is v0.7.0, and `main` holds 0.8.0, which is not released yet ([changes](CHANGELOG.md)). Usable for authorized testing with a human operator. Remaining production-readiness work is tracked in [GitHub issue #8](https://github.com/GotiqLab/kaiken/issues/8).
 
 Gotiq puts the working method of a careful security engineer into stages, gates and tools. It runs inside Claude Code, OpenCode, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf and any SKILL.md or MCP-capable agent. It also has its own agent loop and an autonomous `gotiq scan` command with a Docker sandbox, an optional scope-checked browser, skill packs and read-only subagents.
 
@@ -73,10 +73,10 @@ gotiq install all
 To install the current `main` without a checkout:
 
 ```bash
-uv tool install "gotiq[mcp] @ git+https://github.com/MantakaMahir/gotiq-harness"
+uv tool install "gotiq[mcp] @ git+https://github.com/GotiqLab/kaiken"
 ```
 
-Gotiq is not on PyPI yet, so install it from a checkout or from a [release](https://github.com/MantakaMahir/gotiq-harness/releases). [docs/RELEASING.md](docs/RELEASING.md) shows how to verify a downloaded release.
+Gotiq is not on PyPI yet, so install it from a checkout or from a [release](https://github.com/GotiqLab/kaiken/releases). [docs/RELEASING.md](docs/RELEASING.md) shows how to verify a downloaded release.
 
 The generated MCP config runs `python -I -m gotiq` with the interpreter that ran `install`, so it always starts the same install. `-I` isolates Python: it keeps a hostile project folder off `sys.path` and ignores environment overrides such as `PYTHONPATH`, so the repo cannot shadow `gotiq` or the standard library. Installing writes a fresh server entry without keeping unknown keys from an existing project config. To use a specific command instead, set `GOTIQ_BIN` to its full path before running `install`.
 
@@ -127,7 +127,7 @@ Claude Code and GitHub Copilot share `.mcp.json`. The installer writes one `goti
 Most agents read project skills from `.agents/skills`, so the installer writes the same skill there for those hosts. Any skills CLI agent can also install the skill directly from this repo:
 
 ```bash
-npx skills add MantakaMahir/gotiq-harness
+npx skills add GotiqLab/kaiken
 ```
 
 The MCP server exposes 54 tools, including case management, `gotiq_record_finding` (lead, evidence, proof and report fields in one call), `gotiq_verify` (a second check of high and critical findings by a fresh subagent, no extra model key needed), `gotiq_check`, `gotiq_advance`, `gotiq_report`, the API surface tools (`gotiq_js_routes`, `gotiq_surface`, `gotiq_source_routes`, `gotiq_surface_import`, `gotiq_surface_sweep`, `gotiq_surface_test`, `gotiq_surface_skip`, `gotiq_coverage`), the crawl and passive check tools (`gotiq_crawl`, `gotiq_traffic_checks`), the code-decided checker, canary and AI test tools (`gotiq_checker`, `gotiq_canary`, `gotiq_ai_check`), the proof and retest tools (`gotiq_proof_script`, `gotiq_retest`), the created-object and scope-request tools (`gotiq_record_created`, `gotiq_body_fields`, `gotiq_request_scope`), HAR import (`gotiq_import_har`) and scope-checked HTTP tools (`gotiq_http_request`, `gotiq_http_replay`, `gotiq_http_body`, `gotiq_http_history`, `gotiq_http_diff`, `gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_http_login`, `gotiq_access_matrix`). Related actions are grouped to keep the list small: `gotiq_browser` takes one `action` (`goto`, `snapshot`, `click`, `fill`, `press`, `wait`, `evaluate`, `screenshot`, `back`, `forward`, `reload`, `scroll`) and optional `dialog` (`dismiss` or `accept`); `gotiq_oob` takes `start`, `new_url`, `poll` or `stop` for the local callback listener, with optional `reply_status`, `reply_content_type`, `reply_body` and `reply_location` for custom replies or redirects; `gotiq_sandbox` runs a shell command in the read-only Docker sandbox (`command`, `session`, `timeout`, `workdir`); `gotiq_skill` returns the "Which tool, when" guide with all 56 packs, or one pack by name. Host agents should send target HTTP through `gotiq_http_request` so the recorded scope, deny rules, request budget, approvals, traffic log and API surface ledger all apply; `gotiq_http_request` and `gotiq_http_replay` accept `body_base64` and `cookie_jar`, and replay reuses the recorded identity and cookie jar unless overridden. Use `gotiq_http_body` to page or search a stored response, `gotiq_http_batch` for 1 to 8 concurrent requests (needs an `active-tests` or `write-tests` grant), `gotiq_websocket` for WebSocket sessions, and `gotiq_http_cookies` to list or clear named jars. Use `gotiq_surface_sweep` to probe all untested read-only endpoints in one compact logged batch. Each request picks an identity: `operator` (configured default headers), `none` (anonymous), `custom` (agent headers only) or a named user from `scope.identities` with a saved session (`gotiq_http_login`, `gotiq_access_matrix`). If an agent must use its own HTTP tool, it can pass fetched docs (OpenAPI, GraphQL schema or introspection, `robots.txt` or sitemap) to `gotiq_surface_import` and record its request with `gotiq_surface_test`. `gotiq_crawl` fetches same-origin pages under the HTTP rules, reports forms bounded with writes marked `found, needs approval`, and records read-only candidates in the surface ledger. `gotiq_traffic_checks` runs passive checks over recorded answers and labels every result `Lead, not proof`. The CLI has the same read-only view with `gotiq case` and `gotiq surface`. Gates and approval checks run in the server, not only in the skill prompt. When a gate blocks, the tool returns `is_error` with the exact missing items.

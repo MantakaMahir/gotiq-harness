@@ -12,11 +12,11 @@ use with `v0.8.0` as the example once that release exists.
 Download the files of one release into an empty folder and run, for example for 0.8.0:
 
 ```bash
-gh release download v0.8.0 --repo MantakaMahir/gotiq-harness
+gh release download v0.8.0 --repo GotiqLab/kaiken
 sha256sum --check SHA256SUMS
 gh attestation verify gotiq-0.8.0-py3-none-any.whl \
-  --repo MantakaMahir/gotiq-harness \
-  --signer-workflow MantakaMahir/gotiq-harness/.github/workflows/release.yml \
+  --repo GotiqLab/kaiken \
+  --signer-workflow GotiqLab/kaiken/.github/workflows/release.yml \
   --source-ref refs/tags/v0.8.0
 ```
 
@@ -68,7 +68,7 @@ Nothing is published yet. The workflow is ready, but PyPI only accepts it after 
 project owner registers a trusted publisher. No token is stored in GitHub.
 
 1. On [test.pypi.org](https://test.pypi.org/manage/account/publishing/) add a pending
-   publisher: project `gotiq`, owner `MantakaMahir`, repository `gotiq-harness`, workflow
+   publisher: project `gotiq`, owner `GotiqLab`, repository `kaiken`, workflow
    `release.yml`, environment `testpypi`.
 2. Run the `Release` workflow by hand with `testpypi`, then install that version from
    TestPyPI to check it.

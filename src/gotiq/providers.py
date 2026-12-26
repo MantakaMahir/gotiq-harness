@@ -898,7 +898,7 @@ def resolve_provider(
             base_url=os.environ.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1",
             api_key_env="OPENROUTER_API_KEY",
             extra_headers={
-                "HTTP-Referer": "https://github.com/MantakaMahir/gotiq-harness",
+                "HTTP-Referer": "https://github.com/GotiqLab/kaiken",
                 "X-Title": "Gotiq",
             },
         )

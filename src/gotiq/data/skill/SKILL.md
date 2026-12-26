@@ -518,7 +518,7 @@ loop still works.
 ## Install in a host
 
 ```
-uv sync --extra mcp                    # from a checkout; or uv tool install "gotiq[all] @ git+https://github.com/MantakaMahir/gotiq-harness.git"
+uv sync --extra mcp                    # from a checkout; or uv tool install "gotiq[all] @ git+https://github.com/GotiqLab/kaiken.git"
 gotiq install claude opencode codex cursor gemini copilot windsurf agents
 gotiq install all
 ```
@@ -536,7 +536,7 @@ runs the setup with the same Python that has it.
 - Windsurf and other SKILL.md agents: `.agents/skills/gotiq/SKILL.md` and a
   note on pointing the MCP client at `gotiq mcp <project>`
 - Any skills CLI agent can also install the skill from this repo:
-  `npx skills add MantakaMahir/gotiq-harness`
+  `npx skills add GotiqLab/kaiken`
 
 ## Rules that always hold
 

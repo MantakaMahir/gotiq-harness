@@ -2403,7 +2403,7 @@ def _sarif_rule(rule_id: str, item: dict[str, Any], draft: bool) -> dict[str, An
     help_uri = (
         f"https://cwe.mitre.org/data/definitions/{int(_cwe_number(cwe))}.html"
         if cwe
-        else "https://github.com/MantakaMahir/gotiq-harness"
+        else "https://github.com/GotiqLab/kaiken"
     )
     help_text = (
         "Review this finding in the Gotiq report, verify the recorded request and response, "
@@ -2538,7 +2538,7 @@ def sarif_report(case: dict[str, Any]) -> str:
                     "driver": {
                         "name": "Gotiq",
                         "version": __version__,
-                        "informationUri": "https://github.com/MantakaMahir/gotiq-harness",
+                        "informationUri": "https://github.com/GotiqLab/kaiken",
                         "rules": list(rules.values()),
                     }
                 },

@@ -87,7 +87,7 @@ a test checks they match.
 - `src/gotiq/doctor.py`: offline, read-only environment and project check.
 - `src/gotiq/range.py`: intentionally vulnerable local range for tests.
 - `src/gotiq/data/skill/SKILL.md`: skill copied by `gotiq install`.
-- `skills/gotiq/SKILL.md`: copy for `npx skills add MantakaMahir/gotiq-harness`.
+- `skills/gotiq/SKILL.md`: copy for `npx skills add GotiqLab/kaiken`.
 - `docs/`: plan, vision, architecture, stage reference and live-scan runbook.
 
 ## Conventions

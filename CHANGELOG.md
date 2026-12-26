@@ -358,6 +358,7 @@ own alpha track.
 
 ### Changed
 
+- The repository moved to `GotiqLab/kaiken`. Old links and install commands redirect.
 - MCP now has 35 tools and the own loop has 32 tools, 35 with the three subagent
   tools.
 - MCP instructions are shorter, and the server closes its browser, sandbox
