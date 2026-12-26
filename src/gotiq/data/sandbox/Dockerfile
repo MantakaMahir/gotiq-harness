@@ -113,7 +113,10 @@ RUN mkdir -p /tmp/osv-seed \
         -r /tmp/osv-seed --format table >/dev/null 2>&1 || test $? -eq 1; } \
     && rm -rf /tmp/osv-seed \
     && test -n "$(find /home/pentester/.cache/osv-scalibr -type f | head -n 1)" \
-    && chmod -R a+rX /home/pentester/.local /home/pentester/.cache
+    && mkdir -p /home/pentester/.config/nuclei /home/pentester/.config/uncover \
+    && chmod 0755 /home/pentester \
+    && chmod -R a+rX /home/pentester/.local /home/pentester/.cache \
+    && chmod -R a+rwX /home/pentester/.config
 
 WORKDIR /workspace
 

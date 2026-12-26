@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import socketserver
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -188,6 +189,15 @@ class _RangeHTTPServer(ThreadingHTTPServer):
         self.used_coupons: set[str] = set()
         # guards the redeem check-and-mark so concurrent threads can't both win.
         self.coupon_lock = threading.Lock()
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind calls socket.getfqdn(), which can block on
+        # reverse DNS for 127.0.0.1 on some hosts (macOS CI). The range is
+        # loopback only, so skip that lookup.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
 
 
 class _RangeHandler(BaseHTTPRequestHandler):

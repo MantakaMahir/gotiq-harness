@@ -146,8 +146,12 @@ own alpha track.
   masked, with whole-word field matching so `user_agent` is not treated as an
   identity field.
 - On Linux the sandbox container and commands run with the project owner's
-  UID/GID, never root, keeping the read-only mount and all limits; an incomplete
-  gitleaks scan that skipped unreadable files says the result is incomplete.
+  UID/GID, never root, keeping the read-only mount and all limits; the bundled
+  tool home is readable and its config directories are writable by that UID, and
+  an incomplete gitleaks scan that skipped unreadable files says the result is
+  incomplete.
+- The local range server skips reverse-DNS lookup when it binds loopback, so it
+  starts at once on hosts where resolving 127.0.0.1 is slow.
 - The sandbox image ships a general 4000-path web and API wordlist, our own
   multi-language Opengrep rules for the main bug types, a bounded second Nuclei
   command over useful template groups from the full offline set, and a generic

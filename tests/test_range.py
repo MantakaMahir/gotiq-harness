@@ -425,3 +425,4 @@ def test_main_flushes_startup_url_before_blocking() -> None:
 def test_range_server_accept_queue_handles_concurrent_clients(range_server: MakeServer) -> None:
     server = range_server("fixed")
     assert server.server.request_queue_size >= 32
+    assert server.server.server_name == "127.0.0.1"

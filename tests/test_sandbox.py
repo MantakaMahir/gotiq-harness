@@ -297,6 +297,8 @@ def test_bundled_dockerfile_exists_and_lists_tools():
     assert "NUCLEI_TEMPLATES_VERSION" in text
     assert "nuclei-templates/archive/refs/tags" in text
     assert "nuclei -tl -silent -duc" in text
+    # A Linux container runs as the host project owner, not the pentester user.
+    assert "chmod 0755 /home/pentester" in text
     assert 'CMD ["sleep", "infinity"]' in text
 
 
