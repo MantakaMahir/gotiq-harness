@@ -484,6 +484,13 @@ def target_fit_problem(
     return message
 
 
+# An agent that reads a refusal as "all testing needs approval" gives up too early.
+PLAIN_READS_HINT = (
+    "Ordinary reads need no approval: send them one at a time with http_request, also with "
+    "another id, user, session or header."
+)
+
+
 def require_test_approval(
     harness: Harness,
     case: dict[str, Any],
@@ -501,7 +508,8 @@ def require_test_approval(
         raise HarnessError(
             f"refused: {what} and needs an approved hypothesis whose target fits the address, or "
             "a recorded active-tests grant. Ask the user to approve a hypothesis or run "
-            f"`{_approval_command(harness, 'active-tests')}` in their own terminal."
+            f"`{_approval_command(harness, 'active-tests')}` in their own terminal. "
+            f"{PLAIN_READS_HINT}"
         )
     problem = target_fit_problem(case, hypothesis_id, method=method, url=url, param=param)
     if problem:
@@ -1835,9 +1843,9 @@ def _prepare_http_plan(
         or access.traversal
         or _TEST_INPUT_URL.search(urllib.parse.unquote(target_url))
         or _TEST_INPUT_BODY.search(decoded_body_text)
-        or (request_path and auto_skip_reason(request_path))
     )
-    if test_input:
+    risky_path = bool(request_path and auto_skip_reason(request_path))
+    if test_input or risky_path:
         # A path override header names the route the app really serves, so it must fit too.
         routes = [test_target or target_url] + [
             urllib.parse.urljoin(target_url, value)
@@ -1851,7 +1859,11 @@ def _prepare_http_plan(
                 hyp_id,
                 method=effective_method,
                 url=route,
-                what="this request carries test input",
+                what=(
+                    "this request carries test input"
+                    if test_input
+                    else f"{request_path} has a name that suggests it changes data"
+                ),
             )
     if (body is not None or body_base64 is not None) and not any(
         name.lower() == "content-type" for name in clean_headers
@@ -2550,8 +2562,9 @@ def _http_batch(
         if not _has_wide_grant(case, ("active-tests", "write-tests")):
             approve_cmd = _approval_command(harness, "active-tests")
             raise HarnessError(
-                "refused: http_batch needs a recorded active-tests or write-tests grant. "
-                f"Ask the user to run `{approve_cmd}` in their own terminal."
+                "refused: http_batch sends many requests at once, so it needs a recorded "
+                f"active-tests or write-tests grant. {PLAIN_READS_HINT} For the batch, ask the "
+                f"user to run `{approve_cmd}` in their own terminal."
             )
         case_id = str(case.get("id", ""))
         allowed_keys = {

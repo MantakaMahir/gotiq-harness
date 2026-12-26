@@ -10,7 +10,7 @@ from gotiq import sandbox as sb
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence
 from gotiq.service import Harness
-from gotiq.tools import ToolOptions, _http_request, build_tools
+from gotiq.tools import ToolOptions, _http_batch, _http_request, build_tools
 
 
 def _scoped(tmp_path, allow: list[str], budget: int = 10) -> Harness:
@@ -388,6 +388,26 @@ def test_refusal_messages_give_a_working_approve_command(tmp_path, http_server):
     text = str(exc.value)
     assert "gotiq approve active-tests --path " in text
     assert '--by "YOUR NAME" --reason "WHY"' in text
+
+
+def test_refusals_say_that_ordinary_reads_need_no_approval(tmp_path, http_server):
+    """A live agent took the batch refusal as "all testing needs approval" and gave up."""
+    h = _scoped(tmp_path, [f"{http_server.url}/api"], budget=5)
+    calls = (
+        lambda: _http_batch(h, requests=[{"url": "/api/orders?id=1"}]),
+        lambda: _http_request(h, url="/api/orders?id=1'"),
+        lambda: _http_request(h, url="/api/checkout"),
+    )
+    for send in calls:
+        with pytest.raises(HarnessError, match="Ordinary reads need no approval"):
+            send()
+    with pytest.raises(HarnessError) as exc:
+        _http_request(h, url="/api/checkout")
+    assert "suggests it changes data" in str(exc.value)
+    assert "carries test input" not in str(exc.value)
+    # What the hint promises is true.
+    answer = _http_request(h, url="/api/orders?id=1", headers={"X-User": "bob"}, identity="custom")
+    assert "HTTP 200" in answer
 
 
 def test_sandbox_image_version_is_six_and_note_is_general():

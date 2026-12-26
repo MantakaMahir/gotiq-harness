@@ -245,7 +245,9 @@ incomplete instead of treating them as clean.
   `notes`. For `not_run`, give a `reason` and leave out `poc_passed` and
   `property_passed`; the report shows outcome "not run" and the reason.
 - Retro object: `learned`, `pattern`.
-- Approvals: active or write tests need an approval whose `scope` is the
+- Approvals: ordinary reads need none. Reading with another id, user, session or
+  header is an ordinary read, so do not skip it. Send reads one at a time with
+  `gotiq_http_request`. Active or write tests need an approval whose `scope` is the
   hypothesis id. Editing the hypothesis voids it, so ask again. An applied fix
   needs `scope` `"fix"`. State-changing HTTP requests, method-override headers
   (including underscore spellings), a `_method` query parameter and read-only
