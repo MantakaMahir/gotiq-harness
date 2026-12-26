@@ -1560,7 +1560,8 @@ class CallbackChecker(_Checker):
             token = oob_url.rsplit("/", 1)[-1]
             nonce = secrets.token_hex(8) if self.nonce_required else ""
             attack_value = _render_template(self.template, orig=orig, oob=oob_url, nonce=nonce)
-            fake_url = f"{base_oob}/oob/x{secrets.token_hex(8)}"
+            # Same shape as an issued token, but the listener never issued it.
+            fake_url = f"{base_oob}/oob/{listener.new_token()}"
             control_nonce = secrets.token_hex(8) if self.nonce_required else ""
             control_value = _render_template(
                 self.template, orig=orig, oob=fake_url, nonce=control_nonce
@@ -1584,7 +1585,7 @@ class CallbackChecker(_Checker):
                 if not nonce_ok:
                     nonce_failure = (
                         "a callback arrived for the per-run token but did not carry the "
-                        "command nonce; command execution is not proven"
+                        "nonce; the payload did not arrive whole"
                     )
             passes.append(bool(got_callback and (nonce_ok is not False)))
             details["rounds"].append(
@@ -1602,8 +1603,9 @@ class CallbackChecker(_Checker):
             decisive = [step for trio in trios for step in trio]
             if self.nonce_required:
                 reason = (
-                    f"callback checker confirmed: the issued per-run token URL was called and "
-                    f"the callback carried its own command nonce in {self.rounds} rounds"
+                    f"callback checker confirmed: the issued per-run token URL was called with "
+                    f"its own nonce in {self.rounds} rounds. This proves that the input makes the "
+                    "target send a request. It does not prove that a command ran"
                 )
             else:
                 reason = (

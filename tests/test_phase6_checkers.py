@@ -105,7 +105,9 @@ class _VulnHandler(BaseHTTPRequestHandler):
             self._send(200, "ignored")
             return
         if path == "/callback_control_only":
-            if "/oob/x" in value and value.startswith("http://127.0.0.1:"):
+            listener = self.server.listener  # type: ignore[attr-defined]
+            issued = {item["token"] for item in listener.issued_tokens()}
+            if value.startswith("http://127.0.0.1:") and value.rsplit("/", 1)[-1] not in issued:
                 self._fetch_quiet(value)
             self._send(200, "ignored")
             return
@@ -838,8 +840,10 @@ def test_callback_token_without_nonce_is_unclear(tmp_path, vuln_server):
 
 
 def test_callback_junk_callbacks_do_not_confirm(tmp_path, vuln_server):
-    base, _server = vuln_server
+    base, server = vuln_server
     with OutOfBandListener() as listener:
+        # The app asks the listener which tokens are unissued. The look of a token says nothing.
+        server.listener = listener
         h = _active(tmp_path, base)
         opts = ToolOptions(oob_listener=listener)
         result = _run_with_opts(

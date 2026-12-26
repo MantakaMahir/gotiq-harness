@@ -13,6 +13,7 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.request
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -22,6 +23,7 @@ import pytest
 from gotiq.checkers import run_checker
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence
+from gotiq.oob import OutOfBandListener
 from gotiq.service import Harness
 from gotiq.tools import ToolOptions
 
@@ -467,3 +469,58 @@ def test_path_bypass_is_unclear_when_scope_blocks_the_missing_page_check(lab):
     result = lab(app, "path_bypass", "/shop/admin")
     assert result["verdict"] == "unclear"
     assert "missing" in result["reason"] and "scope" in result["reason"]
+
+
+# ---- callbacks --------------------------------------------------------------
+
+
+def _issued(listener: OutOfBandListener) -> set[str]:
+    return {item["token"] for item in listener.issued_tokens()}
+
+
+def test_callback_verdict_never_depends_on_how_a_token_looks(lab, monkeypatch):
+    """Issued tokens may start with any letter, so the control must be known by the listener."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    tokens = (f"x{i:03d}Issued-token" for i in itertools.count())
+    monkeypatch.setattr(OutOfBandListener, "new_token", staticmethod(lambda: next(tokens)))
+    with OutOfBandListener() as listener:
+
+        def calls_only_unissued(path: str, value: str) -> tuple:
+            token = value.rsplit("/", 1)[-1]
+            if "/oob/" in value and token not in _issued(listener):
+                opener.open(value, timeout=5).read()
+            return 200, "ok"
+
+        result = lab(
+            calls_only_unissued,
+            "callback",
+            options=ToolOptions(oob_listener=listener),
+            template="{oob}",
+        )
+        assert result["verdict"] == "not_confirmed"
+        assert listener.stats()["callbacks"] == 2
+        controls = [unquote(item).rsplit("/", 1)[-1] for item in lab.records[2::3]]
+        # Same shape as an issued token, so an app cannot treat the two differently.
+        assert all(re.fullmatch(r"x\d{3}Issued-token", item) for item in controls)
+        assert not set(controls) & _issued(listener)
+
+
+def test_callback_result_does_not_claim_command_execution(lab):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def link_preview(path: str, value: str) -> tuple:
+        # Fetches the first link in the text. It runs no command.
+        match = re.search(r"https?://[^\s;]+", value)
+        if match:
+            opener.open(match.group(0), timeout=5).read()
+        return 200, "preview"
+
+    with OutOfBandListener() as listener:
+        result = lab(
+            link_preview,
+            "callback",
+            options=ToolOptions(oob_listener=listener),
+            template="{orig}; curl -s {oob}?nonce={nonce}; echo done",
+        )
+    assert result["verdict"] == "confirmed"
+    assert "does not prove that a command ran" in result["reason"]
