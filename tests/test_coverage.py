@@ -319,3 +319,18 @@ def test_mcp_surface_coverage_and_skip_tools(tmp_path):
             assert "no endpoint" in text
 
     asyncio.run(scenario())
+
+
+def test_coverage_lists_configured_and_used_identities():
+    case = _base_case()
+    case["scope"]["identities"] = [
+        {"name": "alice", "role": "owner"},
+        {"name": "bob", "role": "other"},
+    ]
+    case["surface"]["endpoints"][0]["identity"] = "alice"
+    report = coverage_report(case)
+    assert report["identities"]["configured"] == [
+        {"name": "alice", "role": "owner"},
+        {"name": "bob", "role": "other"},
+    ]
+    assert report["identities"]["used"] == ["alice"]

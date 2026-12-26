@@ -184,6 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Editable fields:\n"
             "  title\n"
             "  scope (JSON object), scope.authorization, scope.allow, scope.deny, scope.rules,\n"
+            "  scope.identities (named users: env-only login recipes, no plaintext secrets),\n"
             "  scope.budget.max_requests, scope.budget.max_minutes, scope.budget.max_usd\n"
             "  target (JSON object)\n"
             "  map.summary, map.assets, map.entrypoints, map.trust_boundaries\n"

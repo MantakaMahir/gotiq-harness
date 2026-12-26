@@ -672,7 +672,7 @@ def build_server(
         body: str | None = None,
         body_base64: str | None = None,
         hypothesis_id: str = "",
-        identity: Literal["operator", "none", "custom"] = "operator",
+        identity: str = "operator",
         cookie_jar: str = "",
     ) -> str:
         """Send one HTTP request through Gotiq's scope-checked tool. It enforces the
@@ -680,7 +680,8 @@ def build_server(
         the exchange as REQ-n and updates the API surface ledger. Prefer this over
         your own curl or fetch tool for target traffic. Write methods, method
         override headers and bodies need an http-write approval. identity picks the
-        operator's configured headers, none (anonymous) or custom (your headers).
+        operator's configured headers, none (anonymous), custom (your headers) or a
+        named user from scope.identities (sends that saved session from gotiq_http_login).
         Send bytes with strict base64 in body_base64. cookie_jar sends and updates a
         named encrypted jar (not with identity none)."""
         from gotiq.tools import _http_request
@@ -715,7 +716,7 @@ def build_server(
         body: str | None = None,
         body_base64: str | None = None,
         hypothesis_id: str = "",
-        identity: Literal["", "operator", "none", "custom"] = "",
+        identity: str = "",
         cookie_jar: str = "",
     ) -> str:
         """Repeat a recorded request by id (REQ-1, REQ-2, ...) with optional changes.
@@ -794,7 +795,7 @@ def build_server(
         session: str = "default",
         headers: dict[str, str] | None = None,
         cookie_jar: str = "",
-        identity: Literal["operator", "none", "custom"] = "operator",
+        identity: str = "operator",
         timeout: float = 2.0,
     ) -> str:
         """WebSocket over stdlib sockets: connect, send, receive or close. Scope,
@@ -828,6 +829,57 @@ def build_server(
         from gotiq.tools import _http_cookies
 
         return run(lambda: _http_cookies(harness, action=action, jar=jar))
+
+    @mcp.tool(annotations=networks)
+    def gotiq_http_login(user: str) -> str:
+        """Run one named user's login recipe from scope.identities: GET the login page,
+        then a form or JSON POST with env secrets and optional TOTP. Uses scope, budget,
+        pacing, http-write approval and logging. Saves a private session and returns only
+        ok or the failed step (password, code, outside), never secrets or cookies."""
+        from gotiq.tools import _http_login
+
+        mark_network()
+        opts = shared_options()
+        return run(
+            lambda: _http_login(
+                harness,
+                user=user,
+                pacer=opts.pacer,
+                proxy=opts.proxy,
+                tls_cert=opts.tls_cert,
+            )
+        )
+
+    @mcp.tool(annotations=networks)
+    def gotiq_access_matrix(
+        request_ids: list[str],
+        owner: str = "",
+        users: list[str] | None = None,
+        marker: str = "",
+    ) -> str:
+        """Repeat recorded owner request ids as the owner, no login and each other named
+        user. Checks the whole plan against scope, caps, budget and write grants before
+        any send. Never sends logout routes; state-changing routes stop after the first
+        accepted write. Sorts answers refused, public, got_owner_data or unclear. Saves
+        leads, not proof, and returns a compact table without private bodies or secrets."""
+        from gotiq.authmatrix import run_access_matrix
+
+        mark_network()
+        opts = shared_options()
+        return run(
+            lambda: run_access_matrix(
+                harness,
+                request_ids=request_ids,
+                owner=owner,
+                users=users,
+                marker=marker,
+                pacer=opts.pacer,
+                default_headers=opts.default_headers,
+                secret_header_names=opts.secret_header_names,
+                proxy=opts.proxy,
+                tls_cert=opts.tls_cert,
+            )
+        )
 
     @mcp.tool(annotations=reads)
     def gotiq_http_history(query: str = "", method: str = "", limit: int = 50) -> str:
@@ -874,7 +926,7 @@ def build_server(
     def gotiq_surface_sweep(
         limit: int = 20,
         hypothesis_id: str = "",
-        identity: Literal["operator", "none", "custom"] = "operator",
+        identity: str = "operator",
     ) -> str:
         """Probe untested read-only API endpoints in one logged batch and return a compact line
         per endpoint with its request id, status, size, record count and sensitive field names
@@ -906,7 +958,7 @@ def build_server(
         scripts: list[str] | None = None,
         max_scripts: int = 12,
         track: bool = True,
-        identity: Literal["operator", "none", "custom"] = "operator",
+        identity: str = "operator",
     ) -> str:
         """List the API paths, page routes and API hosts named in a page's JavaScript. Fetches the
         page and its in-scope scripts under the gotiq_http_request rules (one budget request each)
@@ -939,7 +991,7 @@ def build_server(
         max_depth: int = 2,
         extra_paths: list[str] | None = None,
         track: bool = True,
-        identity: Literal["operator", "none", "custom"] = "operator",
+        identity: str = "operator",
     ) -> str:
         """Crawl same-origin HTML pages through the gotiq_http_request rules (scope,
         deny, budget, approval, pacing and logging; one budget request per page).

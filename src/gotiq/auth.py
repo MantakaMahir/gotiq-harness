@@ -678,35 +678,35 @@ def login_user(
     fmt = str(ident.get("login_format") or "form")
     request_ids: list[str] = []
     hidden: dict[str, str] = {}
-    if fmt != "json":
-        try:
-            page = _http_exchange(
-                harness,
-                method="GET",
-                url=login_url,
-                identity=name,
-                cookie_jar=jar,
-                skip_session=True,
-                pacer=pacer,
-                proxy=proxy,
-                tls_cert=tls_cert,
-            )
-        except HarnessError as exc:
-            return LoginResult(False, name, "outside", str(exc))
-        if page.request_id:
-            request_ids.append(page.request_id)
-        if page.status is None or page.status >= 500:
-            return LoginResult(
-                False,
-                name,
-                "outside",
-                "login page did not answer "
-                f"(HTTP {page.status if page.status is not None else 'error'})",
-            )
-        if not 200 <= page.status < 300:
-            return LoginResult(False, name, "outside", f"login page answered HTTP {page.status}")
-        if ident.get("hidden_fields", True):
-            hidden = _hidden_inputs(page.body)
+    try:
+        page = _http_exchange(
+            harness,
+            method="GET",
+            url=login_url,
+            identity=name,
+            cookie_jar=jar,
+            skip_session=True,
+            pacer=pacer,
+            proxy=proxy,
+            tls_cert=tls_cert,
+        )
+    except HarnessError as exc:
+        return LoginResult(False, name, "outside", str(exc))
+    if page.request_id:
+        request_ids.append(page.request_id)
+    json_missing_page = fmt == "json" and page.status in (404, 405)
+    if page.status is None or page.status >= 500:
+        return LoginResult(
+            False,
+            name,
+            "outside",
+            "login page did not answer "
+            f"(HTTP {page.status if page.status is not None else 'error'})",
+        )
+    if not json_missing_page and not 200 <= page.status < 300:
+        return LoginResult(False, name, "outside", f"login page answered HTTP {page.status}")
+    if not json_missing_page and ident.get("hidden_fields", True):
+        hidden = _hidden_inputs(page.body)
     try:
         pairs, field_names, scrub, used_totp = _build_login_body(ident, hidden)
     except _RecipeError as exc:

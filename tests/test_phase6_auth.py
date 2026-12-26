@@ -16,9 +16,10 @@ from urllib.parse import parse_qs
 import pytest
 
 from gotiq import auth
+from gotiq.coverage import coverage_report
 from gotiq.errors import HarnessError
 from gotiq.service import Harness
-from gotiq.tools import _http_request, build_tools
+from gotiq.tools import _http_replay, _http_request, build_tools
 
 TOTP_SECRET_B32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # RFC 6238 SHA1 test secret
 TOTP_SECRET_RAW = b"12345678901234567890"
@@ -406,6 +407,22 @@ def test_login_success_saves_private_session_and_masks_secrets(tmp_path, auth_se
     assert out_bob.startswith("HTTP 200")
     assert "bob" in out_bob
     assert server.logins["bob"] == 1
+
+    # Replay keeps the named identity and saved session without another login.
+    request_id = next(
+        line.split(": ", 1)[1] for line in out_bob.splitlines() if line.startswith("Request ID:")
+    )
+    replayed = _http_replay(h, request_id=request_id)
+    assert replayed.startswith("HTTP 200")
+    assert "bob" in replayed
+    assert server.logins["bob"] == 1
+
+    # Coverage lists configured named users and used identities, never secrets.
+    coverage = coverage_report(h.case())
+    assert {"name": "alice", "role": "owner"} in coverage["identities"]["configured"]
+    assert any(item["name"] == "bob" for item in coverage["identities"]["configured"])
+    assert ALICE_PASSWORD not in json.dumps(coverage)
+    assert BOB_PASSWORD not in json.dumps(coverage)
 
 
 def test_http_login_tool_and_named_identity_validation(tmp_path, auth_server, monkeypatch):

@@ -55,6 +55,19 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
     evidence = [item for item in raw_evidence if isinstance(item, dict)]
     report = _as_dict(case.get("report"))
     usage = _as_dict(case.get("usage"))
+    scope = _as_dict(case.get("scope"))
+    configured_identities = [
+        {"name": str(item.get("name")), "role": str(item.get("role") or "")}
+        for item in _as_list(scope.get("identities"))
+        if isinstance(item, dict) and item.get("name")
+    ]
+    used_identities = sorted(
+        {
+            str(endpoint.get("identity"))
+            for endpoint in _as_list(surface.get("endpoints"))
+            if isinstance(endpoint, dict) and endpoint.get("identity")
+        }
+    )
     report_coverage = [item for item in _as_list(report.get("coverage")) if item is not None]
     closed = str(case.get("status", "")) == "closed"
     recorded = report_recorded(case)
@@ -73,6 +86,10 @@ def coverage_report(case: dict[str, Any]) -> dict[str, Any]:
         "report_recorded": recorded,
         "closed": closed,
         "surface": surface,
+        "identities": {
+            "configured": configured_identities,
+            "used": used_identities,
+        },
         "hypotheses": {"counts": counts, "entries": hypotheses},
         "evidence": {
             "total": len(evidence),
