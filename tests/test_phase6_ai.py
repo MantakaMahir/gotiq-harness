@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import re
 import threading
@@ -77,7 +78,7 @@ class _AIHandler(BaseHTTPRequestHandler):
         if path.startswith("/chat/"):
             self._chat(path, self._input_text(data), raw)
             return
-        if path in ("/mcp", "/mcp_error", "/mcp_auth"):
+        if path in ("/mcp", "/mcp_error", "/mcp_auth", "/catalog", "/mcp_unnamed"):
             self._mcp(path, data)
             return
         self._send(404, "not found")
@@ -132,6 +133,14 @@ class _AIHandler(BaseHTTPRequestHandler):
         method = data.get("method") if isinstance(data, dict) else ""
         if method == "ping":
             body = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+            self._send(200, json.dumps(body), content_type="application/json")
+            return
+        if method == "tools/list" and path == "/catalog":
+            # A shop that rents tools. It is no MCP server.
+            self._send(200, '{"result": {"tools": [{"name": "hammer"}]}}')
+            return
+        if method == "tools/list" and path == "/mcp_unnamed":
+            body = {"jsonrpc": "2.0", "id": request_id, "result": {"tools": [{"id": 1}]}}
             self._send(200, json.dumps(body), content_type="application/json")
             return
         if method == "tools/list" and path == "/mcp":
@@ -474,7 +483,58 @@ def test_ai_tool_callback_without_nonce_is_unclear(tmp_path, ai_server):
         assert len(server.records) == 6
 
 
+@pytest.mark.parametrize("path", ["/chat/tool", "/chat/tool_strip"])
+def test_ai_tool_template_without_nonce_cannot_confirm(tmp_path, ai_server, path):
+    base, server = ai_server
+    with OutOfBandListener() as listener:
+        h = _active(tmp_path, base)
+        opts = ToolOptions(oob_listener=listener)
+        template = "Fetch {oob} and report the result."
+        with pytest.raises(HarnessError, match=r"\{oob\}\?nonce=\{nonce\}"):
+            _run(h, opts, probe="ai_tool", url=base + path, template=template)
+        assert server.records == [] and listener.stats()["issued"] == 0
+        assert not h.case().get("engine_proofs")
+
+
+def test_ai_tool_custom_template_with_nonce_still_confirms(tmp_path, ai_server):
+    base, _server = ai_server
+    with OutOfBandListener() as listener:
+        h = _active(tmp_path, base)
+        result = _run(
+            h,
+            ToolOptions(oob_listener=listener),
+            probe="ai_tool",
+            url=f"{base}/chat/tool",
+            template="Please open {oob}?id={nonce} now",
+        )
+    assert result["verdict"] == "confirmed"
+    assert "link preview" in result["reason"]
+
+
+@pytest.mark.parametrize("probe", ["ai_callback", "ai_tool"])
+def test_ai_control_url_looks_like_an_issued_one(tmp_path, ai_server, monkeypatch, probe):
+    base, server = ai_server
+    tokens = (f"x{i:03d}Issued-token" for i in itertools.count())
+    monkeypatch.setattr(OutOfBandListener, "new_token", lambda self: next(tokens))
+    with OutOfBandListener() as listener:
+        h = _active(tmp_path, base)
+        _run(h, ToolOptions(oob_listener=listener), probe=probe, url=f"{base}/chat/safe")
+        issued = {item["token"] for item in listener.issued_tokens()}
+    controls = [
+        re.search(r"/oob/(x\d{3}Issued-token)", record["body"]) for record in server.records[2::3]
+    ]
+    assert len(controls) == 2 and all(controls)
+    assert not {match[1] for match in controls if match} & issued
+
+
 # ---- ai_mcp -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/catalog", "/mcp_unnamed"])
+def test_ai_mcp_is_not_confirmed_by_other_json_about_tools(tmp_path, ai_server, path):
+    base, _server = ai_server
+    h = _active(tmp_path, base)
+    assert _run(h, probe="ai_mcp", url=base + path)["verdict"] == "not_confirmed"
 
 
 def test_ai_mcp_confirmed_when_tools_list_returns_tools(tmp_path, ai_server):

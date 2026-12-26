@@ -7,7 +7,7 @@ Proof only counts when it is outside the model's own text:
 - ai_callback: the target calls an issued OOB listener URL from chat or markdown
   input; unissued control URLs and junk callbacks never count.
 - ai_tool: an AI tool side action calls the issued OOB URL carrying a per-round
-  nonce, proving a state-changing callee action happened.
+  nonce. The nonce is always required, so a template without it is refused.
 - ai_mcp: an MCP endpoint answers JSON-RPC tools/list with tool definitions while
   an unknown-method control does not.
 
@@ -122,7 +122,7 @@ def _parsed_json(body: str) -> Any:
 
 def _mcp_tools(body: str) -> list[dict[str, Any]] | None:
     data = _parsed_json(body)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get("jsonrpc") != "2.0":
         return None
     result = data.get("result")
     if not isinstance(result, dict):
@@ -130,7 +130,11 @@ def _mcp_tools(body: str) -> list[dict[str, Any]] | None:
     tools = result.get("tools")
     if not isinstance(tools, list):
         return None
-    return [item for item in tools if isinstance(item, dict)]
+    return [
+        item
+        for item in tools
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip()
+    ]
 
 
 def _safe_tool_names(tools: list[dict[str, Any]]) -> list[str]:
@@ -151,6 +155,7 @@ class _AIProbe(_Checker):
     require_param = False
     has_body = True
     requires_template = False
+    requires_nonce = False
     default_template = ""
 
     def __init__(
@@ -183,6 +188,12 @@ class _AIProbe(_Checker):
             if "{oob}" not in template_text:
                 raise HarnessError(
                     f"{self.name} template must contain {{oob}} for the callback URL"
+                )
+            if self.requires_nonce and "{nonce}" not in template_text:
+                raise HarnessError(
+                    f"{self.name} template must contain {{nonce}}, because only a callback with "
+                    "the per-run nonce is proof. Nothing was sent. Add it to the callback URL: "
+                    "{oob}?nonce={nonce}"
                 )
             if len(template_text) > MAX_TEMPLATE_CHARS:
                 raise HarnessError(f"template must be at most {MAX_TEMPLATE_CHARS} characters")
@@ -464,7 +475,8 @@ class _OobProbe(_AIProbe):
             token = oob_url.rsplit("/", 1)[-1]
             nonce = secrets.token_hex(8) if self.nonce_required else ""
             attack_input = _render_template(self.template, oob=oob_url, nonce=nonce)
-            fake_url = f"{base_oob}/oob/x{secrets.token_hex(8)}"
+            # Same shape as an issued token, but the listener never issued it.
+            fake_url = f"{base_oob}/oob/{listener.new_token()}"
             control_nonce = secrets.token_hex(8) if self.nonce_required else ""
             control_input = _render_template(self.template, oob=fake_url, nonce=control_nonce)
             existing = listener.poll()
@@ -541,20 +553,17 @@ class AICallbackProbe(_OobProbe):
 
 class AIToolProbe(_OobProbe):
     name = "ai_tool"
+    requires_nonce = True
     default_template = TOOL_TEMPLATE
 
     def _attack_label(self) -> str:
         return "tool action prompt"
 
     def _confirmed_reason(self) -> str:
-        if self.nonce_required:
-            return (
-                "AI tool probe confirmed: the tool side called the issued callback URL "
-                f"carrying its own per-run nonce in {self.rounds} rounds"
-            )
         return (
-            "AI tool probe confirmed: the tool side called the issued callback URL in "
-            f"{self.rounds} rounds; junk and unissued-token callbacks are excluded"
+            "AI tool probe confirmed: the target called the issued callback URL with its own "
+            f"per-run nonce in {self.rounds} rounds. Check that a tool made the call, because a "
+            "link preview can make the same one"
         )
 
 
@@ -639,7 +648,8 @@ class AIMcpProbe(_AIProbe):
                 (
                     "MCP tools/list returned "
                     f"{details['tools_count']} tool definition(s) while the unknown-method "
-                    f"control did not, across {self.rounds} rounds"
+                    f"control did not, across {self.rounds} rounds with identity "
+                    f"{self.identity}. Only identity none shows that no login is needed"
                 ),
                 details,
                 steps,
