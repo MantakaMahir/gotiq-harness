@@ -1621,6 +1621,13 @@ def _finding_metadata_problems(case: dict[str, Any]) -> list[str]:
                 problems.append(f"{owner}.{key}: {exc}")
         if "line" in normalized and not _has_text(normalized.get("file") or item.get("file")):
             problems.append(f"{owner}.line needs {owner}.file")
+        if "file" in normalized and _command_root():
+            from gotiq.report import validate_location
+
+            try:
+                validate_location(_command_root(), normalized["file"], normalized.get("line"))
+            except HarnessError as exc:
+                problems.append(f"{owner}.file: {exc}")
     return problems
 
 

@@ -79,6 +79,13 @@ PROVIDER_CHOICES = ("anthropic", "openai", "openai-compatible", "openrouter", "o
 FAIL_ON_CHOICES = ("none", "info", "low", "medium", "high", "critical")
 
 
+def _add_metadata_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--cwe", default="", help="CWE id such as CWE-79 (optional)")
+    p.add_argument("--cvss", default="", help="CVSS v3.1 base vector (optional)")
+    p.add_argument("--file", default="", help="real source file relative to the project root")
+    p.add_argument("--line", type=int, default=None, help="positive line number inside --file")
+
+
 def _add_path(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--path", "-p", default=".", help="project folder (default: current folder)"
@@ -269,6 +276,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="powers this finding needs first, comma-separated (at most 5)",
     )
+    _add_metadata_args(p)
 
     ev = sub.add_parser("evidence", help="manage evidence")
     ev_sub = ev.add_subparsers(dest="ev_command", required=True)
@@ -369,6 +377,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="powers this finding needs first, comma-separated (at most 5)",
     )
+    _add_metadata_args(p)
 
     p = sub.add_parser("resolve", help="resolve a lead without proof")
     _add_path(p)
@@ -934,6 +943,10 @@ def _cmd_hypothesis_add(args: argparse.Namespace) -> int:
             severity=args.severity,
             grants=getattr(args, "grants", ""),
             needs=getattr(args, "needs", ""),
+            cwe=getattr(args, "cwe", ""),
+            cvss=getattr(args, "cvss", ""),
+            file=getattr(args, "file", ""),
+            line=getattr(args, "line", None),
         )
     )
     return EXIT_OK
@@ -1104,6 +1117,10 @@ def _cmd_prove(args: argparse.Namespace) -> int:
             severity_reason=args.severity_reason,
             grants=getattr(args, "grants", ""),
             needs=getattr(args, "needs", ""),
+            cwe=getattr(args, "cwe", ""),
+            cvss=getattr(args, "cvss", ""),
+            file=getattr(args, "file", ""),
+            line=getattr(args, "line", None),
         )
     )
     return EXIT_OK

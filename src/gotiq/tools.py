@@ -5166,6 +5166,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         severity: str = "",
         grants: Any = None,
         needs: Any = None,
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         return harness.add_hypothesis(
             title=title,
@@ -5178,6 +5182,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             severity=severity,
             grants=grants,
             needs=needs,
+            cwe=cwe,
+            cvss=cvss,
+            file=file,
+            line=line,
         )
 
     def maybe_second_check(hypothesis_id: str) -> str:
@@ -5226,6 +5234,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         severity_reason: str = "",
         grants: Any = None,
         needs: Any = None,
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         parsed_steps = parse_text_list(steps) if steps is not None else None
         out = harness.prove_hypothesis(
@@ -5239,6 +5251,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             severity_reason=severity_reason,
             grants=grants,
             needs=needs,
+            cwe=cwe,
+            cvss=cvss,
+            file=file,
+            line=line,
         )
         clean_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
         if clean_id:
@@ -5265,6 +5281,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         report: dict[str, Any] | None = None,
         grants: Any = None,
         needs: Any = None,
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         before_ids = {
             str(item.get("id"))
@@ -5291,6 +5311,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             report=report,
             grants=grants,
             needs=needs,
+            cwe=cwe,
+            cvss=cvss,
+            file=file,
+            line=line,
         )
         target_id = hypothesis_id.strip() if isinstance(hypothesis_id, str) else ""
         if not target_id:
@@ -5436,7 +5460,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "gotiq_add_hypothesis",
-            "Add a test hypothesis: target, bug class, why, impact, test plan, risk, optional severity if proven, and optional grants/needs powers (comma-separated, up to 5 each).",
+            "Add a test hypothesis: target, bug class, why, impact, test plan, risk, optional severity if proven, optional grants/needs powers (comma-separated, up to 5 each), and optional cwe, cvss, file and line metadata.",
             _object_schema(
                 {
                     "title": {"type": "string"},
@@ -5452,6 +5476,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     },
                     "grants": {"type": "string"},
                     "needs": {"type": "string"},
+                    "cwe": {"type": "string"},
+                    "cvss": {"type": "string"},
+                    "file": {"type": "string"},
+                    "line": {"type": "integer", "minimum": 1},
                 },
                 ["title", "bug_class", "target", "why", "impact", "test_plan"],
             ),
@@ -5503,6 +5531,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "severity_reason": {"type": "string"},
                     "grants": {"type": "string"},
                     "needs": {"type": "string"},
+                    "cwe": {"type": "string"},
+                    "cvss": {"type": "string"},
+                    "file": {"type": "string"},
+                    "line": {"type": "integer", "minimum": 1},
                 },
                 ["hypothesis_id", "proof", "evidence_ids"],
             ),
@@ -5536,6 +5568,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     "report": {"type": "object"},
                     "grants": {"type": "string"},
                     "needs": {"type": "string"},
+                    "cwe": {"type": "string"},
+                    "cvss": {"type": "string"},
+                    "file": {"type": "string"},
+                    "line": {"type": "integer", "minimum": 1},
                 },
                 [],
             ),

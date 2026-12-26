@@ -385,6 +385,10 @@ def test_sarif_fields_required_for_github_code_scanning(tmp_path):
     from gotiq.report import sarif_report
 
     h = _harness_with_report(tmp_path)
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src" / "app.py").write_text(
+        "".join(f"line {number}\n" for number in range(1, 43)), encoding="utf-8"
+    )
     h.set_field("report.cwe", "CWE-79")
     h.set_field("report.cvss", XSS_CVSS)
     h.set_field("report.file", "src/app.py")

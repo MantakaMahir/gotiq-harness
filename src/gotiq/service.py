@@ -51,6 +51,7 @@ from gotiq.report import (
     normalize_line,
     parse_cvss_vector,
     render_report,
+    validate_location,
 )
 from gotiq.secretscan import find_secret_patterns
 from gotiq.store import (
@@ -388,9 +389,30 @@ def _optional_finding_metadata(
         data["file"] = normalize_file(file)
     if line not in (None, ""):
         data["line"] = normalize_line(line)
-    if "line" in data and "file" not in data:
-        raise HarnessError("line requires file, for example prove with file='src/app.py', line=42.")
     return data
+
+
+def _apply_finding_metadata(
+    root: str | Path, item: dict[str, Any], extras: dict[str, Any], *, context: str
+) -> None:
+    """Apply optional finding metadata, checking that any file and line are real."""
+    if "file" in extras and "line" not in extras:
+        # A new file invalidates an old line from another file.
+        item.pop("line", None)
+    if "line" in extras and not (_text_value(extras.get("file")) or _text_value(item.get("file"))):
+        raise HarnessError(f"line requires file, for example {context} file='src/app.py', line=42.")
+    if "file" in extras or "line" in extras:
+        file_text = extras.get("file", item.get("file"))
+        line_val = extras.get("line", item.get("line"))
+        rel, line_no = validate_location(root, file_text, line_val)
+        item["file"] = rel
+        if line_no is not None:
+            item["line"] = line_no
+        else:
+            item.pop("line", None)
+    for key in ("cwe", "cvss"):
+        if key in extras:
+            item[key] = extras[key]
 
 
 def _plain(value: Any) -> str:
@@ -773,6 +795,15 @@ class Harness:
             raise HarnessError("title must be text.")
         if canonical == "report" and isinstance(parsed, dict):
             parsed = _normalize_report_lists(parsed)
+            if "file" in parsed or "line" in parsed:
+                rel, line_no = validate_location(
+                    self.store.root, parsed.get("file"), parsed.get("line")
+                )
+                parsed["file"] = rel
+                if line_no is not None:
+                    parsed["line"] = line_no
+                else:
+                    parsed.pop("line", None)
         if root == "report" and len(parts) == 2:
             report_key = parts[1]
             if report_key in ("cvss_score", "cvss_rating"):
@@ -788,6 +819,14 @@ class Harness:
                     raise HarnessError(
                         "report.line needs report.file, for example report.file src/app.py."
                     )
+                if report_key in ("file", "line"):
+                    rel, line_no = validate_location(
+                        self.store.root, prospective.get("file"), prospective.get("line")
+                    )
+                    if report_key == "file":
+                        normalized = rel
+                    elif line_no is not None:
+                        normalized = line_no
                 parsed = normalized
         if canonical == "map.threat_model" or canonical.startswith("map.threat_model."):
             if canonical == "map.threat_model":
@@ -991,12 +1030,7 @@ class Harness:
                         raise HarnessError(problem)
                 hyp[key] = field_text
         extras = _optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line)
-        if "line" in extras and not ("file" in extras or _text_value(hyp.get("file"))):
-            raise HarnessError(
-                "line requires file, for example prove with file='src/app.py', line=42."
-            )
-        for key, value in extras.items():
-            hyp[key] = value
+        _apply_finding_metadata(self.store.root, hyp, extras, context="prove with")
         if isinstance(hyp.get("target"), str):
             problem = target_problem(hyp["target"])
             if problem:
@@ -1060,7 +1094,8 @@ class Harness:
         }
         if severity_text:
             item["severity"] = severity_text
-        item.update(_optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line))
+        extras = _optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line)
+        _apply_finding_metadata(self.store.root, item, extras, context="add the hypothesis with")
         if grant_list:
             item["grants"] = grant_list
         if need_list:
@@ -1217,7 +1252,7 @@ class Harness:
             ids = hyp.setdefault("evidence_ids", [])
             if isinstance(ids, list) and added["id"] not in ids:
                 ids.append(added["id"])
-            if code_fields:
+            if code_fields and redacted:
                 if not _text_value(hyp.get("file")):
                     hyp["file"] = code_fields["file"]
                 if hyp.get("line") in (None, ""):
@@ -1583,10 +1618,7 @@ class Harness:
         grant_list = normalize_powers(grants) if grants is not None else []
         need_list = normalize_powers(needs) if needs is not None else []
         extras = _optional_finding_metadata(cwe=cwe, cvss=cvss, file=file, line=line)
-        if "line" in extras and not ("file" in extras or _text_value(hyp.get("file"))):
-            raise HarnessError(
-                "line requires file, for example prove with file='src/app.py', line=42."
-            )
+        _apply_finding_metadata(self.store.root, hyp, extras, context="prove with")
         proof_text = self._require_text(proof, "proof")
         severity_text = severity.strip().lower() if isinstance(severity, str) else ""
         if severity_text and severity_text not in SEVERITIES:

@@ -221,13 +221,18 @@ finding has its own effective severity (the higher of its own rating and the
 report rating for the reported hypothesis) and reason; the report header is
 rated by the worst finding and `findings()` orders the data the same way for
 JSON, CSV and SARIF. The Markdown, HTML and JSON header shows the target URL or
-name, created and updated dates, authorisation text, Gotiq version and a plain
-state (`draft`, `complete`, `closed` or `fixed and verified`); raw stage and
-status wording is secondary and shown for drafts only.
+name, created and updated dates, authorisation text, who authorised it
+(`scope.authorized_by`, shown as `Authorised by`), Gotiq version and a plain
+state (`draft`, `complete`, `closed` or `fixed and verified`, the last only when
+every proven finding is fixed); raw stage and status wording is secondary and
+shown for drafts only.
 
 Markdown and HTML escape target-derived text in titles, summaries, steps,
 coverage notes and evidence snippets so target text cannot change the page.
-Secret masking runs before escaping and is preserved in every format. Every
+Preserved secret placeholders are escaped so they cannot become Markdown links,
+block text cannot start a setext heading or code fence, and C0 control and bidi
+characters are removed. Secret masking runs before escaping and is preserved in
+every format. Every
 Markdown and HTML report includes a `Proof strength and limits` block: it states
 each finding's proof strength (`recorded by Gotiq, conclusion by code`,
 `recorded by Gotiq, conclusion by the agent`, or `agent statement, not verified
@@ -244,7 +249,10 @@ hypothesis. `service.py` validates them on edit and `gates.py` rejects malformed
 values at the report gate without changing existing gates. CWE ids must match
 `CWE-<positive number>` and are never invented; CVSS must be a complete CVSS
 v3.1 base vector parsed in code, with score and rating computed by Gotiq and
-agent-supplied score or rating fields refused; a line needs a real file. SARIF
+agent-supplied score or rating fields refused; a line needs a real file. On edit
+and at the report gate (when the project root is known) Gotiq verifies that the
+file exists in the project and the line is inside it, and findings never pair a
+file from one record with a line from another. SARIF
 2.1.0 uses fixed rule ids based on CWE (`CWE-79`) or a deterministic sanitized
 `gotiq-` bug-class id, with `shortDescription`, `fullDescription`, `helpUri`,
 `help`, `properties.tags`, and `properties.security-severity` from the computed

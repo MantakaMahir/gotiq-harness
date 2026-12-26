@@ -144,14 +144,19 @@ the owner approves disclosure.
 Optional report fields: `root_cause` (text), `coverage` (list of what was and
 was not tested), `cwe` (a CWE id such as `CWE-79`), `cvss` (a CVSS v3.1 base
 vector such as `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`), `file` (a real
-source path such as `src/app.py`) and `line` (a positive whole number; needs
-`file`). Gotiq validates `cwe` against the `CWE-<positive number>` pattern and
-never invents a mapping when it is absent. It parses `cvss` base metrics itself
-and computes the base score and rating (`cvss_score`, `cvss_rating`); malformed
-vectors and agent-supplied `cvss_score` or `cvss_rating` fields are refused. The
-same optional `cwe`, `cvss`, `file` and `line` fields can be stored on a
-hypothesis through `prove_hypothesis` or `record_finding`; report fields win for
-the reported finding.
+source path such as `src/app.py`) and `line` (a positive whole number inside that
+file; needs `file`). Gotiq validates `cwe` against the `CWE-<positive number>`
+pattern and never invents a mapping when it is absent. It parses `cvss` base
+metrics itself and computes the base score and rating (`cvss_score`,
+`cvss_rating`); malformed vectors and agent-supplied `cvss_score` or `cvss_rating`
+fields are refused. On every edit and at the report gate (when the project root is
+known), Gotiq checks that `file` exists inside the project and that `line` is
+inside it, and refuses missing files, skipped or secret files, binary files and
+out-of-range lines instead of inventing a location. Findings never pair the file
+of one record with the line of another. The same optional `cwe`, `cvss`, `file`
+and `line` fields can be stored on a hypothesis through `hypothesis add`,
+`prove`, `record_finding`, or the matching MCP and own-loop tools; report fields
+win for the reported finding.
 
 `severity` must be one of `critical`, `high`, `medium`, `low`, `info`. Report
 text and cited evidence are scanned for common secret patterns (private keys,
@@ -168,9 +173,11 @@ recorded only when every gate through the report stage passes (scope, map, pick,
 prove and report; skipped optional stages are honoured).
 
 The Markdown, HTML and JSON header shows the target URL or name (not only the
-case title), created and updated dates, authorisation text, Gotiq version and a
-plain state: `draft`, `complete`, `closed` or `fixed and verified`. Raw stage and
-status wording is secondary and shown for drafts only.
+case title), created and updated dates, authorisation text, who authorised it
+(`scope.authorized_by`, recorded by `gotiq scan` and shown as `Authorised by`),
+Gotiq version and a plain state: `draft`, `complete`, `closed` or `fixed and
+verified` (`fixed and verified` only when every proven finding is fixed). Raw
+stage and status wording is secondary and shown for drafts only.
 
 Markdown and HTML reports always include a `Proof strength and limits` block. It
 states each finding's proof strength (`recorded by Gotiq, conclusion by code`,
@@ -180,7 +187,10 @@ traffic comparison. Its `What was not tested` list carries coverage notes and
 API surface ledger counts, skipped, not reached and reached-but-not-tested
 endpoints. JSON exports carry the same data in `proof_strength` and `not_tested`.
 Markdown and HTML escape target-derived text in titles, summaries, steps and
-evidence snippets so target text cannot change the page.
+evidence snippets so target text cannot change the page. Preserved secret
+placeholders are escaped so they cannot become Markdown links, block text cannot
+start a setext heading or code fence, and C0 control and bidi characters are
+removed in both Markdown and HTML.
 
 ### Fix object
 

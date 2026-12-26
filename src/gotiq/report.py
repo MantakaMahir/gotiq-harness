@@ -14,6 +14,7 @@ import io
 import json
 import math
 import re
+from pathlib import Path
 from typing import Any
 
 from gotiq import __version__, chains
@@ -34,7 +35,7 @@ _CSV_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 AGENT_STATEMENT_LABEL = "agent statement, not verified by Gotiq"
 RECORDED_AGENT_LABEL = "recorded by Gotiq, conclusion by the agent"
 RECORDED_CODE_LABEL = "recorded by Gotiq, conclusion by code"
-CWE_PATTERN = re.compile(r"^CWE-[1-9][0-9]*$")
+CWE_PATTERN = re.compile(r"^CWE-[1-9][0-9]{0,5}$")
 CVSS_PREFIX = "CVSS:3.1/"
 CVSS_ORDER = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
 _CVSS_AV = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
@@ -173,7 +174,7 @@ def normalize_file(value: Any) -> str:
     text = value.strip()
     if not text:
         raise HarnessError("file must not be empty.")
-    if any(ch in text for ch in ("\r", "\n", "\0")):
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
         raise HarnessError("file must be one line without control characters.")
     return text
 
@@ -184,6 +185,32 @@ def normalize_line(value: Any) -> int:
     if value < 1:
         raise HarnessError("line must be a positive whole number.")
     return value
+
+
+def validate_location(
+    root: str | Path, file_value: Any, line_value: Any = None
+) -> tuple[str, int | None]:
+    """Check that a recorded file exists in the project and a line is inside it."""
+    from gotiq.filesafety import resolve_project_file
+
+    file_text = normalize_file(file_value)
+    line_no = normalize_line(line_value) if line_value not in (None, "") else None
+    path = resolve_project_file(Path(root), file_text, kind="source file")
+    root_path = Path(root).resolve()
+    rel = path.resolve().relative_to(root_path).as_posix()
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise HarnessError(f"could not read {rel}: {exc}") from None
+    if b"\x00" in data[:4096]:
+        raise HarnessError(f"refused: {rel} looks like a binary file")
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    if lines and lines[-1] == "" and text.endswith("\n"):
+        lines = lines[:-1]
+    if line_no is not None and line_no > len(lines):
+        raise HarnessError(f"line {line_no} is past the end of {rel} ({len(lines)} lines).")
+    return rel, line_no
 
 
 def normalize_finding_field(key: str, value: Any) -> Any:
@@ -268,6 +295,14 @@ def _mask(text: str) -> str:
     return mask_secret_matches(text)[0]
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+
+
+def _clean_text(text: str) -> str:
+    """Drop control and bidi characters, and turn tabs into spaces."""
+    return _CONTROL_CHARS_RE.sub("", text.replace("\t", " "))
+
+
 def _md_escape_raw(text: str) -> str:
     held: list[str] = []
 
@@ -281,24 +316,33 @@ def _md_escape_raw(text: str) -> str:
     for char in ("`", "*", "[", "]", "|"):
         text = text.replace(char, "\\" + char)
     text = re.sub(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", r"\\_", text)
-    for index, marker in enumerate(held):
-        text = text.replace(f"\x00{index}\x00", marker)
-    return text
+
+    def restore(match: re.Match[str]) -> str:
+        marker = held[int(match.group(1))]
+        tail = text[match.end() : match.end() + 1]
+        if tail in ("(", "[", "\\[", ":"):
+            return marker.replace("[", "\\[").replace("]", "\\]")
+        return marker
+
+    return re.sub(r"\x00(\d+)\x00", restore, text)
 
 
 def _md_inline(value: Any) -> str:
-    text = _mask("" if value is None else str(value))
+    text = _mask(_clean_text("" if value is None else str(value)))
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
     return _md_escape_raw(text)
 
 
 def _md_block(value: Any) -> str:
-    text = _mask("" if value is None else str(value))
+    text = _mask(_clean_text("" if value is None else str(value)))
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     lines: list[str] = []
     for line in text.split("\n"):
         escaped = _md_escape_raw(line)
-        if re.match(r"^\s*(?:[-+]\s|#{1,6}\s|\d+[.)]\s|-{3,}\s*$)", escaped):
+        if re.match(
+            r"^\s*(?:[-+]\s|#{1,6}\s|\d+[.)]\s|=+\s*$|-+\s*$|`{3,}|~{3,})",
+            escaped,
+        ):
             escaped = re.sub(r"^(\s*)(.)", r"\1\\\2", escaped, count=1)
         lines.append(escaped)
     return "\n".join(lines)
@@ -309,13 +353,13 @@ def _md_continuation(value: Any, indent: str) -> str:
 
 
 def _md_code(value: Any) -> str:
-    text = _mask("" if value is None else str(value))
+    text = _mask(_clean_text("" if value is None else str(value)))
     text = text.replace("\n", " ").replace("`", "'").replace("<", "&lt;").replace(">", "&gt;")
     return f"`{text}`"
 
 
 def _html_text(value: Any) -> str:
-    return html.escape(_mask("" if value is None else str(value)), quote=True)
+    return html.escape(_mask(_clean_text("" if value is None else str(value))), quote=True)
 
 
 def _severity_of(value: Any) -> str:
@@ -360,7 +404,7 @@ def _target_name(case: dict[str, Any]) -> str:
 def _report_state(case: dict[str, Any], items: list[dict[str, Any]]) -> str:
     if not _report_gate_passed(case):
         return "draft"
-    if any(item.get("status") == "fixed" for item in items):
+    if items and all(item.get("status") == "fixed" for item in items):
         return "fixed and verified"
     if str(case.get("status", "")) == "closed":
         return "closed"
@@ -683,6 +727,54 @@ def _created_lines(case: dict[str, Any]) -> list[str]:
     return [*lines, ""]
 
 
+def _threat_model_html(case: dict[str, Any]) -> str:
+    payload = _threat_model_payload(case)
+    if not payload["attacker"] and not payload["critical"]:
+        return ""
+    parts = ['<section id="threat-model"><h2>Threat model</h2><ul>']
+    if payload["attacker"]:
+        parts.append(
+            f"<li><strong>Who is the attacker:</strong> {_html_text(payload['attacker'])}</li>"
+        )
+    if payload["critical"]:
+        parts.append(
+            f"<li><strong>What is critical:</strong> {_html_text(payload['critical'])}</li>"
+        )
+    parts.append("</ul></section>")
+    return "\n".join(parts)
+
+
+def _created_html(case: dict[str, Any]) -> str:
+    raw = case.get("created")
+    items = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    if not items:
+        return ""
+    parts = [
+        '<section id="created"><h2>Created test objects</h2>',
+        (
+            "<p>Objects the test created. Remove or restore them with the owner before closing "
+            "the engagement.</p><ul>"
+        ),
+    ]
+    for entry in items:
+        detail = f"<strong>{_html_text(entry.get('id', '?'))}</strong>: "
+        detail += _html_text(_text(entry.get("description")) or "created object")
+        extras: list[str] = []
+        if _text(entry.get("method")):
+            extras.append(_html_text(_text(entry.get("method"))))
+        if _text(entry.get("url")):
+            extras.append(_html_text(_text(entry.get("url"))))
+        if entry.get("status") is not None:
+            extras.append("status " + _html_text(entry.get("status")))
+        if _text(entry.get("request_id")):
+            extras.append("request " + _html_text(_text(entry.get("request_id"))))
+        if extras:
+            detail += " (" + ", ".join(extras) + ")"
+        parts.append(f"<li>{detail}</li>")
+    parts.append("</ul></section>")
+    return "\n".join(parts)
+
+
 def _recorded_statement(item: dict[str, Any]) -> str:
     if item.get("decided_by_code") is True:
         return RECORDED_CODE_LABEL
@@ -765,7 +857,11 @@ def _proof_strength(evidence_items: list[dict[str, Any]]) -> dict[str, Any]:
         for ev in recorded_items
         if ev.get("role") == "control" and ev.get("request_id") and _has_answer(ev.get("exchange"))
     ]
-    traffic = any(a["request_id"] != c["request_id"] for a in attack for c in control)
+    traffic = any(
+        a["request_id"] != c["request_id"] and a.get("exchange") != c.get("exchange")
+        for a in attack
+        for c in control
+    )
     return {
         "labels": labels,
         "recorded": bool(recorded_items),
@@ -819,7 +915,7 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
         for eid in ids:
             item = by_evidence.get(str(eid)) or {"id": str(eid)}
             evidence_items.append(_evidence_rendered(item))
-            if item.get("file"):
+            if item.get("file") and item.get("redacted") is True:
                 start = item.get("start_line")
                 code_locations.append(
                     (
@@ -833,14 +929,28 @@ def findings(case: dict[str, Any]) -> list[dict[str, Any]]:
         reason = _text(_pick_field(report, hyp, is_reported, "severity_reason"))
         cwe = _optional_cwe(_pick_meta(report, hyp, is_reported, "cwe"))
         cvss_info = _optional_cvss(_pick_meta(report, hyp, is_reported, "cvss"))
-        file_path = _optional_file(_pick_meta(report, hyp, is_reported, "file"))
-        line_no = _optional_line(_pick_meta(report, hyp, is_reported, "line"))
-        if (not file_path or line_no is None) and code_locations:
+        report_has_location = is_reported and (
+            report.get("file") not in (None, "") or report.get("line") not in (None, "")
+        )
+        location_source = report if report_has_location else hyp
+        file_path = _optional_file(location_source.get("file"))
+        line_no = _optional_line(location_source.get("line"))
+        if file_path and line_no is None:
+            # Same-file fallback only: never pair one record's file with another's line.
+            for same_file, same_line in code_locations:
+                if same_file == file_path and same_line is not None:
+                    line_no = _optional_line(same_line)
+                    break
+            if (
+                line_no is None
+                and hyp.get("file") == file_path
+                and hyp.get("line") not in (None, "")
+            ):
+                line_no = _optional_line(hyp.get("line"))
+        if not file_path and code_locations:
             fallback_file, fallback_line = code_locations[0]
-            if not file_path:
-                file_path = _optional_file(fallback_file)
-            if line_no is None and fallback_line is not None:
-                line_no = _optional_line(fallback_line)
+            file_path = _optional_file(fallback_file)
+            line_no = _optional_line(fallback_line)
         fp_info = _compute_fingerprint(case, hyp)
         proof_digest = _proof_hash(hyp.get("proof"))
         known_entry = _match_known(case, fp_info["fingerprint"], proof_digest)
@@ -1536,6 +1646,9 @@ def _render_closed_html(case: dict[str, Any]) -> str:
         f"<li>Authorisation: {_html_text(_text(scope.get('authorization')) or 'not recorded')}</li>"
     )
     lines.append("</ul></section>")
+    for extra in (_threat_model_html(case), _created_html(case)):
+        if extra:
+            lines.append(extra)
     approvals = _approvals_html(case)
     if approvals:
         lines.append(approvals)
@@ -1817,6 +1930,10 @@ def render_html(case: dict[str, Any]) -> str:
     )
     lines.append("</ul></section>")
 
+    for extra in (_threat_model_html(case), _created_html(case)):
+        if extra:
+            lines.append(extra)
+
     approvals = _approvals_html(case)
     if approvals:
         lines.append(approvals)
@@ -2050,6 +2167,7 @@ def _export_meta(case: dict[str, Any]) -> dict[str, Any]:
         "draft": not _report_gate_passed(case),
         "target": target,
         "authorisation": _text(_as_dict(case.get("scope")).get("authorization")),
+        "authorized_by": _text(_as_dict(case.get("scope")).get("authorized_by")),
     }
 
 
@@ -2085,6 +2203,7 @@ def findings_json(case: dict[str, Any]) -> str:
         "draft": meta["draft"],
         "target": meta["target"],
         "authorisation": meta["authorisation"],
+        "authorized_by": meta["authorized_by"],
         "threat_model": _threat_model_payload(case),
         "coverage": coverage,
         "surface": summarize(case),
@@ -2308,14 +2427,17 @@ def sarif_report(case: dict[str, Any]) -> str:
         if statements:
             unique = list(dict.fromkeys(statements))
             message += " | Evidence: " + "; ".join(unique)
-        if item.get("file"):
-            physical: dict[str, Any] = {"artifactLocation": {"uri": item["file"]}}
-            if item.get("line"):
-                physical["region"] = {"startLine": item["line"]}
-            location: dict[str, Any] = {"physicalLocation": physical}
+        if item.get("file") and item.get("line"):
+            location: dict[str, Any] = {
+                "physicalLocation": {
+                    "artifactLocation": {"uri": item["file"]},
+                    "region": {"startLine": item["line"]},
+                }
+            }
+            has_physical = True
         else:
             location = {"logicalLocations": [{"fullyQualifiedName": item["target"] or "target"}]}
-        has_physical = bool(item.get("file"))
+            has_physical = False
         properties: dict[str, Any] = {
             "case_id": case.get("id", ""),
             "hypothesis_id": item["id"],

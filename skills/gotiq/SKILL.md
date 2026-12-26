@@ -220,7 +220,8 @@ incomplete instead of treating them as clean.
   `coverage` (list of what was and was not tested), `root_cause`, `cwe`
   (`CWE-79` pattern validated), `cvss` (CVSS v3.1 base vector; score and rating
   computed by code, never set `cvss_score` or `cvss_rating`), `file` and `line`
-  (real location only; `line` needs `file`). Every proven finding needs steps,
+  (a real file in the project and a line inside it, checked on edit and at the
+  report gate; `line` needs `file`). Every proven finding needs steps,
   fix and verification (on the report for the reported hypothesis, on the
   hypothesis for additional findings). A draft report lists every proven finding
   worst first, carries the DRAFT banner and withholds unredacted evidence.

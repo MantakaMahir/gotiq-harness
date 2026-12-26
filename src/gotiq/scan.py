@@ -460,6 +460,8 @@ def create_scan_case(harness: Harness, plan: ScanPlan) -> tuple[Harness, dict]:
         case = harness.init(name=plan.title, track="bounty", mode="pro")
     scoped = harness.for_case(str(case["id"]))
     scoped.set_field("scope.authorization", plan.authorization)
+    if plan.authorized_by:
+        scoped.set_field("scope.authorized_by", plan.authorized_by)
     scoped.set_field("scope.allow", json.dumps(plan.allow, ensure_ascii=False))
     if plan.deny:
         scoped.set_field("scope.deny", json.dumps(plan.deny, ensure_ascii=False))

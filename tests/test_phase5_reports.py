@@ -12,7 +12,7 @@ import pytest
 from gotiq import __version__
 from gotiq.cli import EXIT_ERROR, EXIT_OK, main
 from gotiq.errors import HarnessError
-from gotiq.gates import report_fields, report_recorded
+from gotiq.gates import evaluate_stage, report_fields, report_recorded
 from gotiq.report import (
     AGENT_STATEMENT_LABEL,
     RECORDED_AGENT_LABEL,
@@ -25,6 +25,7 @@ from gotiq.report import (
     render_report,
     sarif_report,
 )
+from gotiq.scan import build_scan_plan, create_scan_case
 from gotiq.service import Harness
 
 VALID_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
@@ -109,6 +110,11 @@ def _case(**overrides: Any) -> dict[str, Any]:
     }
     case.update(overrides)
     return case
+
+
+def _write_lines(path: Path, count: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"line {number}\n" for number in range(1, count + 1)), encoding="utf-8")
 
 
 def _harness_to_prove(tmp_path: Path, *, severity: str = "medium") -> Harness:
@@ -235,6 +241,7 @@ def test_cvss_v31_base_metrics_are_parsed_and_scored_in_code():
 def test_reports_reject_malformed_metadata_and_agent_supplied_cvss_numbers(tmp_path):
     h = Harness(tmp_path)
     h.init()
+    _write_lines(tmp_path / "src" / "app.py", 42)
     with pytest.raises(HarnessError, match="cvss"):
         h.set_field("report.cvss", "CVSS:3.1/AV:N/AC:L")
     with pytest.raises(HarnessError, match="computed by Gotiq"):
@@ -291,6 +298,7 @@ def test_report_and_hypothesis_fields_flow_into_findings_and_json():
 
 def test_hypothesis_prove_accepts_optional_cwe_cvss_file_and_line(tmp_path):
     h = _harness_to_prove(tmp_path)
+    _write_lines(tmp_path / "src" / "app.py", 10)
     h.prove_hypothesis(
         "H-1",
         "Proof.",
@@ -852,3 +860,328 @@ def test_docs_describe_html_sarif_location_limit_and_new_fields():
     assert (root / "skills/gotiq/SKILL.md").read_text(encoding="utf-8") == (
         root / "src/gotiq/data/skill/SKILL.md"
     ).read_text(encoding="utf-8")
+
+
+# ---- 5.11/5.12/5.13 review fixes -------------------------------------------
+
+
+def test_metadata_location_must_be_a_real_file_and_line(tmp_path):
+    h = _complete_harness(tmp_path)
+    _write_lines(tmp_path / "src" / "app.py", 3)
+    with pytest.raises(
+        HarnessError, match=r"missing|not a file|no such file|cannot|could not|FileNotFound"
+    ):
+        h.set_field("report.file", "src/missing.py")
+    with pytest.raises(HarnessError, match="past the end"):
+        h.set_field("report", {"file": "src/app.py", "line": 9})
+    h.set_field("report.file", "src/app.py")
+    h.set_field("report.line", 2)
+    case = h.case()
+    item = findings(case)[0]
+    assert item["file"] == "src/app.py"
+    assert item["line"] == 2
+    # The gate also checks a tampered case when it knows the project root.
+    tampered = copy.deepcopy(case)
+    tampered["report"]["file"] = "src/ghost.py"
+    result = evaluate_stage({**tampered, "stage": "report"}, root=tmp_path)
+    assert not result.passed
+    assert any("ghost.py" in blocker.message for blocker in result.blockers)
+
+
+def test_findings_never_stitch_file_and_line_across_records():
+    case = _case()
+    case["hypotheses"][0].update({"file": "src/real.py", "line": 10})
+    case["report"]["file"] = "src/other.py"
+    item = findings(case)[0]
+    assert item["file"] == "src/other.py"
+    assert item["line"] is None
+    case = _case()
+    case["evidence"].append(
+        {
+            "id": "E-9",
+            "kind": "code",
+            "summary": "code quote",
+            "redacted": True,
+            "file": "src/real.py",
+            "start_line": 10,
+            "end_line": 10,
+            "quote": "line ten",
+        }
+    )
+    case["hypotheses"][0]["evidence_ids"] = ["E-1", "E-9"]
+    case["report"]["file"] = "src/other.py"
+    item = findings(case)[0]
+    assert item["file"] == "src/other.py"
+    assert item["line"] is None
+
+
+def test_sarif_location_requires_both_file_and_line():
+    case = _case()
+    case["report"]["file"] = "src/app.py"
+    sarif = json.loads(sarif_report(case))
+    result = sarif["runs"][0]["results"][0]
+    location = result["locations"][0]
+    assert "physicalLocation" not in location
+    assert location["logicalLocations"][0]["fullyQualifiedName"] == "GET /search?q="
+    assert result["properties"]["has_physical_location"] is False
+
+
+def test_unredacted_code_evidence_does_not_leak_location_in_draft(tmp_path):
+    h = _harness_to_prove(tmp_path)
+    _write_lines(tmp_path / "app.py", 3)
+    h.add_evidence(
+        kind="code",
+        summary="a code quote",
+        hypothesis_id="H-1",
+        redacted=False,
+        file="app.py",
+        start_line=2,
+        end_line=2,
+        quote="line 2",
+    )
+    h.prove_hypothesis(
+        "H-1",
+        "Proof.",
+        ["E-1"],
+        steps=["s"],
+        fix="f",
+        verification="v",
+        severity="low",
+    )
+    case = h.case()
+    assert not case["hypotheses"][0].get("file")
+    item = findings(case)[0]
+    assert not item.get("file") and not item.get("line")
+    md = render_report(case)
+    assert "app.py:2" not in md.split("## Evidence", 1)[0]
+
+
+def test_report_state_is_not_fixed_when_another_finding_is_unfixed(tmp_path):
+    h = _complete_harness(tmp_path)
+    h.add_hypothesis(
+        title="Verbose error",
+        bug_class="information disclosure",
+        target="GET /api/error",
+        why="w",
+        impact="i",
+        test_plan="p",
+        severity="low",
+    )
+    h.add_evidence(
+        kind="log",
+        summary="the error page showed a path",
+        hypothesis_id="H-2",
+        redacted=True,
+    )
+    h.prove_hypothesis(
+        "H-2",
+        "The error page showed a path.",
+        ["E-2"],
+        steps=["Open /api/error."],
+        fix="Return a generic error.",
+        verification="Expect no path.",
+        severity="low",
+    )
+    case = h.case()
+    case["retest"] = {"outcome": "not_reproduced", "property_passed": True}
+    assert report_recorded(case) is True
+    md = render_report(case)
+    header = md.split("## Summary", 1)[0]
+    assert "- **State:** fixed and verified" not in header
+    assert "- **State:** complete" in header
+
+
+def test_scan_case_puts_authorized_by_in_the_header(tmp_path):
+    plan = build_scan_plan(
+        targets=["http://127.0.0.1:3000"],
+        authorized_by="Alice Owner",
+        authorization="Ticket 42 approved",
+    )
+    scoped, case = create_scan_case(Harness(tmp_path), plan)
+    assert scoped.case()["scope"]["authorized_by"] == "Alice Owner"
+    md = render_report(case)
+    header = md.split("## Summary", 1)[0]
+    assert "- **Authorisation:** Ticket 42 approved" in header
+    assert "- **Authorised by:** Alice Owner" in header
+    data = json.loads(findings_json(case))
+    assert data["authorized_by"] == "Alice Owner"
+
+
+def test_markdown_neutralizes_placeholder_links_setext_fences_and_controls():
+    case = _case()
+    case["report"]["summary"] = "[redacted:x](javascript:alert(1))\nordinary\n===\nhello\n~~~\ncode"
+    case["hypotheses"][0]["title"] = "[masked 5 chars](https://evil.example) A\x00B\u202eC"
+    md = render_report(case)
+    html = render_html(case)
+    assert "\\[redacted:x\\]" in md
+    assert "\\[masked 5 chars\\]" in md
+    assert "\\[redacted:x\\](" in md
+    assert "\\[masked 5 chars\\](" in md
+    assert not any(line.strip() == "===" for line in md.splitlines())
+    assert not any(line.strip().startswith("~~~") for line in md.splitlines())
+    assert "\x00" not in md and "\u202e" not in md
+    assert "\x00" not in html and "\u202e" not in html
+
+
+def test_cli_own_loop_and_mcp_accept_finding_metadata(tmp_path, capsys):
+    h = _harness_to_prove(tmp_path)
+    _write_lines(tmp_path / "src" / "app.py", 20)
+    from gotiq.tools import ToolOptions, build_tools
+
+    tools = {tool.name: tool for tool in build_tools(h, ToolOptions())}
+    for name in ("gotiq_add_hypothesis", "gotiq_prove", "record_finding"):
+        props = tools[name].parameters["properties"]
+        assert {"cwe", "cvss", "file", "line"} <= set(props)
+    out = tools["gotiq_prove"].handler(
+        hypothesis_id="H-1",
+        proof="Proof.",
+        evidence_ids="E-1",
+        cwe="CWE-79",
+        cvss=XSS_CVSS,
+        file="src/app.py",
+        line=4,
+    )
+    assert "Marked H-1 as proven" in out
+    hyp = h.case()["hypotheses"][0]
+    assert hyp["cwe"] == "CWE-79" and hyp["file"] == "src/app.py" and hyp["line"] == 4
+
+    code = main(
+        [
+            "hypothesis",
+            "add",
+            "--path",
+            str(tmp_path),
+            "--title",
+            "SQL injection",
+            "--bug-class",
+            "sql injection",
+            "--target",
+            "src/app.py",
+            "--why",
+            "w",
+            "--impact",
+            "i",
+            "--test-plan",
+            "p",
+            "--cwe",
+            "CWE-89",
+            "--cvss",
+            VALID_CVSS,
+            "--file",
+            "src/app.py",
+            "--line",
+            "5",
+        ]
+    )
+    assert code == EXIT_OK
+    capsys.readouterr()
+    added = h.case()["hypotheses"][1]
+    assert added["cwe"] == "CWE-89" and added["line"] == 5
+
+    pytest.importorskip("mcp")
+    import asyncio
+
+    from mcp import Client
+
+    from gotiq.mcp_server import build_server
+
+    async def scenario() -> None:
+        async with Client(build_server(tmp_path)) as client:
+            await client.call_tool(
+                "gotiq_prove",
+                {
+                    "hypothesis_id": "H-1",
+                    "proof": "Proof.",
+                    "evidence_ids": ["E-1"],
+                    "cwe": "CWE-79",
+                    "cvss": XSS_CVSS,
+                    "file": "src/app.py",
+                    "line": 6,
+                },
+            )
+
+    asyncio.run(scenario())
+    assert h.case()["hypotheses"][0]["line"] == 6
+
+    code = main(
+        [
+            "prove",
+            "--path",
+            str(tmp_path),
+            "H-1",
+            "--proof",
+            "Proof.",
+            "--evidence",
+            "E-1",
+            "--cwe",
+            "CWE-79",
+            "--cvss",
+            XSS_CVSS,
+            "--file",
+            "src/app.py",
+            "--line",
+            "8",
+        ]
+    )
+    assert code == EXIT_OK
+    capsys.readouterr()
+    assert h.case()["hypotheses"][0]["line"] == 8
+
+
+def test_html_includes_threat_model_and_created_objects_like_markdown():
+    case = _case()
+    case["map"]["threat_model"] = {
+        "attacker": "Anonymous <b>internet</b> user",
+        "critical": "Customer invoices",
+    }
+    case["created"] = [
+        {
+            "id": "OBJ-1",
+            "description": "Test account <script>alert(1)</script>",
+            "method": "POST",
+            "url": "https://shop.example.test/users",
+            "status": 201,
+            "request_id": "REQ-1",
+        }
+    ]
+    html = render_html(case)
+    assert "Threat model" in html
+    assert "Customer invoices" in html
+    assert "Anonymous &lt;b&gt;internet&lt;/b&gt; user" in html
+    assert "Created test objects" in html
+    assert "Test account &lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "<script>alert(1)</script>" not in html
+
+
+def test_identical_attack_and_control_exchanges_are_not_a_traffic_comparison():
+    exchange = {
+        "request": {"method": "GET", "url": "https://shop.example.test/a"},
+        "response": {"status": 200, "headers": {}, "body": "same"},
+    }
+    case = _case()
+    case["evidence"] = [
+        {
+            "id": "E-1",
+            "kind": "request",
+            "summary": "attack",
+            "redacted": True,
+            "recorded": True,
+            "request_id": "REQ-1",
+            "role": "attack",
+            "exchange": exchange,
+        },
+        {
+            "id": "E-2",
+            "kind": "request",
+            "summary": "control",
+            "redacted": True,
+            "recorded": True,
+            "request_id": "REQ-2",
+            "role": "control",
+            "exchange": copy.deepcopy(exchange),
+        },
+    ]
+    case["hypotheses"][0]["evidence_ids"] = ["E-1", "E-2"]
+    data = json.loads(findings_json(case))
+    strength = data["proof_strength"][0]
+    assert strength["traffic_comparison"] is False

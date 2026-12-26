@@ -402,12 +402,18 @@ def build_server(
         severity: str = "",
         grants: str = "",
         needs: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         """Add a test hypothesis. risk active or write needs a recorded approval for its id.
 
         Set severity to the severity this lead would carry if proven; each proven finding
         is reported with its own severity. Optional grants and needs are comma-separated power
-        ids (at most 5 each); a proven finding grants its powers, an unproven one grants nothing."""
+        ids (at most 5 each); a proven finding grants its powers, an unproven one grants nothing.
+        Optional cwe (CWE-79), cvss (CVSS v3.1 base vector), file and line record finding metadata;
+        file must exist and line must be inside it."""
         return run(
             lambda: harness.add_hypothesis(
                 title=title,
@@ -420,6 +426,10 @@ def build_server(
                 severity=severity,
                 grants=grants,
                 needs=needs,
+                cwe=cwe,
+                cvss=cvss,
+                file=file,
+                line=line,
             )
         )
 
@@ -471,6 +481,10 @@ def build_server(
         severity_reason: str = "",
         grants: str = "",
         needs: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         """Mark a hypothesis proven with a one-sentence proof and linked evidence ids that
         already exist. evidence_ids and steps accept a JSON list or plain text lines (evidence ids
@@ -479,7 +493,8 @@ def build_server(
         from what was proven. For high or critical, severity_reason says why it is not one level
         lower. High and critical findings need a passing fresh blind second check (a person runs
         `gotiq verify H-1`). grants and needs are optional comma-separated power ids (at most 5
-        each)."""
+        each). Optional cwe, cvss, file and line record finding metadata; file must exist and line
+        must be inside it."""
         return run(
             lambda: harness.prove_hypothesis(
                 hypothesis_id,
@@ -492,6 +507,10 @@ def build_server(
                 severity_reason=severity_reason,
                 grants=grants,
                 needs=needs,
+                cwe=cwe,
+                cvss=cvss,
+                file=file,
+                line=line,
             )
         )
 
@@ -516,6 +535,10 @@ def build_server(
         report: dict[str, Any] | None = None,
         grants: str = "",
         needs: str = "",
+        cwe: str = "",
+        cvss: str = "",
+        file: str = "",
+        line: int | None = None,
     ) -> str:
         """Record a finding in one call: a new lead or an update to an existing one with
         hypothesis_id or the lead fields (title, bug_class, target, why, impact, test_plan, risk).
@@ -524,7 +547,8 @@ def build_server(
         evidence, and steps and evidence_ids accept plain text lines or a JSON list. report sets
         report fields in the same call. High and critical findings need a passing fresh blind
         second check (`gotiq verify H-1`). grants and needs are optional comma-separated power ids
-        (at most 5 each). Gates, scope, approvals and redaction rules are unchanged."""
+        (at most 5 each). Optional cwe, cvss, file and line record finding metadata; file must
+        exist and line must be inside it. Gates, scope, approvals and redaction rules are unchanged."""
         return run(
             lambda: harness.record_finding(
                 hypothesis_id=hypothesis_id,
@@ -546,6 +570,10 @@ def build_server(
                 report=report,
                 grants=grants,
                 needs=needs,
+                cwe=cwe,
+                cvss=cvss,
+                file=file,
+                line=line,
             )
         )
 
