@@ -111,6 +111,8 @@ MCP_TOOLS = {
     "gotiq_surface_skip",
     "gotiq_surface_test",
     "gotiq_coverage",
+    "gotiq_http_login",
+    "gotiq_access_matrix",
     "gotiq_browser",
     "gotiq_oob",
     "gotiq_sandbox",

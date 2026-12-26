@@ -98,6 +98,8 @@ incomplete instead of treating them as clean.
 | Send 1 to 8 HTTP requests concurrently (needs active-tests or write-tests) | `gotiq_http_batch` | - |
 | Connect, send, receive or close a WebSocket | `gotiq_websocket` | - |
 | List or clear masked cookie jars | `gotiq_http_cookies` | - |
+| Log in a named user from `scope.identities` (private session) | `gotiq_http_login` | - |
+| Compare a recorded owner request across named users (leads) | `gotiq_access_matrix` | - |
 | List routes and API paths in a site's JavaScript | `gotiq_js_routes` | - |
 | Crawl same-origin pages and forms (writes only found, needs approval) | `gotiq_crawl` | - |
 | Run passive checks over recorded traffic (Lead, not proof) | `gotiq_traffic_checks` | - |
@@ -375,6 +377,11 @@ The own loop uses the same tools and gates plus:
   encrypted at rest; `http_request`, `http_replay` and `websocket` accept
   `cookie_jar` with the operator or custom identity. Identity `none` refuses a
   jar.
+- `http_login` for a named user in `scope.identities`: runs the env-only login
+  recipe with optional TOTP and saves a private session. `access_matrix`
+  repeats recorded owner requests as owner, no login and each other named user,
+  never sends logout routes, stops writes after the first accepted answer and
+  saves leads, not proof.
 - `http_diff` to compare two recorded requests sent with different sessions or
   identities and list status, body, JSON field and masked changed text or HTML
   line changes. Equal-length secrets are told apart by a keyed hash stored next

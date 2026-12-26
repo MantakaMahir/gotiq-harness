@@ -29,7 +29,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `mcp`. |
-| `mcp_server.py` | MCP server with 44 tools for host agents. |
+| `mcp_server.py` | MCP server with 46 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
@@ -759,9 +759,84 @@ A budget, time, closed-case or scope error stops the batch; a per-endpoint
 failure is recorded in the ledger and the sweep continues. A budget or stop
 error reports how many endpoints remain untested.
 
+## Named users, login recipes and the access matrix
+
+`scope.identities` is an optional list of named users stored in the scope JSON.
+Each item has a unique `name` (1 to 32 letters, digits, dash or underscore,
+starting with a letter; `operator`, `none` and `custom` are reserved), optional
+`role` and `notes`, a required `login_url` (an absolute http(s) URL or a path
+starting with `/` resolved against the first scope target origin), optional
+`login_format` (`form`, the default, or `json`), `fields`, `hidden_fields`
+(default true), optional `totp_secret_env` and `totp_field` (default `totp`),
+a required `success` object, optional `relogin_hint` and optional `logout_url`.
+`fields` lists 1 to 20 login fields; each has a `name` and exactly one of a
+literal `value`, an environment variable name in `env`, or `totp: true`.
+Literal values whose field name looks like a secret (password, token, otp and
+similar) are refused, as are unknown keys and secret-looking top-level keys:
+the case stores only environment variable names such as `ALICE_PASSWORD`, never
+a password or TOTP secret. `success` may combine `status` (one code or a short
+list), `url_contains`, `location_contains`, `body_contains` and `selector`.
+When `totp_secret_env` is set without a `totp: true` field, the generated code is
+sent in `totp_field`. TOTP codes use stdlib HMAC-SHA1 and RFC 6238 with a base32
+secret read from that environment variable.
+
+`http_login` (MCP `gotiq_http_login`) runs one user's recipe through
+`_http_exchange`: GET the login page, collect hidden inputs when `hidden_fields`
+is true, then POST a form body (`application/x-www-form-urlencoded`) or JSON
+body. Scope, deny rules, budget, pacing, redaction, traffic logging and the
+recorded `http-write` approval all apply, because the login POST is
+state-changing. The traffic log records field names with values masked. On
+success the session cookies are saved in the encrypted jar named `user-<name>`
+inside `.gotiq/evidence/cookie-jars.json`, reusing the existing cookie jar
+helpers, and secret-free metadata is written to `.gotiq/evidence/sessions.json`
+with `_atomic_write` (mode 0600 on POSIX) after a symlink check. Neither file
+is inside the model-visible case JSON. A failed login returns only the user,
+the failed step and a short reason: a missing or refused password is `password`,
+a missing TOTP env or refused TOTP login is `code`, and scope, approval, budget,
+network or server failures are `outside`. The optional `relogin_hint` appears
+only as a next-step error message; no model is asked to read a secret.
+
+`identity` on HTTP tools stays `operator`, `none` or `custom` and now also
+accepts a named user from `scope.identities`. A named-user request sends that
+user's saved session jar (it refuses a foreign `cookie_jar`), applies no
+operator default headers and logs the user name in the traffic log `identity`
+field and the surface ledger. Calling a named-user tool without a saved session
+logs in first. If a non-login response returns 401 or 403, or a read-only HTML
+response loses the configured `body_contains` or `selector` marker, Gotiq logs
+in once and retries the request once, then says that it logged in again and
+retried once; it never loops. State-changing requests are not retried on marker
+loss so a write cannot be sent twice. The access matrix records each request
+under the identity that sent it, and the coverage report lists configured users
+and used identities.
+
+`access_matrix` (MCP `gotiq_access_matrix`) takes recorded request ids that
+belong to one named owner, optional `owner`, optional `users` and an optional
+unique random `marker` planted in the owner's private data. It checks the whole
+plan before sending anything: every route and login URL must be in recorded
+scope, the hard caps are 10 routes, 8 other users and 60 requests per call,
+the request budget must cover the plan, state-changing routes need a recorded
+`active-tests` or `write-tests` grant plus `http-write` approval, and each user
+must have a saved session or an allowed login. Logout routes are never sent:
+paths with `logout`, `log-out`, `log_out`, `signout`, `sign-out`, `sign_out`,
+`session` or `sessions` segments, plus any configured `logout_url`, are skipped
+and listed. For each read-only route it repeats the owner's request first, then
+sends it with identity `none`, then as each other named user (never the owner).
+Answers are sorted as `refused` (401/403 or a login redirect), `public` (same
+status and body as the no-login answer and not the owner's private data),
+`got_owner_data` (the marker is present, or the answer matches the owner's
+answer through `trafficdiff.body_equal`, and it is not public) or `unclear`.
+Anonymous equalling logged-in is never treated as a bug on its own. A
+state-changing route is sent in the same owner, none, then user order and stops
+after the first accepted (2xx or 3xx) answer for that route. Each `got_owner_data`
+row and any other-user accepted write is saved in the case as a `LEAD-n` entry
+with kind `access-matrix` and status `lead`, saying it is a lead and not proof:
+the agent still has to show the data is private. The tool returns a compact
+table without private bodies, secrets or cookies.
+
 The MCP server exposes the same HTTP engine through `gotiq_http_request`,
 `gotiq_http_replay`, `gotiq_http_body`, `gotiq_http_history`, `gotiq_http_diff`,
-`gotiq_http_batch`, `gotiq_websocket` and `gotiq_http_cookies`, including the
+`gotiq_http_batch`, `gotiq_websocket`, `gotiq_http_cookies`, `gotiq_http_login`
+and `gotiq_access_matrix`, including the
 `identity` selector, `body_base64`, `cookie_jar` and `request_id`/`role` fields
 on `gotiq_add_evidence`. Replay defaults to an empty identity so it reuses the
 recorded identity and cookie jar unless overridden. They call the own-loop
