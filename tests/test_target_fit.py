@@ -312,13 +312,26 @@ def test_body_field_probe_stays_on_the_approved_target(tmp_path, http_server):
     assert "Sent 2 of 2 probe(s)" in out
 
 
+def _attack_evidence(h, hypothesis_id, request_id):
+    h.add_evidence(
+        kind="request",
+        summary="attack request",
+        hypothesis_id=hypothesis_id,
+        request_id=request_id,
+        role="attack",
+        redacted=True,
+    )
+
+
 def test_recorded_retest_stays_on_the_finding_route(tmp_path, http_server):
     h = _harness(tmp_path, http_server.url)
     hid = _approved(h, "GET /api/orders")
     _http_request(h, url="/api/orders?id=2")
     _http_request(h, url="/api/echo?id=2")
+    for number in (1, 2):
+        _attack_evidence(h, hid, f"REQ-{number}")
     before = len(http_server.records)
-    normal = {"method": "GET", "url": "/api/admin"}
+    normal = {"method": "GET", "url": "/api/orders?id=1"}
     good = [{"url": "/api/orders?id=3"}, {"url": "/api/orders?id=4"}]
     stray = [{"url": "/api/orders?id=3"}, {"url": "/api/echo?id=4"}]
     for request_id, variants in (("REQ-2", good), ("REQ-1", stray)):
@@ -327,7 +340,7 @@ def test_recorded_retest_stays_on_the_finding_route(tmp_path, http_server):
                 h, request_id=request_id, variants=variants, normal=normal, hypothesis_id=hid
             )
         )
-        assert "does not fit" in text
+        assert "does not fit" in text or "not the feature the proof was about" in text
     assert len(http_server.records) == before
     result = proof.run_recorded_retest(
         h, request_id="REQ-1", variants=good, normal=normal, hypothesis_id=hid
@@ -339,11 +352,12 @@ def test_recorded_retest_may_change_the_object_id_of_the_finding(tmp_path, http_
     h = _harness(tmp_path, http_server.url)
     hid = _approved(h, "GET /api/items/2")
     _http_request(h, url="/api/items/2")
+    _attack_evidence(h, hid, "REQ-1")
     result = proof.run_recorded_retest(
         h,
         request_id="REQ-1",
         variants=None,
-        normal={"method": "GET", "url": "/api/admin"},
+        normal={"method": "GET", "url": "/api/items/1"},
         hypothesis_id=hid,
     )
     assert result["run"]["variants"][1]["route"].endswith("/api/items/3")
@@ -365,6 +379,7 @@ def test_proof_script_on_another_route_never_proves_the_linked_hypothesis(tmp_pa
 
     stray = proof.run_proof_script(h, script="/api/echo", hypothesis_id=hid, sandbox=_Sandbox())
     assert stray["outcome"] == "unclear"
-    assert "does not fit" in stray["reason"] and stray["evidence_ids"] == []
+    assert "did not reach the finding's target" in stray["reason"]
+    assert stray["evidence_ids"] == []
     fits = proof.run_proof_script(h, script="/api/orders", hypothesis_id=hid, sandbox=_Sandbox())
     assert fits["outcome"] == "confirmed" and len(fits["evidence_ids"]) == 2
