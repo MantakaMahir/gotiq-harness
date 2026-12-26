@@ -229,10 +229,11 @@ shown as `stated by the tester, not run by Kaiken`.
 
 | `outcome` | `poc_passed` | `property_passed` | Meaning |
 |---|---|---|---|
-| `not_reproduced` | `false` | `true` | Old PoC fails and the security property holds. Counts as fixed. |
-| `partially_reproduced` | `false` | `false` | Old PoC fails but another route or shape still breaks the property. |
+| `not_reproduced` | `false` | `true` | Old PoC fails and the security property holds. Lets an engineer case close. Reports say `fixed` only when Kaiken ran the retest. |
+| `partly_reproduced` | `false` | `false` | Old PoC fails but another route or shape still breaks the property. `partially_reproduced` is accepted too. |
 | `reproduced` | `true` | `false` (or `true`) | Old PoC still works. `true`/`true` adds a weak-property warning. |
 | `inconclusive` | any | any | Not enough evidence to decide. |
+| `unclear` | any | any | The Kaiken run could not decide, for example after a rate limit, a server error or an expired login. It always blocks the gate. Fix the cause and run the retest again. |
 | `not_run` | omit | omit | No fix to retest. Needs `reason`; leave out `poc_passed` and `property_passed` (two true or false answers are refused). The report shows "not run" and the reason. |
 
 ### Retro object
