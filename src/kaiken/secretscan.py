@@ -29,7 +29,12 @@ SECRET_PATTERNS: dict[str, re.Pattern[str]] = {
     "npm_token": re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b"),
     "huggingface_token": re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
     "sendgrid_key": re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}\b"),
-    "database_url": re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s/@]+@[^\s/]+", re.IGNORECASE),
+    # Scheme length is bounded so a hostile run of scheme characters with no "://" cannot
+    # drive quadratic backtracking (ReDoS); 32 chars cover every real scheme (postgresql,
+    # mongodb+srv, ...). The rest is unchanged, so what this masks is exactly the same.
+    "database_url": re.compile(
+        r"\b[a-z][a-z0-9+.-]{0,31}://[^\s:/@]+:[^\s/@]+@[^\s/]+", re.IGNORECASE
+    ),
     "bearer_token": re.compile(r"(?i)\bAuthorization\s*:\s*Bearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     "password_assignment": re.compile(r"(?i)\bpassword\s*=\s*[^\s&'\"]{6,}"),
     "cookie_session": re.compile(r"(?i)\b(?:set-)?cookie\s*:\s*[^=\r\n;]+=[^\s;]{6,}"),
