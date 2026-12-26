@@ -1,7 +1,8 @@
 # Product plan
 
 Status: v0.7.0 alpha is the first public release, 2026-12-24. 0.8.0 is on `main` and
-not released yet. The harness core, CLI, MCP bridge, host
+not released yet. The harness core, an 8-stage
+playbook with 33 gate checks, CLI, MCP bridge, host
 installers, own agent loop, autonomous scan with tool-first and chaining
 approaches, Docker sandbox, optional browser, 56 built-in skill packs, read-only
 subagents, one-command setup, an offline
@@ -59,7 +60,7 @@ CLI, GitHub Copilot, Windsurf and Kaiken's own loop drive the same record.
 ## What v0.1 shipped
 
 - Pure-stdlib Python package `kaiken` with a `kaiken` CLI.
-- 8-stage playbook with 33 gate checks in code, two tracks, two modes.
+- 8-stage playbook with its gates in code (26 checks), two tracks, two modes.
 - Private case store under `.kaiken/` with atomic writes, cross-thread and
   cross-process edit locks, audit trail, symlink and junction refusal, corrupt
   case skipping and reserved harness fields.
