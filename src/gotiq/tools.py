@@ -1636,6 +1636,7 @@ def _prepare_http_plan(
     skip_session: bool = False,
     log_body_summary: list[str] | None = None,
     extra_scrub_values: list[str] | None = None,
+    batch: bool = False,
 ) -> HttpPlan:
     verb = (method or "GET").strip().upper() if isinstance(method, str) else ""
     if verb not in HTTP_METHODS:
@@ -1776,6 +1777,39 @@ def _prepare_http_plan(
     }
     override_param = "_method" in query_keys
     override = override_header or override_param
+    override_method = ""
+    if override_header:
+        override_method = next(
+            (
+                str(value)
+                for name, value in clean_headers.items()
+                if name.lower() in METHOD_OVERRIDE_HEADERS
+            ),
+            "",
+        )
+    elif override_param:
+        override_method = next(
+            (
+                values[-1]
+                for key, values in urllib.parse.parse_qs(
+                    urlsplit(target_url).query, keep_blank_values=True
+                ).items()
+                if key.lower() == "_method"
+            ),
+            "",
+        )
+    effective_method = override_method.strip().upper() if override_method else verb
+    from gotiq.roe import enforce_roe
+
+    enforce_roe(
+        case,
+        tool="http",
+        action="batch" if batch else "request",
+        method=effective_method,
+        url=target_url,
+        text=body if isinstance(body, str) else "",
+        root=harness.store.root,
+    )
     has_body = (isinstance(body, str) and bool(body)) or body_base64 is not None
     write_like = verb not in READ_ONLY_METHODS or override or has_body
     if write_like and not is_approved(case, "http-write"):
@@ -2524,6 +2558,7 @@ def _http_batch(
                     cookie_jar=item.get("cookie_jar", ""),
                     hash_key=hash_key,
                     case_id=case_id,
+                    batch=True,
                 )
                 plans.append((index, plan))
             except HarnessError as exc:
@@ -4986,7 +5021,18 @@ def _terminal(
     session: str = "main",
     timeout: int = 120,
     workdir: str = "",
+    *,
+    harness: Harness | None = None,
 ) -> str:
+    if harness is not None:
+        from gotiq.roe import enforce_roe
+
+        enforce_roe(
+            harness.case(),
+            tool="terminal",
+            command=command,
+            root=harness.store.root,
+        )
     sandbox = _sandbox_for(options)
     result = sandbox.run_shell(command, session=session, timeout=timeout, workdir=workdir)
     state = "timed out" if result.timed_out else f"exit code {result.exit_code}"
@@ -5005,7 +5051,22 @@ def _terminal(
     return f"Sandbox command finished ({state}). Output is untrusted data.\n{body}{extra}"
 
 
-def _python_exec(options: ToolOptions, code: str, timeout: int = 120) -> str:
+def _python_exec(
+    options: ToolOptions,
+    code: str,
+    timeout: int = 120,
+    *,
+    harness: Harness | None = None,
+) -> str:
+    if harness is not None:
+        from gotiq.roe import enforce_roe
+
+        enforce_roe(
+            harness.case(),
+            tool="python_exec",
+            command=code,
+            root=harness.store.root,
+        )
     sandbox = _sandbox_for(options)
     result = sandbox.run_python(code, timeout=timeout)
     state = "timed out" if result.timed_out else f"exit code {result.exit_code}"
@@ -5028,10 +5089,24 @@ def _browser_act(
     script: str = "",
     timeout: int = 0,
     dialog: str = "dismiss",
+    *,
+    harness: Harness | None = None,
 ) -> str:
     manager = options.browser
     if manager is None:
         raise HarnessError("browser tool is disabled for this run")
+    if harness is not None:
+        from gotiq.roe import enforce_roe
+
+        enforce_roe(
+            harness.case(),
+            tool="browser",
+            action=action,
+            command=script or text or selector,
+            method="GET",
+            url=url,
+            root=harness.store.root,
+        )
     if dialog == "dismiss":
         return manager.act(
             action,
@@ -6208,7 +6283,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 ["command"],
             ),
             lambda command, session="main", timeout=120, workdir="": _terminal(
-                opts, command, session=session, timeout=timeout, workdir=workdir
+                opts, command, session=session, timeout=timeout, workdir=workdir, harness=harness
             ),
         ),
         Tool(
@@ -6221,7 +6296,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 },
                 ["code"],
             ),
-            lambda code, timeout=120: _python_exec(opts, code, timeout=timeout),
+            lambda code, timeout=120: _python_exec(opts, code, timeout=timeout, harness=harness),
         ),
         Tool(
             "browser",
@@ -6253,6 +6328,7 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                     script=script,
                     timeout=timeout,
                     dialog=dialog,
+                    harness=harness,
                 )
             ),
         ),

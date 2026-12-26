@@ -143,6 +143,9 @@ class _CallbackAwarePolicy:
 
     def allows_url(self, url: str) -> bool:
         if self._callback_url(url):
+            roe = getattr(self._base, "roe_check", None)
+            if callable(roe) and not roe(url=url, method="GET"):
+                return False
             return self._ready()
         return bool(self._base.allows_url(url))
 
@@ -368,7 +371,9 @@ class BrowserSession:
                 self._note(f"{method} {url} (path override header refused by path rules)")
                 return False
             if not self._scope.allows_url(url):
-                self._note(f"{method} {url} (outside recorded scope, denied or budget spent)")
+                refusal = getattr(self._scope, "last_refusal", "")
+                reason = refusal or "outside recorded scope, denied or budget spent"
+                self._note(f"{method} {url} ({reason})")
                 return False
             override = isinstance(headers, dict) and any(
                 str(name).lower() in METHOD_OVERRIDE_HEADERS for name in headers
@@ -383,7 +388,13 @@ class BrowserSession:
                 self._note(f"{method} {url} (method-override needs a recorded http-write approval)")
                 return False
             if not self._scope.allows_method(method):
-                self._note(f"{method} {url} (needs a recorded http-write approval)")
+                refusal = getattr(self._scope, "last_refusal", "")
+                reason = (
+                    refusal
+                    if isinstance(refusal, str) and refusal.startswith("refused by rules")
+                    else "needs a recorded http-write approval"
+                )
+                self._note(f"{method} {url} ({reason})")
                 return False
         except Exception:
             self._note(f"{method} {url} (scope could not be checked)")

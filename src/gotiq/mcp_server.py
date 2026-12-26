@@ -636,7 +636,7 @@ def build_server(
         case = run(lambda: harness.new_case(title=title.strip() or None, track=track, mode=mode))
         pin(str(case["id"]))
         if isinstance(old_scope, dict):
-            for key in ("authorization", "allow", "deny", "rules", "budget"):
+            for key in ("authorization", "allow", "deny", "rules", "budget", "roe"):
                 if key in old_scope:
                     value = copy.deepcopy(old_scope[key])
                     run(_bind_scope_setter(harness, f"scope.{key}", value))

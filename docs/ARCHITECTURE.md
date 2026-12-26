@@ -47,6 +47,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `oob.py` | Loopback-first out-of-band callback listener with per-URL tokens, header redaction and callback caps. |
 | `providers.py` | Anthropic Messages and OpenAI Chat Completions adapters over urllib, provider aliases, retries, `fork()`, model fallback with rest periods and per-call usage tracking. |
 | `costs.py` | Money cap from the editable price file, per-call cost counting from usage (helpers stop at 90 percent of the cap) and model-per-role settings. Unknown-priced models are reported as unknown and refused when a cap is set. |
+| `roe.py` | Rules of engagement: test-hour windows with fixed UTC offsets, a shared per-minute request limiter and forbidden technique classes or words. One check used by HTTP, shell/Python, browser and shell relay paths. |
 | `loop.py` | Gotiq's own agent loop, run recorder, manager lifecycle, transcript layout, request pacing, context compaction and run metrics. |
 | `context.py` | Char-based context compaction for the own loop: estimates history size from its JSON length, shortens old tool results first so turns stay, drops the oldest turn groups only when needed, and notes that earlier results were shortened. Pure, no mutation. |
 | `resume.py` | Resume a recorded run: resolve the run id (or `last`), check it belongs to this project and is not closed, and build a bounded text brief from the recorded state. Never switches the active case. |
@@ -623,6 +624,18 @@ patterns, and stops at 60 matches.
 `http_request` validates the case and URL before any network call:
 
 - `scope.authorization` and `scope.rules` gates must pass first;
+- optional rules of engagement in `scope.roe` are checked in one shared path
+  (`roe.py`) for HTTP requests, shell/Python tools, the browser and the shell
+  network relay. `scope.roe` accepts `hours` (one window or a list with `start`,
+  `end`, `days` and fixed `utc_offset`, default UTC; `end` is outside),
+  `max_requests_per_minute` (a shared sliding window per case and project) and
+  `forbidden` technique names or classes (`sqlmap`, `brute-force`, `fuzzing`,
+  `destructive`, `dos`, or a custom literal word). Destructive blocks HTTP
+  `DELETE` and destructive shell commands; bulk batches are refused when
+  `brute-force`, `fuzzing` or `dos` is forbidden. Refusals say "refused by rules
+  of engagement" with the rule matched. Existing approvals and request budgets
+  are unchanged. After the scope stage, changing `scope.roe` needs the terminal
+  confirmation;
 - only `http` and `https`, no credentials, no backslashes, whitespace or control
   characters, ASCII host names. A URL fragment is dropped before the scope check
   and never sent, so hash routes work in the browser while the request path stays

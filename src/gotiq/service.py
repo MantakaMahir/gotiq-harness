@@ -680,6 +680,23 @@ class Harness:
                         "report.line needs report.file, for example report.file src/app.py."
                     )
                 parsed = normalized
+        if canonical == "scope.roe" or canonical.startswith("scope.roe."):
+            from gotiq.roe import validate_roe
+
+            if canonical == "scope.roe":
+                validate_roe(parsed)
+            else:
+                if len(parts) != 3:
+                    raise HarnessError(
+                        "scope.roe fields are: hours, max_requests_per_minute, forbidden."
+                    )
+                raw_scope = case.get("scope")
+                current_scope = raw_scope if isinstance(raw_scope, dict) else {}
+                raw_roe = current_scope.get("roe")
+                current_roe = raw_roe if isinstance(raw_roe, dict) else {}
+                prospective = dict(current_roe)
+                prospective[parts[2]] = parsed
+                validate_roe(prospective)
         if canonical == "scope.allow":
             from gotiq.scope import validate_allow_entries
 
@@ -694,6 +711,7 @@ class Harness:
             validate_identities(parsed)
         if canonical == "scope" and isinstance(parsed, dict):
             from gotiq.auth import validate_identities
+            from gotiq.roe import validate_roe
             from gotiq.scope import parse_deny_rules, validate_allow_entries
 
             parse_deny_rules(parsed.get("deny"))
@@ -701,6 +719,8 @@ class Harness:
                 validate_allow_entries(parsed.get("allow"), root=self.store.root)
             if "identities" in parsed:
                 validate_identities(parsed.get("identities"))
+            if "roe" in parsed:
+                validate_roe(parsed.get("roe"))
         if canonical == "retest.run" or canonical.startswith("retest.run."):
             raise HarnessError("retest.run is managed by the harness. Run `gotiq retest` instead.")
         if canonical == "retest" and isinstance(parsed, dict):

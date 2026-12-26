@@ -722,12 +722,43 @@ class ScopePolicy:
         self._harness = harness
         self._case: dict[str, Any] = {}
         self._loaded_at = float("-inf")
+        self.last_refusal = ""
 
     def _current(self) -> dict[str, Any]:
         if time.monotonic() - self._loaded_at >= self.REFRESH_SECONDS:
             self._case = self._harness.case()
             self._loaded_at = time.monotonic()
         return self._case
+
+    def roe_check(
+        self,
+        *,
+        method: str = "",
+        url: str = "",
+        command: str = "",
+        action: str = "",
+        consume_rate: bool = True,
+        check_rate_limit: bool = True,
+    ) -> bool:
+        """Rules of engagement check against the live case. Sets last_refusal on refusal."""
+        from gotiq.roe import roe_denial
+
+        case = self._current()
+        denial = roe_denial(
+            case,
+            tool="browser",
+            action=action,
+            command=command,
+            method=method,
+            url=url,
+            root=self._harness.store.root,
+            check_rate_limit=check_rate_limit,
+            consume_rate=consume_rate,
+        )
+        if denial:
+            self.last_refusal = denial
+            return False
+        return True
 
     def endpoints(self) -> list[tuple[str, int]]:
         case = self._current()
@@ -737,13 +768,19 @@ class ScopePolicy:
 
     def allows_endpoint(self, host: str, port: int) -> bool:
         case = self._current()
+        self.last_refusal = ""
         if not case_traffic_ready(case):
+            return False
+        if not self.roe_check(url=f"{host}:{port}", method="GET"):
             return False
         return (host.lower().rstrip("."), port) in scope_endpoints(case)
 
     def allows_url(self, url: str) -> bool:
         case = self._current()
+        self.last_refusal = ""
         if not case_traffic_ready(case):
+            return False
+        if not self.roe_check(url=url, method="GET"):
             return False
         access = url_access(url, scope_targets(case), deny_rules(case), allow_traversal=True)
         if not access.allowed:
@@ -754,7 +791,10 @@ class ScopePolicy:
 
     def allows_method(self, method: str) -> bool:
         case = self._current()
+        self.last_refusal = ""
         if not case_traffic_ready(case):
+            return False
+        if not self.roe_check(method=method.upper(), check_rate_limit=False, consume_rate=False):
             return False
         return method.upper() in READ_ONLY_METHODS or is_approved(case, "http-write")
 
@@ -780,6 +820,7 @@ class ShellNetworkPolicy:
         self._harness = harness
         self._case: dict[str, Any] = {}
         self._loaded_at = float("-inf")
+        self.last_refusal = ""
 
     def refresh(self) -> None:
         """Reload the case on the next check, so a new approval applies at once."""
@@ -794,8 +835,37 @@ class ShellNetworkPolicy:
     def _allowed(self, case: dict[str, Any]) -> bool:
         return case_traffic_ready(case) and is_approved(case, "shell-network")
 
+    def _roe_allows(
+        self,
+        case: dict[str, Any],
+        *,
+        method: str = "",
+        url: str = "",
+        check_rate_limit: bool = False,
+        consume_rate: bool = False,
+    ) -> bool:
+        from gotiq.roe import roe_denial
+
+        denial = roe_denial(
+            case,
+            tool="shell",
+            method=method,
+            url=url,
+            root=self._harness.store.root,
+            check_rate_limit=check_rate_limit,
+            consume_rate=consume_rate,
+        )
+        if denial:
+            self.last_refusal = denial
+            return False
+        return True
+
     def approved(self) -> bool:
-        return self._allowed(self._current())
+        case = self._current()
+        self.last_refusal = ""
+        if not self._allowed(case):
+            return False
+        return self._roe_allows(case)
 
     def endpoints(self) -> list[tuple[str, int]]:
         case = self._current()
@@ -805,24 +875,37 @@ class ShellNetworkPolicy:
 
     def allows_endpoint(self, host: str, port: int) -> bool:
         case = self._current()
+        self.last_refusal = ""
         if not self._allowed(case):
+            return False
+        if not self._roe_allows(case, url=f"{host}:{port}"):
             return False
         return (host.lower().rstrip("."), port) in scope_endpoints(case)
 
     def allows_url(self, url: str) -> bool:
         case = self._current()
+        self.last_refusal = ""
         if not self._allowed(case):
+            return False
+        if not self._roe_allows(case, url=url):
             return False
         return in_scope(url, scope_targets(case), deny_rules(case))
 
     def allows_method(self, method: str) -> bool:
-        return self._allowed(self._current())
+        case = self._current()
+        self.last_refusal = ""
+        if not self._allowed(case):
+            return False
+        return self._roe_allows(case, method=method)
 
     def consume(self) -> bool:
         """Reserve one request from the budget for a new shell connection."""
         with self._harness.store.edit_lock():
             case = self._harness.case()
+            self.last_refusal = ""
             if not self._allowed(case):
+                return False
+            if not self._roe_allows(case, check_rate_limit=True, consume_rate=True):
                 return False
             scope = case.get("scope")
             budget = scope.get("budget") if isinstance(scope, dict) else None

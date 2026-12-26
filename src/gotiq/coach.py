@@ -255,6 +255,9 @@ def case_brief(case: dict[str, Any]) -> str:
         else "not recorded"
     )
     lines.append(f"- Budget: {budget_text}")
+    roe = scope.get("roe")
+    if isinstance(roe, dict) and roe:
+        lines.append(f"- Rules of engagement: {json.dumps(roe, ensure_ascii=False)}")
     raw_hyps = case.get("hypotheses")
     hyps = [h for h in raw_hyps if isinstance(h, dict)] if isinstance(raw_hyps, list) else []
     open_hyps = [h for h in hyps if str(h.get("status", "open")) in ("open", "")]

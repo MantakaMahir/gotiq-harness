@@ -541,12 +541,14 @@ class ScopeProxy:
             host, port, allowed = self._decide(method, target, headers)
             if not allowed:
                 self.log.add(host, port, blocked=1)
+                reason = "outside recorded scope or not approved"
+                refusal = getattr(self.policy, "last_refusal", "")
+                if isinstance(refusal, str) and refusal.startswith("refused by rules"):
+                    reason = refusal
                 if self.on_block is not None:
                     where = f"connection to {host}:{port}" if method == "CONNECT" else target
-                    self.on_block(f"{where} (stopped by the scope proxy)")
-                await _refuse(
-                    reader, writer, "403 Forbidden", "outside recorded scope or not approved"
-                )
+                    self.on_block(f"{where} ({reason})")
+                await _refuse(reader, writer, "403 Forbidden", reason)
                 return
             try:
                 up_reader, upstream = await _dial(host, port)
