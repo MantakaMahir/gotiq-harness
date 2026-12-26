@@ -346,7 +346,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = can_sub.add_parser("remove", help="remove a canary by id")
     _add_path(p)
     p.add_argument("canary_id")
-    p = can_sub.add_parser("check", help="scan recorded HTTP answers for canary hashes")
+    p = can_sub.add_parser(
+        "check", help="check recorded answers for canaries and clean older .gotiq files"
+    )
     _add_path(p)
     p.add_argument("--request-id", default="", help="scan one recorded request, for example REQ-1")
     p.add_argument("--limit", type=int, default=200, help="how many recent answers to scan")
@@ -994,7 +996,8 @@ def _cmd_canary(args: argparse.Namespace) -> int:
         print(f"Value (shown once, not stored): {value}")
         print(
             "Place this value in the application, then remove it with "
-            f"`gotiq canary remove {result['id']}` when done. Only its hash is stored."
+            f"`gotiq canary remove {result['id']}` when done. Only its hash is stored, also after "
+            "removal, so later answers stay redacted."
         )
         return EXIT_OK
     if command == "list":
@@ -1008,6 +1011,8 @@ def _cmd_canary(args: argparse.Namespace) -> int:
                 line += f"  [{item['location']}]"
             if item["notes"]:
                 line += f"  {item['notes']}"
+            if item.get("sent_from"):
+                line += f"  (sent by the tester from REQ-{item['sent_from']}, no longer proof)"
             print(line)
         return EXIT_OK
     if command == "remove":
