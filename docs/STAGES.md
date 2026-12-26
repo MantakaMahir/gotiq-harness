@@ -271,6 +271,7 @@ The report lists them.
 | `http-write` | State-changing HTTP methods (POST, PUT, PATCH, DELETE), a method-override header (including underscore spellings), a `_method` query parameter, or a read-only request with a non-empty body through the own-loop `http_request` tool and the browser. Not needed for a change to an object this run created, at that object's exact URL. |
 | `active-tests` | Scope-wide grant for any `active` hypothesis in this case. Recorded by `kaiken scan --allow-active`, or with `kaiken approve active-tests --reason "..." --by "Name"`. It does not cover `write` tests or `http-write`. |
 | `write-tests` | Scope-wide grant for any `active` or `write` hypothesis in this case. Recorded by `kaiken scan --allow-write`, which also records `http-write`. Only the authorising person should request it. |
+| `shell-network` | Network traffic from sandbox shell and Python commands to in-scope hosts. Kaiken checks host and port only, not the method or path. Each connection uses one request from the budget. Recorded by `kaiken scan --allow-shell-network`, or with `kaiken approve shell-network --reason "..." --by "Name"`. |
 
 Per-hypothesis approvals are tied to the hypothesis fields. Scope-wide grants
 have no hypothesis fingerprint because the person who authorised the scan
@@ -591,8 +592,9 @@ kaiken scan --target https://staging.example.test --authorized-by "Your Name" --
   spelling, the provider key and model, and that each HTTP target answers. Each
   failure says what to fix, and `--no-sandbox` does not skip these checks.
 - After the scope stage, `kaiken set` or `kaiken add` on `scope.allow`,
-  `scope.budget` or `scope.authorization`, or replacing `scope.deny` to remove a
-  rule, needs an interactive terminal and a typed `CONFIRM`.
+  `scope.budget`, `scope.authorization`, `scope.roe` or `scope.marker`, or
+  replacing `scope.deny` to remove a rule, needs an interactive terminal and a
+  typed `CONFIRM`.
 - Exit codes: `0` completed scan with no proven finding at or above `--fail-on`
   after a recorded report (or a case closed with a reason) with at least one
   answered request, `1` error (missing model or key, Docker unavailable or
