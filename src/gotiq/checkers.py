@@ -1099,6 +1099,145 @@ class OpenRedirectChecker(_Checker):
         )
 
 
+# ---- path-shape bypass ------------------------------------------------------
+
+
+def _replace_path(url: str, path: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+
+
+def _is_refused(step: _Step) -> bool:
+    if step.status in (401, 403):
+        return True
+    if step.status is not None and 300 <= step.status < 400:
+        location = _header_value(step.headers, "location").lower()
+        if any(word in location for word in ("login", "signin", "sign-in", "auth", "sso")):
+            return True
+    return False
+
+
+class PathBypassChecker(_Checker):
+    """Normal path refused without login, then a shape variant allowed with a different body."""
+
+    name = "path_bypass"
+    default_identity = "none"
+    require_param = False
+
+    def _shape_variants(self) -> list[tuple[str, str]]:
+        base = urllib.parse.urlsplit(self._absolute(self.url)).path.rstrip("/") or "/"
+        if base == "/":
+            return []
+        variants = [
+            ("trailing slash", base + "/"),
+            ("semicolon", base + ";x=1"),
+            ("encoded slash", base + "%2f"),
+            ("case", base.upper() if base != base.upper() else base.lower()),
+        ]
+        return [(label, value) for label, value in variants if value != base]
+
+    def planned_requests(self) -> int:
+        variants = self._shape_variants()
+        if not variants:
+            raise HarnessError("path_bypass needs a path other than /")
+        return 3 * self.rounds * len(variants)
+
+    def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
+        normal_url = self._absolute(self.url)
+        variants = self._shape_variants()
+        details: dict[str, Any] = {"variants": {}}
+        first_unclear = ""
+        blocked_count = 0
+        premise_refused = False
+        for label, variant_path in variants:
+            variant_url = _replace_path(normal_url, variant_path)
+            flags: list[bool] = []
+            trios: list[tuple[_Step, _Step, _Step]] = []
+            blocked = ""
+            variant_unclear = ""
+            for r in range(self.rounds):
+                control_url = _with_query_param(normal_url, "gqcontrol", secrets.token_hex(4))
+                normal = self._send(r, "normal", "normal path", normal_url)
+                try:
+                    attack = self._send(r, "attack", f"{label} variant", variant_url)
+                except HarnessError as exc:
+                    message = str(exc)
+                    if message.startswith("refused:"):
+                        blocked = message
+                        break
+                    raise
+                control = self._send(r, "control", "normal path control", control_url)
+                if not _answered(normal) or not _answered(attack) or not _answered(control):
+                    variant_unclear = (
+                        f"{label} variant: a request got no usable answer "
+                        "(network failure or rate limit)"
+                    )
+                    continue
+                normal_refused = _is_refused(normal)
+                control_refused = _is_refused(control)
+                premise_refused = premise_refused or normal_refused
+                attack_allowed = (
+                    attack.status is not None
+                    and 200 <= attack.status < 300
+                    and _fingerprint(attack) != _fingerprint(normal)
+                    and _fingerprint(attack) != _fingerprint(control)
+                )
+                flags.append(bool(normal_refused and control_refused and attack_allowed))
+                trios.append((normal, attack, control))
+            if blocked:
+                blocked_count += 1
+                details["variants"][label] = {"blocked": blocked[:240], "rounds": flags}
+                continue
+            details["variants"][label] = {"rounds": flags}
+            if variant_unclear:
+                first_unclear = first_unclear or variant_unclear
+                continue
+            if flags and all(flags):
+                decisive = [step for trio in trios for step in trio]
+                return (
+                    "confirmed",
+                    (
+                        f"path-shape bypass confirmed: the normal path and control stayed "
+                        f"refused without login while the {label} variant was allowed with a "
+                        f"different body across {self.rounds} rounds"
+                    ),
+                    details,
+                    decisive,
+                )
+            if any(flags):
+                first_unclear = (
+                    f"{label} variant was allowed in some rounds but not all; repeats did not agree"
+                )
+        if blocked_count == len(variants):
+            return (
+                "unclear",
+                "every path-shape variant was refused by scope or hypothesis rules; cannot decide",
+                details,
+                None,
+            )
+        if first_unclear:
+            return "unclear", first_unclear, details, None
+        if not premise_refused:
+            return (
+                "not_confirmed",
+                (
+                    "the normal path was not refused without login, so no path-shape bypass "
+                    f"was shown across {self.rounds} rounds"
+                ),
+                details,
+                None,
+            )
+        return (
+            "not_confirmed",
+            (
+                "no path-shape variant was allowed while the normal path and control stayed "
+                f"refused without login across {self.rounds} rounds"
+            ),
+            details,
+            None,
+        )
+
+
 # ---- registry ---------------------------------------------------------------
 
 CHECKERS: dict[str, type[_Checker]] = {
@@ -1107,6 +1246,7 @@ CHECKERS: dict[str, type[_Checker]] = {
     "path_traversal": PathTraversalChecker,
     "timing": TimingChecker,
     "open_redirect": OpenRedirectChecker,
+    "path_bypass": PathBypassChecker,
 }
 
 

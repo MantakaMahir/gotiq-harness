@@ -73,6 +73,22 @@ class _VulnHandler(BaseHTTPRequestHandler):
             self._timing(query.get("id", [""])[0], parsed.path)
         elif parsed.path in ("/redirect", "/redirect_meta", "/redirect_safe", "/redirect_reflect"):
             self._redirect(query.get("next", [""])[0], parsed.path)
+        elif parsed.path.startswith("/admin") or parsed.path == "/open_admin":
+            self._admin_shape(self.path.split("?", 1)[0])
+        else:
+            self._send(404, "not found")
+
+    def _admin_shape(self, raw_path: str) -> None:
+        if raw_path.startswith("/open_admin"):
+            self._send(200, "admin console")
+            return
+        if raw_path.startswith("/admin_safe"):
+            self._send(403, "forbidden")
+            return
+        if raw_path in ("/admin/", "/admin;x=1", "/admin%2f", "/admin%2F"):
+            self._send(200, "admin console secrets")
+        elif raw_path == "/admin":
+            self._send(403, "forbidden")
         else:
             self._send(404, "not found")
 
@@ -639,3 +655,72 @@ def test_open_redirect_custom_external_host_and_bad_host(tmp_path, vuln_server):
         external_host="example.test",
     )
     assert result["verdict"] == "confirmed"
+
+
+# ---- path-shape bypass ------------------------------------------------------
+
+
+def test_path_shape_bypass_confirmed_with_control_staying_refused(tmp_path, vuln_server):
+    base, server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="path_bypass", url=f"{base}/admin")
+    assert result["verdict"] == "confirmed"
+    assert "trailing slash" in result["reason"].lower()
+    assert len(server.records) == 6  # normal, variant, control per round
+    assert server.records[0] == "/admin"
+    assert server.records[1] == "/admin/"
+    assert server.records[2].startswith("/admin?gqcontrol=")
+    roles = [item["role"] for item in h.case()["evidence"]]
+    assert roles.count("attack") == 1 and roles.count("control") == 1
+
+
+def test_path_shape_bypass_not_confirmed_when_all_variants_refused(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="path_bypass", url=f"{base}/admin_safe")
+    assert result["verdict"] == "not_confirmed"
+    assert len(result["requests"]) == 24
+
+
+def test_path_shape_bypass_not_confirmed_when_normal_path_is_open(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="path_bypass", url=f"{base}/open_admin")
+    assert result["verdict"] == "not_confirmed"
+    assert "not refused" in result["reason"].lower()
+
+
+def test_path_shape_bypass_with_approved_hypothesis_proves_high_finding(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    h.add_hypothesis(
+        title="Admin console reachable with a path variant",
+        bug_class="broken access control",
+        target="GET /admin",
+        why="A path-shape variant may skip the auth filter.",
+        impact="Read the admin console without login.",
+        test_plan="Compare the normal path and shape variants without login.",
+    )
+    h.approve("H-1", "Lab approved", approved_by="Owner")
+    result = _run(h, checker="path_bypass", url=f"{base}/admin", hypothesis_id="H-1")
+    assert result["verdict"] == "confirmed"
+    assert "trailing slash" in result["details"]["variants"]
+    out = h.prove_hypothesis(
+        "H-1",
+        "The normal path and control were refused; a trailing-slash variant returned the console.",
+        result["evidence_ids"],
+        severity="high",
+        severity_reason="Reads the admin console without login.",
+        fix="Normalize paths before the auth check.",
+        verification="Repeat the variant without login and expect 403.",
+    )
+    assert "not accepted" not in out
+    assert prove_evidence(h.case()).ok is True
+
+
+def test_path_shape_bypass_planned_budget_is_checked(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base, budget=10)
+    with pytest.raises(HarnessError, match="needs 24 request"):
+        _run(h, checker="path_bypass", url=f"{base}/admin")
+    assert h.case()["usage"]["http_requests"] == 0
