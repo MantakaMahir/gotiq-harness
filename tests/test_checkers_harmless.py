@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from gotiq.checkers import _same_page, run_checker
+from gotiq.checkers import _holds_any_number, _same_page, run_checker
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence
 from gotiq.oob import OutOfBandListener
@@ -218,6 +218,13 @@ def test_ssti_is_not_confirmed_by_a_page_full_of_numbers(lab):
         return (200, dump) if re.search(r"[{$<#]", value) else (200, "ok")
 
     assert lab(app, "ssti")["verdict"] != "confirmed"
+
+
+def test_ssti_decoys_ignore_digits_inside_the_real_product(monkeypatch):
+    # 100 * 123 = 12300 is part of 612300, which is the answer itself and no other number.
+    monkeypatch.setattr("gotiq.checkers._random_factors", lambda: (100, 123))
+    assert _holds_any_number("Hello 612300", 612300) is False
+    assert _holds_any_number("Hello 612300, order 12300", 612300) is True
 
 
 def test_ssti_real_bug_still_confirms_on_a_page_with_some_numbers(lab):

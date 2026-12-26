@@ -628,7 +628,8 @@ def _random_factors() -> tuple[int, int]:
 def _holds_any_number(body: str, product: int) -> bool:
     """True when the page also holds products that were never sent, so a match means nothing."""
     decoys = {a * b for a, b in (_random_factors() for _ in range(DECOY_PRODUCTS))} - {product}
-    return any(str(decoy) in body for decoy in decoys)
+    rest = body.replace(str(product), " ")
+    return any(str(decoy) in rest for decoy in decoys)
 
 
 class SSTIChecker(_Checker):
