@@ -431,8 +431,9 @@ kaiken export --out kaiken-report.md
 kaiken export --out findings.sarif
 ```
 
-Add `--path <project>` to any command to work in another folder. Use
-`kaiken mode pro` to hide coaching text. `kaiken export` infers Markdown (`.md`),
+Add `--path <project>` to any case command to work in another folder.
+`kaiken mcp` takes the folder as an argument. Use `kaiken mode pro` to hide
+coaching text. `kaiken export` infers Markdown (`.md`),
 HTML (`.html`), JSON (`.json`), SARIF (`.sarif`), CSV (`.csv`) or coverage
 (`.coverage`) from the file extension, or takes
 `--format md|html|json|sarif|csv|coverage`. The coverage report needs
@@ -570,8 +571,9 @@ kaiken scan --target-list scope.txt --authorized-by "Your Name" --mode quick --f
 kaiken scan --target https://staging.example.test --authorized-by "Your Name" --allow-active --deny https://staging.example.test/admin
 ```
 
-- `--authorized-by` is required and is written to `scope.authorization` and
-  scope-wide approvals.
+- `--authorized-by` is required. The name goes to `scope.authorized_by` and to the
+  scope-wide approvals. `--authorization` sets the permission text in
+  `scope.authorization`. Without it, Kaiken writes a short text with the name.
 - Modes: `quick` = 40 turns / 100 requests / 15 minutes; `standard` = 120 / 300
   / 60 (default); `deep` = 300 / 800 / 240. Override with `--max-turns`,
   `--max-requests`, `--max-minutes`.
@@ -602,8 +604,9 @@ kaiken scan --target https://staging.example.test --authorized-by "Your Name" --
   unfinished scan (target did not answer preflight, report gate not recorded,
   not closed with a reason, or no HTTP request got an answer), `64` usage or
   argument error (unknown option or bad value; earlier builds returned `2` for
-  both a usage error and a finding). `--fail-on none` disables only the finding
-  code. Case edit commands refuse to run without a case and leave no `.kaiken/`
+  both a usage error and a finding), `130` stopped with Ctrl+C. An unfinished scan
+  returns `3` even when it proved a finding. `--fail-on none` disables only the
+  finding code. Case edit commands refuse to run without a case and leave no `.kaiken/`
   lock behind; `init`, `setup` and `install` refuse a `--path` folder that does
   not exist.
 - A model that stops early gets one nudge turn listing what is still open;
