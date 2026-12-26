@@ -122,6 +122,16 @@ own alpha track.
   had not sent. Before this an echoed request could be recorded as proof.
 - Browser and WebSocket answers can now record canary proof. A screenshot of a page
   that shows a planted value is not kept.
+- Passwords and TOTP secrets of named users are masked in tool output, the traffic
+  log, stored bodies, run events, the case file and reports. This covers raw, URL,
+  JSON and HTML-escaped forms and short passwords. More secret field names, such as
+  `pass`, `pin` and `credential`, must now use `env`.
+- An expired named-user session is also found when the target only redirects to its
+  login page. Gotiq logs in once and retries once. A plain 403 stays a refusal, and
+  automatic logins pause when they do not help, so they cannot loop.
+- The access matrix holds its user cap when `users` is left out, skips a logout named
+  in a query, body or header, renews expired sessions within its request cap, and
+  sends headers that name the owner only as the owner.
 
 ### Added
 

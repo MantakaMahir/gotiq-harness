@@ -938,8 +938,10 @@ starting with `/` resolved against the first scope target origin), optional
 a required `success` object, optional `relogin_hint` and optional `logout_url`.
 `fields` lists 1 to 20 login fields; each has a `name` and exactly one of a
 literal `value`, an environment variable name in `env`, or `totp: true`.
-Literal values whose field name looks like a secret (password, token, otp and
-similar) are refused, as are unknown keys and secret-looking top-level keys:
+Literal values whose field name looks like a secret (password, pass, pw, pin,
+passcode, credential, token, otp and similar) are refused, as are unknown keys
+and secret-looking top-level keys. An older case that still holds such a literal
+is not used for login:
 the case stores only environment variable names such as `ALICE_PASSWORD`, never
 a password or TOTP secret. `success` may combine `status` (one code or a short
 list), `url_contains`, `location_contains`, `body_contains` and `selector`.
@@ -962,33 +964,77 @@ the failed step and a short reason: a missing or refused password is `password`,
 a missing TOTP env or refused TOTP login is `code`, and scope, approval, budget,
 network or server failures are `outside`. The optional `relogin_hint` appears
 only as a next-step error message; no model is asked to read a secret.
+Each login starts without old cookies in a temporary jar. It replaces the saved
+session only when it succeeds and set a cookie. A refused login drops the saved
+session; any other failure keeps it.
+
+Passwords and TOTP secrets of named users are read from the environment and
+masked wherever text can land: tool output, `http_body`, the traffic log, stored
+bodies, run and helper events, the case file and reports. `redact.login_secrets`
+matches raw, URL, JSON and HTML-escaped forms. A value of 8 or more characters is
+masked everywhere. A shorter one is masked only where it stands alone as a whole
+value, not inside a word, path, host name or id. A value of one or two
+characters, or one that equals a username, role or common field name, is masked
+only as the value of a password-like field. The answer to the login POST is
+stricter, because any echo there is the secret that was just sent. In Gotiq's own
+notes an ordinary short word such as `test` stays, unless it is written as a
+value. Success checks and session checks read the unmasked answer in memory.
 
 `identity` on HTTP tools stays `operator`, `none` or `custom` and now also
 accepts a named user from `scope.identities`. A named-user request sends that
 user's saved session jar (it refuses a foreign `cookie_jar`), applies no
 operator default headers and logs the user name in the traffic log `identity`
-field and the surface ledger. Calling a named-user tool without a saved session
-logs in first. If a non-login response returns 401 or 403, or a read-only HTML
-response loses the configured `body_contains` or `selector` marker, Gotiq logs
-in once and retries the request once, then says that it logged in again and
-retried once; it never loops. State-changing requests are not retried on marker
-loss so a write cannot be sent twice. The access matrix records each request
-under the identity that sent it, and the coverage report lists configured users
-and used identities.
+field and the surface ledger. Other identities cannot use a `user-<name>` jar.
+Replaying a request as someone else drops the recorded login and the headers that
+name the first user. Calling a named-user tool without a saved session logs in
+first.
+
+Gotiq logs in once more and retries the request once when an answer shows an
+expired session. The signs are a 401 or 440, a 403 that asks for a login, and for
+read-only requests a redirect to the login page, a page that shows the recipe's
+login form, or an HTML page without the configured `body_contains` or `selector`
+marker. A plain 403 or another redirect is a real answer for a logged-in user. It
+counts as expired only when the same login could open that page before. A write
+that is redirected to the login page is not sent again; the result says so.
+
+Automatic logins cannot loop. When a fresh login does not change the answer, the
+result says the user is refused there, and automatic renewals for that user pause
+for two minutes. They also pause after five renewals in two minutes. No renewal
+is sent when fewer than 3 requests are left in the budget. A refused password is
+not tried again until the recipe or its environment values change, or `http_login`
+is called. Parallel requests share one renewal. `http_batch` never logs in; it
+says which session looks expired. The access matrix records each request under
+the identity that sent it, and the coverage report lists configured users and
+used identities.
 
 `access_matrix` (MCP `gotiq_access_matrix`) takes recorded request ids that
 belong to one named owner, optional `owner`, optional `users` and an optional
 unique random `marker` planted in the owner's private data. It checks the whole
 plan before sending anything: every route and login URL must be in recorded
-scope, the hard caps are 10 routes, 8 other users and 60 requests per call,
-the request budget must cover the plan, state-changing routes need a recorded
-`active-tests` or `write-tests` grant plus `http-write` approval, and each user
-must have a saved session or an allowed login. Logout routes are never sent:
-paths with `logout`, `log-out`, `log_out`, `signout`, `sign-out`, `sign_out`,
-`session` or `sessions` segments, plus any configured `logout_url`, are skipped
-and listed. For each read-only route it repeats the owner's request first, then
-sends it with identity `none`, then as each other named user (never the owner).
-Answers are sorted as `refused` (401/403 or a login redirect), `public` (same
+scope, the hard caps are 10 routes, 8 other users and 60 requests per call
+(logins count), the request budget must cover the plan, state-changing routes
+need a recorded `active-tests` or `write-tests` grant plus `http-write` approval,
+and each user must have a saved session or an allowed login. With more than 8
+other users, `users` must name the ones to compare. Logout routes are never sent.
+A route is skipped and listed when its path, a query or body field, a GraphQL
+mutation or an action header says logout, logoff, sign out, sign off or end
+session, when the path has a `session` or `sessions` segment, or when it matches a
+configured `logout_url`. A search text or a return address that only mentions
+logout is still sent. For each read-only route it repeats the owner's request
+first, then sends it with identity `none`, then as each other named user (never
+the owner). Headers that name the owner, such as `X-User`, `X-Role`, `X-Admin` or
+any header holding the owner's username, are sent only as the owner. Tenant
+headers stay, because they name the data and not the caller.
+
+The matrix renews an expired session at most once per user and run, then sends
+that request again. Besides the signs above, it checks a user who gets exactly
+the visitor's answer while the owner gets another one. The second answer decides,
+so a real denial stays `refused`. These logins and repeats count toward the cap
+and the budget. When there is no room for them the row is `unclear`, not
+`refused`, and a note says to log in and run it again. A failed login stops all
+further tries for that user in the run.
+Answers are sorted as `refused` (401, 403, 440, a login redirect or the login
+form), `public` (same
 status and body as the no-login answer and not the owner's private data),
 `got_owner_data` (the marker is present, or the answer matches the owner's
 answer through `trafficdiff.body_equal`, and it is not public) or `unclear`.
