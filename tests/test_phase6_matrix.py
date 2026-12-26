@@ -196,7 +196,7 @@ class _MatrixHandler(BaseHTTPRequestHandler):
                 server.end_session_hits += 1  # type: ignore[attr-defined]
             self._send(200, {"Content-Type": "text/plain"}, "end")
             return
-        if path == "/write" and self.command == "POST":
+        if path == "/items" and self.command == "POST":
             if not user:
                 self._send(401, {"Content-Type": "application/json"}, '{"error":"login"}')
                 return
@@ -322,7 +322,7 @@ def _req(h: Harness, *, method: str = "GET", url: str, identity: str) -> str:
 
 
 def test_matrix_sorts_refused_public_got_data_unclear_and_saves_leads(matrix_env):
-    h, server, base = matrix_env
+    h, server, _base = matrix_env
     private_id = _req(h, url="/private", identity="alice")
     public_id = _req(h, url="/public", identity="alice")
     admin_id = _req(h, url="/admin", identity="alice")
@@ -377,8 +377,7 @@ def test_matrix_sorts_refused_public_got_data_unclear_and_saves_leads(matrix_env
     bob_private = [
         entry
         for entry in new_entries
-        if entry["request"]["identity"] == "bob"
-        and entry["request"]["url"].endswith("/private")
+        if entry["request"]["identity"] == "bob" and entry["request"]["url"].endswith("/private")
     ]
     assert len(bob_private) == 1 and bob_private[0]["response"]["status"] == 200
     for entry in new_entries:
@@ -395,16 +394,16 @@ def test_matrix_sorts_refused_public_got_data_unclear_and_saves_leads(matrix_env
 
 
 def test_matrix_never_sends_logout_and_stops_writes_after_first_accepted(matrix_env):
-    h, server, base = matrix_env
+    h, server, _base = matrix_env
+    # Add the active/write grant needed to record and later matrix a state-changing request.
+    h.approve("active-tests", "Local matrix writes", approved_by="Owner")
     logout_id = _req(h, url="/logout", identity="alice")
     assert server.logout_hits == 1
     assert auth.login_user(h, "alice").ok is True
     end_id = _req(h, url="/end-session", identity="alice")
     assert server.end_session_hits == 1
-    write_id = _req(h, method="POST", url="/write", identity="alice")
+    write_id = _req(h, method="POST", url="/items", identity="alice")
     assert server.write_hits["alice"] == 1
-    # Add the active/write grant needed for a state-changing matrix request.
-    h.approve("active-tests", "Local matrix writes", approved_by="Owner")
     records_before = len(server.records)
     entries_before = len(h.store.evidence_path().read_text(encoding="utf-8").splitlines())
     out = authmatrix.run_access_matrix(h, request_ids=[logout_id, end_id, write_id])
@@ -413,11 +412,11 @@ def test_matrix_never_sends_logout_and_stops_writes_after_first_accepted(matrix_
     assert server.end_session_hits == 1
     # Only the owner repeat of the write route was sent, then the route stopped.
     new_records = server.records[records_before:]
-    assert [(r["method"], r["path"]) for r in new_records] == [("POST", "/write")]
+    assert [(r["method"], r["path"]) for r in new_records] == [("POST", "/items")]
     assert server.write_hits["alice"] == 2 and server.write_hits["bob"] == 0
     entries_after = h.store.evidence_path().read_text(encoding="utf-8").splitlines()
     assert len(entries_after) == entries_before + 1
-    write_line = next(line for line in out.splitlines() if "/write" in line)
+    write_line = next(line for line in out.splitlines() if "/items" in line)
     assert "stop" in write_line.lower() or "accepted" in write_line.lower()
     assert "write" in out.lower()
 
@@ -433,7 +432,7 @@ def test_matrix_writes_need_active_or_write_approval_and_scope_refusal_sends_not
     h = _harness(tmp_path / "no-write-grant", base, [_alice(base), _bob(base)])
     assert auth.login_user(h, "alice").ok is True
     assert auth.login_user(h, "bob").ok is True
-    write_id = _req(h, method="POST", url="/write", identity="alice")
+    write_id = _req(h, method="POST", url="/items", identity="alice")
     before = len(server.records)
     lines_before = len(h.store.evidence_path().read_text(encoding="utf-8").splitlines())
     with pytest.raises(HarnessError, match="active-tests or write-tests"):
@@ -442,21 +441,20 @@ def test_matrix_writes_need_active_or_write_approval_and_scope_refusal_sends_not
     assert len(h.store.evidence_path().read_text(encoding="utf-8").splitlines()) == lines_before
 
     # Scope refusal is checked for the whole plan before any request.
-    h2 = _harness(
-        tmp_path / "scoped", base, [_alice(base), _bob(base)], approvals=("http-write",)
-    )
+    h2 = _harness(tmp_path / "scoped", base, [_alice(base), _bob(base)], approvals=("http-write",))
     assert auth.login_user(h2, "alice").ok is True
     private_id = _req(h2, url="/private", identity="alice")
     h2.set_field("scope.deny", ["/private"])
     before = len(server.records)
     lines_before = len(h2.store.evidence_path().read_text(encoding="utf-8").splitlines())
-    with pytest.raises(HarnessError, match="outside recorded scope|denied"):
+    with pytest.raises(HarnessError, match=r"outside recorded scope|denied"):
         authmatrix.run_access_matrix(h2, request_ids=[private_id], marker=PRIVATE_MARKER)
     assert len(server.records) == before
     assert len(h2.store.evidence_path().read_text(encoding="utf-8").splitlines()) == lines_before
 
 
-def test_matrix_caps_are_hard_and_validated_before_any_request(matrix_env):
+def test_matrix_caps_are_hard_and_validated_before_any_request(matrix_env, tmp_path):
+    h, server, base = matrix_env
     h, server, base = matrix_env
     public_id = _req(h, url="/public", identity="alice")
     before = len(server.records)
@@ -470,7 +468,7 @@ def test_matrix_caps_are_hard_and_validated_before_any_request(matrix_env):
     with pytest.raises(HarnessError, match="at most"):
         authmatrix.run_access_matrix(h, request_ids=too_many_routes)
     too_many_users = ["alice", *[f"user{i}" for i in range(authmatrix.MAX_MATRIX_USERS + 1)]]
-    with pytest.raises(HarnessError, match="at most|unknown|owner"):
+    with pytest.raises(HarnessError, match=r"at most|unknown|owner"):
         authmatrix.run_access_matrix(h, request_ids=[public_id], users=too_many_users)
     assert len(server.records) == before
     # Total request cap needs refusing before login attempts or sends.
@@ -486,7 +484,7 @@ def test_matrix_caps_are_hard_and_validated_before_any_request(matrix_env):
     for _ in range(min(authmatrix.MAX_MATRIX_ROUTES, 10)):
         route_ids.append(_req(h_big, url="/public", identity="alice"))
     before_big = len(server.records)
-    with pytest.raises(HarnessError, match="request cap|needs"):
+    with pytest.raises(HarnessError, match=r"request cap|needs"):
         authmatrix.run_access_matrix(h_big, request_ids=route_ids, owner="alice")
     assert len(server.records) == before_big
 

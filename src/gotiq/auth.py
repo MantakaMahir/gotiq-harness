@@ -419,7 +419,8 @@ def session_summary(harness: Any, case: dict[str, Any]) -> dict[str, Any]:
     users: list[dict[str, Any]] = []
     for ident in case_identities(case):
         name = str(ident.get("name", ""))
-        record = records.get(name) if isinstance(records.get(name), dict) else {}
+        raw_record = records.get(name)
+        record: dict[str, Any] = raw_record if isinstance(raw_record, dict) else {}
         users.append(
             {
                 "name": name,
@@ -501,9 +502,7 @@ def success_check_matches(ident: dict[str, Any], outcome: Any) -> bool:
             return False
     if success.get("body_contains") and str(success["body_contains"]) not in body:
         return False
-    if success.get("selector") and not _selector_present(body, str(success["selector"])):
-        return False
-    return True
+    return not (success.get("selector") and not _selector_present(body, str(success["selector"])))
 
 
 def _path_word_match(path: str, words: tuple[str, ...]) -> bool:

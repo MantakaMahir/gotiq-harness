@@ -38,7 +38,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from gotiq import __version__, auth, checks, crawler, jsroutes, toolbox, traffic
+from gotiq import __version__, auth, authmatrix, checks, crawler, jsroutes, toolbox, traffic
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
 from gotiq.oob import OutOfBandListener
@@ -5257,6 +5257,35 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 harness,
                 user=user,
                 pacer=opts.pacer,
+                proxy=opts.proxy,
+                tls_cert=opts.tls_cert,
+            ),
+        ),
+        Tool(
+            "access_matrix",
+            "Repeat recorded owner request ids as the owner, no login and each other named user. "
+            "Checks the whole plan against scope, caps, budget and write grants before any send. "
+            "Never sends logout routes; state-changing routes stop after the first accepted write. "
+            "Sorts answers refused, public, got_owner_data or unclear. Saves leads, not proof, "
+            "and returns a compact table without private bodies or secrets.",
+            _object_schema(
+                {
+                    "request_ids": {"type": "array", "items": {"type": "string"}},
+                    "owner": {"type": "string"},
+                    "users": {"type": "array", "items": {"type": "string"}},
+                    "marker": {"type": "string"},
+                },
+                ["request_ids"],
+            ),
+            lambda request_ids, owner="", users=None, marker="": authmatrix.run_access_matrix(
+                harness,
+                request_ids=request_ids,
+                owner=owner,
+                users=users,
+                marker=marker,
+                pacer=opts.pacer,
+                default_headers=opts.default_headers,
+                secret_header_names=opts.secret_header_names,
                 proxy=opts.proxy,
                 tls_cert=opts.tls_cert,
             ),
