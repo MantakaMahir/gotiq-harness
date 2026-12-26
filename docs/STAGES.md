@@ -323,7 +323,8 @@ with a clear reason.
   `kaiken surface --skip EP-1 --reason "..."` skips an untested endpoint from
   the terminal. MCP: `kaiken_surface`. Own loop: `kaiken_surface`.
 - `kaiken_surface_skip(endpoint_id, reason)` records an honest reason for an
-  endpoint that cannot be tested safely. When the request budget is spent, one
+  endpoint that cannot be tested safely. Several ids can share one reason
+  (`EP-4, EP-5`, up to 25); one bad id skips nothing. When the request budget is spent, one
   call with endpoint id `rest` (also `remaining`, `all` or `*`) marks every
   untested endpoint `not_reached`; the gate, report and coverage show the count
   and reason. The own loop, CLI, and MCP all expose it; `kaiken_surface_skip` is
@@ -491,7 +492,7 @@ The own loop calls the same operations as tools. These differences matter:
   needs a `Location` and a `Location` alone defaults to 302. `kaiken_surface`
   shows the API surface ledger, `surface_sweep` probes the untested read-only
   endpoints in one compact logged batch, and `kaiken_surface_skip` skips one
-  endpoint or marks all remaining `not_reached` when the budget is spent.
+  or several endpoints or marks all remaining `not_reached` when the budget is spent.
 - `crawl_site` crawls same-origin pages through the HTTP rules and records
   read-only candidates while marking write forms found, needs approval.
   `traffic_checks` runs passive checks over recorded answers (CORS reflection,

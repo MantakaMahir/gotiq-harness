@@ -221,6 +221,7 @@ PLAIN_TEXT_LIST_FIELDS = {
 }
 # Plain text becomes one item per line. JSON lists keep their items as they are.
 MAP_TEXT_LIST_FIELDS = {"map.assets", "map.entrypoints", "map.trust_boundaries"}
+MAX_SKIP_IDS = 25
 BUDGET_FIELDS = ("max_requests", "max_minutes", "max_usd")
 EVIDENCE_ENTRY_FIELDS = {
     "kind",
@@ -2869,14 +2870,21 @@ class Harness:
         wanted = endpoint_id.strip() if isinstance(endpoint_id, str) else ""
         if wanted.lower() in ("rest", "remaining", "all", "*"):
             return self._skip_surface_rest(case, text)
-        endpoint = next((ep for ep in ledger(case) if ep.get("id") == wanted), None)
-        if endpoint is None:
-            raise HarnessError(f"no endpoint {endpoint_id!r}. Use kaiken_surface for the list.")
-        if endpoint.get("status") in ("tested", "skipped", "not_reached"):
-            raise HarnessError(f"{wanted} is already {endpoint['status']}.")
-        endpoint.update(status="skipped", skip_reason=text)
-        self.store.append_audit(case, "skip_surface", f"{wanted}: {text[:120]}")
-        return self._edit_result(case, f"Skipped {wanted}.")
+        # Several ids can share one reason. Check every id first, so a bad one skips nothing.
+        ids = list(dict.fromkeys(parse_evidence_ids(endpoint_id))) or [wanted]
+        if len(ids) > MAX_SKIP_IDS:
+            raise HarnessError(f"skip at most {MAX_SKIP_IDS} endpoints in one call.")
+        by_id = {str(ep.get("id")): ep for ep in ledger(case)}
+        for ident in ids:
+            endpoint = by_id.get(ident)
+            if endpoint is None:
+                raise HarnessError(f"no endpoint {ident!r}. Use kaiken_surface for the list.")
+            if endpoint.get("status") in ("tested", "skipped", "not_reached"):
+                raise HarnessError(f"{ident} is already {endpoint['status']}.")
+        for ident in ids:
+            by_id[ident].update(status="skipped", skip_reason=text)
+            self.store.append_audit(case, "skip_surface", f"{ident}: {text[:120]}")
+        return self._edit_result(case, f"Skipped {', '.join(ids)}.")
 
     def _skip_surface_rest(self, case: dict[str, Any], text: str) -> str:
         """Bulk-mark every remaining endpoint not reached once the request budget is spent."""

@@ -115,7 +115,7 @@ incomplete instead of treating them as clean.
 | Import endpoints from doc text you fetched (OpenAPI, GraphQL, robots, sitemap) | `kaiken_surface_import` | - |
 | Sweep untested read-only endpoints in one batch | `kaiken_surface_sweep` | - |
 | Mark an endpoint tested after your own request | `kaiken_surface_test` | - |
-| Skip one untested endpoint, or all remaining when the budget is spent | `kaiken_surface_skip` | `kaiken surface --skip EP-1 --reason "..."` |
+| Skip untested endpoints that share a reason (`EP-1, EP-2`), or all remaining when the budget is spent | `kaiken_surface_skip` | `kaiken surface --skip EP-1 --reason "..."` |
 | Summarize coverage for the case | `kaiken_coverage` | `kaiken export --format coverage` |
 | Export md, html, json, csv, sarif or coverage | - | `kaiken export --out findings.html` |
 | List built-in skill packs and read the guide | `kaiken_skill` (empty name) | `kaiken skills list` |
@@ -174,7 +174,7 @@ incomplete instead of treating them as clean.
    sitemap or JavaScript must be tested (a valid 2xx answer; one `http_request`
    each, or one `surface_sweep` / `kaiken_surface_sweep` batch) or skipped with a
    written reason (`kaiken_surface` shows the list, `kaiken_surface_skip` skips
-   one). State-changing paths and `operationId` values are skipped automatically
+   one, or several ids that share the reason). State-changing paths and `operationId` values are skipped automatically
    and counted in the surface summary; a `summary` is judged by its leading verb
    only, so normal read descriptions are still probed. Refused, missing,
    fallback, error and failed answers are `reached, not tested` and still block.
