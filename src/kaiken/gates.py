@@ -1851,19 +1851,29 @@ def report_fields(case: dict[str, Any]) -> CheckResult:
     if metadata:
         return CheckResult("report.fields", False, "; ".join(metadata) + ".")
     problems: list[str] = []
+    missing: dict[str, Any] = {}
     if not _has_text(report.get("title")):
         problems.append("title")
+        missing["title"] = "..."
     severity = _text(report.get("severity"))
     if severity not in SEVERITIES:
         problems.append(f"severity (one of {', '.join(SEVERITIES)})")
+        missing["severity"] = "..."
     for key in ("summary", "impact", "fix", "verification"):
         if not _has_text(report.get(key)):
             problems.append(key)
+            missing[key] = "..."
     steps = report.get("steps")
     if not (isinstance(steps, list) and steps and all(_has_text(step) for step in steps)):
         problems.append("steps (a non-empty list)")
+        missing["steps"] = ["..."]
     if problems:
-        return CheckResult("report.fields", False, "Report is missing: " + ", ".join(problems))
+        message = "Report is missing: " + ", ".join(problems)
+        if len(problems) > 1:
+            message += ". Set them all in one call: field report, value " + json.dumps(
+                missing, separators=(",", ":")
+            )
+        return CheckResult("report.fields", False, message)
     texts = [
         str(report.get(key) or "") for key in ("title", "summary", "impact", "fix", "verification")
     ]
