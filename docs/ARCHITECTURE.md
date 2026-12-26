@@ -25,13 +25,13 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `gates.py` | One pure checker function per gate id. Decides pass, blocker or warning from the case alone. |
 | `coach.py` | Plain-text status, next-step checklist, stage explanations and the shared `case_brief` used by the loop and subagents. |
 | `report.py` | Renders the Markdown, self-contained print-ready HTML, findings JSON, CSV, SARIF 2.1.0 and coverage exports. Escapes target-derived text, validates CWE and CVSS v3.1 metadata and computes CVSS scores, builds the clear client header and the honest proof-strength and limits block, and marks drafts before the report gate passes. |
-| `chains.py` | Fixed power list, fixed power-to-power edge table and shortest-path search over proven findings only. Unproven links grant nothing; resolved failed hypotheses close their powers until new evidence reopens them. Feeds `gotiq next` and the report chains section. |
+| `chains.py` | Fixed power list, fixed power-to-power edge table and shortest-path search over proven findings only. Unproven links grant nothing. A failed chain step closes its power until new evidence reopens it, but never a power another finding has proven. A finding that needs several others joins their chains. Feeds `gotiq next` and the report chains section. |
 | `fingerprint.py` | Deterministic finding fingerprints from normalized class, host, route and parameter with explicit gaps, proof hashes, proof-quality comparison for duplicate upgrades, sibling-route hints and known-issue matching. |
 | `coverage.py` | Coverage report over the case: API surface counts, route facts and applicable bug classes, harness-saw versus agent-says route matrix by user, least-tested hints, hypotheses, known versus new findings, evidence, report coverage notes and completeness. |
 | `service.py` | The `Harness` facade used by every front end: read, edit, advance, close, export, approvals, surface ledger. Case pinning and approval fingerprints. |
 | `secretscan.py` | Shared secret-pattern checks for evidence, reports and file tools. |
 | `cli.py` | The `gotiq` command line: case commands, `run`, `scan`, `setup`, `doctor`, `runs`, `sandbox`, `skills`, `install`, `export`, `surface`, `proof`, `retest`, `import-har`, `known`, `mcp`. |
-| `mcp_server.py` | MCP server with 53 tools for host agents. |
+| `mcp_server.py` | MCP server with 54 tools for host agents. |
 | `install.py` | Writes the skill file and project-scoped MCP config for supported hosts. |
 | `setup.py` | One-command non-interactive setup: create the first case if none exists and connect detected hosts, reusing the installer. Idempotent and non-destructive. |
 | `doctor.py` | Read-only offline health check: Python, case, provider env, MCP extra, Docker, browser, host configs and git hygiene. Also holds the pre-scan target answer check. Returns pass, warn or fail with fix hints. |
@@ -199,9 +199,11 @@ outcome, booleans, variants, control, normal request and evidence ids. Gates
 derive outcome, booleans and evidence from that run record, reject claims that
 contradict it, and reject `unclear` (a crash, non-zero exit, missing traffic,
 route mismatch or failed normal request) because an unclear run is not a fix.
+The run must be for the finding in the report. Reports and exports say `fixed`
+only for such a run; a typed answer is shown as stated by the tester.
 Retest outcomes include `partly_reproduced` (old proof failed, the security
 property still fails) alongside `reproduced` and `not_reproduced`. Old cases
-with typed booleans and no run record keep working unchanged. An engineer case
+with typed booleans and no run record still pass the gate. An engineer case
 reaches `closed` only when the retest outcome is `not_reproduced` (or retest
 was skipped with a reason, or marked `not_run` with a reason and no boolean
 answers); otherwise close it honestly with a reason. Blank map list items are rejected. Targets are checked
@@ -735,7 +737,9 @@ patterns, and stops at 60 matches.
   references (32 MiB and 2000 entry caps), masked and annotated in or out of
   scope against recorded scope. Every entry shares one `REQ-n` id space and
   works with traffic history, replay, diff, surface and coverage; replay
-  refuses `host_only` and partial-visibility write entries. Once the request counter
+  refuses `host_only` and partial-visibility write entries. An imported entry is
+  a lead: evidence that cites it stays `recorded: false`, so a high or critical
+  finding needs the request sent again with `http_replay`. Once the request counter
   goes up, exactly one log entry is written even for URL, decoding, redirect,
   chunk or connection errors (with an `error` field and whatever response was
   read). Failed connections are labelled `tool/network failure, not an app
@@ -793,7 +797,25 @@ two payload variants and one normal request, or replays a recorded proof request
 with explicit variant and normal request objects through `_http_exchange` so
 scope, approval and budget checks apply. It records fresh `retest` stage
 `engine_proof` evidence and the `retest.run` record; `unclear` never closes a
-finding.
+finding. A script is refused if its file changed since it was saved, and a script
+retest counts only when the same script confirmed the finding before. Recorded
+retests must stay on the feature of the original request. Rate limits, server
+errors, an expired login and a normal request that no longer works are all
+`unclear`, never a fix. TLS and other traffic without a visible path cannot be
+compared, so those runs are `unclear` too.
+
+High and critical findings that code did not decide need a second check
+(`prove.verify`, `report.verify`). It can run in the own loop, with
+`gotiq verify H-1 --model MODEL`, or through `gotiq_verify` in a coding agent.
+`start` returns a brief with the target and the recorded exchanges but without
+title, claim, impact or proof text. `finish` takes the answer. In every path
+Gotiq decides from its own traffic log: `reproduced` needs a fresh attack and
+control request, sent since the check started, that fit the target and got
+different answers. The checker cannot write, so for a finding about a write it
+must read the same record again, and the report says the change was not repeated.
+A check goes out of date when the target or all of the evidence changes. Gotiq
+cannot confirm that a coding agent used a separate subagent, so the report says
+`independence not checked` for that path.
 
 The OOB tools share one `OutOfBandListener` per run through
 `ToolOptions.oob_listener`. It binds loopback by default, can advertise a public

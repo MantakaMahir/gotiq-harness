@@ -223,6 +223,9 @@ a correct retest cannot lock the case. With `outcome: not_run`, give a `reason`
 and leave out `poc_passed` and `property_passed`; the report shows the outcome as
 not run and prints the reason. After the report stage Gotiq tells the agent it
 can close honestly with `gotiq close --reason "..."` when there is no fix to retest.
+Only a retest that Gotiq ran (`gotiq retest` or `gotiq_retest`) for the reported
+finding marks it `fixed` in reports and exports. An outcome you type yourself is
+shown as `stated by the tester, not run by Gotiq`.
 
 | `outcome` | `poc_passed` | `property_passed` | Meaning |
 |---|---|---|---|
