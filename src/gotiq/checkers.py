@@ -727,7 +727,11 @@ TRAVERSAL_DEPTH = 8
 
 
 class PathTraversalChecker(_Checker):
-    """Raw and percent-encoded traversal to a real file, with a missing-file control."""
+    """Raw and percent-encoded traversal to a real file.
+
+    The control asks for a missing file whose path starts with the real one, so a page that only
+    searches for, explains or echoes the path gives both the same answer.
+    """
 
     name = "path_traversal"
 
@@ -758,25 +762,33 @@ class PathTraversalChecker(_Checker):
             self.file_pattern = re.compile(signature_text)
         except re.error as exc:
             raise HarnessError(f"file_signature is not a valid regular expression: {exc}") from None
+        if any(self.file_pattern.search(text) for text in ("", *self._payloads())):
+            raise HarnessError(
+                "file_signature also matches an empty page or the payload itself. Use text that "
+                "only the content of the file has."
+            )
         super().__init__(harness, options, **kwargs)
+
+    def _payloads(self) -> tuple[str, str]:
+        """The raw and the percent-encoded path of the file."""
+        relative = self.file_path.lstrip("/")
+        return (
+            "../" * TRAVERSAL_DEPTH + relative,
+            "%2e%2e%2f" * TRAVERSAL_DEPTH + urllib.parse.quote(relative, safe=""),
+        )
 
     def planned_requests(self) -> int:
         return 4 * self.rounds
 
     def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
         orig = _original_value(self.url, self.param, self.value)
-        prefix = "../" * TRAVERSAL_DEPTH
-        raw_existing = prefix + self.file_path.lstrip("/")
-        encoded_existing = ("%2e%2e%2f" * TRAVERSAL_DEPTH) + urllib.parse.quote(
-            self.file_path.lstrip("/"), safe=""
-        )
+        raw_existing, encoded_existing = self._payloads()
         details: dict[str, Any] = {"file_path": self.file_path, "rounds": []}
         flags: dict[str, list[bool]] = {"raw": [], "encoded": []}
         trios: dict[str, list[tuple[_Step, _Step, _Step]]] = {"raw": [], "encoded": []}
         unclear = ""
         for r in range(self.rounds):
-            missing_rel = f"gq-missing-{secrets.token_hex(4)}.txt"
-            missing_value = prefix + missing_rel
+            missing_value = f"{raw_existing}.gq-missing-{secrets.token_hex(4)}"
             normal = self._send(r, "normal", "baseline file", self._url_with(orig))
             attack_raw = self._send(
                 r, "attack", "raw traversal", self._url_with(raw_existing, encoded=True)

@@ -13,11 +13,12 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
 from gotiq.checkers import run_checker
+from gotiq.errors import HarnessError
 from gotiq.service import Harness
 from gotiq.tools import ToolOptions
 
@@ -221,3 +222,27 @@ def test_ssti_real_bug_still_confirms_on_a_page_with_some_numbers(lab):
         return 200, f"Order 48213, total 1999. Hello {text}"
 
     assert lab(app, "ssti")["verdict"] == "confirmed"
+
+
+# ---- path traversal ---------------------------------------------------------
+
+
+def test_path_traversal_is_not_confirmed_by_a_page_about_the_file(lab):
+    def app(path: str, value: str) -> tuple:
+        if "etc/passwd" in unquote(value):
+            return 200, f"<h1>About /etc/passwd</h1><pre>{PASSWD}</pre>"
+        return 200, "No such article"
+
+    assert lab(app, "path_traversal")["verdict"] == "not_confirmed"
+
+
+def test_path_traversal_refuses_a_signature_the_payload_itself_matches(lab):
+    for signature in ("secret", ".*", r"\.\./", "%2e"):
+        with pytest.raises(HarnessError, match="file_signature"):
+            lab(
+                lambda path, value: (404, f"Cannot open {value}"),
+                "path_traversal",
+                file_path="/srv/secret.txt",
+                file_signature=signature,
+            )
+    assert lab.records == []
