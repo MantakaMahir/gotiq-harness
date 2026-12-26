@@ -39,7 +39,7 @@ gotiq run ──> loop.py ──tools──┐               │          ├─
 | `traffic.py` | One unified traffic log format for `via=http`, `browser`, `shell` and `har`, shared `REQ-n` id allocation, browser and shell recorders, HAR parsing with size and entry caps, masking and scope annotation. |
 | `proof.py` | Proof scripts stored under `.gotiq/proofs`, run twice with a fresh random marker, engine proof evidence creation, and harness-run script or recorded-request retests with run records. |
 | `checkers.py` | Code-decided vulnerability checkers for SQL injection, template injection, path traversal, timing, open redirect, path-shape bypass and callbacks. Each sends normal, harness-random attack and near-identical control requests for repeated rounds through the HTTP safety path and records engine proof. |
-| `canaries.py` | Hash-only planted secret canary store (`.gotiq/canaries.json`), bounded response body and header scanning, constant-time hash compare, exact redaction and engine proof tied to the request id on a match. |
+| `canaries.py` | Hash-only planted secret canary store (`.gotiq/canaries.json`), bounded scanning, constant-time hash compare, redaction of every tool result and state write, cleanup of older files, and engine proof tied to the request id when the target returned a value the tester had not sent. |
 | `ai_check.py` | Real AI feature and MCP probes: planted canary return, OOB callback, tool-side nonce callback and JSON-RPC `tools/list` against an unknown-method control, with normal, attack and control rounds and engine proof. |
 | `surface.py` | OpenAPI/Swagger, robots.txt and sitemap parsing, read-only endpoint extraction, exact/template matching, automatic skip rules and the surface summary. |
 | `jsroutes.py` | Finds routes, API paths, API hosts, chunks and source maps in page HTML and JavaScript text. Pure, no network, no JavaScript engine. |
@@ -1024,9 +1024,8 @@ send normal, attack and control requests for at least two rounds through the HTT
 safety path, keep the same scope, budget, approval and logging rules, return
 `confirmed`, `not_confirmed` or `unclear`, and record engine proof tied to request
 ids. `gotiq_canary` wraps `canary_tool`; its add action returns only the owner
-command, the private `.gotiq/canaries.json` file stores hashes and metadata only,
-and every HTTP response is scanned and matched canary values are redacted before
-storage or display. `gotiq_import_har` wraps the same
+command, and the private `.gotiq/canaries.json` file stores hashes and metadata
+only. See "Planted canaries" below. `gotiq_import_har` wraps the same
 offline HAR importer as the own-loop tool. `gotiq_proof_script` and
 `gotiq_retest` wrap the same proof stores and retest runs as the own-loop tools,
 using the shared sandbox manager with `ShellNetworkPolicy` for execution and the
@@ -1050,6 +1049,42 @@ same default headers, proxy and shared `RequestPacer` on the shared tool options
 
 Every HTTP response, sandbox output and browser page text is labelled untrusted
 data in the tool result and prompt.
+
+### Planted canaries
+
+Only the SHA-256 hash of a planted value is stored. Two shared checks in
+`canaries.py` keep the value out of everything else:
+
+- every state write and JSONL read in `store.py` passes `redact_text`, so logs,
+  cases, run events, subagent logs, transcripts and saved scripts are covered;
+- every tool result and tool error in the own loop, its subagents and the MCP
+  server passes `guard_output`.
+
+The checks compare hashes of canary-shaped text only, at most 1000 per text. Past
+that, or when the hash file cannot be read, canary-shaped text is masked without a
+hash check. A value cut short by a size limit is masked as a fragment. Matching
+ignores letter case. Removed canaries and those of other cases stay redacted.
+
+A match is engine proof only when the target gave us the value:
+
+- HTTP, WebSocket and browser answers are scanned before masking and clipping. A
+  binary body is scanned as raw bytes. A browser match is tied to the logged load
+  of that page. Without one it is reported, not recorded.
+- Before a request, WebSocket message, browser action, sandbox command or custom
+  callback reply is sent, its text is checked, also in URL, HTML, `\u` and base64
+  form. A canary found there is marked as sent (`sent_from`). Matches from that
+  request on are redacted and reported, but prove nothing.
+- Sandbox output, callbacks and HAR files are redacted and are leads only. Replay
+  a HAR request to record proof.
+- A screenshot is not kept when the page text, a frame or a form field shows a
+  planted value.
+
+`canary check` also cleans `.gotiq` files written by older versions. The traffic
+log goes first, under the case lock and in one atomic replace, and each match is
+saved in its record as `canary_hits`. Request ids and proofs stay valid, and a
+stopped run can be started again. Run logs are overwritten in place with text of
+the same length, so a live run loses no lines. Files that could not be cleaned are
+listed in the result.
 
 ## Host install
 
@@ -1200,6 +1235,8 @@ There is no rotation: the traffic log grows for the life of a project. Put
   WebSockets or WebRTC, but a vulnerable browser or kernel is outside its control.
   A service worker that follows an HTTPS redirect is checked by host and port
   only. WebSocket messages are not inspected.
+- A planted canary is recognised as text. A target answer that shows it encoded,
+  in an image, or split over several messages is not detected or redacted.
 - Browser asset requests are not counted in the HTTP request budget. Pacing and
   the `scope.budget.max_requests` counter apply to the HTTP tool and replay, not
   to browser page loads.

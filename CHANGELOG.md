@@ -107,6 +107,15 @@ own alpha track.
   fields always mask; identity fields keep booleans, numbers, short role names
   and test-user names, and field names match whole words so proof values stay
   readable and `user_agent` is not treated as a user field.
+- Planted canary values are now redacted in every tool result and every `.gotiq`
+  file, including browser text, dialogs and console messages, WebSocket messages,
+  sandbox output, callbacks and HAR imports. Before this only HTTP answers were
+  covered. `canary check` also removes values from older logs, stored bodies, run
+  logs and case files, and keeps request ids and proofs.
+- A planted canary counts as proof only when the target returned a value the tester
+  had not sent. Before this an echoed request could be recorded as proof.
+- Browser and WebSocket answers can now record canary proof. A screenshot of a page
+  that shows a planted value is not kept.
 
 ### Added
 
