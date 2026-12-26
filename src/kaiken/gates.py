@@ -2055,7 +2055,9 @@ def _budget_mostly_left(case: dict[str, Any]) -> tuple[bool, str]:
 
 
 def _leftover_ideas(case: dict[str, Any]) -> list[str]:
-    ideas: list[str] = []
+    # Items with the same outcome and the same next idea share one line.
+    groups: dict[tuple[str, str], list[str]] = {}
+    count = 0
     for endpoint in ledger(case):
         status = _text(endpoint.get("status"))
         if status not in ("skipped", "not_reached"):
@@ -2071,8 +2073,9 @@ def _leftover_ideas(case: dict[str, Any]) -> list[str]:
                 "next idea: retry with a narrower read-only request, or keep the reason "
                 "in report.coverage"
             )
-        ideas.append(f"{label(endpoint)} skipped ({reason}) - {idea}")
-        if len(ideas) >= 8:
+        groups.setdefault((f"skipped ({reason})", idea), []).append(label(endpoint))
+        count += 1
+        if count >= 8:
             break
     seen: set[tuple[str, str, int]] = set()
     for entry in _traffic_entries(case):
@@ -2107,10 +2110,13 @@ def _leftover_ideas(case: dict[str, Any]) -> list[str]:
             idea = (
                 "next idea: check the required parameter or header in the API docs and retry once"
             )
-        ideas.append(f"{method} {path} refused (HTTP {response_status}) - {idea}")
-        if len(ideas) >= 16:
+        groups.setdefault((f"refused (HTTP {response_status})", idea), []).append(
+            f"{method} {path}"
+        )
+        count += 1
+        if count >= 16:
             break
-    return ideas
+    return [f"{', '.join(items)} {what} - {idea}" for (what, idea), items in groups.items()]
 
 
 def report_unused_budget(case: dict[str, Any]) -> CheckResult:
