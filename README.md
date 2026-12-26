@@ -81,6 +81,8 @@ uv run --extra mcp kaiken scan --target http://127.0.0.1:8765 --authorized-by "Y
 
 Replace `YOUR-MODEL` with a model id your provider offers, or set `KAIKEN_MODEL`. On PowerShell set the key with `$env:ANTHROPIC_API_KEY = "..."`. `--no-sandbox` skips Docker and the shell tools. Drop it after `kaiken sandbox build`.
 
+The proof gates hold with any model, but Kaiken hands the judgment to the one you pick: what to report, how severe it is, and how far to look. A capable, current model finds more and rates it better. A weaker one misses leads and under-rates severity even when the gates pass. Use the strongest model you can, and raise `KAIKEN_REASONING_EFFORT` (low, medium, high) when recall matters.
+
 To run the steps by hand instead:
 
 ```bash
@@ -110,7 +112,7 @@ Known bugs found in practice apps on 26 December 2026, with the same model (`gpt
 | `stack_lab` | **33%** | 22% |
 | `clean_app`, which has no bugs | 0 junk findings | 0 junk findings |
 
-Every known bug it reported came with recorded proof. It also costs more: about 1 million tokens and 2 to 3 minutes per run, where the model alone needs about 40,000 tokens at most and under a minute. Kaiken still misses bugs, and four of these five apps are our own. Version 0.4.0 found none of the scored bugs on Juice Shop, and we have not run 0.8.0 there. Every run, the raw files and the other tools we tested are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+Every known bug it reported came with recorded proof. It also costs more: about 1 million tokens and 2 to 3 minutes per run, where the model alone needs about 40,000 tokens at most and under a minute. Kaiken still misses bugs, and four of these five apps are our own. Kaiken found none of the scored bugs on Juice Shop with `gpt-6-luna`, on either 0.4.0 or 0.8.0: it flags a public-by-design config endpoint and misses the file-exposure bugs, so a stronger model is likely needed there. Every run, the raw files and the other tools we tested are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ## Safety
 
