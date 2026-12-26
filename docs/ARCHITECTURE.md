@@ -929,7 +929,12 @@ is capped at 100 API paths, 60 page routes and 15 hosts. Only GET paths from a
 `fetch()` or client call on the page's own origin join the ledger, at most 40 per
 call, because every ledger entry can block the report. When the code sets a base
 URL on another host, only `fetch()` paths join. Those hosts are reported and
-never contacted. The tool is in the 24-tool read-only subagent belt with the
+never contacted. After the scripts it downloads up to 5 in-scope source maps under
+the same rules and read limit. A map gives the app's own file names (library
+files are only counted), the routes in `sourcesContent`, which count like script
+routes, and key-like strings as file, line, name and masked value. Request
+headers that scripts set themselves, such as `X-User`, are listed by name only.
+The tool is in the 24-tool read-only subagent belt with the
 same scope, budget, approval, secret masking and untrusted-data rules.
 
 `surface_sweep` (own loop) and `kaiken_surface_sweep` (MCP) probe untested
@@ -946,6 +951,11 @@ of its request id. When a tested 2xx hit exposes sensitive field names, the
 shared control helper requests a random sibling path under the same rules; the
 same status, content type and body means the hit is worth nothing, and the
 endpoint is marked `reached` with `control_same: true` and `control_request_id`.
+A 404 is closed without an agent in one case: the crawler is the endpoint's only
+source, every recorded answer was 404, no fetched script, API document or form
+names the path, and a random path in the same folder gives the same 404. The
+endpoint becomes `skipped`, and the reason holds both request ids and the
+identity. A later request to the path opens it again.
 A budget, time, closed-case or scope error stops the batch; a per-endpoint
 failure is recorded in the ledger and the sweep continues. A budget or stop
 error reports how many endpoints remain untested.

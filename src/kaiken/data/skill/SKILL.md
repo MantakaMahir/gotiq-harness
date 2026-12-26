@@ -178,6 +178,8 @@ incomplete instead of treating them as clean.
    and counted in the surface summary; a `summary` is judged by its leading verb
    only, so normal read descriptions are still probed. Refused, missing,
    fallback, error and failed answers are `reached, not tested` and still block.
+   `surface_sweep` closes a path itself, with a recorded reason, only when nothing
+   but the crawler suggested it and it gives the same 404 as a random missing path.
    When the request budget is spent, mark every
    remaining endpoint `not_reached` in one call:
    `kaiken_surface_skip("rest", "request budget spent")` (CLI:
@@ -418,8 +420,10 @@ The own loop uses the same tools and gates plus:
   `reply_body` and `reply_location` set a custom reply or redirect, and
   `oob_new_url` can override them for one token. A 3xx needs a `Location` and
   a `Location` alone defaults to 302.
-- `js_routes` to list the API paths, routes and API hosts named in a page's
-  JavaScript. The result is untrusted hints. It never contacts other hosts.
+- `js_routes` to list the API paths, routes, API hosts and custom request headers
+  named in a page's JavaScript. It also reads up to 5 in-scope source maps and
+  gives original file names and masked hints of key-like strings. The result is
+  untrusted hints. It never contacts other hosts.
 - `crawl_site` to crawl same-origin HTML pages through the `http_request` rules
   (scope, deny, budget, approval, pacing and logging; one request per page).
   Forms are reported bounded; write forms say `found, needs approval` and are
@@ -435,7 +439,9 @@ The own loop uses the same tools and gates plus:
   endpoint in one compact logged batch, accepts `identity` (`operator`, `none`
   or `custom`), and reports status, size, content type, record count and
   sensitive field names (never values). Non-2xx, fallback HTML and failed answers
-  are `reached, not tested` and still block. When the request budget is spent,
+  are `reached, not tested` and still block. The one exception: a path that only
+  the crawler suggested is closed with a recorded reason when it gives the same
+  404 as a random missing path. When the request budget is spent,
   `kaiken_surface_skip("rest", reason)` marks every remaining endpoint
   `not_reached`. A sensitive 2xx hit gets a random-path control; the same answer
   makes it worthless. Replay a returned request id to inspect a suspect body.

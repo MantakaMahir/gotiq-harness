@@ -256,8 +256,12 @@ def test_js_routes_maps_the_stack_lab(stack, tmp_path):
     assert result["client_key"]["headers"] == [
         {"name": "apikey", "script": f"{url}{lab.CHUNKS}/pages/_app-8c9d0e1f.js"}
     ]
-    assert "Read each map" in result["source_maps_next"]
-    assert lab.PUBLIC_KEY not in text
+    (content,) = result["source_map_content"]
+    assert content["files"] == ["webpack://ledgerly/./lib/admin.ts"]
+    (hint,) = result["key_hints"]["found"]
+    assert (hint["name"], hint["line"]) == ("SERVICE_ROLE_KEY", 2)
+    assert "source_maps_next" not in result  # the only map was read
+    assert lab.PUBLIC_KEY not in text and lab.SERVICE_KEY not in text
 
 
 def test_stack_oracle_separates_its_three_findings():

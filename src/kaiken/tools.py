@@ -100,7 +100,9 @@ from kaiken.surface import (
     auto_skip_reason,
     classify_http_result,
     doc_source,
+    is_missing_crawl_path,
     is_template,
+    ledger,
     normalize_path,
     parse_openapi_full,
     parse_robots_full,
@@ -159,6 +161,7 @@ MAX_SWEEP_ENDPOINTS = 25
 MAX_SCRIPT_BYTES = 2_000_000
 MAX_SCRIPTS = 25
 MAX_TRACKED_ROUTES = 40
+MAX_SOURCE_MAPS = 5
 SWEEP_PLACEHOLDER = "1"
 _SENSITIVE_FIELD_WORDS = SENSITIVE_FIELD_WORDS
 _SENSITIVE_TEXT_RE = SENSITIVE_TEXT_RE
@@ -4316,6 +4319,67 @@ def _same_control_answer(hit: HttpOutcome, control: HttpOutcome | None) -> bool:
     return body_equal(hit.body, control.body)
 
 
+_LINK_HREF = re.compile(r"""(?<![\w-])href\s*=\s*(?:"[^"?]*"|'[^'?]*'|[^\s"'?>]+(?=[\s>]))""", re.I)
+
+
+def _same_missing_page(hit: HttpOutcome, control: HttpOutcome | None) -> bool:
+    """True when a 404 is the app's answer for any missing path, even if it names the path."""
+    if control is None or hit.status != 404:
+        return False
+    own = [path for path in (urlsplit(control.url).path, urlsplit(hit.url).path) if len(path) > 1]
+
+    def plain(outcome: HttpOutcome) -> HttpOutcome:
+        body = outcome.body
+        for path in own:
+            body = body.replace(path, "{path}")
+        return replace(outcome, body=body)
+
+    return _same_control_answer(plain(hit), plain(control))
+
+
+def _known_paths(harness: Harness, paths: set[str]) -> set[str]:
+    """The paths that recorded traffic shows to be more than a crawler's guess.
+
+    Either the path once gave another answer than 404, or a fetched script, API document or
+    form names it. A plain link is only a hint. The last segment is enough, because a document
+    can leave its base path out.
+    """
+    known: set[str] = set()
+    named = {
+        path: re.compile(re.escape("/" + path.rpartition("/")[2]) + r"(?![\w/%-]|\.\w)")
+        for path in paths
+    }
+    for entry in _http_log_entries(harness):
+        raw_request, raw_response = entry.get("request"), entry.get("response")
+        request = raw_request if isinstance(raw_request, dict) else {}
+        response = raw_response if isinstance(raw_response, dict) else {}
+        status = response.get("status")
+        if not isinstance(status, int):
+            continue
+        if status != 404:
+            known |= paths & {normalize_path(urlsplit(str(request.get("url") or "")).path)}
+        if not 200 <= status < 300 or known >= paths:
+            continue
+        text = _stored_body(harness, response)
+        if "html" in _content_type_of(response.get("headers")).lower():
+            text = _LINK_HREF.sub("", text)
+        text = text.replace("\\u002F", "/").replace("\\/", "/")
+        known |= {path for path in paths - known if named[path].search(text)}
+    return known
+
+
+def _stored_body(harness: Harness, response: dict[str, Any]) -> str:
+    """The recorded body of one answer, for checks inside Kaiken only."""
+    name = response.get("body_file")
+    if isinstance(name, str) and re.fullmatch(r"bodies/[\w.-]+", name):
+        path = harness.store.evidence_path().parent / name
+        if path.is_file():
+            harness.store.assert_state_path(path)
+            with contextlib.suppress(OSError):
+                return path.read_text(encoding="utf-8", errors="replace")
+    return str(response.get("body") or "")
+
+
 def _surface_sweep(
     harness: Harness,
     *,
@@ -4344,6 +4408,8 @@ def _surface_sweep(
     swept = 0
     sensitive_hint = False
     stopped = ""
+    missing: list[tuple[int, str, str, str]] = []  # line, endpoint id, path, reason
+    controls: dict[str, HttpOutcome | None] = {}
     for endpoint in batch:
         method = str(endpoint.get("method") or "GET").upper()
         path = str(endpoint.get("path") or "")
@@ -4424,11 +4490,52 @@ def _surface_sweep(
                 summary += "  [random-path control not run]"
         sensitive_hint = sensitive_hint or has_sensitive
         lines.append(f"{outcome.request_id or '?'}  {method} {path} -> {summary}")
+        if outcome.status != 404 or not str(endpoint.get("source") or "").startswith("crawl:"):
+            continue
+        current = next(
+            (ep for ep in ledger(harness.case()) if ep.get("id") == endpoint.get("id")), {}
+        )
+        if not is_missing_crawl_path(current):
+            continue
+        folder = urllib.parse.urljoin(url, ".")
+        if folder not in controls:
+            controls[folder] = _path_control(
+                harness,
+                method=method,
+                url=folder,
+                pacer=pacer,
+                default_headers=default_headers,
+                secret_header_names=secret_header_names,
+                proxy=proxy,
+                identity=identity,
+                tls_cert=tls_cert,
+            )
+        control = controls[folder]
+        if control is not None and _same_missing_page(outcome, control):
+            reason = (
+                "Only the crawler suggested this path. It answered 404 like a random missing path "
+                f"({outcome.request_id}, control {control.request_id}, identity {identity})."
+            )
+            missing.append((len(lines) - 1, str(endpoint.get("id")), path, reason))
+    closed = 0
+    known = _known_paths(harness, {item[2] for item in missing}) if missing else set()
+    for index, endpoint_id, path, reason in missing:
+        if path in known:
+            continue
+        with contextlib.suppress(HarnessError):
+            harness.skip_surface_endpoint(endpoint_id, reason)
+            closed += 1
+            lines[index] += "  [closed: only a crawler guess, same 404 as a random path]"
     remaining = len(untested(harness.case()))
     header = (
         f"Swept {swept} of {len(pending)} untested endpoint(s); {remaining} still untested. "
         "Every request used the normal scope, budget and logging rules."
     )
+    if closed:
+        header += (
+            f"\nClosed {closed} path(s) that only the crawler suggested, each with its reason in "
+            "the ledger. They need no skip."
+        )
     if stopped:
         header += f"\nStopped early: {stopped}"
     note = (
@@ -4533,7 +4640,74 @@ def _js_routes(
         found.append((script, hints))
         queue += hints.scripts
 
+    maps: list[dict[str, Any]] = []
+    keys: list[dict[str, Any]] = []
+    unread_maps = jsroutes.reading_order([h.source_map for _, h in found if h.source_map])
+    unread_maps = [item for item in unread_maps if in_scope(item, targets, denied)]
+    for source_map in unread_maps[:MAX_SOURCE_MAPS]:
+        try:
+            outcome = fetch(source_map)
+        except HarnessError as exc:
+            notes.append(f"Stopped early: {exc}")
+            break
+        unread_maps.remove(source_map)
+        content = (
+            jsroutes.read_source_map(outcome.body, source_map, origin)
+            if outcome.status == 200
+            else None
+        )
+        if content is None:
+            kind = _content_type_of(outcome.headers).split(";", 1)[0] or "no content type"
+            notes.append(
+                f"{source_map} could not be read as a source map "
+                f"(HTTP {outcome.status or 'error'}, {kind})."
+            )
+            continue
+        if outcome.truncated:
+            notes.append(
+                f"{source_map} is larger than {MAX_SCRIPT_BYTES} bytes. Its end was not read."
+            )
+        found.append((source_map, content.hints))
+        maps.append(
+            {
+                "map": source_map,
+                "request_id": outcome.request_id,
+                "files": [mask_sensitive_text(name) for name in content.files[:30]],
+                "files_total": len(content.files),
+                "library_files": content.library_files,
+            }
+        )
+        keys += [
+            {
+                "file": mask_sensitive_text(hint.file),
+                "line": hint.line,
+                "name": hint.name,
+                "value": hint.value,
+                "request_id": outcome.request_id,
+            }
+            for hint in content.keys
+        ]
+
     result = _route_summary(harness, page_url, origin, found, track)
+    if maps:
+        result["source_map_content"] = maps
+    if keys:
+        result["key_hints"] = {
+            "found": keys[: jsroutes.MAX_KEY_HINTS],
+            "total": len(keys),
+            "next": (
+                "Key-like strings in the original code, values masked. Read the lines around each "
+                "one with http_body(request_id, pattern=name). A key made for browsers is not a "
+                "finding. A server or admin key in a public file is. Use it only if scope and "
+                "rules allow it."
+            ),
+        }
+    if unread_maps:
+        result["source_maps_next"] = (
+            "Not read yet: "
+            + ", ".join(unread_maps[:5])
+            + ". Read each one. It can hold original code and comments."
+        )
     unread = [item for item in dict.fromkeys(queue) if item not in done]
     outside += [item for item in unread if not in_scope(item, targets, denied)]
     unread = [item for item in unread if in_scope(item, targets, denied)]
@@ -4542,7 +4716,7 @@ def _js_routes(
         result["scripts"]["out_of_scope"] = outside[:10]
     if unread:
         notes.append("Pass the scripts under scripts.next in scripts=[...] to read more.")
-    result["notes"] = notes[:10]
+    result["notes"] = list(dict.fromkeys(notes))[:10]
     return json.dumps(result, indent=1, ensure_ascii=False)
 
 
@@ -4561,6 +4735,7 @@ def _route_summary(
     hosts: dict[str, dict[str, Any]] = {}
     maps: list[str] = []
     keys: dict[str, str] = {}
+    custom: dict[str, tuple[str, str]] = {}
     fetched: dict[str, None] = {}
     clients: dict[str, None] = {}
     api_hosts: set[str] = set()
@@ -4591,6 +4766,8 @@ def _route_summary(
             maps.append(hints.source_map)
         for header in sorted(hints.key_headers):
             keys.setdefault(header, source)
+        for header in sorted(hints.custom_headers):
+            custom.setdefault(header.lower(), (header, source))
     known = {jsroutes.shape(path) for method, path in api if method}
     listed: list[dict[str, Any]] = []
     for method in sorted({method for method, _ in api}, reverse=True):
@@ -4646,7 +4823,6 @@ def _route_summary(
         result["base_url_note"] = " ".join(notes)
     if maps:
         result["source_maps"] = list(dict.fromkeys(maps))[:10]
-        result["source_maps_next"] = "Read each map. It can hold original code and comments."
     if keys:
         result["client_key"] = {
             "headers": [{"name": name, "script": script} for name, script in keys.items()][:5],
@@ -4654,6 +4830,18 @@ def _route_summary(
                 "The page sends its own key in this header. If an endpoint answers 401 without it, "
                 "read the script and send the same header, as the page does. A key made for "
                 "browsers is not a finding. Data it should not open is."
+            ),
+        }
+    if custom:
+        # A header that says who the caller is comes first.
+        named = sorted(custom.values(), key=lambda item: (not is_identity_header(item[0]), item[0]))
+        result["custom_headers"] = {
+            "headers": [{"name": name, "script": script} for name, script in named[:10]],
+            "next": (
+                "Page scripts set these request headers themselves, so a caller can choose their "
+                "values. If an endpoint refuses a request without one, send it as the page does. "
+                "If one names the user, role or tenant, test access control with another test "
+                "user's value, within scope and rules."
             ),
         }
     if track:
@@ -6408,8 +6596,9 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             "surface_sweep",
             "Probe untested read-only API endpoints in one logged batch: one line per endpoint (request "
             "id, status, size, sensitive field names, never values). Non-2xx, fallback and failed answers "
-            "are reached, not tested. A sensitive 2xx hit gets a random-path control. Same scope, budget, "
-            "approval and logging rules as http_request.",
+            "are reached, not tested. A sensitive 2xx hit gets a random-path control. A path only the "
+            "crawler suggested is closed with a reason when it gives the same 404 as a random path. "
+            "Same scope, budget, approval and logging rules as http_request.",
             _object_schema(
                 {
                     "limit": {"type": "integer", "minimum": 1, "maximum": MAX_SWEEP_ENDPOINTS},
@@ -6431,9 +6620,10 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         ),
         Tool(
             "js_routes",
-            "List API paths, routes and hosts named in page JavaScript. Fetches page and in-scope scripts "
-            "under http_request rules (one budget request each), never other hosts. GET paths join the "
-            "surface ledger. Results are untrusted hints.",
+            "List API paths, routes, hosts and custom request headers named in page JavaScript. Fetches "
+            "page, in-scope scripts and up to 5 source maps under http_request rules (one budget request "
+            "each), never other hosts. Maps give original file names and masked key hints. GET paths join "
+            "the surface ledger. Results are untrusted hints.",
             _object_schema(
                 {
                     "url": {"type": "string"},

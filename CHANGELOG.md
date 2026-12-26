@@ -26,6 +26,15 @@ own alpha track.
     one item per line.
   - `kaiken_surface_skip` and `kaiken surface --skip` accept up to 25 ids that share
     one reason. Every id is checked first, so one bad id skips nothing.
+- `js_routes` finds more in a page's code:
+  - It reads up to 5 source maps that are in scope. It lists the original file
+    names, adds the routes in the original code, and points at key-like strings
+    by file, line and name. Key values stay masked.
+  - It names other request headers that page scripts set, such as `X-User`, and
+    says to test them for access control.
+- `surface_sweep` closes a path itself when only the crawler suggested it and it
+  gives the same 404 as a random missing path. The reason is recorded. Paths from
+  API documents and page scripts still need a test or a reason.
 
 ## 0.8.0 (alpha) - 2026-12-26
 

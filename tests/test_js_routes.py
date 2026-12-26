@@ -124,6 +124,9 @@ def test_reads_links_forms_and_inline_code_from_a_page():
         "https://" * 100_000,
         'url:"/a' * 100_000,
         "<script>" * 50_000,
+        "sk_live_abcdefghijklmnop1234 " * 10_000,
+        "headers:{" + "a," * 300_000,
+        '"sources":[' * 50_000,
     ],
 )
 def test_hostile_scripts_finish_quickly(hostile):
@@ -131,6 +134,9 @@ def test_hostile_scripts_finish_quickly(hostile):
     jsroutes.extract(hostile, f"{SITE}/a.js", SITE)
     jsroutes.read_page(hostile, f"{SITE}/")
     jsroutes.is_app_shell(hostile)
+    jsroutes.read_source_map(
+        json.dumps({"sources": ["a"], "sourcesContent": [hostile]}), SITE, SITE
+    )
     assert time.monotonic() - started < 6
 
 
@@ -246,10 +252,11 @@ def test_inventory_of_a_next_style_app(spa):
     assert result["pages"] == ["/account/[id]"]
     assert result["scripts"]["out_of_scope"] == ["https://cdn.other.test/tag.js"]
     assert result["source_maps"] == [f"{server.url}/_next/static/chunks/pages/account-4.js.map"]
-    # The page, then the manifest first, and nothing twice. The map is only a hint.
+    # The page, then the manifest first, and nothing twice. The map is read last.
     assert server.hits[0] == "/" and server.hits[1].endswith("_buildManifest.js")
     assert len(server.hits) == len(set(server.hits))
-    assert not any(path.endswith(".map") for path in server.hits)
+    assert [path.endswith(".map") for path in server.hits].index(True) == len(server.hits) - 1
+    assert "could not be read as a source map (HTTP 200, text/html)" in result["notes"][-1]
 
     # Only reads the site clearly answers are tracked. Denied paths never are.
     tracked = {ep["path"] for ep in h.surface_summary()["endpoints"]}
@@ -302,6 +309,135 @@ def test_limits_budget_and_scope(spa):
     assert partial["pages"] == ["/account/[id]"]  # What was read still counts.
     with pytest.raises(HarnessError, match="budget reached"):
         _js_routes(h)
+
+
+FAKE_KEY = "FAKE-admin-key-do-not-use"
+FAKE_TOKEN = "ghp_" + "a1B2" * 8
+
+
+def _map(*files: tuple[str, str]) -> tuple[str, str]:
+    names, codes = [name for name, _ in files], [code for _, code in files]
+    return "application/json", json.dumps({"version": 3, "sources": names, "sourcesContent": codes})
+
+
+def test_source_maps_give_files_routes_and_masked_keys(spa):
+    h, server = spa
+    server.files["/_next/static/chunks/pages/account-4.js.map"] = _map(
+        ("webpack://app/./node_modules/lib/i.js", 'fetch("/lib/route")'),
+        (
+            "webpack://app/./src/admin.ts?1f2e",
+            (
+                f"// old key\nconst ADMIN_KEY = '{FAKE_KEY}'\n// {FAKE_TOKEN}\n"
+                'fetch("/api/audit", {headers: {"X-Team": team}})\n'
+                'import x from "./other.js"; const tokenPath = "/api/token/12345"\n'
+            ),
+        ),
+    )
+    text = _js_routes(h)
+    result = json.loads(text)
+    (content,) = result["source_map_content"]
+    assert content["files"] == ["webpack://app/./src/admin.ts"]
+    assert (content["files_total"], content["library_files"]) == (1, 1)
+    hints = {(item["name"], item["line"]): item for item in result["key_hints"]["found"]}
+    assert set(hints) == {("ADMIN_KEY", 2), ("github_token", 3)}
+    assert all("[masked" in item["value"] for item in hints.values())
+    assert FAKE_KEY not in text and FAKE_TOKEN not in text
+    assert content["request_id"] == hints[("ADMIN_KEY", 2)]["request_id"]
+
+    # Routes in the original code count like script routes. Its imports are not site scripts.
+    tracked = {ep["path"] for ep in h.surface_summary()["endpoints"]}
+    assert "/api/audit" in tracked and "/lib/route" not in tracked
+    assert "X-Team" in {item["name"] for item in result["custom_headers"]["headers"]}
+    assert not any("other.js" in path for path in server.hits)
+    assert "source_maps_next" not in result
+    assert h.case()["usage"]["http_requests"] == len(server.hits)
+
+
+def test_source_maps_keep_scope_budget_and_limits(spa, monkeypatch):
+    h, server = spa
+    monkeypatch.setattr("kaiken.tools.MAX_SOURCE_MAPS", 1)
+    good = _map(("src/a.ts", "x"))
+    for name, reference in {
+        "a": "a.js.map",
+        "b": "b.js.map",
+        "c": "/private/c.map",
+        "d": "https://cdn.other.test/d.map",
+    }.items():
+        server.files[f"/{name}.js"] = ("text/javascript", f"1\n//# sourceMappingURL={reference}")
+        server.files[f"/{name}.js.map"] = good
+    scripts = ["/a.js", "/b.js", "/c.js", "/d.js"]
+    result = json.loads(_js_routes(h, scripts=scripts))
+    assert len(result["source_maps"]) == 4
+    assert [item["map"] for item in result["source_map_content"]] == [f"{server.url}/a.js.map"]
+    assert f"Not read yet: {server.url}/b.js.map. " in result["source_maps_next"]
+    assert [path for path in server.hits if path.endswith(".map")] == ["/a.js.map"]
+
+    h.set_field("scope.budget", {"max_requests": h.case()["usage"]["http_requests"] + 1})
+    result = json.loads(_js_routes(h, scripts=["/a.js"]))
+    assert any("budget reached" in note for note in result["notes"])
+    assert "/a.js.map" in result["source_maps_next"] and "source_map_content" not in result
+
+
+def test_a_cut_off_or_sectioned_source_map_still_gives_what_was_read():
+    _kind, whole = _map(("a.ts", 'fetch("/api/a")'), ("b.ts", 'fetch("/api/b")'))
+    cut = jsroutes.read_source_map(whole[:-20], f"{SITE}/x.map", SITE)
+    assert cut.files == ["a.ts", "b.ts"]
+    assert [route.path for route in cut.hints.routes] == ["/api/a"]
+    sections = f'{{"sections":[{{"map":{whole}}},{{"map":{whole}}}]}}'
+    assert len(jsroutes.read_source_map(sections, f"{SITE}/x.map", SITE).files) == 4
+    for other in ("", "<html></html>", '{"sources": "a"}', "[1]"):
+        assert jsroutes.read_source_map(other, f"{SITE}/x.map", SITE) is None
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "password = event.target.value",
+        "const labels = {password: 'Enter-Your-Password1', passwordLabel: 'My-Password-1234'}",
+        "const RESET_TOKEN = 'RESET_TOKEN_REQUEST'",
+        "const tokenUrl = '/api/token/1234567', apiKey = `${process.env.API_KEY_1}`",
+        "const storageKey = 'my-app-theme-v1'",
+    ],
+)
+def test_ordinary_code_gives_no_key_hint(code):
+    hits = jsroutes.read_source_map(_map(("a.ts", code))[1], f"{SITE}/x.map", SITE).keys
+    assert [hit.name for hit in hits] == (["password"] if "labels" in code else [])
+
+
+@pytest.mark.parametrize(
+    ("js", "names"),
+    [
+        ("fetch(u,{headers:{'X-User':window.currentUser}})", {"X-User"}),
+        (
+            'n={headers:{apikey:"K","Content-Type":"a/b","Tenant-Id":t,user:u}}',
+            {"Tenant-Id", "user"},
+        ),
+        ('x.setRequestHeader("X-Role",r);x.setRequestHeader("Accept","a")', {"X-Role"}),
+        ('o.headers["X-Org"]=1;e.set("X-Actor",a);r.headers.get("X-Total")', {"X-Org", "X-Actor"}),
+        ('{headers:{"X-CSRF-Token":t,"x-nextjs-data":1,Authorization:a}}', set()),
+        ('el={"x-data":1}', set()),
+    ],
+)
+def test_custom_request_headers_are_listed_by_name(js, names):
+    assert jsroutes.extract(js, f"{SITE}/a.js", SITE).custom_headers == names
+
+
+def test_custom_headers_are_reported_with_identity_first(spa):
+    h, server = spa
+    server.files["/_next/static/chunks/pages/_app-2.js"] = (
+        "text/javascript",
+        'fetch("/api/me",{headers:{"X-Build":"b-771","X-User":"u-903",apikey:"pub-55"}})',
+    )
+    text = _js_routes(h)
+    result = json.loads(text)
+    script = f"{server.url}/_next/static/chunks/pages/_app-2.js"
+    assert result["custom_headers"]["headers"] == [
+        {"name": "X-User", "script": script},
+        {"name": "X-Build", "script": script},
+    ]
+    assert "within scope and rules" in result["custom_headers"]["next"]
+    assert [item["name"] for item in result["client_key"]["headers"]] == ["apikey"]
+    assert not any(value in text for value in ("b-771", "u-903", "pub-55"))
 
 
 def test_redirects_fallback_pages_and_large_scripts(spa, monkeypatch):

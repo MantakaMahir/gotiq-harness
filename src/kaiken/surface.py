@@ -1490,6 +1490,21 @@ def untested(case: dict[str, Any]) -> list[dict[str, Any]]:
     return [ep for ep in ledger(case) if not is_covered(ep)]
 
 
+def is_missing_crawl_path(endpoint: dict[str, Any]) -> bool:
+    """True when only the crawler suggested this exact path and every answer so far was 404."""
+    tests = endpoint.get("tests")
+    return (
+        str(endpoint.get("source") or "").startswith("crawl:")
+        and endpoint.get("status") == "reached"
+        and endpoint.get("method") == "GET"
+        and not endpoint.get("template")
+        and str(endpoint.get("path") or "/") != "/"
+        and isinstance(tests, list)
+        and bool(tests)
+        and all(isinstance(item, dict) and item.get("status") == 404 for item in tests)
+    )
+
+
 def label(endpoint: dict[str, Any]) -> str:
     return f"{endpoint.get('id', '?')} {endpoint.get('method', '?')} {endpoint.get('path', '?')}"
 
