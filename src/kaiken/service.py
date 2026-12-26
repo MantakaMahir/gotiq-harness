@@ -10,6 +10,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -33,6 +34,7 @@ from kaiken.fingerprint import (
 from kaiken.gates import (
     RISKS,
     SEVERITIES,
+    CheckResult,
     GateResult,
     evaluate_stage,
     hypothesis_fingerprint,
@@ -219,6 +221,11 @@ PLAIN_TEXT_LIST_FIELDS = {
     "report.coverage",
     "retest.evidence_ids",
 }
+# Plain text becomes one item per line. JSON lists keep their items as they are.
+MAP_TEXT_LIST_FIELDS = {"map.assets", "map.entrypoints", "map.trust_boundaries"}
+# A longer gate warning is shown in full once, then by its first sentence while unchanged.
+REPEAT_NOTE_CHARS = 240
+MAX_SKIP_IDS = 25
 BUDGET_FIELDS = ("max_requests", "max_minutes", "max_usd")
 EVIDENCE_ENTRY_FIELDS = {
     "kind",
@@ -543,6 +550,7 @@ class Harness:
     def __init__(self, root: str | Path = ".", *, case_id: str | None = None) -> None:
         self.store = Store(root)
         self.case_id = case_id
+        self._shown_notes: dict[tuple[str, str], str] = {}
 
     def for_case(self, case_id: str) -> Harness:
         """A harness pinned to one case, so switching the active case cannot redirect a run."""
@@ -644,10 +652,32 @@ class Harness:
         hints = doubt_hints(case, path=str(self.store.root))
         return "\n" + "\n".join(hints) if hints else ""
 
+    def forget_shown_notes(self) -> None:
+        """Show every gate warning in full again, for example after a context trim."""
+        self._shown_notes.clear()
+
+    def _gate_suffix(self, case: dict[str, Any], gate: GateResult) -> str:
+        """Blockers in full, and each long warning in full only when it is new or changed."""
+        warnings: list[CheckResult] = []
+        for item in gate.warnings:
+            key = (str(case.get("id", "")), item.id)
+            repeated = self._shown_notes.get(key) == item.message
+            self._shown_notes[key] = item.message
+            if repeated and len(item.message) > REPEAT_NOTE_CHARS:
+                first = item.message.split(". ", 1)[0][:REPEAT_NOTE_CHARS]
+                item = replace(
+                    item, message=f"{first}. [unchanged; kaiken_check shows the full note]"
+                )
+            warnings.append(item)
+        return _blocker_suffix(gate, warnings)
+
     def _edit_result(self, case: dict[str, Any], message: str) -> str:
         self.store.save_case(case)
         gate = self.gate(case)
-        return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
+        return (
+            f"{message}\n{_gate_line(gate)}{self._gate_suffix(case, gate)}"
+            f"{self._doubt_suffix(case)}"
+        )
 
     @_locked
     def start_time_budget_clock(self) -> None:
@@ -735,6 +765,13 @@ class Harness:
                     if canonical.endswith("evidence_ids")
                     else parse_text_list(value)
                 )
+            elif (
+                canonical in MAP_TEXT_LIST_FIELDS
+                and isinstance(value, str)
+                and isinstance(parsed, str)
+                and not _json_string_scalar(value)
+            ):
+                parsed = parse_text_list(value) or parsed
             if not isinstance(parsed, list):
                 if canonical in ADDABLE_LISTS:
                     hint = (
@@ -752,15 +789,19 @@ class Harness:
             raise HarnessError("title must be text.")
         if canonical == "report" and isinstance(parsed, dict):
             parsed = _normalize_report_lists(parsed)
+            raw_report = case.get("report")
+            # Given fields change and the others stay. An empty object clears the report.
+            kept = raw_report if isinstance(raw_report, dict) and parsed else {}
             if "file" in parsed or "line" in parsed:
                 rel, line_no = validate_location(
-                    self.store.root, parsed.get("file"), parsed.get("line")
+                    self.store.root, parsed.get("file"), parsed.get("line", kept.get("line"))
                 )
                 parsed["file"] = rel
                 if line_no is not None:
                     parsed["line"] = line_no
                 else:
                     parsed.pop("line", None)
+            parsed = {**kept, **parsed}
         if root == "report" and len(parts) == 2:
             report_key = parts[1]
             if report_key in ("cvss_score", "cvss_rating"):
@@ -881,8 +922,15 @@ class Harness:
     @_locked
     def set_field(self, field: str, value: Any) -> str:
         case = self._editable_case()
+        raw_map = case.get("map")
+        before = dict(raw_map) if isinstance(raw_map, dict) else {}
         canonical = self._apply_set(case, field, value)
-        return self._edit_result(case, f"Set {canonical}.")
+        note = ""
+        if canonical in MAP_TEXT_LIST_FIELDS:
+            old = before.get(canonical.split(".")[1])
+            if isinstance(old, list) and old:
+                note = f" It replaced {len(old)} earlier item(s); use add to keep them."
+        return self._edit_result(case, f"Set {canonical}.{note}")
 
     @_locked
     def add_item(self, list_field: str, item: Any) -> str:
@@ -1756,7 +1804,10 @@ class Harness:
         if changed_problem:
             gate = self.gate(case)
             message = f"Marked {hyp['id']} as unconfirmed, not proven. {changed_problem}"
-            return f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
+            return (
+                f"{message}\n{_gate_line(gate)}{self._gate_suffix(case, gate)}"
+                f"{self._doubt_suffix(case)}"
+            )
         gate = self.gate(case)
         proof_gate = evaluate_stage({**case, "stage": "prove"}, root=self.store.root)
         message = dedupe_note or f"Marked {hyp['id']} as proven."
@@ -1768,11 +1819,11 @@ class Harness:
                 "Fix the blocker shown below, then run prove again."
             )
             return (
-                f"{message}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
+                f"{message}\n{_gate_line(proof_gate)}{self._gate_suffix(case, proof_gate)}"
                 f"{self._doubt_suffix(case)}\n{sibling}"
             )
         return (
-            f"{message}\n{_gate_line(gate)}{_blocker_suffix(gate)}"
+            f"{message}\n{_gate_line(gate)}{self._gate_suffix(case, gate)}"
             f"{self._doubt_suffix(case)}\n{sibling}"
         )
 
@@ -1995,14 +2046,16 @@ class Harness:
                 )
                 body = "\n".join(messages)
                 return (
-                    f"{body}\n{_gate_line(proof_gate)}{_blocker_suffix(proof_gate)}"
+                    f"{body}\n{_gate_line(proof_gate)}{self._gate_suffix(case, proof_gate)}"
                     f"{self._doubt_suffix(case)}"
                 )
         body = "\n".join(messages)
         sibling = sibling_hint(case, proven_hyp) if proven_hyp is not None else ""
         if sibling:
             body = f"{body}\n{sibling}"
-        return f"{body}\n{_gate_line(gate)}{_blocker_suffix(gate)}{self._doubt_suffix(case)}"
+        return (
+            f"{body}\n{_gate_line(gate)}{self._gate_suffix(case, gate)}{self._doubt_suffix(case)}"
+        )
 
     @_locked
     def resolve_hypothesis(self, hypothesis_id: str, status: str, note: str = "") -> str:
@@ -2849,14 +2902,21 @@ class Harness:
         wanted = endpoint_id.strip() if isinstance(endpoint_id, str) else ""
         if wanted.lower() in ("rest", "remaining", "all", "*"):
             return self._skip_surface_rest(case, text)
-        endpoint = next((ep for ep in ledger(case) if ep.get("id") == wanted), None)
-        if endpoint is None:
-            raise HarnessError(f"no endpoint {endpoint_id!r}. Use kaiken_surface for the list.")
-        if endpoint.get("status") in ("tested", "skipped", "not_reached"):
-            raise HarnessError(f"{wanted} is already {endpoint['status']}.")
-        endpoint.update(status="skipped", skip_reason=text)
-        self.store.append_audit(case, "skip_surface", f"{wanted}: {text[:120]}")
-        return self._edit_result(case, f"Skipped {wanted}.")
+        # Several ids can share one reason. Check every id first, so a bad one skips nothing.
+        ids = list(dict.fromkeys(parse_evidence_ids(endpoint_id))) or [wanted]
+        if len(ids) > MAX_SKIP_IDS:
+            raise HarnessError(f"skip at most {MAX_SKIP_IDS} endpoints in one call.")
+        by_id = {str(ep.get("id")): ep for ep in ledger(case)}
+        for ident in ids:
+            endpoint = by_id.get(ident)
+            if endpoint is None:
+                raise HarnessError(f"no endpoint {ident!r}. Use kaiken_surface for the list.")
+            if endpoint.get("status") in ("tested", "skipped", "not_reached"):
+                raise HarnessError(f"{ident} is already {endpoint['status']}.")
+        for ident in ids:
+            by_id[ident].update(status="skipped", skip_reason=text)
+            self.store.append_audit(case, "skip_surface", f"{ident}: {text[:120]}")
+        return self._edit_result(case, f"Skipped {', '.join(ids)}.")
 
     def _skip_surface_rest(self, case: dict[str, Any], text: str) -> str:
         """Bulk-mark every remaining endpoint not reached once the request budget is spent."""
@@ -3397,10 +3457,11 @@ class Harness:
         return f"Imported {len(incoming)} known issue(s): {added} new, {len(merged)} total."
 
 
-def _blocker_suffix(gate: GateResult) -> str:
+def _blocker_suffix(gate: GateResult, warnings: list[CheckResult] | None = None) -> str:
     if gate.passed:
         return ""
     lines = [""]
     lines += [f"  - {item.message}" for item in gate.blockers]
-    lines += [f"  ! {item.message}" for item in gate.warnings]
+    shown = gate.warnings if warnings is None else warnings
+    lines += [f"  ! {item.message}" for item in shown]
     return "\n" + "\n".join(lines)

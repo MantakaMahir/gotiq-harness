@@ -346,7 +346,7 @@ def test_unknown_field_and_list_value_errors_give_next_step(tmp_path):
     assert "kaiken add scope.allow" in message
 
     with pytest.raises(HarnessError, match="must be a list") as exc:
-        h.set_field("map.assets", "http://app.test")
+        h.set_field("map.assets", json.dumps("http://app.test"))
     assert "kaiken add map.assets" in str(exc.value)
 
 

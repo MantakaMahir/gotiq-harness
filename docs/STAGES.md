@@ -124,7 +124,8 @@ finding back with `kaiken resolve H-1 --status unconfirmed --note "WHY"`.
 
 ### Report object
 
-Set as a whole with `kaiken set report '<json>'`. `private` stays `true` until
+Set as a whole with `kaiken set report '<json>'`. The given fields change, the
+others stay, and `{}` clears the report. `private` stays `true` until
 the owner approves disclosure.
 
 ```json
@@ -322,7 +323,8 @@ with a clear reason.
   `kaiken surface --skip EP-1 --reason "..."` skips an untested endpoint from
   the terminal. MCP: `kaiken_surface`. Own loop: `kaiken_surface`.
 - `kaiken_surface_skip(endpoint_id, reason)` records an honest reason for an
-  endpoint that cannot be tested safely. When the request budget is spent, one
+  endpoint that cannot be tested safely. Several ids can share one reason
+  (`EP-4, EP-5`, up to 25); one bad id skips nothing. When the request budget is spent, one
   call with endpoint id `rest` (also `remaining`, `all` or `*`) marks every
   untested endpoint `not_reached`; the gate, report and coverage show the count
   and reason. The own loop, CLI, and MCP all expose it; `kaiken_surface_skip` is
@@ -490,7 +492,7 @@ The own loop calls the same operations as tools. These differences matter:
   needs a `Location` and a `Location` alone defaults to 302. `kaiken_surface`
   shows the API surface ledger, `surface_sweep` probes the untested read-only
   endpoints in one compact logged batch, and `kaiken_surface_skip` skips one
-  endpoint or marks all remaining `not_reached` when the budget is spent.
+  or several endpoints or marks all remaining `not_reached` when the budget is spent.
 - `crawl_site` crawls same-origin pages through the HTTP rules and records
   read-only candidates while marking write forms found, needs approval.
   `traffic_checks` runs passive checks over recorded answers (CORS reflection,
@@ -560,7 +562,12 @@ Over MCP the same toolbox is available through grouped tools:
   one call with the same fields and gates as `record_finding`. Passing an
   existing `hypothesis_id` together with lead fields updates that finding
   instead of creating another. `kaiken_prove` and
-  `kaiken_set` accept plain text list fields where the service supports them.
+  `kaiken_set` accept plain text list fields where the service supports them,
+  such as `map.assets`, `map.trust_boundaries` and `report.steps`: one item per
+  line. Scope lists still need a JSON list.
+- A long gate warning is shown in full once, then by its first sentence while
+  it is unchanged. `kaiken_check` always shows the full text, blockers are never
+  shortened, and the full text comes back after a context trim.
 
 ## Autonomous scans
 

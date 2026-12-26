@@ -1851,19 +1851,29 @@ def report_fields(case: dict[str, Any]) -> CheckResult:
     if metadata:
         return CheckResult("report.fields", False, "; ".join(metadata) + ".")
     problems: list[str] = []
+    missing: dict[str, Any] = {}
     if not _has_text(report.get("title")):
         problems.append("title")
+        missing["title"] = "..."
     severity = _text(report.get("severity"))
     if severity not in SEVERITIES:
         problems.append(f"severity (one of {', '.join(SEVERITIES)})")
+        missing["severity"] = "..."
     for key in ("summary", "impact", "fix", "verification"):
         if not _has_text(report.get(key)):
             problems.append(key)
+            missing[key] = "..."
     steps = report.get("steps")
     if not (isinstance(steps, list) and steps and all(_has_text(step) for step in steps)):
         problems.append("steps (a non-empty list)")
+        missing["steps"] = ["..."]
     if problems:
-        return CheckResult("report.fields", False, "Report is missing: " + ", ".join(problems))
+        message = "Report is missing: " + ", ".join(problems)
+        if len(problems) > 1:
+            message += ". Set them all in one call: field report, value " + json.dumps(
+                missing, separators=(",", ":")
+            )
+        return CheckResult("report.fields", False, message)
     texts = [
         str(report.get(key) or "") for key in ("title", "summary", "impact", "fix", "verification")
     ]
@@ -2055,7 +2065,9 @@ def _budget_mostly_left(case: dict[str, Any]) -> tuple[bool, str]:
 
 
 def _leftover_ideas(case: dict[str, Any]) -> list[str]:
-    ideas: list[str] = []
+    # Items with the same outcome and the same next idea share one line.
+    groups: dict[tuple[str, str], list[str]] = {}
+    count = 0
     for endpoint in ledger(case):
         status = _text(endpoint.get("status"))
         if status not in ("skipped", "not_reached"):
@@ -2071,8 +2083,9 @@ def _leftover_ideas(case: dict[str, Any]) -> list[str]:
                 "next idea: retry with a narrower read-only request, or keep the reason "
                 "in report.coverage"
             )
-        ideas.append(f"{label(endpoint)} skipped ({reason}) - {idea}")
-        if len(ideas) >= 8:
+        groups.setdefault((f"skipped ({reason})", idea), []).append(label(endpoint))
+        count += 1
+        if count >= 8:
             break
     seen: set[tuple[str, str, int]] = set()
     for entry in _traffic_entries(case):
@@ -2107,10 +2120,13 @@ def _leftover_ideas(case: dict[str, Any]) -> list[str]:
             idea = (
                 "next idea: check the required parameter or header in the API docs and retry once"
             )
-        ideas.append(f"{method} {path} refused (HTTP {response_status}) - {idea}")
-        if len(ideas) >= 16:
+        groups.setdefault((f"refused (HTTP {response_status})", idea), []).append(
+            f"{method} {path}"
+        )
+        count += 1
+        if count >= 16:
             break
-    return ideas
+    return [f"{', '.join(items)} {what} - {idea}" for (what, idea), items in groups.items()]
 
 
 def report_unused_budget(case: dict[str, Any]) -> CheckResult:
