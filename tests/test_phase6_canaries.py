@@ -317,14 +317,21 @@ def test_explicit_check_scans_recorded_traffic_and_dedupes(tmp_path, canary_serv
     assert len(h.case()["engine_proofs"]) == 2
 
 
-def test_scan_is_bounded_for_huge_bodies_and_many_candidates(tmp_path, capsys):
+def test_scan_is_bounded_for_huge_bodies_and_many_candidates(tmp_path, capsys, monkeypatch):
     h = Harness(tmp_path)
     h.init(name="Bound case")
     value, _ = _owner_add(tmp_path, capsys)
     capsys.readouterr()
     items = canaries.load_case_canaries(h)
-    safe, hits = scan_text("x" * (canaries.MAX_SCAN_CHARS + 50) + value, items)
-    assert hits == [] and isinstance(safe, str)
+    # A value late in a large body is found. Leaving it readable there was a leak.
+    safe, hits = scan_text("x" * 500_050 + value, items)
+    assert [hit.canary_id for hit in hits] == ["CAN-1"] and value not in safe
+    # Hashing stops at the cap. Look-alikes after it are masked without a hash check.
     noise = " ".join("GQCNRY-" + f"{index:032x}" for index in range(canaries.MAX_CANDIDATES + 5))
+    hashed: list[str] = []
+    real = canaries.hash_canary
+    monkeypatch.setattr(canaries, "hash_canary", lambda item: hashed.append(item) or real(item))
     bounded, bounded_hits = scan_text(noise + " " + value, items)
-    assert bounded_hits == [] and value in bounded and "redacted" not in bounded
+    assert len(hashed) == canaries.MAX_CANDIDATES
+    assert bounded_hits == [] and value not in bounded
+    assert bounded.startswith("GQCNRY-" + "0" * 32)

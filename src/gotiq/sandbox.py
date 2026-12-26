@@ -26,6 +26,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from gotiq import canaries
 from gotiq.egress import (
     LOOPBACK_NAMES,
     Policy,
@@ -36,6 +37,7 @@ from gotiq.egress import (
     relay_command,
 )
 from gotiq.errors import HarnessError
+from gotiq.store import STATE_DIR
 
 DEFAULT_IMAGE = "gotiq-sandbox:latest"
 IMAGE_VERSION = "6"  # must match the label in data/sandbox/Dockerfile
@@ -399,14 +401,18 @@ class DockerSandbox:
                     if isinstance(exc.stdout, str)
                     else exc.stdout.decode("utf-8", errors="replace")
                 )
-            return CommandResult(124, partial, timed_out=True)
+            return CommandResult(124, self._redacted(partial), timed_out=True)
         output = proc.stdout or ""
         if proc.stderr:
             output = (output + "\n" + proc.stderr) if output else proc.stderr
-        output, truncated = _truncate(output)
+        output, truncated = _truncate(self._redacted(output))
         code = int(proc.returncode)
         timed_out = code in (124, 137)
         return CommandResult(code, output.rstrip(), timed_out=timed_out, truncated=truncated)
+
+    def _redacted(self, output: str) -> str:
+        # Before truncation, which could keep only the end of a planted value.
+        return canaries.redact_text(self.root / STATE_DIR, output)
 
     def _timeout_prefix(self, timeout: int) -> list[str]:
         seconds = max(1, min(int(timeout), 600))

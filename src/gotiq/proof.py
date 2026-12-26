@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from gotiq import traffic
+from gotiq import canaries, traffic
 from gotiq.errors import HarnessError
 from gotiq.store import clean_text, now_iso
 
@@ -90,6 +90,11 @@ def save_script(
     if size > MAX_PROOF_SCRIPT_BYTES:
         raise HarnessError(
             f"proof script is larger than the 64 KiB limit ({MAX_PROOF_SCRIPT_BYTES} bytes)."
+        )
+    if canaries.guard_output(harness, script) != script:
+        raise HarnessError(
+            "the script contains a planted canary value, which is never stored. Read it from the "
+            "target at run time instead."
         )
     clean_name = name.strip() if isinstance(name, str) else ""
     if clean_name and not _NAME_RE.fullmatch(clean_name):

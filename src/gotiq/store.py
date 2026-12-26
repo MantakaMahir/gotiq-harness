@@ -238,10 +238,25 @@ def read_shared(path: Path) -> str:
     return _when_free(lambda: path.read_text(encoding="utf-8"))
 
 
+def _without_canaries(path: Path, text: str) -> str:
+    """Remove planted canary values from text that goes to or comes from a state file.
+
+    Every state write and JSONL read passes here, so a value cannot reach disk
+    through a path that forgot to scan its own text.
+    """
+    state_dir = next((parent for parent in path.parents if parent.name == STATE_DIR), None)
+    if state_dir is None:
+        return text
+    from gotiq import canaries
+
+    return canaries.redact_text(state_dir, text)
+
+
 def append_jsonl(path: Path, record: dict[str, Any]) -> None:
     """Append one record to a private JSONL file."""
     _private_dir(path.parent)
-    line = clean_text(json.dumps(record, ensure_ascii=False, default=str)) + "\n"
+    text = clean_text(json.dumps(record, ensure_ascii=False, default=str))
+    line = _without_canaries(path, text) + "\n"
     with _when_free(lambda: path.open("a+b")) as handle:
         # A killed process can leave half a line. Do not glue this record to it.
         torn = handle.seek(0, os.SEEK_END) > 0
@@ -266,7 +281,7 @@ def read_jsonl(path: Path, containing: str = "") -> Iterator[dict[str, Any]]:
             if containing not in line:
                 continue
             try:
-                record = json.loads(line)
+                record = json.loads(_without_canaries(path, line))
             except (json.JSONDecodeError, RecursionError):
                 continue
             if isinstance(record, dict):
@@ -930,12 +945,16 @@ class Store:
 
     @staticmethod
     def _atomic_write(path: Path, text: str) -> None:
+        """Write a private text file atomically."""
+        Store._atomic_write_bytes(path, _without_canaries(path, clean_text(text)).encode("utf-8"))
+
+    @staticmethod
+    def _atomic_write_bytes(path: Path, data: bytes) -> None:
         """Write a private file atomically. Temp files never outlive a failed write."""
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-        safe_text = clean_text(text)
         try:
-            tmp.write_text(safe_text, encoding="utf-8", newline="\n")
+            tmp.write_bytes(data)
             if os.name == "posix":
                 with contextlib.suppress(OSError):
                     tmp.chmod(0o600)

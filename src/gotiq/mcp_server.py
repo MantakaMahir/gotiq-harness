@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 from gotiq import __version__
 from gotiq import browser as browser_module
+from gotiq import canaries as canaries_module
 from gotiq import sandbox as sandbox_module
 from gotiq import skills as skills_module
 from gotiq import traffic as traffic_module
@@ -216,7 +217,9 @@ def build_server(
 
     def run(action: Callable[[], Any]) -> Any:
         try:
-            return action()
+            # Results and errors can both quote target text.
+            with canaries_module.guarded_errors(harness):
+                return canaries_module.guard_output(harness, action())
         except HarnessError as exc:
             raise ToolError(str(exc)) from None
         except (OSError, ValueError) as exc:
@@ -1242,9 +1245,10 @@ def build_server(
         only the owner command to run in their own terminal and never generates or
         shows a canary value to the model. list shows stored metadata without values.
         remove deletes a canary by id. check scans recorded HTTP answer bodies and
-        headers for stored hashes and records matched values as engine proof tied to
-        the request id; every HTTP response is also scanned automatically and matched
-        values are redacted before storage or display."""
+        headers for stored hashes, records matched values as engine proof tied to the
+        request id and redacts values left in older .gotiq files. HTTP, WebSocket and
+        browser answers are scanned automatically. Values are redacted in every tool
+        result. A value you sent yourself is never proof."""
         from gotiq.tools import canary_tool
 
         return run(
@@ -1422,6 +1426,7 @@ def build_server(
                         reply_content_type=reply_content_type,
                         reply_body=reply_body,
                         reply_location=reply_location,
+                        harness=harness,
                     )
                 )
             if action == "new_url":
@@ -1433,6 +1438,7 @@ def build_server(
                         reply_content_type=reply_content_type,
                         reply_body=reply_body,
                         reply_location=reply_location,
+                        harness=harness,
                     )
                 )
             if action == "poll":

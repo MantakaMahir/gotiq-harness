@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
+from gotiq import canaries
 from gotiq.chains import normalize_powers
 from gotiq.coach import doubt_hints, render_explain, render_next, render_status
 from gotiq.coverage import route_coverage
@@ -2167,6 +2168,12 @@ class Harness:
                 f" Added {added_surface} in-scope read-only endpoint(s) to the surface ledger "
                 "as untested."
             )
+        seen = summary.get("canary_requests")
+        if isinstance(seen, list) and seen:
+            message += (
+                f" Planted canary matched and redacted in {', '.join(seen[:10])}. A capture file is "
+                "a lead, not proof. Replay the request with http_replay to record proof."
+            )
         message += " Sends nothing."
         return message
 
@@ -3218,7 +3225,7 @@ class Harness:
             content = export_content(case, fmt)
             with contextlib.suppress(OSError):
                 self.store.save_case(case)
-        Store._atomic_write(target, content)
+        Store._atomic_write(target, canaries.guard_output(self, content))
         return target
 
     # ---- known issues --------------------------------------------------
