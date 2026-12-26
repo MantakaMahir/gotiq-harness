@@ -9,7 +9,7 @@ import shlex
 from typing import Any
 
 from gotiq.chains import next_step_line
-from gotiq.gates import GateResult
+from gotiq.gates import GateResult, proof_evidence_ids
 from gotiq.playbook import gate_labels, index_of, stage_by_id, stages
 from gotiq.store import Store
 from gotiq.surface import label, summarize, untested
@@ -130,8 +130,8 @@ def doubt_hints(case: dict[str, Any], *, command: str = "", path: str = "") -> l
         steps = hyp.get("steps")
         if isinstance(steps, list):
             texts += [str(step) for step in steps]
-        for eid in hyp.get("evidence_ids", []) if isinstance(hyp.get("evidence_ids"), list) else []:
-            item = evidence.get(str(eid))
+        for eid in proof_evidence_ids(hyp):
+            item = evidence.get(eid)
             if isinstance(item, dict):
                 for key in ("summary", "reference", "account"):
                     value = item.get(key)

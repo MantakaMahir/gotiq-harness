@@ -17,6 +17,7 @@ from gotiq.fingerprint import (
     normalize_path,
     proof_hash,
 )
+from gotiq.gates import evaluate_stage, needs_verification
 from gotiq.report import findings, findings_json, render_html, render_report, sarif_report
 from gotiq.service import Harness
 
@@ -496,3 +497,97 @@ def test_known_file_from_an_older_version_still_loads_and_can_be_extended(tmp_pa
     h.known_add("H-1")
     assert findings(h.case())[0]["known"] is True
     assert len(h.known_list()["issues"]) == 2
+
+
+def _second_proof(h: Harness, hid: str = "H-2", **fields) -> str:
+    h.add_hypothesis(
+        title="Record access again",
+        bug_class="idor",
+        target="GET /api/users/{id}?id=",
+        why="IDs are predictable.",
+        impact="Another user's data is exposed.",
+        test_plan="Repeat with another account.",
+        risk="read_only",
+    )
+    h.add_evidence(
+        kind="note",
+        summary=f"Comparison for {hid}.",
+        reference="probe",
+        hypothesis_id=hid,
+        redacted=True,
+    )
+    eid = [e for e in h.case()["evidence"] if e.get("hypothesis_id") == hid][-1]["id"]
+    return h.prove_hypothesis(hid, fields.pop("proof"), [str(eid)], **fields)
+
+
+def test_duplicate_upgrade_keeps_the_earlier_evidence_cited(tmp_path):
+    h = _harness(tmp_path)
+    _prove_simple(h, proof="First short proof.", steps=[], severity="")
+    stronger = {
+        "steps": ["Open user B's session.", "Request user A's id."],
+        "fix": "Check ownership.",
+        "verification": "Repeat as user B and expect 403.",
+    }
+    _second_proof(h, proof="Stronger proof with a control comparison.", **stronger)
+    case = h.case()
+    h1 = next(hyp for hyp in case["hypotheses"] if hyp["id"] == "H-1")
+    assert h1["proof"].startswith("Stronger proof")
+    assert h1["evidence_ids"] == ["E-1", "E-2"]
+    owners = {item["id"]: item.get("hypothesis_id") for item in case["evidence"]}
+    assert owners == {"E-1": "H-1", "E-2": "H-1"}
+    assert findings(case)[0]["evidence_ids"] == ["E-1", "E-2"]
+    gate = evaluate_stage({**case, "stage": "prove"}, root=tmp_path)
+    assert gate.check("prove.evidence").ok
+    # A longer trail does not block a later, equally backed but better proof.
+    out = _second_proof(
+        h,
+        "H-3",
+        proof="Third proof, same facts, with a severity reason and a longer explanation.",
+        severity="medium",
+        severity_reason="Needs an account.",
+        **stronger,
+    )
+    assert "upgraded" in out
+    h1 = next(hyp for hyp in h.case()["hypotheses"] if hyp["id"] == "H-1")
+    assert h1["evidence_ids"] == ["E-1", "E-2", "E-3"]
+
+
+def test_duplicate_upgrade_leaves_out_missing_or_foreign_evidence(tmp_path):
+    h = _harness(tmp_path)
+    _prove_simple(h, proof="First short proof.", steps=[], severity="")
+    h.add_evidence(kind="note", summary="Belongs to nobody else.", redacted=True)
+    case = h.case()
+    h1 = case["hypotheses"][0]
+    case["evidence"][1]["hypothesis_id"] = "H-9"
+    h1["evidence_ids"] = ["E-1", "E-2", "E-77"]
+    h.store.save_case(case)
+    _second_proof(h, proof="Stronger proof.", steps=["Repeat."], fix="Check ownership.")
+    case = h.case()
+    assert case["hypotheses"][0]["evidence_ids"] == ["E-1", "E-3"]
+    gate = evaluate_stage({**case, "stage": "prove"}, root=tmp_path)
+    assert gate.check("prove.evidence").ok
+
+
+def test_carried_evidence_does_not_stand_in_for_the_new_proof():
+    evidence = [
+        {
+            "id": "E-1",
+            "summary": "checker result",
+            "recorded": True,
+            "decided_by_code": True,
+            "hypothesis_id": "H-1",
+        },
+        {"id": "E-2", "summary": "note", "hypothesis_id": "H-1", "redacted": True},
+    ]
+    hyp = {
+        "id": "H-1",
+        "status": "proven",
+        "severity": "high",
+        "proof": "p",
+        "evidence_ids": ["E-1", "E-2"],
+    }
+    case = {"evidence": evidence, "hypotheses": [hyp]}
+    assert needs_verification(case, hyp) is False
+    # E-1 backed the replaced proof only, so the new claim still needs its second check.
+    hyp["carried_evidence_ids"] = ["E-1"]
+    assert needs_verification(case, hyp) is True

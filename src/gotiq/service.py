@@ -1321,9 +1321,23 @@ class Harness:
         old_id = str(match.get("id"))
         new_id = str(hyp.get("id"))
         if proof_quality(case, hyp) > proof_quality(case, match):
+            owners = {
+                str(item.get("id")): str(item.get("hypothesis_id") or "")
+                for item in case.get("evidence", [])
+                if isinstance(item, dict) and item.get("id")
+            }
+            raw_old, raw_new = match.get("evidence_ids"), hyp.get("evidence_ids")
+            new_ids = [str(eid) for eid in raw_new] if isinstance(raw_new, list) else []
+            carried = [
+                str(eid)
+                for eid in (raw_old if isinstance(raw_old, list) else [])
+                if str(eid) not in new_ids and owners.get(str(eid)) in ("", old_id)
+            ]
+            # Oldest first. The earlier evidence stays cited but does not back the new proof.
+            match["evidence_ids"] = list(dict.fromkeys([*carried, *new_ids]))
+            match["carried_evidence_ids"] = carried
             for key in (
                 "proof",
-                "evidence_ids",
                 "severity",
                 "severity_reason",
                 "steps",
@@ -1341,7 +1355,7 @@ class Harness:
                 value = hyp.get(key)
                 if value:
                     match[key] = list(value)
-            moved = {str(eid) for eid in hyp.get("evidence_ids", []) if isinstance(eid, str)}
+            moved = set(new_ids)
             for item in case.get("evidence", []):
                 if (
                     isinstance(item, dict)
@@ -1653,6 +1667,7 @@ class Harness:
         hyp.pop("resolved_evidence_ids", None)
         hyp["proof"] = proof_text
         hyp["evidence_ids"] = list(dict.fromkeys(ids))
+        hyp.pop("carried_evidence_ids", None)
         if grant_list:
             hyp["grants"] = grant_list
         if need_list:

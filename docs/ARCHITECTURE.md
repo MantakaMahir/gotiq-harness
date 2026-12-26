@@ -280,7 +280,9 @@ normalized bug class, host, route and parameter. Missing parts are listed in
 `partialFingerprints["gotiqFinding/v1"]` matches the finding `fingerprint`.
 Recording a proven finding with the same fingerprint as an existing proven
 finding merges the stronger proof into the existing finding and drops the
-duplicate instead of adding a second finding. Each confirmed finding also adds a
+duplicate instead of adding a second finding. The earlier evidence stays cited
+on the finding, oldest first, and is listed in `carried_evidence_ids`: gates and
+the second check judge only the evidence of the current proof. Each confirmed finding also adds a
 `Check sibling routes` hint to prove output and `gotiq next`, naming tracked
 routes that share a path segment.
 

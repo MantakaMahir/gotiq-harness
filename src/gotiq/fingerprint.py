@@ -367,8 +367,10 @@ def _has_answer(exchange: Any) -> bool:
 
 def proof_quality(case: dict[str, Any], hyp: dict[str, Any]) -> tuple[int, ...]:
     """Deterministic quality score used to pick the stronger duplicate proof."""
+    from gotiq.gates import proof_evidence_ids
+
     by_id = _evidence_map(_as_dict(case))
-    ids = [str(eid) for eid in _as_list(_as_dict(hyp).get("evidence_ids"))]
+    ids = proof_evidence_ids(_as_dict(hyp))
     evidence = [by_id[eid] for eid in ids if eid in by_id]
     recorded = [item for item in evidence if item.get("recorded") is True]
     code = any(item.get("decided_by_code") is True for item in recorded)

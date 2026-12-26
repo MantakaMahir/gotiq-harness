@@ -172,6 +172,16 @@ def _hypotheses(case: dict[str, Any]) -> list[dict[str, Any]]:
     return [h for h in _list(case.get("hypotheses")) if isinstance(h, dict)]
 
 
+def proof_evidence_ids(hyp: dict[str, Any]) -> list[str]:
+    """Evidence ids that back the current proof.
+
+    A duplicate upgrade keeps the replaced proof's evidence cited (carried_evidence_ids)
+    so the trail stays whole. That evidence backs the old proof, never the new one.
+    """
+    carried = {str(eid) for eid in _list(hyp.get("carried_evidence_ids"))}
+    return [str(eid) for eid in _list(hyp.get("evidence_ids")) if str(eid) not in carried]
+
+
 def _evidence_by_id(case: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {
         str(e.get("id")): e
@@ -1025,8 +1035,8 @@ def changed_data_proof_problem(
     hid = str(hyp.get("id", "?"))
     by_id = _evidence_by_id(case)
     recorded: list[dict[str, Any]] = []
-    for eid in _list(hyp.get("evidence_ids")):
-        item = by_id.get(str(eid))
+    for eid in proof_evidence_ids(hyp):
+        item = by_id.get(eid)
         if isinstance(item, dict):
             recorded.append(item)
     if not _is_changed_data_finding(hyp, recorded):
@@ -1353,7 +1363,7 @@ def prove_evidence(case: dict[str, Any]) -> CheckResult:
                 owned = False
             if not _has_text(item.get("summary")):
                 problems.append(f"evidence {eid} on {hid} has no summary")
-        recorded = [by_id.get(str(eid), {}) for eid in ids]
+        recorded = [by_id.get(eid, {}) for eid in proof_evidence_ids(hyp)]
         changed_problem = changed_data_proof_problem(case, hyp) if owned else ""
         if changed_problem:
             problems.append(changed_problem)
@@ -1475,8 +1485,8 @@ def prove_approval(case: dict[str, Any]) -> CheckResult:
 def hyp_has_engine_proof(case: dict[str, Any], hyp: dict[str, Any]) -> bool:
     """True when a linked recorded evidence item says code decided the conclusion."""
     by_id = _evidence_by_id(case)
-    for eid in _list(hyp.get("evidence_ids")):
-        item = by_id.get(str(eid))
+    for eid in proof_evidence_ids(hyp):
+        item = by_id.get(eid)
         if (
             isinstance(item, dict)
             and item.get("decided_by_code") is True
@@ -1833,7 +1843,7 @@ def report_evidence(case: dict[str, Any]) -> CheckResult:
         # required in the original report and must not lock the case.
         missing = [
             eid
-            for eid in hyp_ids
+            for eid in proof_evidence_ids(hyp)
             if eid not in report_ids and not _after_report_stage(by_id.get(eid, {}))
         ]
         if extra:

@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from gotiq.errors import HarnessError
-from gotiq.gates import SEVERITIES, changed_data_proof_problem
+from gotiq.gates import SEVERITIES, changed_data_proof_problem, proof_evidence_ids
 
 MAX_POWERS_PER_FINDING = 5
 FAILED_STATUSES = ("not_reproduced", "inconclusive", "dropped", "unconfirmed")
@@ -353,7 +353,7 @@ def _evidence_ok(hyp: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> bool:
             return False
     severity = _text(hyp.get("severity")).lower()
     if severity in ("high", "critical"):
-        recorded = [by_id.get(str(eid), {}) for eid in ids]
+        recorded = [by_id.get(eid, {}) for eid in proof_evidence_ids(hyp)]
         has_attack = any(
             item.get("recorded") is True and _text(item.get("role")) == "attack"
             for item in recorded
