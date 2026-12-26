@@ -172,7 +172,7 @@ The suite is split across these files:
   matrix, checkers, canaries, AI checks, proof scripts, the second check, chains,
   cost caps, rules of engagement and source routes.
 
-The suite has 2298 tests. Tests must not reach the public internet. Use
+The suite has 2318 tests. Tests must not reach the public internet. Use
 the `http_server` and `model_server` fixtures and fake sandbox or browser
 backends; the suite needs neither Docker nor Playwright binaries. Real Docker
 and browser checks run in CI and are manual smoke tests before a release.

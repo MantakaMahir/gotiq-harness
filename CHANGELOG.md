@@ -11,17 +11,26 @@ own alpha track.
   its tools, the skill, the `KAIKEN_*` settings and the `.kaiken/` case folder all
   use the new name. There is no `gotiq` command any more.
 - To move a project: rename `.gotiq/` to `.kaiken/`, change the line in
-  `.gitignore`, run `kaiken install` again and delete the old `gotiq` entry from the
-  MCP config. Kaiken stops and says so when it finds an old case folder. Agents
-  still cannot read the old folder.
-- Proof scripts saved in an old case keep the old folder name in their path. Save them
-  again before a retest.
+  `.gitignore` and run `kaiken install` again. It lists what the old version left
+  behind: the `gotiq` server in the MCP config and the `skills/gotiq` folders. Delete
+  those. Every case command stops and says so when it finds an old case folder.
+  Agents still cannot read the old folder.
+- Proof scripts saved in an old case still work in a retest. They get the old
+  `GOTIQ_MARKER`, `GOTIQ_MODE`, `GOTIQ_CONTROL` and `GOTIQ_VARIANT` names too.
+- With `scope.marker` on, the default header is now `X-Kaiken-Client`. An old case
+  keeps its token. If you gave a target owner the old header, set it with
+  `scope.marker.header`.
 - Entries for 0.7.0 and older keep the old name, because those versions use it.
 
 ### Command line
 
 - A bad scan value, such as `--max-turns 0`, now returns exit code 64, as the help says.
   It returned 1 before.
+
+### Masking
+
+- A password inside an XML block with a user-like name, such as
+  `<user><password>`, is now masked before it is saved.
 
 ### Proof, retest and second check
 
