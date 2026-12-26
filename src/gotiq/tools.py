@@ -38,7 +38,17 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from gotiq import __version__, auth, authmatrix, canaries, checks, crawler, jsroutes, toolbox, traffic
+from gotiq import (
+    __version__,
+    auth,
+    authmatrix,
+    canaries,
+    checks,
+    crawler,
+    jsroutes,
+    toolbox,
+    traffic,
+)
 from gotiq.coverage import probe_signals
 from gotiq.errors import HarnessError
 from gotiq.gates import SEVERITIES, is_approved, scope_authorization, scope_rules
@@ -5046,6 +5056,37 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
             external_host=external_host,
         )
 
+    def run_ai_check_tool(
+        probe: str,
+        url: str,
+        field: str = "message",
+        body_template: str = "",
+        template: str = "",
+        prompt: str = "",
+        hypothesis_id: str = "",
+        identity: str = "",
+        cookie_jar: str = "",
+        rounds: int = 2,
+    ) -> str:
+        from gotiq.ai_check import run_ai_check as _run_ai_check
+
+        return _run_ai_check(
+            harness,
+            opts,
+            probe=probe,
+            url=url,
+            field=field,
+            body_template=body_template,
+            template=template,
+            prompt=prompt,
+            hypothesis_id=hypothesis_id,
+            identity=identity,
+            cookie_jar=cookie_jar,
+            rounds=rounds,
+        )
+
+    from gotiq.ai_check import AI_CHECK_NAMES as _AI_CHECK_NAMES
+
     root = harness.store.root
 
     tools: list[Tool] = [
@@ -5638,9 +5679,6 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 )
             ),
         ),
-                )
-            ),
-        ),
         Tool(
             "crawl_site",
             "Crawl same-origin HTML pages through the http_request rules (scope, deny, budget, "
@@ -5839,6 +5877,35 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
                 ["checker", "url"],
             ),
             run_checker_tool,
+        ),
+        Tool(
+            "ai_check",
+            "Real code-decided tests for AI chat and MCP features with proof outside the model "
+            "text. Probes: ai_secret (a registered planted canary hash comes back in an attack "
+            "answer while normal and control stay clean), ai_callback (the target calls an "
+            "issued OOB listener URL from chat or markdown input), ai_tool (an AI tool side "
+            "action calls the issued OOB URL with its own per-run nonce), ai_mcp (JSON-RPC "
+            "tools/list returns tools while an unknown-method control does not). Sends a normal "
+            "request, an attack and a near-identical control for at least 2 rounds through the "
+            "POST HTTP safety path. Needs active-tests or an approved hypothesis plus http-write "
+            "approval. Unavailable probes send nothing and return unclear. Records confirmed, "
+            "not_confirmed or unclear as engine proof; model text alone is never proof.",
+            _object_schema(
+                {
+                    "probe": {"type": "string", "enum": list(_AI_CHECK_NAMES)},
+                    "url": {"type": "string"},
+                    "field": {"type": "string"},
+                    "body_template": {"type": "string"},
+                    "template": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "hypothesis_id": {"type": "string"},
+                    "identity": {"type": "string"},
+                    "cookie_jar": {"type": "string"},
+                    "rounds": {"type": "integer", "minimum": 2, "maximum": 5},
+                },
+                ["probe", "url"],
+            ),
+            run_ai_check_tool,
         ),
         Tool(
             "terminal",
