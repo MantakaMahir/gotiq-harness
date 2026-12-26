@@ -858,7 +858,14 @@ def test_cli_scan_requires_authorized_by_and_target(capsys):
 
 @pytest.mark.parametrize(
     "bad",
-    [["--max-turns", "0"], ["--max-minutes", "5000"], ["--header-env", "BAD"], ["--open-egress"]],
+    [
+        ["--max-turns", "0"],
+        ["--max-minutes", "5000"],
+        ["--header-env", "BAD"],
+        ["--open-egress"],
+        ["--max-cost", "-1"],
+        ["--max-cost", "nan"],
+    ],
 )
 def test_cli_scan_bad_values_are_usage_errors(tmp_path, capsys, bad):
     argv = ["scan", "--path", str(tmp_path), "--target", "http://127.0.0.1:9"]

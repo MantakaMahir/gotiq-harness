@@ -154,7 +154,7 @@ def load_targets(targets: list[str] | None, target_lists: list[str] | None) -> l
         path = Path(list_path)
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise HarnessError(f"could not read target list {list_path}: {exc}") from None
         for line in lines:
             item = line.strip()
