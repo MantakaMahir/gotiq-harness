@@ -103,8 +103,9 @@ CLI, GitHub Copilot, Windsurf and Kaiken's own loop drive the same record.
   loaded by the own-loop `load_skill` tool; listed with `kaiken skills`.
 - **Read-only subagents:** `spawn_agent`, `wait_agent` and `list_agents`. Up to
   8 children per run, 12 turns each, 4 tool calls per child turn, up to 5 skill
-  packs each. Children share the case, sandbox and browser, cannot edit the
-  case or spawn, and leave a JSONL transcript under the run folder.
+  packs each. Children share the case, cannot edit it or spawn, and leave a JSONL
+  transcript under the run folder. They no longer share the sandbox and browser:
+  they have no shell or Python tool, and each has its own browser session.
 - **Traffic history and replay:** own-loop HTTP entries get request IDs
   (`REQ-1`, `REQ-2`, ...). `http_history` filters traffic; `http_replay` repeats
   a request with changes under the same scope, budget, approval and logging
