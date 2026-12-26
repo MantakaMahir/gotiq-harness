@@ -21,6 +21,7 @@ import html
 import json
 import re
 import secrets
+import time
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any
@@ -1238,6 +1239,166 @@ class PathBypassChecker(_Checker):
         )
 
 
+# ---- callbacks --------------------------------------------------------------
+
+
+CALLBACK_WAIT_SECONDS = 1.0
+
+
+def _render_template(template: str, *, orig: str, oob: str, nonce: str) -> str:
+    return template.replace("{orig}", orig).replace("{oob}", oob).replace("{nonce}", nonce)
+
+
+def _callback_has_nonce(record: dict[str, Any], nonce: str) -> bool:
+    if not nonce:
+        return True
+    if nonce in str(record.get("path", "")):
+        return True
+    if nonce in str(record.get("query", "")):
+        return True
+    if nonce in str(record.get("body", "")):
+        return True
+    headers = record.get("headers")
+    if isinstance(headers, dict):
+        return any(nonce in str(value) for value in headers.values())
+    return False
+
+
+class CallbackChecker(_Checker):
+    """Per-run OOB token in a payload; a callback carrying the token is the proof."""
+
+    name = "callback"
+
+    def __init__(
+        self,
+        harness: Any,
+        options: ToolOptions,
+        *,
+        value: str = "",
+        template: str = "",
+        **kwargs: Any,
+    ) -> None:
+        self.value = value.strip() if isinstance(value, str) else ""
+        template_text = template if isinstance(template, str) and template.strip() else "{oob}"
+        if "{oob}" not in template_text:
+            raise HarnessError("callback template must contain {oob} for the callback URL")
+        if len(template_text) > 500:
+            raise HarnessError("callback template must be at most 500 characters")
+        self.template = template_text
+        self.nonce_required = "{nonce}" in template_text
+        super().__init__(harness, options, **kwargs)
+
+    def _wait_callback(self, listener: Any, token: str, since_id: int) -> dict[str, Any] | None:
+        deadline = time.monotonic() + CALLBACK_WAIT_SECONDS
+        while True:
+            for record in listener.poll(since_id=since_id):
+                if record.get("token") == token:
+                    return record
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.05)
+
+    def evaluate(self) -> tuple[str, str, dict[str, Any], list[_Step] | None]:
+        from gotiq.oob import OutOfBandListener
+
+        listener = self.options.oob_listener
+        if not isinstance(listener, OutOfBandListener) or not listener.running:
+            return (
+                "unclear",
+                (
+                    "callback listener is not running. Start the OOB listener first; no requests "
+                    "were sent and callbacks are the only proof for this check"
+                ),
+                {"listener": False, "nonce_required": self.nonce_required},
+                None,
+            )
+        orig = _original_value(self.url, self.param, self.value)
+        details: dict[str, Any] = {
+            "listener": True,
+            "nonce_required": self.nonce_required,
+            "rounds": [],
+        }
+        passes: list[bool] = []
+        trios: list[tuple[_Step, _Step, _Step]] = []
+        unclear = ""
+        nonce_failure = ""
+        base_oob = listener.base_url.rstrip("/")
+        for r in range(self.rounds):
+            oob_url = listener.new_url(label=f"checker:callback:round-{r + 1}")
+            token = oob_url.rsplit("/", 1)[-1]
+            nonce = secrets.token_hex(8) if self.nonce_required else ""
+            attack_value = _render_template(self.template, orig=orig, oob=oob_url, nonce=nonce)
+            fake_url = f"{base_oob}/oob/x{secrets.token_hex(8)}"
+            control_nonce = secrets.token_hex(8) if self.nonce_required else ""
+            control_value = _render_template(
+                self.template, orig=orig, oob=fake_url, nonce=control_nonce
+            )
+            normal = self._send(r, "normal", "baseline", self._url_with(orig))
+            existing = listener.poll()
+            since_id = int(existing[-1]["id"]) if existing else 0
+            attack = self._send(r, "attack", "callback payload", self._url_with(attack_value))
+            record = self._wait_callback(listener, token, since_id)
+            control = self._send(
+                r, "control", "unissued token control", self._url_with(control_value)
+            )
+            trios.append((normal, attack, control))
+            if not _answered(normal) or not _answered(attack) or not _answered(control):
+                unclear = "a request got no usable answer (network failure or rate limit)"
+                continue
+            got_callback = record is not None
+            nonce_ok: bool | None = None
+            if got_callback and self.nonce_required and record is not None:
+                nonce_ok = _callback_has_nonce(record, nonce)
+                if not nonce_ok:
+                    nonce_failure = (
+                        "a callback arrived for the per-run token but did not carry the "
+                        "command nonce; command execution is not proven"
+                    )
+            passes.append(bool(got_callback and (nonce_ok is not False)))
+            details["rounds"].append(
+                {
+                    "round": r + 1,
+                    "callback": got_callback,
+                    "nonce_ok": nonce_ok,
+                    "attack_status": attack.status,
+                    "control_status": control.status,
+                }
+            )
+        if unclear:
+            return "unclear", unclear, details, None
+        if all(passes):
+            decisive = [step for trio in trios for step in trio]
+            if self.nonce_required:
+                reason = (
+                    f"callback checker confirmed: the issued per-run token URL was called and "
+                    f"the callback carried its own command nonce in {self.rounds} rounds"
+                )
+            else:
+                reason = (
+                    f"callback checker confirmed: the target called the issued per-run token URL "
+                    f"in {self.rounds} rounds while unissued-token controls are excluded"
+                )
+            return "confirmed", reason, details, decisive
+        if any(passes):
+            return (
+                "unclear",
+                "a callback for the issued token arrived in some rounds but not all; repeats did not agree",
+                details,
+                None,
+            )
+        if nonce_failure:
+            return "unclear", nonce_failure, details, None
+        return (
+            "not_confirmed",
+            (
+                f"no callback reached the listener for the issued per-run token in "
+                f"{self.rounds} rounds; junk and unissued-token callbacks are excluded"
+            ),
+            details,
+            None,
+        )
+
+
 # ---- registry ---------------------------------------------------------------
 
 CHECKERS: dict[str, type[_Checker]] = {
@@ -1247,6 +1408,7 @@ CHECKERS: dict[str, type[_Checker]] = {
     "timing": TimingChecker,
     "open_redirect": OpenRedirectChecker,
     "path_bypass": PathBypassChecker,
+    "callback": CallbackChecker,
 }
 
 
@@ -1293,5 +1455,9 @@ def run_checker(
             kwargs["delay"] = 2.0
     if name == "open_redirect":
         kwargs["external_host"] = extra.get("external_host", "gotiq-checker.invalid")
+    if name in ("timing", "callback"):
+        kwargs["template"] = extra.get("template", "")
+    if name == "callback":
+        kwargs["value"] = value
     result = cls(harness, options_obj, **kwargs).execute()
     return json.dumps(result, indent=2, ensure_ascii=False)

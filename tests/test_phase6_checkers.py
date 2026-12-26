@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -14,6 +16,7 @@ import pytest
 from gotiq.checkers import CHECKER_NAMES, VERDICTS, run_checker
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence
+from gotiq.oob import OutOfBandListener
 from gotiq.report import RECORDED_CODE_LABEL, render_report
 from gotiq.service import Harness
 from gotiq.tools import ToolOptions, build_tools
@@ -75,8 +78,46 @@ class _VulnHandler(BaseHTTPRequestHandler):
             self._redirect(query.get("next", [""])[0], parsed.path)
         elif parsed.path.startswith("/admin") or parsed.path == "/open_admin":
             self._admin_shape(self.path.split("?", 1)[0])
+        elif parsed.path in (
+            "/callback",
+            "/callback_ignore",
+            "/callback_control_only",
+            "/cmd",
+            "/cmd_strip",
+        ):
+            self._callback(query.get("url", query.get("cmd", [""]))[0], parsed.path)
         else:
             self._send(404, "not found")
+
+    def _fetch_quiet(self, url: str) -> None:
+        with contextlib.suppress(Exception):
+            urllib.request.urlopen(url, timeout=2).read()
+
+    def _callback(self, value: str, path: str) -> None:
+        if path == "/callback":
+            if value.startswith("http://127.0.0.1:") and "/oob/" in value:
+                self._fetch_quiet(value)
+            self._send(200, "fetched")
+            return
+        if path == "/callback_ignore":
+            self._send(200, "ignored")
+            return
+        if path == "/callback_control_only":
+            if "/oob/x" in value and value.startswith("http://127.0.0.1:"):
+                self._fetch_quiet(value)
+            self._send(200, "ignored")
+            return
+        match = re.search(r"(https?://\S+?)(?:;|$|\s)", value)
+        if path == "/cmd" and match:
+            self._fetch_quiet(match.group(1).rstrip(";"))
+            self._send(200, "ran")
+            return
+        if path == "/cmd_strip" and match:
+            url = match.group(1).rstrip(";").split("?", 1)[0]
+            self._fetch_quiet(url)
+            self._send(200, "ran")
+            return
+        self._send(200, "no")
 
     def _admin_shape(self, raw_path: str) -> None:
         if raw_path.startswith("/open_admin"):
@@ -724,3 +765,96 @@ def test_path_shape_bypass_planned_budget_is_checked(tmp_path, vuln_server):
     with pytest.raises(HarnessError, match="needs 24 request"):
         _run(h, checker="path_bypass", url=f"{base}/admin")
     assert h.case()["usage"]["http_requests"] == 0
+
+
+# ---- callbacks --------------------------------------------------------------
+
+
+def _run_with_opts(h: Harness, opts: ToolOptions, **kwargs) -> dict:
+    return json.loads(run_checker(h, opts, **kwargs))
+
+
+def test_callback_confirmed_when_target_calls_issued_token(tmp_path, vuln_server):
+    base, server = vuln_server
+    with OutOfBandListener() as listener:
+        h = _active(tmp_path, base)
+        opts = ToolOptions(oob_listener=listener)
+        result = _run_with_opts(
+            h,
+            opts,
+            checker="callback",
+            url=f"{base}/callback?url=http://example.invalid/",
+            param="url",
+            template="{oob}",
+        )
+        assert result["verdict"] == "confirmed"
+        assert "callback" in result["reason"].lower()
+        assert len(server.records) == 6
+        # The control used an unissued token; its callback is junk and is not proof.
+        stats = listener.stats()
+        assert stats["callbacks"] >= 2
+        assert h.case()["engine_proofs"][0]["checker"] == "callback"
+        roles = [item["role"] for item in h.case()["evidence"]]
+        assert roles.count("attack") == 1 and roles.count("control") == 1
+
+
+def test_callback_command_proof_needs_its_own_nonce(tmp_path, vuln_server):
+    base, _server = vuln_server
+    with OutOfBandListener() as listener:
+        h = _active(tmp_path, base)
+        opts = ToolOptions(oob_listener=listener)
+        result = _run_with_opts(
+            h,
+            opts,
+            checker="callback",
+            url=f"{base}/cmd?cmd=ls",
+            param="cmd",
+            template="{orig}; curl -s {oob}?nonce={nonce}; echo done",
+        )
+        assert result["verdict"] == "confirmed"
+        assert "nonce" in result["reason"].lower()
+
+
+def test_callback_token_without_nonce_is_unclear(tmp_path, vuln_server):
+    base, _server = vuln_server
+    with OutOfBandListener() as listener:
+        h = _active(tmp_path, base)
+        opts = ToolOptions(oob_listener=listener)
+        result = _run_with_opts(
+            h,
+            opts,
+            checker="callback",
+            url=f"{base}/cmd_strip?cmd=ls",
+            param="cmd",
+            template="{orig}; curl -s {oob}?nonce={nonce}; echo done",
+        )
+        assert result["verdict"] == "unclear"
+        assert "nonce" in result["reason"].lower()
+
+
+def test_callback_junk_callbacks_do_not_confirm(tmp_path, vuln_server):
+    base, _server = vuln_server
+    with OutOfBandListener() as listener:
+        h = _active(tmp_path, base)
+        opts = ToolOptions(oob_listener=listener)
+        result = _run_with_opts(
+            h,
+            opts,
+            checker="callback",
+            url=f"{base}/callback_control_only?url=http://example.invalid/",
+            param="url",
+            template="{oob}",
+        )
+        assert result["verdict"] == "not_confirmed"
+        assert listener.stats()["callbacks"] >= 2  # target's own junk probes, excluded
+
+
+def test_callback_listener_unavailable_is_unclear_and_spends_nothing(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    result = _run(h, checker="callback", url=f"{base}/callback?url=x", param="url")
+    assert result["verdict"] == "unclear"
+    assert "listener" in result["reason"].lower()
+    assert result["evidence_ids"] == []
+    assert h.case()["usage"]["http_requests"] == 0
+    assert h.case()["engine_proofs"][0]["verdict"] == "unclear"
