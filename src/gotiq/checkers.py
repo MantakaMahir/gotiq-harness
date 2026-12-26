@@ -1215,13 +1215,17 @@ def _is_refused(step: _Step) -> bool:
 
 
 _DENIED_RE = re.compile(
-    r"\bnot found\b|\b40[134]\b|access denied|permission denied|forbidden|unauthori[sz]ed|"
+    r"\bnot found\b|access denied|permission denied|forbidden|unauthori[sz]ed|"
+    # In the text a bare 404 may be an order number, so it needs a word that makes it an error.
+    r"^\s*40[134]\b|\b40[134] error|"
+    r"\b(?:error|http|status|code|oops|sorry)\b[\s:/.,!#-]*(?:\d\.\d\s+)?40[134]\b|"
     r"not (?:authori[sz]ed|allowed|permitted)|does(?:n't| not) exist|something went wrong|"
     r"internal server error|bad request|"
     r"(?:please|must|need to|have to) (?:sign|log) ?in|(?:sign|log) ?in (?:to|with)\b|"
     r"^\s*(?:sign|log) ?in\s*$",
     re.IGNORECASE,
 )
+_ERROR_NUMBER_RE = re.compile(r"\b40[134]\b")
 _PASSWORD_INPUT_RE = re.compile(r"<input\b[^>]*type\s*=\s*[\"']?password", re.IGNORECASE)
 _PAGE_HEAD_RE = re.compile(r"<(title|h1|h2)\b[^>]*>(.*?)</\1", re.IGNORECASE | re.DOTALL)
 SAME_PAGE_RATIO = 0.9
@@ -1239,8 +1243,11 @@ def _page_problem(body: str) -> tuple[str, bool]:
     if not body.strip():
         return "an empty page", True
     text = " ".join(re.sub(r"<[^>]+>", " ", _INERT_HTML_RE.sub(" ", body)).split())
-    if _DENIED_RE.search(_page_head(body)) or (
-        len(text) < MAX_SHORT_TEXT and _DENIED_RE.search(text)
+    head = _page_head(body)
+    if (
+        _DENIED_RE.search(head)
+        or _ERROR_NUMBER_RE.search(head)
+        or (len(text) < MAX_SHORT_TEXT and _DENIED_RE.search(text))
     ):
         return "an error or sign-in message", True
     if _PASSWORD_INPUT_RE.search(body):

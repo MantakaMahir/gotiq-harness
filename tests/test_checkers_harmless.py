@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from gotiq.checkers import _holds_any_number, _same_page, run_checker
+from gotiq.checkers import _holds_any_number, _page_problem, _same_page, run_checker
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence
 from gotiq.oob import OutOfBandListener
@@ -410,6 +410,22 @@ def test_path_bypass_is_not_confirmed_by_pages_that_change_on_their_own(lab, gua
         else lambda path, value: (403, "forbidden") if path == "/admin" else story(path, value)
     )
     assert lab(app, "path_bypass", "/admin")["verdict"] == "unclear"
+
+
+def test_error_pages_are_told_apart_from_pages_that_hold_an_error_number():
+    for body in (
+        "404",
+        "<h1>404</h1>",
+        "<title>Shop</title><h1>Oops 404</h1>",
+        "<title>Error 403</title>",
+        "<p>Error: 401</p>",
+        "<p>Shop</p><p>HTTP 403</p>",
+        "<p>Shop</p><p>HTTP/1.1 403</p>",
+        "<p>Shop</p><p>Status code: 404</p>",
+        "<p>Shop</p><p>404 error</p>",
+    ):
+        assert _page_problem(body) == ("an error or sign-in message", True)
+    assert _page_problem("<h1>Orders</h1><p>Order 404</p><p>403 open</p>") == ("", True)
 
 
 def test_page_comparison_reads_headings_and_ignores_numbers():
