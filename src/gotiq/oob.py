@@ -8,9 +8,11 @@ credential headers are redacted, and nothing is written to disk or sent out.
 
 from __future__ import annotations
 
+import re
 import secrets
 import socket
 import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,8 +31,141 @@ MAX_HEADERS = 60
 CLIENT_TIMEOUT_SECONDS = 5.0
 REDACTED = "<redacted>"
 REDACTED_HEADERS = SECRET_HEADER_NAMES
+MAX_REPLY_BODY_BYTES = 16_384
+MAX_REDIRECT_CHARS = 2_000
+MAX_CONTENT_TYPE_CHARS = 200
+DEFAULT_CONTENT_TYPE = "text/plain; charset=utf-8"
 
 _PORT_TEMPLATE = "{port}"
+_CONTENT_TYPE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*"
+    r"(?:\s*;\s*[A-Za-z0-9_-]+=[A-Za-z0-9_.+\"-]+)*$"
+)
+
+# Loopback listener endpoints that are running right now. The browser may reach
+# its own run's callback listener through this exact host and port only.
+_active_lock = threading.Lock()
+_active_loopback: set[tuple[str, int]] = set()
+
+
+def active_loopback_endpoints() -> set[tuple[str, int]]:
+    """Host and port pairs of running loopback callback listeners."""
+    with _active_lock:
+        return set(_active_loopback)
+
+
+def _register_loopback(host: str, port: int) -> None:
+    with _active_lock:
+        if host in ("127.0.0.1", "localhost"):
+            _active_loopback.add(("127.0.0.1", port))
+            _active_loopback.add(("localhost", port))
+        elif host == "::1":
+            _active_loopback.add(("::1", port))
+            _active_loopback.add(("localhost", port))
+
+
+def _unregister_loopback(port: int) -> None:
+    with _active_lock:
+        for key in [key for key in _active_loopback if key[1] == port]:
+            _active_loopback.discard(key)
+
+
+@dataclass(frozen=True)
+class CallbackReply:
+    """One HTTP answer the callback listener sends back."""
+
+    status: int = 200
+    content_type: str = DEFAULT_CONTENT_TYPE
+    body: bytes = b"ok"
+    location: str = ""
+
+
+def validate_reply(
+    *,
+    status: Any = None,
+    content_type: Any = "",
+    body: Any = None,
+    location: Any = "",
+) -> CallbackReply:
+    """Validate a callback reply. Defaults stay 200, text/plain and 'ok'."""
+    if location is None:
+        location = ""
+    if not isinstance(location, str):
+        raise HarnessError("reply location must be a string")
+    if location:
+        if len(location) > MAX_REDIRECT_CHARS:
+            raise HarnessError(
+                f"reply location must be at most {MAX_REDIRECT_CHARS} characters"
+            )
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in location):
+            raise HarnessError("reply location must not contain spaces or control characters")
+        lowered = location.lower()
+        if lowered.startswith(("http://", "https://")):
+            try:
+                parts = urlsplit(location)
+                _ = parts.port
+            except ValueError:
+                raise HarnessError("reply location is not a valid URL") from None
+            if not parts.hostname or "@" in parts.netloc:
+                raise HarnessError("reply location must be an http(s) URL without credentials")
+        elif not location.startswith("/"):
+            raise HarnessError("reply location must be an http(s) URL or an absolute path")
+    if content_type is None:
+        content_type = ""
+    if not isinstance(content_type, str):
+        raise HarnessError("reply content_type must be a string")
+    media_type = content_type.strip() or DEFAULT_CONTENT_TYPE
+    if len(media_type) > MAX_CONTENT_TYPE_CHARS:
+        raise HarnessError(
+            f"reply content_type must be at most {MAX_CONTENT_TYPE_CHARS} characters"
+        )
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in media_type) or not _CONTENT_TYPE.match(
+        media_type
+    ):
+        raise HarnessError("reply content_type is not a valid media type")
+    if status is None:
+        status = 302 if location else 200
+    if isinstance(status, bool) or not isinstance(status, int) or not 200 <= status <= 599:
+        raise HarnessError("reply status must be a whole number from 200 to 599")
+    if location and not 300 <= status <= 399:
+        raise HarnessError("a redirect reply needs a 3xx status")
+    if not location and 300 <= status <= 399:
+        raise HarnessError("a 3xx reply status needs a redirect location")
+    if body is None:
+        data = b"" if location else b"ok"
+    elif isinstance(body, bytes):
+        data = body
+    elif isinstance(body, str):
+        data = body.encode("utf-8")
+    else:
+        raise HarnessError("reply body must be a string")
+    if len(data) > MAX_REPLY_BODY_BYTES:
+        raise HarnessError(f"reply body is larger than {MAX_REPLY_BODY_BYTES} bytes")
+    return CallbackReply(status=status, content_type=media_type, body=data, location=location)
+
+
+def resolve_reply(reply: Any) -> CallbackReply:
+    """Turn a reply dict, CallbackReply or None into a validated CallbackReply."""
+    if reply is None:
+        return validate_reply()
+    if isinstance(reply, CallbackReply):
+        return validate_reply(
+            status=reply.status,
+            content_type=reply.content_type,
+            body=reply.body,
+            location=reply.location,
+        )
+    if isinstance(reply, dict):
+        unknown = sorted(set(reply) - {"status", "content_type", "body", "location"})
+        if unknown:
+            raise HarnessError("unknown reply field(s): " + ", ".join(str(k) for k in unknown))
+        return validate_reply(
+            status=reply.get("status"),
+            content_type=reply.get("content_type", ""),
+            body=reply.get("body"),
+            location=reply.get("location", ""),
+        )
+    raise HarnessError("reply must be an object with status, content_type, body or location")
 
 
 # ---- helpers ---------------------------------------------------------------
@@ -137,17 +272,18 @@ class _OobHandler(BaseHTTPRequestHandler):
 
     def _handle(self) -> None:
         try:
-            self._capture()
+            token = self._capture()
         except Exception:
-            self._respond(500, b"")
+            self._respond_reply(validate_reply(status=500, body=b""))
         else:
-            self._respond(200, b"ok")
+            listener = cast(_OobServer, self.server).listener
+            self._respond_reply(listener.reply_for(token))
 
-    def _capture(self) -> None:
+    def _capture(self) -> str:
         listener = cast(_OobServer, self.server).listener
         parts = urlsplit(self.path)
         body = self._read_body(_body_length(self.headers, listener.max_body_bytes))
-        listener._record(
+        return listener._record(
             method=self.command.upper(),
             path=unquote(parts.path),
             query=parts.query,
@@ -169,12 +305,15 @@ class _OobHandler(BaseHTTPRequestHandler):
             pass  # a partial body is still evidence of a callback
         return data
 
-    def _respond(self, status: int, data: bytes) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
+    def _respond_reply(self, reply: CallbackReply) -> None:
+        data = b"" if reply.status in (204, 304) else reply.body
+        self.send_response(reply.status)
+        self.send_header("Content-Type", reply.content_type)
+        if reply.location:
+            self.send_header("Location", reply.location)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        if self.command != "HEAD":
+        if self.command != "HEAD" and data:
             self.wfile.write(data)
 
     do_GET = _handle
@@ -205,10 +344,12 @@ class OutOfBandListener:
         max_callbacks: int = 500,
         max_body_bytes: int = 16_384,
         allow_network: bool = False,
+        reply: dict[str, Any] | CallbackReply | None = None,
     ) -> None:
         self._requested_port = _checked_int("port", port, 0, 65_535)
         self.max_callbacks = _checked_int("max_callbacks", max_callbacks, 1, 10_000)
         self.max_body_bytes = _checked_int("max_body_bytes", max_body_bytes, 256, 1_000_000)
+        self._default_reply = resolve_reply(reply)
         self._bind_host = bind_host.strip().lower()
         self._public_url = _checked_public_url(public_url)
         if self._bind_host not in LOOPBACK_HOSTS and not self._public_url:
@@ -227,6 +368,7 @@ class OutOfBandListener:
         self._base_url = ""
         self._port = 0
         self._issued: dict[str, dict[str, str]] = {}
+        self._token_replies: dict[str, CallbackReply] = {}
         self._callbacks: list[dict[str, Any]] = []
         self._dropped = 0
 
@@ -260,6 +402,8 @@ class OutOfBandListener:
             with self._lock:
                 self._server, self._thread = server, thread
                 self._base_url, self._port = base_url, port
+            if host in ("127.0.0.1", "::1"):
+                _register_loopback(host, port)
             return base_url
 
     def stop(self) -> None:
@@ -267,8 +411,11 @@ class OutOfBandListener:
         with self._lifecycle:
             with self._lock:
                 server, thread = self._server, self._thread
+                port = self._port
                 self._server = self._thread = None
                 self._base_url, self._port = "", 0
+            if port:
+                _unregister_loopback(port)
             if server is None or thread is None:
                 return
             server.shutdown()
@@ -303,8 +450,29 @@ class OutOfBandListener:
     def new_token(self) -> str:
         return secrets.token_urlsafe(12)
 
-    def new_url(self, label: str = "") -> str:
-        """Issue a fresh callback URL. ``label`` says which probe it belongs to."""
+    def set_reply(self, reply: dict[str, Any] | CallbackReply | None = None) -> CallbackReply:
+        """Replace the default reply for later callbacks."""
+        validated = resolve_reply(reply)
+        with self._lock:
+            self._default_reply = validated
+        return validated
+
+    def reply_for(self, token: str) -> CallbackReply:
+        """Reply for one callback: its token route if set, otherwise the default."""
+        with self._lock:
+            return self._token_replies.get(token, self._default_reply)
+
+    def new_url(
+        self,
+        label: str = "",
+        *,
+        reply: dict[str, Any] | CallbackReply | None = None,
+    ) -> str:
+        """Issue a fresh callback URL. ``label`` says which probe it belongs to.
+
+        ``reply`` overrides the listener's default answer for this token only.
+        """
+        chosen = resolve_reply(reply) if reply is not None else None
         token = self.new_token()
         with self._lock:
             if not self._base_url:
@@ -316,6 +484,8 @@ class OutOfBandListener:
                 "url": url,
                 "ts": _utc_now(),
             }
+            if chosen is not None:
+                self._token_replies[token] = chosen
         return url
 
     def issued_tokens(self) -> list[dict[str, str]]:
@@ -331,6 +501,7 @@ class OutOfBandListener:
         with self._lock:
             count = len(self._issued)
             self._issued.clear()
+            self._token_replies.clear()
         return count
 
     # -- callbacks -------------------------------------------------------
@@ -344,7 +515,7 @@ class OutOfBandListener:
         remote: str,
         headers: dict[str, str],
         body: str,
-    ) -> None:
+    ) -> str:
         # Match before clipping, so a token late in a long URL still counts.
         token = self.match_token("\n".join((path, query, body)))
         with self._lock:
@@ -352,10 +523,10 @@ class OutOfBandListener:
             junk_count = len(self._callbacks) - token_count
             if token and token_count >= self.max_callbacks:
                 self._dropped += 1
-                return
+                return token
             if not token and junk_count >= self.max_callbacks:
                 self._dropped += 1
-                return
+                return token
             self._callbacks.append(
                 {
                     "id": len(self._callbacks) + 1,
@@ -369,6 +540,7 @@ class OutOfBandListener:
                     "body": body,
                 }
             )
+        return token
 
     def poll(self, since_id: int = 0, token: str = "") -> list[dict[str, Any]]:
         """Stored callbacks newer than ``since_id``, oldest first."""

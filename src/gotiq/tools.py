@@ -3742,13 +3742,45 @@ def _oob_listener(opts: ToolOptions) -> OutOfBandListener | None:
     return raw if isinstance(raw, OutOfBandListener) else None
 
 
+def _oob_reply_spec(
+    *,
+    reply_status: Any = None,
+    reply_content_type: Any = "",
+    reply_body: Any = None,
+    reply_location: Any = "",
+) -> dict[str, Any] | None:
+    """Build a reply dict from tool arguments, or None for the default 'ok'."""
+    if reply_status is None and not reply_content_type and reply_body is None and not reply_location:
+        return None
+    return {
+        "status": reply_status,
+        "content_type": reply_content_type,
+        "body": reply_body,
+        "location": reply_location,
+    }
+
+
 def _oob_start(
-    opts: ToolOptions, *, bind_host: Any = "127.0.0.1", port: Any = 0, public_url: Any = ""
+    opts: ToolOptions,
+    *,
+    bind_host: Any = "127.0.0.1",
+    port: Any = 0,
+    public_url: Any = "",
+    reply_status: Any = None,
+    reply_content_type: Any = "",
+    reply_body: Any = None,
+    reply_location: Any = "",
 ) -> str:
     if not isinstance(bind_host, str) or not bind_host.strip():
         raise HarnessError("bind_host must be a host name or IP address")
     if not isinstance(public_url, str):
         raise HarnessError("public_url must be a string")
+    reply = _oob_reply_spec(
+        reply_status=reply_status,
+        reply_content_type=reply_content_type,
+        reply_body=reply_body,
+        reply_location=reply_location,
+    )
     existing = _oob_listener(opts)
     if existing is not None and existing.running:
         raise HarnessError(
@@ -3759,8 +3791,12 @@ def _oob_start(
         port=port,
         public_url=public_url,
         allow_network=bool(opts.oob_allow_network),
+        reply=reply,
     )
-    listener.start()
+    try:
+        listener.start()
+    except HarnessError:
+        raise
     opts.oob_listener = listener
     stats = listener.stats()
     stats["hint"] = (
@@ -3770,11 +3806,25 @@ def _oob_start(
     return json.dumps(stats, indent=2, ensure_ascii=False)
 
 
-def _oob_new_url(opts: ToolOptions, *, label: Any = "") -> str:
+def _oob_new_url(
+    opts: ToolOptions,
+    *,
+    label: Any = "",
+    reply_status: Any = None,
+    reply_content_type: Any = "",
+    reply_body: Any = None,
+    reply_location: Any = "",
+) -> str:
     listener = _oob_listener(opts)
     if listener is None or not listener.running:
         raise HarnessError("the callback listener is not running. Call oob_start first.")
-    url = listener.new_url(label if isinstance(label, str) else "")
+    reply = _oob_reply_spec(
+        reply_status=reply_status,
+        reply_content_type=reply_content_type,
+        reply_body=reply_body,
+        reply_location=reply_location,
+    )
+    url = listener.new_url(label if isinstance(label, str) else "", reply=reply)
     token = url.rsplit("/", 1)[-1]
     return json.dumps(
         {"url": url, "token": token, "stats": listener.stats()}, indent=2, ensure_ascii=False
@@ -4616,24 +4666,53 @@ def build_tools(harness: Harness, options: ToolOptions | None = None) -> list[To
         Tool(
             "oob_start",
             "Start a local callback listener for blind SSRF, XSS, XXE or command injection. Default "
-            "127.0.0.1 on a free port. For remote targets pass public_url with optional {port}. Call "
-            "oob_stop when done.",
+            "127.0.0.1 on a free port. For remote targets pass public_url with optional {port}. "
+            "Optional reply_status, reply_content_type, reply_body and reply_location set a custom "
+            "reply or redirect for callbacks; the default stays 200 text/plain ok. Call oob_stop "
+            "when done.",
             _object_schema(
                 {
                     "bind_host": {"type": "string"},
                     "port": {"type": "integer", "minimum": 0, "maximum": 65535},
                     "public_url": {"type": "string"},
+                    "reply_status": {"type": "integer", "minimum": 200, "maximum": 599},
+                    "reply_content_type": {"type": "string"},
+                    "reply_body": {"type": "string"},
+                    "reply_location": {"type": "string"},
                 }
             ),
-            lambda bind_host="127.0.0.1", port=0, public_url="": _oob_start(
-                opts, bind_host=bind_host, port=port, public_url=public_url
+            lambda bind_host="127.0.0.1", port=0, public_url="", reply_status=None, reply_content_type="", reply_body=None, reply_location="": _oob_start(
+                opts,
+                bind_host=bind_host,
+                port=port,
+                public_url=public_url,
+                reply_status=reply_status,
+                reply_content_type=reply_content_type,
+                reply_body=reply_body,
+                reply_location=reply_location,
             ),
         ),
         Tool(
             "oob_new_url",
-            "Create a unique callback URL from the running listener. Put it in the payload, then call oob_poll.",
-            _object_schema({"label": {"type": "string"}}),
-            lambda label="": _oob_new_url(opts, label=label),
+            "Create a unique callback URL from the running listener. Put it in the payload, then call oob_poll. "
+            "Optional reply fields override the listener reply for this token only.",
+            _object_schema(
+                {
+                    "label": {"type": "string"},
+                    "reply_status": {"type": "integer", "minimum": 200, "maximum": 599},
+                    "reply_content_type": {"type": "string"},
+                    "reply_body": {"type": "string"},
+                    "reply_location": {"type": "string"},
+                }
+            ),
+            lambda label="", reply_status=None, reply_content_type="", reply_body=None, reply_location="": _oob_new_url(
+                opts,
+                label=label,
+                reply_status=reply_status,
+                reply_content_type=reply_content_type,
+                reply_body=reply_body,
+                reply_location=reply_location,
+            ),
         ),
         Tool(
             "oob_poll",
