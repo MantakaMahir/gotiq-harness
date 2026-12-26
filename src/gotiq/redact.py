@@ -272,6 +272,107 @@ def mask_field_value(value: Any, hash_key: str | bytes | None = None) -> str:
     return f"{prefix}[masked {len(text)} chars]{suffix}"
 
 
+_XML_ELEMENT_RE = re.compile(
+    r"<(?P<tag>[A-Za-z_][\w:.-]*)(?P<attrs>[^<>]*)>(?P<body>[^<]*)</(?P=tag)\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_HTML_INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
+_HTML_ATTR_RE = re.compile(
+    r"""(?P<name>[A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*"""
+    r"""(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<bare>[^\s"'=<>`]+))"""
+)
+
+
+def _mask_xml_elements(text: str, hash_key: str | bytes | None = None) -> str:
+    """Mask text values of XML elements whose local name is sensitive."""
+
+    def replace(match: re.Match[str]) -> str:
+        tag = match.group("tag")
+        local = tag.rsplit(":", 1)[-1]
+        body = match.group("body")
+        if not body or not is_sensitive_field_name(local):
+            return match.group(0)
+        masked = mask_field_value(body, hash_key=hash_key)
+        if masked == body:
+            return match.group(0)
+        start, end = match.span("body")
+        whole = match.group(0)
+        body_start = start - match.start()
+        body_end = end - match.start()
+        return whole[:body_start] + masked + whole[body_end:]
+
+    return _XML_ELEMENT_RE.sub(replace, text)
+
+
+def _attr_value(attrs: list[re.Match[str]], name: str) -> str:
+    for match in attrs:
+        if match.group("name").lower() == name:
+            for group in ("dq", "sq", "bare"):
+                value = match.group(group)
+                if value is not None:
+                    return str(value)
+    return ""
+
+
+def _mask_html_inputs(text: str, hash_key: str | bytes | None = None) -> str:
+    """Mask value attributes on HTML inputs whose name or type is secret."""
+
+    def replace_tag(match: re.Match[str]) -> str:
+        tag = match.group(0)
+        attrs = list(_HTML_ATTR_RE.finditer(tag))
+        field = _attr_value(attrs, "name") or _attr_value(attrs, "id")
+        if not field and _attr_value(attrs, "type").lower() == "password":
+            field = "password"
+        if not field or not is_sensitive_field_name(field):
+            return tag
+        edits: list[tuple[int, int, str]] = []
+        for attr in attrs:
+            if attr.group("name").lower() != "value":
+                continue
+            for group in ("dq", "sq", "bare"):
+                value = attr.group(group)
+                if value is None:
+                    continue
+                masked = mask_field_value(value, hash_key=hash_key)
+                if masked != value:
+                    edits.append((attr.start(group), attr.end(group), masked))
+                break
+        if not edits:
+            return tag
+        for start, end, replacement in reversed(edits):
+            tag = tag[:start] + replacement + tag[end:]
+        return tag
+
+    return _HTML_INPUT_RE.sub(replace_tag, text)
+
+
+def _mask_markup(text: str, hash_key: str | bytes | None = None) -> str:
+    if "<" not in text or ">" not in text:
+        return text
+    current = _mask_xml_elements(text, hash_key=hash_key)
+    return _mask_html_inputs(current, hash_key=hash_key)
+
+
+def _mask_nested_string(
+    text: str, *, hash_key: str | bytes | None = None, strong_only: bool = False
+) -> str:
+    """Mask a JSON document or markup carried inside a string value."""
+    stripped = text.lstrip("\ufeff \t\r\n")
+    if stripped.startswith(("{", "[")):
+        try:
+            data = json.loads(stripped)
+        except (ValueError, RecursionError):
+            data = None
+        if isinstance(data, (dict, list)):
+            masked_data = _mask_sensitive_data(data, hash_key=hash_key, strong_only=strong_only)
+            if masked_data != data:
+                prefix = text[: len(text) - len(stripped)]
+                return prefix + json.dumps(masked_data, ensure_ascii=False)
+    if "<" in text and ">" in text:
+        return _mask_markup(text, hash_key=hash_key)
+    return text
+
+
 def _mask_sensitive_data(
     value: Any,
     *,
@@ -312,6 +413,8 @@ def _mask_sensitive_data(
         ]
     if inside_sensitive:
         return value if value is None else mask_field_value(value, hash_key=hash_key)
+    if isinstance(value, str):
+        return _mask_nested_string(value, hash_key=hash_key, strong_only=strong_only)
     return value
 
 
@@ -932,18 +1035,41 @@ def mask_sensitive_text(
         malformed = _mask_loose_text(malformed, hash_key=hash_key, mask_known=mask_known)
         malformed = _mask_keyword_values(malformed, hash_key)
         return prefix + (mask_secret_matches(malformed)[0] if mask_known else malformed)
-    form_text = text.strip()
-    current = text
+    current = _mask_markup(text, hash_key=hash_key)
+    form_text = current.strip()
     form = _mask_sensitive_form(form_text, hash_key=hash_key, strong_only=strong_only)
     if form is not None:
-        start = text.find(form_text)
-        current = text[:start] + form + text[start + len(form_text) :] if start >= 0 else form
+        start = current.find(form_text)
+        current = current[:start] + form + current[start + len(form_text) :] if start >= 0 else form
     current = _mask_loose_text(current, hash_key=hash_key, mask_known=mask_known)
-    brace_positions = [pos for pos in (current.find("{"), current.find("[")) if pos >= 0]
-    if brace_positions:
-        brace_index = min(brace_positions)
-        tail = _mask_malformed_json(current[brace_index:], hash_key=hash_key)
-        current = current[:brace_index] + tail
+    decoder = json.JSONDecoder()
+    embedded: tuple[int, int, Any] | None = None
+    first_candidate: int | None = None
+    for index, char in enumerate(current):
+        if char not in "{[":
+            continue
+        if current.startswith(("[masked", "[redacted"), index):
+            continue
+        if first_candidate is None:
+            first_candidate = index
+        try:
+            decoded, end = decoder.raw_decode(current[index:])
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(decoded, (dict, list)):
+            continue
+        masked_data = _mask_sensitive_data(decoded, hash_key=hash_key, strong_only=strong_only)
+        if masked_data != decoded:
+            embedded = (index, end, masked_data)
+            break
+    if embedded is not None:
+        index, end, masked_data = embedded
+        current = (
+            current[:index] + json.dumps(masked_data, ensure_ascii=False) + current[index + end :]
+        )
+    elif first_candidate is not None:
+        tail = _mask_malformed_json(current[first_candidate:], hash_key=hash_key)
+        current = current[:first_candidate] + tail
     current = _mask_keyword_values(current, hash_key)
     return mask_secret_matches(current)[0] if mask_known else current
 

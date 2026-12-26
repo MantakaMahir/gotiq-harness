@@ -11,6 +11,7 @@ import pytest
 
 from gotiq.errors import HarnessError
 from gotiq.gates import prove_evidence, scope_allow
+from gotiq.redact import mask_exchange_snapshot, mask_sensitive_text
 from gotiq.scope import in_scope, scope_targets
 from gotiq.service import Harness
 from gotiq.tools import _http_request
@@ -441,3 +442,98 @@ def test_scope_allow_gate_refuses_entries_that_cannot_match_a_request(tmp_path):
     assert "http://" in result.message or "https://" in result.message
     case["scope"]["allow"] = ["http://app.test/api/*"]
     assert scope_allow(case).ok is True
+
+
+def test_private_key_block_is_masked_raw_escaped_and_cut_off():
+    body_lines = [
+        f"MIIE{i:02d}ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        for i in range(26)
+    ]
+    block = (
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        + "\n".join(body_lines)
+        + "\n-----END RSA PRIVATE KEY-----"
+    )
+    raw = mask_sensitive_text(f"before\n{block}\nafter keep")
+    assert "[redacted:private_key]" in raw
+    assert body_lines[0][:20] not in raw
+    assert body_lines[-1][:20] not in raw
+    assert "after keep" in raw
+    assert mask_sensitive_text(raw) == raw
+
+    escaped_key = block.replace("\n", "\\n")
+    escaped = mask_sensitive_text(f'{{"note": "key {escaped_key}"}}')
+    assert "[redacted:private_key]" in escaped
+    assert body_lines[0][:20] not in escaped
+    assert body_lines[-1][:20] not in escaped
+    assert json.loads(escaped)["note"].startswith("key ")
+
+    cut_off = (
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+        + "\n".join(body_lines[:13])
+        + "\ntruncated after this line keep"
+    )
+    masked_cut = mask_sensitive_text(cut_off)
+    assert "[redacted:private_key]" in masked_cut
+    assert body_lines[0][:20] not in masked_cut
+    assert body_lines[12][:20] not in masked_cut
+    assert "keep" in masked_cut
+
+    snapshot = mask_exchange_snapshot(
+        {
+            "request": {
+                "method": "POST",
+                "url": "http://127.0.0.1/key",
+                "headers": {},
+                "body": raw,
+            },
+            "response": {"status": 200, "headers": {}, "body": escaped},
+        }
+    )
+    assert body_lines[0][:20] not in json.dumps(snapshot)
+    assert body_lines[-1][:20] not in json.dumps(snapshot)
+
+
+def test_xml_html_input_and_json_in_json_secrets_are_masked():
+    xml = "<config><password>xml-secret-value</password><label>keep-me</label></config>"
+    masked_xml = mask_sensitive_text(xml)
+    assert "xml-secret-value" not in masked_xml
+    assert "<password>" in masked_xml and "</password>" in masked_xml
+    assert "<label>keep-me</label>" in masked_xml
+    assert mask_sensitive_text(masked_xml) == masked_xml
+
+    html = (
+        '<form><input type="text" class="x" value="html-secret-value" '
+        'name="api_key"><input name="note" value="normal-browser"></form>'
+    )
+    masked_html = mask_sensitive_text(html)
+    assert "html-secret-value" not in masked_html
+    assert 'name="api_key"' in masked_html
+    assert 'value="normal-browser"' in masked_html
+    assert mask_sensitive_text(masked_html) == masked_html
+
+    inner = json.dumps({"password": "nested-json-secret", "api_key": "nested-json-key"})
+    outer = json.dumps({"payload": inner, "safe": "keep-me"})
+    masked_outer = mask_sensitive_text(outer)
+    assert "nested-json-secret" not in masked_outer
+    assert "nested-json-key" not in masked_outer
+    parsed = json.loads(masked_outer)
+    assert parsed["safe"] == "keep-me"
+    inner_parsed = json.loads(parsed["payload"])
+    assert inner_parsed["password"].endswith("[masked 18 chars]")
+    assert mask_sensitive_text(masked_outer) == masked_outer
+
+    snapshot = mask_exchange_snapshot(
+        {
+            "request": {"method": "POST", "url": "http://127.0.0.1/x", "headers": {}, "body": xml},
+            "response": {"status": 200, "headers": {}, "body": html + "\n" + outer},
+        }
+    )
+    dumped = json.dumps(snapshot)
+    for secret in (
+        "xml-secret-value",
+        "html-secret-value",
+        "nested-json-secret",
+        "nested-json-key",
+    ):
+        assert secret not in dumped
