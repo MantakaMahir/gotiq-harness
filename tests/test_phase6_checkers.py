@@ -858,3 +858,60 @@ def test_callback_listener_unavailable_is_unclear_and_spends_nothing(tmp_path, v
     assert result["evidence_ids"] == []
     assert h.case()["usage"]["http_requests"] == 0
     assert h.case()["engine_proofs"][0]["verdict"] == "unclear"
+
+
+# ---- gates and approval paths ----------------------------------------------
+
+
+def test_confirmed_timing_engine_proof_satisfies_high_gate_with_same_answers(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    h.add_hypothesis(
+        title="Timing injection in id",
+        bug_class="sql injection",
+        target="GET /timing",
+        why="The id value reaches a SQL query.",
+        impact="Time-based inference reads data.",
+        test_plan="Send delayed and zero-delay payloads in alternating rounds.",
+    )
+    h.approve("H-1", "Lab approved", approved_by="Owner")
+    result = _run(
+        h,
+        checker="timing",
+        url=f"{base}/timing?id=1",
+        param="id",
+        delay=0.6,
+        hypothesis_id="H-1",
+    )
+    assert result["verdict"] == "confirmed"
+    out = h.prove_hypothesis(
+        "H-1",
+        "The delayed payload tracked the requested delay against the zero-delay control in 2 rounds.",
+        result["evidence_ids"],
+        severity="high",
+        severity_reason="Blind inference reads arbitrary rows.",
+        fix="Use a parameterised query.",
+        verification="Repeat the delayed payload and expect no timing difference.",
+    )
+    assert "not accepted" not in out
+    assert prove_evidence(h.case()).ok is True
+
+
+def test_checker_with_approved_hypothesis_needs_no_wide_grant(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _scoped(tmp_path, base)
+    _lead(h, "GET /sqli")
+    h.approve("H-1", "Lab approved", approved_by="Owner")
+    result = _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id", hypothesis_id="H-1")
+    assert result["verdict"] == "confirmed"
+    assert result["hypothesis_id"] == "H-1"
+    evidence = h.case()["evidence"]
+    assert all(item["hypothesis_id"] == "H-1" for item in evidence)
+
+
+def test_checker_write_like_method_needs_http_write_approval(tmp_path, vuln_server):
+    base, _server = vuln_server
+    h = _active(tmp_path, base)
+    with pytest.raises(HarnessError, match="http-write"):
+        _run(h, checker="sqli", url=f"{base}/sqli?id=1", param="id", method="POST")
+    assert h.case()["usage"]["http_requests"] == 0
