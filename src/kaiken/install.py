@@ -34,12 +34,15 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from kaiken import __version__
 from kaiken.errors import HarnessError
 from kaiken.store import clean_text, is_link
 
 HOSTS = ("claude", "opencode", "codex", "cursor", "gemini", "copilot", "windsurf", "agents")
+# Pin the browser-extra install to the running version, so the hint installs the same
+# code the user already has, not whatever is on main.
 GITHUB_INSTALL_COMMAND = (
-    'uv tool install "kaiken[all] @ git+https://github.com/GotiqLab/kaiken.git"'
+    f'uv tool install "kaiken[all] @ git+https://github.com/GotiqLab/kaiken.git@v{__version__}"'
 )
 
 
@@ -441,8 +444,8 @@ def install_host(root: str | Path, host: str, *, force: bool = False) -> list[st
     elif host == "windsurf":
         config_lines = [
             (
-                "Windsurf: skill only. Add the kaiken server in Windsurf MCP settings if you "
-                "want the tools without a repo config."
+                "Windsurf: skill only. For the tools, add an MCP server in Windsurf settings "
+                f"that runs `kaiken mcp {root}`."
             )
         ]
     else:
