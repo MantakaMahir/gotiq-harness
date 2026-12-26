@@ -1,0 +1,43 @@
+name: Sandbox image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/gotiq/data/sandbox/**"
+      - "src/gotiq/sandbox.py"
+      - "src/gotiq/toolbox.py"
+      - "tests/test_sandbox_docker.py"
+      - ".github/workflows/sandbox-image.yml"
+  pull_request:
+    paths:
+      - "src/gotiq/data/sandbox/**"
+      - "src/gotiq/sandbox.py"
+      - "src/gotiq/toolbox.py"
+      - "tests/test_sandbox_docker.py"
+      - ".github/workflows/sandbox-image.yml"
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra all --python 3.12
+      - name: Build the real sandbox image
+        run: docker build -t gotiq-sandbox:latest -f src/gotiq/data/sandbox/Dockerfile src/gotiq/data/sandbox
+      - name: Run Docker sandbox tests against the real image
+        run: uv run pytest tests/test_sandbox_docker.py
+        env:
+          GOTIQ_DOCKER_TESTS: "1"
+          GOTIQ_DOCKER_IMAGE: gotiq-sandbox:latest
+          GOTIQ_REAL_IMAGE_EXAMPLES: "1"

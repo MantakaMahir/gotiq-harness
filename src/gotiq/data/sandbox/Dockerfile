@@ -1,6 +1,6 @@
 # Gotiq sandbox image. Build with `gotiq sandbox build` or let the first
 # sandboxed run build it. Tools are used only inside the throwaway container.
-FROM kalilinux/kali-rolling@sha256:cfd1eff8ffa42665ba7f0d3aa34669f9d9e76cecddc8b01ab0c1117c8f6f6c6a30
+FROM kalilinux/kali-rolling@sha256:cfd1eff8ffa42665ba7f0d3aa34669f9d9e76cecddc8b01ab0c1117c8f6c6a30
 
 # Raise this together with IMAGE_VERSION in sandbox.py when users must rebuild.
 LABEL co.gotiq.sandbox.version="6"

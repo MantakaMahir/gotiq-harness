@@ -111,3 +111,82 @@ def test_container_has_only_loopback_and_pinned_names(lab):
     sandbox, _, _ = lab
     assert sandbox.run_shell("ls /sys/class/net").output == "lo"
     assert sandbox.run_shell("getent hosts shop.test").output.split() == ["127.77.0.1", "shop.test"]
+
+
+@pytest.mark.skipif(
+    os.environ.get("GOTIQ_REAL_IMAGE_EXAMPLES") != "1",
+    reason="set GOTIQ_REAL_IMAGE_EXAMPLES=1 to run all tool examples on the real image",
+)
+def test_all_ten_example_commands_run_on_real_image(tmp_path):
+    import json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from gotiq import toolbox
+
+    class ExampleHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/openapi.json":
+                body = json.dumps({"openapi": "3.0.3", "paths": {"/": {}}}).encode()
+                status = 200
+            elif self.path in ("/", "/?id=1"):
+                body = b'{"ok": true, "id": 1}'
+                status = 200
+            else:
+                body = b'{"error": "not found"}'
+                status = 404
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ExampleHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        root = tmp_path / "project"
+        root.mkdir()
+        (root / "app.py").write_text(
+            "def run(user_input):\n    eval(user_input)\n", encoding="utf-8"
+        )
+        (root / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+        harness = Harness(root)
+        harness.init()
+        harness.set_field("scope.authorization", "Self-owned local sandbox test range")
+        harness.set_field("scope.rules", ["Read-only; local test range only."])
+        harness.set_field("scope.budget", {"max_requests": 10_000})
+        url = f"http://127.0.0.1:{server.server_port}"
+        harness.set_field("scope.allow", [url])
+        sandbox = DockerSandbox(
+            root,
+            image=os.environ.get("GOTIQ_DOCKER_IMAGE", "gotiq-sandbox:latest"),
+            policy=ScopePolicy(harness),
+        )
+        sandbox.start()
+        try:
+            for name in toolbox.tool_names():
+                command = toolbox.format_command(
+                    name,
+                    target_url=url,
+                    target_host="127.0.0.1",
+                    target_port=server.server_port,
+                )
+                timeout = 180 if name == "ffuf" else 120
+                result = sandbox.run_shell(command, timeout=timeout)
+                assert not result.timed_out, (name, result.output[-500:])
+                assert result.exit_code not in (126, 127), (name, result.output[-500:])
+                assert "not found" not in result.output.lower() or name in (
+                    "ffuf",
+                    "nuclei",
+                    "sqlmap",
+                ), (
+                    name,
+                    result.output[-500:],
+                )
+        finally:
+            sandbox.close()
+    finally:
+        server.shutdown()
+        server.server_close()
