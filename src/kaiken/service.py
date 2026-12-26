@@ -761,15 +761,19 @@ class Harness:
             raise HarnessError("title must be text.")
         if canonical == "report" and isinstance(parsed, dict):
             parsed = _normalize_report_lists(parsed)
+            raw_report = case.get("report")
+            # Given fields change and the others stay. An empty object clears the report.
+            kept = raw_report if isinstance(raw_report, dict) and parsed else {}
             if "file" in parsed or "line" in parsed:
                 rel, line_no = validate_location(
-                    self.store.root, parsed.get("file"), parsed.get("line")
+                    self.store.root, parsed.get("file"), parsed.get("line", kept.get("line"))
                 )
                 parsed["file"] = rel
                 if line_no is not None:
                     parsed["line"] = line_no
                 else:
                     parsed.pop("line", None)
+            parsed = {**kept, **parsed}
         if root == "report" and len(parts) == 2:
             report_key = parts[1]
             if report_key in ("cvss_score", "cvss_rating"):

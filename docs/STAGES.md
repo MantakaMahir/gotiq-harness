@@ -124,7 +124,8 @@ finding back with `kaiken resolve H-1 --status unconfirmed --note "WHY"`.
 
 ### Report object
 
-Set as a whole with `kaiken set report '<json>'`. `private` stays `true` until
+Set as a whole with `kaiken set report '<json>'`. The given fields change, the
+others stay, and `{}` clears the report. `private` stays `true` until
 the owner approves disclosure.
 
 ```json
