@@ -51,11 +51,16 @@ Every test is one **case** in your project. It moves through eight stages, and e
 | **Retro** | One lesson is written, then the case closes |
 
 - **54 MCP tools** for your agent: scoped requests, crawling, API maps, code-decided checks, retests and reports.
-- **56 skill packs** the agent loads when it needs them, from access control to MCP servers. `kaiken skills list` shows them.
+- **56 skill packs** the agent loads when it needs them, from access control and injection to LLM and AI apps, MCP servers and cloud. `kaiken skills list` shows them.
 - **33 gate checks** you can read in [`gates.py`](src/kaiken/gates.py).
 - **Reports** in Markdown, HTML, JSON, CSV and SARIF.
 
 It works in Claude Code, OpenCode, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf and any agent that reads SKILL.md files or speaks MCP. [All hosts and config files](docs/REFERENCE.md#use-it-from-any-agent).
+
+## How it compares
+
+- **Versus raw scanners** (nuclei, ZAP, Burp, sqlmap): those print alerts you still have to confirm by hand. Kaiken makes the agent reproduce the bug with recorded evidence and refuses findings that have no proof, which cuts false positives. Kaiken is the workflow layer, not another scanner engine. The optional sandbox can still run those tools.
+- **Versus a bare AI agent:** a plain agent can invent a finding or call a patch "fixed" with no check. Kaiken's gates are plain code the agent cannot argue past. Every high or critical finding needs a recorded attack, a control request and a retest the tool ran itself. The [benchmark](docs/BENCHMARK.md) shows more known bugs found with proof, at a higher token cost.
 
 ## Quick start
 
