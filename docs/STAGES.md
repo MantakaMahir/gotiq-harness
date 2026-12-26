@@ -281,10 +281,10 @@ granted the risk class for the whole case. The own loop cannot add any approval.
 
 The harness keeps `surface.endpoints` in the case. Entries get `EP-1`, `EP-2`,
 ... ids. Each endpoint has `method`, `path`, `url`, `template`, `source`,
-`status` (`untested`, `tested`, `reached` or `skipped`), `request_ids` and
-`skip_reason`. HTTP-tracked entries also carry `status_class` (`2xx`, `4xx`,
-`5xx` or `failed`), `http_status` and `identity` (`operator`, `none` or
-`custom`). A host-agent-tested endpoint can also carry `test_reference`; a sweep
+`status` (`untested`, `tested`, `reached`, `skipped` or `not_reached`),
+`request_ids` and `skip_reason`. HTTP-tracked entries also carry `status_class`
+(`2xx`, `3xx`, `4xx`, `5xx` or `failed`), `http_status` and `identity`
+(`operator`, `none`, `custom` or a named user). A host-agent-tested endpoint can also carry `test_reference`; a sweep
 hit with sensitive fields can carry `control_request_id` and `control_same`.
 
 Endpoints are discovered when the own-loop `http_request` or `http_replay`, or
