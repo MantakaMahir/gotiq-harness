@@ -120,8 +120,12 @@ def test_track_and_mode_respected(project):
 
 def test_next_steps_are_json_serialisable(project):
     result = setup_project(project, host="claude")
-    # A thin guard that the result can be surfaced as JSON by the CLI.
-    json.dumps({"actions": result.actions, "next_steps": result.next_steps})
+    payload = json.loads(json.dumps({"actions": result.actions, "next_steps": result.next_steps}))
+    assert payload["actions"]
+    assert payload["next_steps"]
+    assert all(isinstance(step, str) and step for step in payload["next_steps"])
+    assert any("install claude" in step for step in payload["next_steps"])
+    assert any("doctor" in step for step in payload["next_steps"])
 
 
 def test_setup_keeps_configured_codex_table_unchanged(project):
