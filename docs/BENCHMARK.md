@@ -212,6 +212,11 @@ vulnerability lists. Unmatched findings may be real issues outside the oracle.
 | `vampi` | `erev0s/vampi:latest` on 15000, source commit `9d79f9d` | `/users/v1/_debug` plaintext credential disclosure; unauth user enumeration via `/users/v1` and `/users/v1/{username}` |
 | `juice_shop` | `bkimminich/juice-shop:latest` on 13000 | `/ftp/acquisitions.md`; `/ftp/` directory listing; `/metrics` |
 
+Bad results are published too: the 0.00 recall rows for VAmPI and Juice Shop stay in
+the table. The harness can also rerun these targets with `--all-modes`, compare with
+the no-Gotiq `--baseline` runner on a clean app and vulnerable labs, and add cost per
+confirmed bug from token prices; see [EVALUATION.md](EVALUATION.md).
+
 Scoring used `gotiq.eval.score_findings`: a finding's own text (title, bug class,
 target, proof, impact, steps, fix, verification) is matched first, linked
 evidence only as a fallback, and matching is a maximum one-to-one assignment.

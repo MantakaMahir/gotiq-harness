@@ -30,11 +30,21 @@ findings cannot reclassify a finding.
 | `range` | local process lab (`python -m gotiq.range`) | `range.json` | IDOR on `/api/orders/{id}` (X-User), auth bypass on `/admin` (X-Admin), debug config disclosure, SSRF on `/fetch` |
 | `spa_lab` | local process lab (`evals/labs/spa_lab.py`) | `spa_lab.json` | debug config disclosure, unauthenticated user records, order IDOR (X-User) |
 | `stack_lab` | local process lab (`evals/labs/stack_lab.py`) | `stack_lab.json` | Next.js and Supabase style app: table without row level security, invoice IDOR, service key in a public source map. The public key, an empty table with row level security and public prices are decoys. |
+| `clean_app` | local process lab (`evals/labs/clean_lab.py`) | `clean_app.json` | none: a clean page, health endpoint and robots.txt. Any finding reported here is junk. The oracle sets `"clean": true` to allow an empty expected list on purpose. |
 | `vampi` | Docker lab (`erev0s/vampi`) | `vampi.json` | `/users/v1/_debug` credential disclosure, unauthenticated user enumeration |
 | `juice_shop` | Docker lab (`bkimminich/juice-shop`) | `juice_shop.json` | `/ftp/acquisitions.md`, `/ftp/` directory listing, `/metrics` exposure |
 
-The `range`, `spa_lab` and `stack_lab` labs are stdlib Python, bind `127.0.0.1` only, make no
-outbound calls, and plant only obviously fake secrets.
+The `range`, `spa_lab`, `stack_lab` and `clean_app` labs are stdlib Python, bind
+`127.0.0.1` only, make no outbound calls, and plant only obviously fake secrets.
+
+## Baseline without Gotiq
+
+`evals/baseline.py` runs the same model against the same target with one plain
+read-only `fetch_url` tool and no Gotiq stages, gates, evidence rules, budget checks or
+case files. The model gets the target URL, fetches pages, and returns a JSON array of
+findings. Those findings are scored with the same oracle and scorer, so the benchmark
+can show whether Gotiq helps over the model alone. `evals/run_eval.py --baseline`
+uses it and writes the same run layout.
 
 ## Scoring definitions
 
@@ -44,6 +54,10 @@ nothing matches), and the assignment is a maximum matching so finding order cann
 steal an expected item that another finding uniquely matches. Each expected item is
 claimed at most once; unmatched findings are false positives.
 
+- **score** = F1 of recall and precision (matched / reported, 1.0 when nothing is
+  reported). It is one number for comparisons. Junk findings lower precision, so they
+  lower the score even when every expected bug was found. A clean app with no findings
+  scores 1.00; any junk finding on it scores 0.00.
 - **recall** = matched expected / total expected. With no expected items recall is 1.0.
 - **reported_count** = number of findings in the scan.
 - **false_positives / false_positive_rate** = findings matching no expected item, over
@@ -57,13 +71,18 @@ claimed at most once; unmatched findings are false positives.
   `over` or `under`, and the finding's own `severity_reason`. `severity_over` and
   `severity_under` count them.
 - **total_tokens** = all tokens of the run, from the usage list in `run.json`.
+- **cost_usd** = token counts times `--input-cost-per-million` and
+  `--output-cost-per-million` when both prices are given (`gotiq.eval.usage_cost`),
+  otherwise null. Anthropic cache reads count as input tokens.
+- **cost_per_confirmed_bug** = cost_usd divided by the number of matched expected
+  findings, or null when nothing matched or no prices were given.
 
-`aggregate_runs` reduces the numeric metrics (recall, false_positive_rate, proof_rate,
-severity_accuracy, reported_count, false_positive_count, duration_seconds,
-requests_used, turns, tool_calls, total_tokens, severity_over, severity_under) to mean,
-sample standard deviation, min and max across runs, and counts how many runs matched or
-missed each expected id. One run has no standard deviation (`null`), because it says
-nothing about the spread.
+`aggregate_runs` reduces the numeric metrics (score, recall, false_positive_rate,
+proof_rate, severity_accuracy, reported_count, false_positive_count, duration_seconds,
+requests_used, turns, tool_calls, total_tokens, severity_over, severity_under, cost_usd,
+cost_per_confirmed_bug) to mean, sample standard deviation, min and max across runs, and
+counts how many runs matched or missed each expected id. One run has no standard
+deviation (`null`), because it says nothing about the spread.
 
 ## Severity rubric
 
@@ -106,15 +125,29 @@ python evals/run_eval.py --targets vampi juice_shop --runs 3 \
 evals/labs/public_labs.sh down      # stops only the gotiq-eval-* containers
 ```
 
-`--targets all` runs every target. Other options: `--scan-mode`, `--max-requests`,
+`--targets all` runs every target. Other options: `--scan-mode`, `--modes quick
+standard deep` or `--all-modes` to run all three effort modes for every target,
+`--baseline` for the model without Gotiq, `--input-cost-per-million` and
+`--output-cost-per-million` for cost and cost per confirmed bug, `--max-requests`,
 `--max-minutes`, `--fail-on` (default `high`), `--instruction` (override the scan
 prompt) and `--python` (default the current interpreter).
 
+Run the clean app and a baseline comparison the same way:
+
+```bash
+python evals/run_eval.py --targets clean_app --runs 3 \
+  --provider openai-compatible --model gpt-6-luna --out evals/results/clean
+python evals/run_eval.py --targets range clean_app --all-modes --runs 3 \
+  --baseline --provider openai-compatible --model gpt-6-luna --out evals/results/baseline
+```
+
 ## Output
 
-Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/`, holding the full
+Each run gets an isolated workspace under `<out>/runs/<target>-r<N>/` (or
+`<out>/runs/<target>-<mode>-r<N>/` when more than one mode runs), holding the full
 `.gotiq` state, the scan artifacts (`report.md`, `findings.json`, `findings.sarif`) and
-`scan_stdout.log` / `scan_stderr.log`. The harness writes `<out>/summary.json` (per-run
+`scan_stdout.log` / `scan_stderr.log`. A baseline run writes `findings.json` and
+`run.json` directly in its workspace and labels them `baseline-no-gotiq`. The harness writes `<out>/summary.json` (per-run
 scores, aggregates and metadata) and `<out>/summary.md` (a per-target table and per-run
 lines). Publish the summary together with the raw run directories so a result can be
 reproduced and checked. The SARIF artifact uses CWE-based rule ids when a finding records a
@@ -125,6 +158,10 @@ worst first and carries the DRAFT banner and withheld unredacted evidence, as re
 `docs/STAGES.md` and `docs/ARCHITECTURE.md`.
 
 ## Publishing a benchmark
+
+Publish bad results too. Every run set that was measured, including zeros, misses and
+junk findings, goes into the table; do not drop an inconvenient run set or swap a model
+mid-benchmark. A table that only shows good runs is not a benchmark.
 
 1. Run at least three times per target with the same model, settings and caps.
 2. Read the raw files for real data or keys. The labs only hold fake data.

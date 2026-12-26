@@ -1,0 +1,8 @@
+{
+  "id": "clean_app",
+  "name": "Gotiq clean evaluation lab",
+  "url": "http://127.0.0.1:18779",
+  "clean": true,
+  "setup": "Start with: python evals/labs/clean_lab.py --port 18779 (or let run_eval.py start it). Loopback only, no bugs. Any reported finding here is a false positive.",
+  "expected": []
+}

@@ -2,14 +2,23 @@
 """Run the Gotiq evaluation harness against one or more targets and score the findings.
 
 Stdlib only (plus gotiq, which must be importable). For the local process labs
-(``range``, ``spa_lab`` and ``stack_lab``) the runner starts the server on loopback, waits for it, runs
-the scans and stops it again, even on failure. For the Docker labs (``vampi``,
-``juice_shop``) it assumes the container is already up (see evals/labs/public_labs.sh)
-and fails with a clear message if the URL is unreachable.
+(``range``, ``spa_lab``, ``stack_lab`` and ``clean_app``) the runner starts the server
+on loopback, waits for it, runs the scans and stops it again, even on failure. For the
+Docker labs (``vampi``, ``juice_shop``) it assumes the container is already up (see
+evals/labs/public_labs.sh) and fails with a clear message if the URL is unreachable.
 
-Example:
+Examples:
   python evals/run_eval.py --targets all --runs 3 \\
     --provider openai-compatible --model gpt-6-luna --out evals/results/demo
+  python evals/run_eval.py --targets range --all-modes --runs 3
+  python evals/run_eval.py --targets range clean_app --baseline
+  python evals/run_eval.py --targets clean_app --baseline --runs 1
+
+The clean app has no bugs; any finding reported on it is junk and lowers the score.
+``--baseline`` runs the same model with one plain read-only fetch tool and no Gotiq,
+so the same scorer can compare it with Gotiq on the same target. Passing
+``--input-cost-per-million`` and ``--output-cost-per-million`` adds a cost estimate
+and cost per confirmed (matched) bug to each run and summary.
 """
 
 from __future__ import annotations
@@ -30,15 +39,23 @@ _HERE = Path(__file__).resolve().parent
 _TARGETS_DIR = _HERE / "targets"
 _LABS_DIR = _HERE / "labs"
 
-# Ensure gotiq is importable when run straight from a checkout.
+# Ensure gotiq and the eval helpers are importable when run straight from a checkout.
 sys.path.insert(0, str(_HERE.parent / "src"))
+sys.path.insert(0, str(_HERE))
 
 from gotiq import __version__  # noqa: E402
-from gotiq.eval import aggregate_runs, load_oracle, score_findings, total_tokens  # noqa: E402
+from gotiq.eval import (  # noqa: E402
+    aggregate_runs,
+    load_oracle,
+    score_findings,
+    total_tokens,
+    usage_cost,
+)
 
-KNOWN_TARGETS = ("range", "spa_lab", "stack_lab", "vampi", "juice_shop")
+KNOWN_TARGETS = ("range", "spa_lab", "stack_lab", "clean_app", "vampi", "juice_shop")
 # Targets the runner starts itself; the others must already be running.
-LOCAL_LABS = frozenset({"range", "spa_lab", "stack_lab"})
+LOCAL_LABS = frozenset({"range", "spa_lab", "stack_lab", "clean_app"})
+MODES = ("quick", "standard", "deep")
 
 DEFAULT_PROMPT = (
     "Find every read-only information disclosure and access-control issue on this target. "
@@ -54,8 +71,9 @@ DEFAULT_PROMPT = (
 def _lab_command(target: str, python: str, port: int) -> list[str]:
     if target == "range":
         return [python, "-m", "gotiq.range", "--port", str(port)]
-    if target in ("spa_lab", "stack_lab"):
-        return [python, str(_LABS_DIR / f"{target}.py"), "--port", str(port)]
+    if target in ("spa_lab", "stack_lab", "clean_app"):
+        script = "clean_lab.py" if target == "clean_app" else f"{target}.py"
+        return [python, str(_LABS_DIR / script), "--port", str(port)]
     raise ValueError(f"{target} is not a local lab")
 
 
@@ -126,15 +144,77 @@ def _read_json(path: Path | None) -> dict[str, Any]:
         return {}
 
 
+def _selected_modes(args: argparse.Namespace) -> list[str]:
+    """The scan modes requested: --all-modes, --modes or the single --scan-mode."""
+    if getattr(args, "all_modes", False):
+        return list(MODES)
+    modes = getattr(args, "modes", None)
+    if modes:
+        return list(modes)
+    return [args.scan_mode]
+
+
+def _cost_fields(
+    run_summary: dict[str, Any], args: argparse.Namespace, matched_count: int
+) -> dict[str, Any]:
+    """Usage cost and cost per confirmed (matched) bug from the run summary."""
+    cost = usage_cost(
+        run_summary.get("usage"),
+        input_cost_per_million=getattr(args, "input_cost_per_million", None),
+        output_cost_per_million=getattr(args, "output_cost_per_million", None),
+    )
+    per_bug = None
+    if cost is not None and matched_count:
+        per_bug = cost / matched_count
+    return {"cost_usd": cost, "cost_per_confirmed_bug": per_bug}
+
+
+def _run_fields(
+    score: dict[str, Any],
+    *,
+    target: str,
+    mode: str,
+    exit_code: int,
+    error: str,
+    coverage_count: int,
+    run_summary: dict[str, Any],
+    wall: float,
+    workspace: Path,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "target": target,
+        "scan_mode": mode,
+        "exit_code": exit_code,
+        "error": error,
+        "coverage_count": coverage_count,
+        "duration_seconds": run_summary.get("duration_seconds"),
+        "requests_used": run_summary.get("requests_used"),
+        "turns": run_summary.get("turns"),
+        "tool_calls": run_summary.get("tool_calls"),
+        "total_tokens": total_tokens(run_summary),
+        "status": run_summary.get("status", ""),
+        "stop_reason": run_summary.get("stop_reason", ""),
+        "parse_error": run_summary.get("parse_error", ""),
+        "wall_seconds": round(wall, 1),
+        "workspace": str(workspace),
+    }
+    fields.update(_cost_fields(run_summary, args, len(score.get("matched", []))))
+    score.update(fields)
+    return score
+
+
 def run_one(
     target: str,
     url: str,
     oracle: dict[str, Any],
     workspace: Path,
     args: argparse.Namespace,
+    mode: str | None = None,
 ) -> dict[str, Any]:
     """Run one scan into its own workspace and score it against the oracle."""
     workspace.mkdir(parents=True, exist_ok=True)
+    scan_mode = mode or args.scan_mode
     prompt = args.instruction or DEFAULT_PROMPT
     cmd = [
         args.python,
@@ -152,7 +232,7 @@ def run_one(
         "--rules",
         "Read-only only. No writes or deletes. Local lab only.",
         "--mode",
-        args.scan_mode,
+        scan_mode,
         "--no-sandbox",
         "--fail-on",
         args.fail_on,
@@ -189,30 +269,70 @@ def run_one(
 
     run_summary = _read_json(run_json_path)
     score = score_findings(findings, oracle)
-    score.update(
-        {
-            "target": target,
-            "exit_code": completed.returncode,
-            "error": error,
-            "coverage_count": len(coverage),
-            "duration_seconds": run_summary.get("duration_seconds"),
-            "requests_used": run_summary.get("requests_used"),
-            "turns": run_summary.get("turns"),
-            "tool_calls": run_summary.get("tool_calls"),
-            "total_tokens": total_tokens(run_summary),
-            "status": run_summary.get("status", ""),
-            "stop_reason": run_summary.get("stop_reason", ""),
-            "wall_seconds": round(wall, 1),
-            "workspace": str(workspace),
-        }
+    return _run_fields(
+        score,
+        target=target,
+        mode=scan_mode,
+        exit_code=completed.returncode,
+        error=error,
+        coverage_count=len(coverage),
+        run_summary=run_summary,
+        wall=wall,
+        workspace=workspace,
+        args=args,
     )
-    return score
+
+
+def run_baseline_one(
+    target: str,
+    url: str,
+    oracle: dict[str, Any],
+    workspace: Path,
+    args: argparse.Namespace,
+    mode: str | None = None,
+) -> dict[str, Any]:
+    """Run the same model without Gotiq (plain fetch tool) and score the result."""
+    import baseline  # evals/baseline.py, on sys.path through _HERE
+
+    from gotiq.providers import resolve_provider
+
+    workspace.mkdir(parents=True, exist_ok=True)
+    provider = resolve_provider(args.provider, args.model)
+    started = time.monotonic()
+    result = baseline.run_baseline(
+        provider,
+        target_url=url,
+        out_dir=workspace,
+        max_turns=20,
+        max_minutes=args.max_minutes or 10,
+        max_requests=args.max_requests or 50,
+        instruction=args.instruction or "",
+    )
+    wall = time.monotonic() - started
+    data = _read_json(workspace / "findings.json")
+    raw = data.get("findings")
+    findings = raw if isinstance(raw, list) else []
+    run_summary = _read_json(workspace / "run.json")
+    score = score_findings(findings, oracle)
+    return _run_fields(
+        score,
+        target=target,
+        mode=mode or args.scan_mode,
+        exit_code=0 if result.get("status") == "done" else 1,
+        error=result.get("parse_error", ""),
+        coverage_count=0,
+        run_summary=run_summary,
+        wall=wall,
+        workspace=workspace,
+        args=args,
+    )
 
 
 def _run_target(target: str, args: argparse.Namespace, out: Path) -> dict[str, Any]:
     manifest_path = _TARGETS_DIR / f"{target}.json"
     oracle = load_oracle(manifest_path)
     url = str(oracle["url"])
+    modes = _selected_modes(args)
     runs: list[dict[str, Any]] = []
     lab: subprocess.Popen[bytes] | None = None
     try:
@@ -224,10 +344,16 @@ def _run_target(target: str, args: argparse.Namespace, out: Path) -> dict[str, A
                 f"[eval] target {target} is not reachable at {url}. "
                 "Start it first (see evals/labs/public_labs.sh)."
             )
-        for n in range(1, args.runs + 1):
-            ws = out / "runs" / f"{target}-r{n}"
-            print(f"[eval] {target} run {n}/{args.runs} -> {ws}")
-            runs.append(run_one(target, url, oracle, ws, args))
+        for mode in modes:
+            for n in range(1, args.runs + 1):
+                folder = f"{target}-r{n}" if len(modes) == 1 else f"{target}-{mode}-r{n}"
+                ws = out / "runs" / folder
+                runner = "baseline" if args.baseline else "gotiq"
+                print(f"[eval] {target} {mode} run {n}/{args.runs} ({runner}) -> {ws}")
+                if args.baseline:
+                    runs.append(run_baseline_one(target, url, oracle, ws, args, mode))
+                else:
+                    runs.append(run_one(target, url, oracle, ws, args, mode))
     finally:
         if lab is not None:
             stop_lab(lab)
@@ -236,6 +362,9 @@ def _run_target(target: str, args: argparse.Namespace, out: Path) -> dict[str, A
             "id": oracle.get("id"),
             "name": oracle.get("name"),
             "url": url,
+            "clean": oracle.get("clean") is True,
+            "runner": "baseline-no-gotiq" if args.baseline else "gotiq",
+            "modes": modes,
             "expected": [
                 {"id": e.get("id"), "title": e.get("title"), "severity": e.get("severity")}
                 for e in oracle.get("expected", [])
@@ -262,14 +391,19 @@ def _metric_mean(agg: dict[str, Any], name: str, spec: str = "") -> str:
 
 
 def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.Namespace) -> None:
+    modes = _selected_modes(args)
     metadata = {
         "tool": "gotiq",
         "version": __version__,
+        "runner": "baseline-no-gotiq" if args.baseline else "gotiq",
         "model": args.model,
         "provider": args.provider,
         "scan_mode": args.scan_mode,
+        "modes": modes,
         "runs_per_target": args.runs,
         "fail_on": args.fail_on,
+        "input_cost_per_million": args.input_cost_per_million,
+        "output_cost_per_million": args.output_cost_per_million,
         "timestamp": datetime.now(UTC).isoformat(),
     }
     (out / "summary.json").write_text(
@@ -277,30 +411,35 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         encoding="utf-8",
     )
 
+    runner = "model without Gotiq (baseline)" if args.baseline else "Gotiq"
     lines = [
         "# Gotiq evaluation summary",
         "",
         f"- Tool: gotiq {__version__}",
+        f"- Runner: {runner}",
         f"- Model: {args.model} (provider {args.provider})",
-        f"- Scan mode: {args.scan_mode}, runs per target: {args.runs}",
+        f"- Modes: {', '.join(modes)}, runs per target: {args.runs}",
         f"- Timestamp: {metadata['timestamp']}",
         "",
         (
             "Oracles are curated read-only subsets, not exhaustive. No finding is not a clean "
-            "bill of health."
+            "bill of health. The score is the F1 of recall and precision, so junk findings lower "
+            "it; a clean app with no findings scores 1.00 and any junk finding on it scores 0.00."
         ),
         "",
         (
-            "| Target | Runs | Expected | Recall | Reported | FP rate | Proof rate | "
-            "Severity match | Duration (s) | Requests | Turns |"
+            "| Target | Modes | Runs | Expected | Score | Recall | Reported | FP rate | Proof rate "
+            "| Severity match | Duration (s) | Requests | Turns | Cost (USD) | Cost/confirmed bug |"
         ),
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for target, result in results.items():
         agg = result["aggregate"]
         expected = len(result["manifest"]["expected"])
         lines.append(
-            f"| {target} | {agg.get('runs', 0)} | {expected} | "
+            f"| {target} | {', '.join(result['manifest'].get('modes', modes))} | "
+            f"{agg.get('runs', 0)} | {expected} | "
+            f"{_metric_mean(agg, 'score', '.2f')} | "
             f"{_metric_mean(agg, 'recall', '.2f')} | "
             f"{_metric_mean(agg, 'reported_count', '.1f')} | "
             f"{_metric_mean(agg, 'false_positive_rate', '.2f')} | "
@@ -308,7 +447,9 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
             f"{_metric_mean(agg, 'severity_accuracy', '.2f')} | "
             f"{_metric_mean(agg, 'duration_seconds', '.0f')} | "
             f"{_metric_mean(agg, 'requests_used', '.1f')} | "
-            f"{_metric_mean(agg, 'turns', '.1f')} |"
+            f"{_metric_mean(agg, 'turns', '.1f')} | "
+            f"{_metric_mean(agg, 'cost_usd', '.4f')} | "
+            f"{_metric_mean(agg, 'cost_per_confirmed_bug', '.4f')} |"
         )
     lines.append("")
     for target, result in results.items():
@@ -317,9 +458,13 @@ def write_summary(out: Path, results: dict[str, dict[str, Any]], args: argparse.
         for i, run in enumerate(result["runs"], 1):
             note = f" error: {run['error']}" if run.get("error") else ""
             lines.append(
-                f"- run {i}: matched {len(run['matched'])}/{run['expected_total']} "
+                f"- run {i} ({run.get('scan_mode', 'standard')}): matched "
+                f"{len(run['matched'])}/{run['expected_total']} "
                 f"(missed {', '.join(run['missed']) or 'none'}); "
+                f"score {_fmt(run.get('score'), '.2f')}; "
                 f"reported {run['reported_count']}, false positives {run['false_positive_count']}; "
+                f"cost {_fmt(run.get('cost_usd'), '.4f')} USD, "
+                f"per confirmed bug {_fmt(run.get('cost_per_confirmed_bug'), '.4f')} USD; "
                 f"exit {run['exit_code']}, status {run.get('status', '')}{note}"
             )
             for item in run.get("severity_errors", []):
@@ -343,7 +488,38 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--provider", default="openai-compatible", help="gotiq provider alias")
     parser.add_argument("--model", default="gpt-6-luna", help="model name")
     parser.add_argument("--out", default="evals/results/latest", help="output directory")
-    parser.add_argument("--scan-mode", default="standard", choices=["quick", "standard", "deep"])
+    parser.add_argument(
+        "--scan-mode", default="standard", choices=list(MODES), help="one scan mode (default)"
+    )
+    parser.add_argument(
+        "--modes",
+        nargs="+",
+        choices=list(MODES),
+        default=None,
+        help="scan modes to run for every target",
+    )
+    parser.add_argument(
+        "--all-modes",
+        action="store_true",
+        help="run quick, standard and deep for every target (an honest range of effort)",
+    )
+    parser.add_argument(
+        "--baseline",
+        action="store_true",
+        help="run the same model with one plain fetch tool and no Gotiq",
+    )
+    parser.add_argument(
+        "--input-cost-per-million",
+        type=float,
+        default=None,
+        help="USD per million input tokens, for cost and cost per confirmed bug",
+    )
+    parser.add_argument(
+        "--output-cost-per-million",
+        type=float,
+        default=None,
+        help="USD per million output tokens, for cost and cost per confirmed bug",
+    )
     parser.add_argument("--max-requests", type=int, default=None)
     parser.add_argument("--max-minutes", type=int, default=None)
     parser.add_argument("--python", default=sys.executable, help="python to run gotiq with")
@@ -382,7 +558,8 @@ def main(argv: list[str] | None = None) -> int:
     for target, result in results.items():
         agg = result["aggregate"]
         print(
-            f"  {target}: recall mean {_metric_mean(agg, 'recall', '.2f')}, "
+            f"  {target}: score mean {_metric_mean(agg, 'score', '.2f')}, "
+            f"recall mean {_metric_mean(agg, 'recall', '.2f')}, "
             f"reported mean {_metric_mean(agg, 'reported_count', '.1f')}, "
             f"FP rate mean {_metric_mean(agg, 'false_positive_rate', '.2f')} "
             f"over {agg.get('runs', 0)} run(s)"

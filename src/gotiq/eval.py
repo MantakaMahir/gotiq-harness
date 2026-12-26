@@ -25,6 +25,7 @@ from gotiq.gates import SEVERITIES
 
 # Numeric per-run metrics that aggregate_runs reduces to mean, stdev, min and max.
 NUMERIC_METRICS = (
+    "score",
     "recall",
     "false_positive_rate",
     "proof_rate",
@@ -38,6 +39,8 @@ NUMERIC_METRICS = (
     "total_tokens",
     "severity_over",
     "severity_under",
+    "cost_usd",
+    "cost_per_confirmed_bug",
 )
 
 
@@ -66,6 +69,11 @@ def load_oracle(path: str | Path) -> dict[str, Any]:
         if not _text(data.get(key)):
             raise HarnessError(f"oracle manifest {path} is missing a non-empty {key!r}")
     expected = data.get("expected")
+    # A clean-app oracle has no expected findings. It must say so explicitly, so an
+    # empty list is never accepted by accident for a vulnerable target.
+    if expected == [] and data.get("clean") is True:
+        data["clean"] = True
+        return data
     if not isinstance(expected, list) or not expected:
         raise HarnessError(f"oracle manifest {path} needs a non-empty 'expected' list")
     seen_ids: set[str] = set()
@@ -250,9 +258,15 @@ def score_findings(findings: list[dict[str, Any]], oracle: dict[str, Any]) -> di
     recall = (matched_count / expected_total) if expected_total else 1.0
     fp_count = len(false_positives)
     fp_rate = (fp_count / reported_count) if reported_count else 0.0
+    precision = (matched_count / reported_count) if reported_count else 1.0
+    # One number for comparisons: the F1 of recall and precision. Junk findings lower
+    # precision, so they lower the score even when every expected bug was found. A
+    # clean app with no findings scores 1.0; any junk finding on it scores 0.0.
+    score = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
     proof_rate = (proof_ok / matched_count) if matched_count else 0.0
     severity_accuracy = (severity_hits / matched_count) if matched_count else 0.0
     return {
+        "score": score,
         "expected_total": expected_total,
         "matched": matched_eids,
         "missed": missed,
@@ -268,6 +282,63 @@ def score_findings(findings: list[dict[str, Any]], oracle: dict[str, Any]) -> di
         "severity_over": sum(1 for e in severity_errors if e["direction"] == "over"),
         "severity_under": sum(1 for e in severity_errors if e["direction"] == "under"),
     }
+
+
+def usage_counts(usage: dict[str, Any] | list[Any] | None) -> dict[str, int]:
+    """Sum input, output and total tokens from a provider usage list or a run summary.
+
+    Accepts either the raw usage dict from API responses ({"usage": ...}) or a list of
+    those dicts as stored in run.json. Anthropic reports cache reads apart from
+    input_tokens, so they are counted as input tokens.
+    """
+    items = usage.get("usage") if isinstance(usage, dict) else usage
+    if not isinstance(items, list):
+        return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    input_tokens = 0
+    output_tokens = 0
+    total_tokens = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_input = 0
+        item_output = 0
+        for key, value in item.items():
+            if not isinstance(value, int) or isinstance(value, bool):
+                continue
+            if key.endswith("input_tokens") or key == "prompt_tokens":
+                item_input += value
+            elif key == "output_tokens" or key == "completion_tokens":
+                item_output += value
+        explicit_total = item.get("total_tokens")
+        item_total = (
+            explicit_total
+            if isinstance(explicit_total, int) and not isinstance(explicit_total, bool)
+            else item_input + item_output
+        )
+        input_tokens += item_input
+        output_tokens += item_output
+        total_tokens += item_total
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
+def usage_cost(
+    usage: dict[str, Any] | list[Any] | None,
+    *,
+    input_cost_per_million: float | None = None,
+    output_cost_per_million: float | None = None,
+) -> float | None:
+    """Cost in USD from token counts and per-million-token prices. None if no prices."""
+    if input_cost_per_million is None or output_cost_per_million is None:
+        return None
+    counts = usage_counts(usage)
+    return (
+        counts["input_tokens"] * input_cost_per_million / 1_000_000
+        + counts["output_tokens"] * output_cost_per_million / 1_000_000
+    )
 
 
 def total_tokens(run: dict[str, Any]) -> int | None:
